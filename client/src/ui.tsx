@@ -3,7 +3,6 @@ import {
     Platform,
     Switch,
     Animated,
-    AccessibilityInfo,
     Image,
     Pressable,
     StyleSheet,
@@ -286,33 +285,20 @@ export function Face({
     const state = pose ?? (working ? 'Thinking' : 'Rest')
     const useSheet = !!bot?.sheet && !!sprite && sprite.id === bot?.sheetFileId
     const shift = useRef(new Animated.Value(0)).current
+    const cycle = state === 'Tool' ? c.motion?.travel : c.motion?.breath
+    const fade = c.motion?.live === 'fade' ? c.motion.base : 0
     useEffect(() => {
-        if (!working || useSheet) return
-        let alive = true,
-            anim: Animated.CompositeAnimation | undefined
-        const motion = (reduced: boolean) => {
-            if (!alive) return
-            anim?.stop()
-            shift.setValue(0)
-            if (!reduced) {
-                anim = Animated.loop(
-                    Animated.sequence([
-                        Animated.timing(shift, { toValue: -3, duration: 520, useNativeDriver: true }),
-                        Animated.timing(shift, { toValue: 0, duration: 520, useNativeDriver: true }),
-                    ]),
-                )
-                anim.start()
-            }
-        }
-        AccessibilityInfo.isReduceMotionEnabled().then(motion)
-        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', motion)
+        if (!working || useSheet || !cycle) return
+        const step = (toValue: number) =>
+            Animated.timing(shift, { toValue, duration: fade || cycle / 2, useNativeDriver: true })
+        if (fade) shift.setValue(-3)
+        const animation = fade ? step(0) : Animated.loop(Animated.sequence([step(-3), step(0)]))
+        animation.start()
         return () => {
-            alive = false
-            sub.remove()
-            anim?.stop()
+            animation.stop()
             shift.setValue(0)
         }
-    }, [working, shift, useSheet])
+    }, [working, shift, useSheet, cycle, fade])
     const choices = React.useContext(Characters)
     const key = index ?? choices.get(bot?.id ?? '') ?? characterIndex(bot?.id)
     const fallback =
@@ -354,7 +340,8 @@ export function Face({
                 {
                     width: size,
                     height: full ? size * 1.22 : size,
-                    transform: [
+                    opacity: fade ? shift.interpolate({ inputRange: [-3, 0], outputRange: [s.muted.opacity, 1] }) : 1,
+                    transform: fade ? undefined : [
                         { translateY: shift },
                         {
                             rotate: shift.interpolate({

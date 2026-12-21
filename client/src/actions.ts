@@ -1,5 +1,6 @@
 import { sandboxManagementActions } from './sandboxManagementHandlers.ts'
 import { accountProblem, passwordChange, passwordReset, registration } from './accountAccess.ts'
+import { defaultReading, projectReading } from './appearanceSettings.ts'
 import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
@@ -308,6 +309,13 @@ async function dispatch(
     if (action === 'appearance') return client.appearance()
     if (action === 'spaceThemes') return client.listSpaceThemes()
     if (action === 'deviceTheme') {
+        if (args.part === 'reading') {
+            if (args.choice === undefined) {
+                const raw = await client.readLocal('appearance', 'reading')
+                return raw ? projectReading(JSON.parse(raw)) : defaultReading
+            }
+            return client.writeLocal('appearance', 'reading', JSON.stringify(projectReading(args.choice)))
+        }
         if (args.choice === undefined) {
             const raw = await client.readLocal('appearance', 'theme')
             return raw ? projectAppearance(JSON.parse(raw)) : null

@@ -695,3 +695,25 @@ test('device theme stores only the selection, never crosses spaces or sends it t
     assert.equal(await request('deviceTheme', scopeA), null)
     assert.deepEqual(calls, [])
 })
+
+test('local reading and bot motion stay separate from account and extension choices', async () => {
+    const { request, calls, store } = await signedInTransport(() => problem(404, 'Unexpected HTTP call.'))
+    const choice = { themeId: 'sample-dusk', mode: 'black', accent: 'theme', liveness: 'trail' }
+    const reading = { readingScale: 2, avatarMotion: false }
+    const defaults = { readingScale: 1, avatarMotion: true }
+    const here = { ...scopeA, part: 'reading' }
+    assert.deepEqual(await request('deviceTheme', here), defaults)
+    await request('deviceTheme', { ...scopeA, choice })
+    await request('deviceTheme', { ...here, choice: { ...reading, file: 'discard this field' } })
+    assert.equal(store.writes.some(write => write.value.includes('discard this field')), false)
+    assert.deepEqual(await request('deviceTheme', here), reading)
+    assert.deepEqual(await request('deviceTheme', scopeA), choice)
+    await request('deviceTheme', { ...scopeA, choice: null })
+    assert.deepEqual(await request('deviceTheme', here), reading)
+    await request('bots', scopeB)
+    assert.deepEqual(await request('deviceTheme', { ...scopeB, part: 'reading' }), defaults)
+    await assert.rejects(request('deviceTheme', { ...here, choice: defaults }), /belongs to another space/)
+    await request('bots', scopeA)
+    assert.deepEqual(await request('deviceTheme', here), reading)
+    assert.deepEqual(calls, [])
+})
