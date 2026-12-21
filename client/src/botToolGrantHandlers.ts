@@ -1,3 +1,4 @@
+import { connectionChanges } from './connectionAssignments.ts'
 import { groupOptions, toolGroups } from './toolGroups.ts'
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
@@ -25,23 +26,28 @@ export const botToolGrantActions = ['tools', 'grant', 'grantGroup', 'setApproval
 
 export async function handleBotToolGrant(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'tools') {
-        return readBotTools(await call(http, 'GET', botPath(http, botIdOf(args), '/tools')))
+        return readBotTools(await call(http, 'GET', botPath(http, botIdOf(args), '/tools')), !!args.connection)
     }
     if (action === 'grantGroup') {
         const path = botPath(http, botIdOf(args), '/tools')
-        const listed = readBotTools(await call(http, 'GET', path))
+        const custom = args.changes !== undefined
+        const listed = readBotTools(await call(http, 'GET', path), custom)
         const group = toolGroups(listed).find((item) => item.id === args.group)
         if (!group || JSON.stringify(group.tools) !== JSON.stringify(args.reviewed)) {
             throw new ApiError(409, 'The tools changed. Reload them and review access again.')
         }
-        const plan = groupOptions(group).find((option) => option.choice === args.choice)
-        if (!plan || plan.disabled || !plan.changes.length) throw new GrantProblem('Choose a different access level.')
-        const grants = plan.changes.map(({ tool, grant }) => ({ toolId: toolIdOf(tool), grant }))
+        const grants = !custom
+            ? groupOptions(group, true).find(option => option.choice === args.choice && !option.disabled)
+                ?.changes.map(({ tool, grant }) => ({ toolId: toolIdOf(tool), grant }))
+            : connectionChanges(group, args.changes)
+        if (!grants?.length) throw new GrantProblem('Choose a different access level.')
         const expected = new Map(grants.map(({ toolId, grant }) => [toolId, grant]))
         if (expected.size !== grants.length) throw new GrantProblem('Each tool must be listed once.')
-        const saved = readBotTools(await call(http, 'PUT', path, { grants }))
+        const versions = new Map(group.tools.map(tool => [tool.toolId, tool.definitionHash]))
+        const saved = readBotTools(await call(http, 'PUT', path, { grants }), custom)
         for (const tool of saved) {
-            if (expected.get(tool.toolId) !== tool.grant || tool.groupId !== group.id) {
+            if (expected.get(tool.toolId) !== tool.grant || tool.groupId !== group.id ||
+                (custom && (tool.state !== 'available' || versions.get(tool.toolId) !== tool.definitionHash))) {
                 throw new GrantProblem('Unexpected access returned. Reload tools to check the result.')
             }
             expected.delete(tool.toolId)

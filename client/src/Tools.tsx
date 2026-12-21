@@ -8,6 +8,8 @@ import { Disclosure, FocusTarget, Pending, Recovery } from './Feedback'
 import { Confirmation } from './AutomationControls'
 import { useEditorExit, type Guard } from './useEditorExit'
 
+import { accessSummary } from './connectionAssignments'
+import { GrantChoices } from './ConnectionAccess'
 import { grantOf, grantProblem, toolSearchRows, type CrewTool as Tool } from './botToolGrants'
 import Review from './ToolReview'
 import GroupAccess from './GroupAccess'
@@ -36,6 +38,7 @@ export default function Tools({
     backTitle?: string
 }) {
     const c = useTheme()
+    const [advanced, expand] = useState(false)
     const [groupId, openGroup] = useState('')
     const [review, showReview] = useState(false)
     const [items, setItems] = useState<Tool[]>([]),
@@ -223,25 +226,10 @@ export default function Tools({
                     {selected.name !== selected.title && <T kind="mono" select>{selected.name}</T>}
                     <T kind="name">Access</T>
                     <T color={c.sub}>{dirty ? 'Saved as ' + selected.grant + ' → ' + grant : 'Saved as ' + selected.grant}</T>
-                    <View style={[s.row, { flexWrap: 'wrap' }]}>
-                        {(['off', 'ask', 'allow'] as const).map((v) => (
-                            <Button
-                                key={v}
-                                title={v[0].toUpperCase() + v.slice(1)}
-                                active={grant === v}
-                                disabled={busy || !!error || (selected.state === 'missing' && v !== 'off') || !!grantProblem(selected, v)}
-                                press={() => { notify(''); setGrant(v) }}
-                            />
-                        ))}
-                    </View>
+                    <GrantChoices tool={selected} value={grant} disabled={busy || !!error}
+                        choose={value => { notify(''); setGrant(value) }} />
                     {grant === 'ask' && !selected.alwaysAsks && <T kind="sub">Ask follows the bot’s approval settings. Some actions may run without asking.</T>}
                     {grant === 'allow' && !selected.needsReview && selected.state !== 'missing' && <T kind="sub">The bot may use this tool without asking. Rules still apply.</T>}
-                    {selected.ceilingBotName && (
-                        <T>
-                            Limit from {selected.ceilingBotName} is {selected.ceiling}.
-                        </T>
-                    )}
-                    {selected.alwaysAsks && <T>This tool always needs approval.</T>}
                     {selected.needsReview && (
                         <>
                             <T>New runs can’t use this changed tool until it’s reviewed for all bots.</T>
@@ -299,13 +287,13 @@ export default function Tools({
                 )}
                 <FlatList
                     key={groupId + '/' + retry}
-                    data={rows}
+                    data={group?.tools[0].source === 'connection' && !advanced ? [] : rows}
                     keyExtractor={(t) => ('tools' in t ? t.id : t.toolId)}
                     keyboardShouldPersistTaps="handled"
                     ListHeaderComponent={
                         group && (
                             <GroupAccess
-                                {...{ bot, group, request, busy }}
+                                {...{ bot, group, request, busy, advanced, expand }}
                                 apply={(rows) => {
                                     apply(rows)
                                     notify('Access saved for ' + bot.name + '.')
@@ -320,9 +308,9 @@ export default function Tools({
                             <Row
                                 title={t.name}
                                 wrap
-                                detail={t.tools.length + ' tools'}
-                                tag={t.tools.filter((tool) => tool.grant !== 'off').length + ' on'}
-                                press={() => { notify(''); openGroup(t.id) }}
+                                detail={t.tools.length === 1 ? '1 tool' : t.tools.length + ' tools'}
+                                tag={t.tools[0].source === 'connection' ? accessSummary(t.tools) : t.tools.filter((tool) => tool.grant !== 'off').length + ' on'}
+                                press={() => { notify(''); expand(false); openGroup(t.id) }}
                             />
                         ) : (
                             <Row
@@ -350,7 +338,7 @@ export default function Tools({
                         )
                     }
                     ListEmptyComponent={
-                        !error && !busy ? (
+                        !error && !busy && !group ? (
                             <View accessibilityLiveRegion="polite" style={s.group}>
                                 <T kind="sub">{searching ? 'No matching tools.' : 'No tools available.'}</T>
                                 {searching ? (

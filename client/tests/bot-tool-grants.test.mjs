@@ -1,3 +1,4 @@
+import { accessSummary, connectionGroup, wholeConnection } from '../src/connectionAssignments.ts'
 import { changeSummary, groupOptions, toolGroups } from '../src/toolGroups.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
@@ -695,4 +696,101 @@ test('a single grant rejects stale decisions before PUT and mismatched acknowled
     current.ceiling = 'allow'
     await assert.rejects(request('grant', args), /verify this change/)
     assert.equal(writes, 1)
+})
+
+test('a single connected tool keeps the connection identity in Crew and saves as one checked batch', async () => {
+    const linked = { ...childTools()[2], needsReview: false }
+    const writes = []
+    const http = {
+        spaceId: ids.space,
+        async request(method, path, body) {
+            assert.equal(path, '/api/spaces/' + ids.space + '/bots/' + ids.child + '/tools')
+            if (method === 'GET') return { status: 200, value: [linked] }
+            writes.push(body)
+            return { status: 200, value: [{ ...linked, grant: 'ask' }] }
+        },
+    }
+    const args = { bot: ids.child, connection: ids.connection }
+    const rows = await handleBotToolGrant(http, 'tools', args)
+    const [group] = toolSearchRows(toolGroups(rows), '')
+    assert.equal(group.id, ids.connection)
+    assert.equal(groupOptions(group, true).find(option => option.choice === 'ask').changes.length, 1)
+    assert.equal(accessSummary(rows), 'Off')
+    const changes = wholeConnection(rows, 'ask')
+    assert.deepEqual(changes, { [ids.connected]: 'ask' })
+    const saved = await handleBotToolGrant(http, 'grantGroup', {
+        bot: ids.child, group: group.id, reviewed: rows, changes,
+    })
+    assert.equal(accessSummary(saved), 'Ask')
+    assert.deepEqual(writes, [{ grants: [{ toolId: ids.connected, grant: 'ask' }] }])
+})
+
+test('assignments match the whole catalog by stable IDs, state and version, never titles or list order', () => {
+    const linked = childTools()[2]
+    const rows = readBotTools([
+        linked,
+        { ...linked, toolId: ids.bot, connectionId: ids.otherSpace },
+        { ...linked, toolId: ids.always, grant: 'allow', needsReview: false },
+        { ...linked, toolId: ids.missing, state: 'missing', grant: 'ask' },
+        { ...linked, toolId: ids.builtin, connectionId: null },
+    ], true)
+    const catalog = [rows[3], rows[2], rows[0]].map(t => ({ ...t, id: t.toolId }))
+    const { tools } = connectionGroup(ids.connection, catalog, rows)
+    assert.deepEqual(tools.map(t => t.toolId), [ids.connected, ids.always, ids.missing])
+    assert.equal(accessSummary(tools), 'Custom')
+    assert.deepEqual(wholeConnection(tools, 'off'), { [ids.always]: 'off' })
+    assert.deepEqual(wholeConnection(tools, 'ask'), { [ids.connected]: 'ask', [ids.always]: 'ask' })
+    assert.equal(accessSummary(tools, wholeConnection(tools, 'ask')), 'Ask')
+    assert.equal(accessSummary([rows[3]]), 'Unavailable')
+    assert.throws(() => connectionGroup(ids.connection, [], []), GrantProblem)
+    for (const other of [
+        catalog.slice(1), [...catalog, catalog[0]], [catalog[0], catalog[0], catalog[2]],
+        [{ ...catalog[0], state: 'available' }, ...catalog.slice(1)],
+        [{ ...catalog[0], definitionHash: 'another-version' }, ...catalog.slice(1)],
+    ]) assert.throws(() => connectionGroup(ids.connection, other, rows), /Tools changed/)
+})
+
+test('custom batch changes preserve unrelated grants and reject stale, unavailable or out-of-scope choices', async () => {
+    const linked = childTools()[2]
+    const second = { ...linked, toolId: ids.always, alwaysAsks: true, grant: 'ask' }
+    const rows = [
+        linked, second, { ...linked, toolId: ids.missing, state: 'missing' },
+        { ...linked, toolId: ids.bot, ceiling: 'off' },
+        { ...linked, toolId: ids.builtin, connectionId: ids.otherSpace },
+    ]
+    let current = rows
+    const writes = []
+    const http = {
+        spaceId: ids.space,
+        async request(method, path, body) {
+            if (method === 'GET') return { status: 200, value: current }
+            assert.equal(method, 'PUT')
+            assert.ok(path.endsWith('/tools'))
+            writes.push(body)
+            return { status: 200, value: [{ ...linked, grant: 'ask' }] }
+        },
+    }
+    const reviewed = readBotTools(rows, true).filter(t => t.groupId === ids.connection)
+    const save = changes => handleBotToolGrant(http, 'grantGroup', {
+        bot: ids.child, group: ids.connection, reviewed, changes,
+    })
+    for (const bad of [
+        {}, { [ids.always]: 'allow' }, { [ids.bot]: 'ask' }, { [ids.builtin]: 'ask' },
+        { [ids.missing]: 'ask' }, { [ids.connected]: 'unknown' },
+    ]) await assert.rejects(save(bad), GrantProblem)
+    const change = { [ids.connected]: 'ask' }
+    for (const other of [
+        [...rows, { ...linked, toolId: ids.space }],
+        [{ ...linked, definitionHash: 'another-version' }, ...rows.slice(1)],
+        [{ ...linked, needsReview: false }, ...rows.slice(1)],
+        [{ ...linked, grant: 'allow' }, ...rows.slice(1)],
+    ]) {
+        current = other
+        await assert.rejects(save(change), error => error.status === 409)
+    }
+    assert.equal(writes.length, 0)
+    current = rows
+    const [saved] = await save(change)
+    assert.equal(saved.needsReview, true)
+    assert.deepEqual(writes, [{ grants: [{ toolId: ids.connected, grant: 'ask' }] }])
 })

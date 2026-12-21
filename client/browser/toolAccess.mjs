@@ -39,6 +39,8 @@ export async function checkToolAccess(page, space, bot, { act, alternate, button
     await act('Tools for ' + bot.name)
     await act('Try again')
     await act(/^Notes/)
+    assert.equal(await button(/^Search notes/).count(), 0)
+    await act('Advanced')
     await act('Allow')
     await fit('2 changes')
     await act('Show identifiers')

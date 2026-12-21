@@ -3,6 +3,7 @@ import { Platform, Pressable, Text, View } from 'react-native'
 import { actions, Confirmation } from './AutomationControls'
 import { type Bot, type Request } from './client'
 import type { CrewTool } from './botToolGrants'
+import { accessSummary } from './connectionAssignments'
 import { FocusTarget } from './Feedback'
 import { changeSummary, groupLabels, groupOptions, type GroupChoice, type ToolGroup } from './toolGroups'
 import { useTheme } from './theme'
@@ -16,6 +17,8 @@ export default function GroupAccess({
     lock,
     apply,
     reload,
+    advanced,
+    expand,
 }: {
     bot: Bot
     group: ToolGroup
@@ -24,14 +27,17 @@ export default function GroupAccess({
     lock: (value: boolean) => void
     apply: (rows: CrewTool[]) => void
     reload: () => void
+    advanced: boolean
+    expand: (open: boolean) => void
 }) {
     const c = useTheme()
     const [choice, choose] = useState<GroupChoice>()
     const [names, showNames] = useState(false)
     const [error, fail] = useState('')
     const sending = useRef(false)
-    const options = groupOptions(group)
-    if (!options.length) return null
+    const connected = group.tools[0].source === 'connection'
+    const options = groupOptions(group, true)
+    if (!options.length && !connected) return null
     const plan = options.find((option) => option.choice === choice)
     const titles = new Set<string>()
     const duplicates = new Set<string>()
@@ -71,7 +77,7 @@ export default function GroupAccess({
         <View style={s.group}>
             <FocusTarget label="All tools"><T kind="name">All tools</T></FocusTarget>
             <View style={actions}>
-                {options.map(({ choice, active, disabled }) => (
+                {options.filter(option => !connected || option.choice !== 'read' && (advanced || option.choice !== 'allow')).map(({ choice, active, disabled }) => (
                     <Pressable
                         key={choice}
                         accessibilityRole="button"
@@ -105,15 +111,18 @@ export default function GroupAccess({
                     </Pressable>
                 ))}
             </View>
-            {options.find((option) => option.choice === 'read')?.disabled ? (
-                <T kind="sub">
-                    {group.tools[0].source === 'connection'
-                        ? 'Read only is unavailable. A tool server’s own claim does not count.'
-                        : 'No tools here can be granted read access.'}
-                </T>
-            ) : (
-                <T kind="sub">Read only turns off tools that can make changes.</T>
-            )}
+            {connected ? <>
+                <T kind="sub">Saved as {accessSummary(group.tools)}. New tools stay off.</T>
+                <T kind="sub">Ask follows the bot’s approval settings. Some actions may run without asking.</T>
+                {group.tools.some(t => t.needsReview) && <T color={c.warning}>Review changed tools under Advanced before use.</T>}
+                <Button title="Advanced" expanded={advanced} disabled={busy} press={() => expand(!advanced)}
+                    style={[s.row, { backgroundColor: c.panel }]}>
+                    <View style={s.fill}><T kind="name">Advanced</T></View>
+                    <T color={c.intent}>{advanced ? 'Hide tools' : 'Show tools'}</T>
+                </Button>
+            </> : <T kind="sub">{options.find(option => option.choice === 'read')?.disabled
+                ? 'No tools here can be granted read access.'
+                : 'Read only turns off tools that can make changes.'}</T>}
             {group.tools.some((tool) => tool.ceiling !== 'allow' || tool.alwaysAsks) && (
                 <T kind="sub">Each tool keeps its approval and parent limits.</T>
             )}

@@ -38,9 +38,10 @@ function target(tool: CrewTool, choice: GroupChoice): GrantWord {
     return allowed.includes('ask') ? 'ask' : 'off'
 }
 
-export function groupOptions(group: ToolGroup) {
-    const available = group.tools.filter((tool) => tool.state !== 'missing')
-    if (available.length < 2) return []
+export function groupOptions(group: ToolGroup, includeSingleConnection = false) {
+    const connected = group.tools[0]?.source === 'connection' && group.tools[0].groupId === group.id
+    const available = group.tools.filter(tool => connected ? tool.state === 'available' : tool.state !== 'missing')
+    if (available.length < (includeSingleConnection && connected ? 1 : 2)) return []
     const levels = new Set<string>()
     return (Object.keys(groupLabels) as GroupChoice[]).map((choice) => {
         const targets = available.map((tool) => ({ tool, grant: target(tool, choice) }))

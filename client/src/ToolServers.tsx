@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { FlatList, Platform, ScrollView, View } from 'react-native'
+import { FlatList, Platform, ScrollView, useWindowDimensions, View } from 'react-native'
 import Tools from './Tools'
-import type { Guard } from './useEditorExit'
+import { useEditorExit, type Guard } from './useEditorExit'
+import { Confirmation } from './AutomationControls'
+import { AccessSummary, ConnectionAccess, useConnectionAccess } from './ConnectionAccess'
 import { failure, type Bot, type Request } from './client'
 import { useBackAction } from './bridge'
 import DefinitionComparison, { ConfirmDefinition } from './DefinitionComparison'
 import { FocusTarget, Pending } from './Feedback'
 import { useOptions } from './EditorChoices'
-import { useTheme } from './theme'
+import { feedback as layout, useTheme } from './theme'
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
 import type { CatalogTool, Discovery, SignInStart, ToolServer } from './toolConnections'
@@ -45,10 +47,12 @@ const prompts = {
 
 export default function ToolServers({ beforeLeave, request, space, manage, tabs }: Props) {
     const c = useTheme()
+    const { height, fontScale } = useWindowDimensions()
+    const pinned = height / fontScale >= layout.footerRoom
     const list = useOptions<ToolServer[]>(request, 'toolConnections', { view: 'editor' })
     const [server, select] = useState<ToolServer>()
     const [editing, edit] = useState<'add' | 'edit' | 'header'>()
-    const [discovered, setTools] = useState<CatalogTool[]>()
+    const [discovered, setTools] = useState<Discovery>()
     const catalog = useOptions<CatalogTool[]>(request, 'connectionTools',
         server && !discovered ? { connection: server.id, view: 'editor' } : null)
     const [tool, inspect] = useState<CatalogTool>()
@@ -73,6 +77,22 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return () => { mounted.current = false }
     }, [])
 
+    const all = discovered?.tools ?? catalog.data
+    const needsSignIn = server?.authKind === 'oauth' && server.signIn !== 'signed_in'
+    const ready = server?.status === 'ready' && !discovered?.failed && !needsSignIn && !!all?.some(t => t.state === 'available')
+    const showAccess = manage && !tool && editing !== 'header' && (editing === 'add' || ready)
+    const access = useConnectionAccess(request, showAccess, server?.id, ready ? all : undefined)
+    const dirty = !!access.drafts.length || !!access.picked.length
+    const [discarding, prompt] = useState(false)
+    const [savingEditor, setSavingEditor] = useState(false)
+    const fallback = useRef<Guard['current']>(null)
+    const savingAccess = access.saving || savingEditor
+    const { leave, discard } = useEditorExit((dirty || savingAccess) && beforeLeave ? beforeLeave : fallback,
+        dirty, savingAccess, () => { prompt(false); access.reset() }, () => prompt(true))
+    const discardPrompt = discarding && <Confirmation title="Discard this draft?"
+        summary="Your bot access choices haven’t been saved." action="Discard draft" danger busy={false}
+        cancel={() => prompt(false)} confirm={discard} />
+    const locked = !!access.drafts.length || access.saving || (ready && access.loadingPicks)
     function clear() {
         attempt.current++
         ask(undefined)
@@ -92,18 +112,18 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         clear()
         if (stay) return
         if (tool) inspect(undefined)
-        else backToList()
+        else leave(backToList)
     }
     useBackAction(!!server && !editing && !bot, back)
 
     function showDiscovery(result: Discovery, keepQuery = false) {
         select(result.connection)
-        setTools(result.tools)
+        setTools(result)
         if (!keepQuery) search('')
         if (result.failed && result.connection.status !== 'failed' && !result.connection.signIn?.startsWith('needs_')) {
             report('Couldn’t discover tools. Check the address and authentication, then try again.')
         } else if (!result.failed && result.tools.length) {
-            notify('Tools updated. Choose a tool to review bot access.')
+            notify('Tools updated.')
         }
     }
 
@@ -145,6 +165,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         if (!expectSignedIn && latest.signIn !== 'needs_sign_in') report('Couldn’t verify sign-out. Reload the connection.')
     }
     function backToList() {
+        access.reset()
         select(undefined)
         catalog.refresh()
         setTools(undefined)
@@ -168,42 +189,46 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                 request={request}
                 server={server}
                 replace={editing === 'header'}
-                cancel={() => {
+                access={showAccess ? access : undefined}
+                catalog={ready ? all : undefined}
+                saving={savingEditor}
+                setSaving={setSavingEditor}
+                prompt={discardPrompt}
+                cancel={() => leave(() => {
                     edit(undefined)
                     if (!server) list.refresh()
-                }}
-                saved={(saved, result) => {
+                })}
+                saved={(saved, result, settingsChanged) => {
                     edit(undefined)
                     if (result) showDiscovery(result)
                     else {
                         select(saved)
                         notify(editing === 'header'
                             ? 'Header replaced. Refresh tools to check the new credential.'
-                            : 'Connection settings saved.')
+                            : settingsChanged ? 'Connection settings saved.' : '')
                     }
                 }}
             />
         )
     }
 
-    const all = discovered ?? catalog.data ?? []
+    const tools = all ?? []
     const term = query.trim().toLowerCase()
-    const matches = term ? all.filter((item) =>
-        [item.name, item.title, item.description].some((part) => part?.toLowerCase().includes(term))) : all
+    const matches = term ? tools.filter((item) =>
+        [item.name, item.title, item.description].some((part) => part?.toLowerCase().includes(term))) : tools
     const shared = server?.signInScope === 'space'
     const canSign = server?.authKind === 'oauth' && (manage || !shared)
-    const needsSignIn = server?.authKind === 'oauth' && server.signIn !== 'signed_in'
     const disabled = server?.status === 'disabled'
     const state = server && status(server)
     const header = (
         <View style={[s.bar, { borderColor: c.line }]}>
-            {server && (!confirm || confirm === 'review') && !redirect && <Button title={tool ? 'Back to tools' : 'All connections'} icon="‹" disabled={!!busy} press={back} />}
+            {server && (!confirm || confirm === 'review') && !redirect && <Button title={tool ? 'Back to tools' : 'All connections'} icon="‹" disabled={!!busy || access.saving} press={back} />}
             <View style={s.fill}>
                 <T kind={server ? 'name' : 'title'} one>{server?.name ?? 'Connections'}</T>
                 <T kind="sub" one>{space}</T>
             </View>
             {server && manage && !tool && (!busy || discovering) && !confirm && !redirect && (
-                <Button title="Edit connection" disabled={discovering} press={() => { clear(); edit('edit') }}>
+                <Button title="Edit connection" disabled={discovering || access.saving} press={() => { clear(); edit('edit') }}>
                     <T color={c.live}>Edit</T>
                 </Button>
             )}
@@ -232,7 +257,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                     {!list.loading && !list.data?.length && (
                                         <>
                                             <T kind="name">No tool servers connected</T>
-                                            <T>{manage ? 'Connect an MCP server to discover its tools. Choose which bots can use them in Crew.'
+                                            <T>{manage ? 'Connect an MCP server and choose which bots can use its tools.'
                                                 : 'Ask a space owner or admin to add a tool server.'}</T>
                                         </>
                                     )}
@@ -285,6 +310,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return (
             <View style={s.fill}>
                 {header}
+                {discardPrompt}
                 <ScrollView contentContainerStyle={s.page}>
                     {busy ? <Pending>{busy}</Pending> : confirm && confirm !== 'review' ? (
                         <>
@@ -392,13 +418,28 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         )
     }
 
+    const saveAccess = showAccess && locked && <View style={s.group}>
+        <AccessSummary access={access} />
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+            <Button title="Reset" disabled={access.saving} press={access.reset} />
+            <Button title={access.saving ? 'Saving…' : 'Save bot access'} primary style={{ flexGrow: 1 }}
+                disabled={access.saving || access.loadingPicks || discovering} press={() => { notify(''); void access.save() }} />
+        </View>
+    </View>
     return (
         <View style={s.fill}>
             {header}
+            {discardPrompt}
             <FlatList data={matches} keyExtractor={(item) => item.id} keyboardShouldPersistTaps="handled"
                 contentContainerStyle={s.page}
                 ListHeaderComponent={
                     <View style={s.group}>
+                        {(!!problem || !!message) && feedback}
+                        {showAccess && <>
+                            <ConnectionAccess access={access} catalog={all} disabled={discovering || access.saving} />
+                            {!pinned && saveAccess}
+                        </>}
+                        {!ready && !!access.picked.length && <T>Connection saved. Bot access is pending until tools are discovered and you save access.</T>}
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name" color={server.status === 'failed' ? c.error : c.live}>{state}</T>
                             <T kind="mono" one select>{server.url}</T>
@@ -428,34 +469,33 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                     })} />
                             )}
                             {manage && !needsSignIn && !disabled && (
-                                <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary
-                                    disabled={discovering} press={() => run(discoveryLabel, async () =>
+                                <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary={!ready}
+                                    disabled={discovering || locked} press={() => run(discoveryLabel, async () =>
                                         showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
                             )}
                             {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
                                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                                     {manage && server.authKind === 'header' && (
-                                        <Button title="Replace header" disabled={discovering} press={() => { clear(); edit('header') }} />
+                                        <Button title="Replace header" disabled={discovering || locked} press={() => leave(() => { clear(); edit('header') })} />
                                     )}
                                     {canSign && server.signIn !== 'needs_sign_in' && (
-                                        <Button title="Remove sign-in" disabled={discovering} press={() => ask('signOut')}>
+                                        <Button title="Remove sign-in" disabled={discovering || locked} press={() => leave(() => ask('signOut'))}>
                                             <T color={c.error}>Sign out</T>
                                         </Button>
                                     )}
-                                    {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering} press={() => ask('remove')} />}
+                                    {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering || locked} press={() => leave(() => ask('remove'))} />}
                                 </View>
                             )}
                         </View>
-                        {discovering && <Pending focus slow={all.length > 1 ? 'You can still search the saved tools below.' :
+                        {discovering && <Pending focus slow={tools.length > 1 ? 'You can still search the saved tools below.' :
                             'Still waiting for the tool server.'}>{busy}</Pending>}
-                        {(!!problem || !!message) && feedback}
-                        {!!all.length && <T kind="name">Saved tools</T>}
-                        {(all.length > 1 || !!query) && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
+                        {!!tools.length && <T kind="name">Saved tools</T>}
+                        {(tools.length > 1 || !!query) && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
                     </View>
                 }
                 renderItem={({ item }) => (
-                    <Row wrap disabled={discovering} title={item.title || item.name} detail={item.description} tag={toolStatus(item)}
-                        press={() => { clear(); inspect(item) }} />
+                    <Row wrap disabled={discovering || access.saving} title={item.title || item.name} detail={item.description} tag={toolStatus(item)}
+                        press={() => leave(() => { clear(); inspect(item) })} />
                 )}
                 ListEmptyComponent={catalog.loading ? <Pending>Loading saved tools…</Pending> : catalog.notice ?? (
                     term ? <Button title="No matches. Clear search" press={() => search('')} />
@@ -464,6 +504,9 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                             : manage ? 'Discover tools to see what this server offers.' : 'Ask a space admin to discover tools.'}</T>
                 )}
             />
+            {pinned && saveAccess && <View style={[s.page, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
+                {saveAccess}
+            </View>}
         </View>
     )
 }

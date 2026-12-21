@@ -1,11 +1,12 @@
 import React, { useRef, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { ScrollView, useWindowDimensions, View } from 'react-native'
+import { AccessSummary, ConnectionAccess, type Access } from './ConnectionAccess'
 import type { Request } from './client'
 import { useBackAction } from './bridge'
 import { Choices } from './EditorChoices'
 import { ApiError } from './http'
-import { ToolConnectionProblem, type Discovery, type ToolServer } from './toolConnections'
-import { useTheme } from './theme'
+import { ToolConnectionProblem, type CatalogTool, type Discovery, type ToolServer } from './toolConnections'
+import { feedback, useTheme } from './theme'
 import { Button, Input, Problem, SettingSwitch, T, s } from './ui'
 
 export const protocols = [
@@ -16,14 +17,23 @@ export const protocols = [
 
 type Props = {
     request: Request
+    access?: Access
+    catalog?: CatalogTool[]
+    saving: boolean
+    setSaving: (value: boolean) => void
+    prompt: React.ReactNode
     server?: ToolServer
     replace?: boolean
     cancel: () => void
-    saved: (server: ToolServer, discovery?: Discovery) => void
+    saved: (server: ToolServer, discovery?: Discovery, settingsChanged?: boolean) => void
 }
 
-export default function ToolConnectionEditor({ request, server, replace, cancel, saved }: Props) {
+export default function ToolConnectionEditor({
+    request, server, replace, cancel, saved, access, catalog, saving, setSaving, prompt,
+}: Props) {
     const c = useTheme()
+    const { height, fontScale } = useWindowDimensions()
+    const pinned = height / fontScale >= feedback.footerRoom
     const [name, rename] = useState('')
     const [url, setUrl] = useState('')
     const [authKind, choose] = useState('none')
@@ -39,9 +49,9 @@ export default function ToolConnectionEditor({ request, server, replace, cancel,
     const [trusted, trustServer] = useState(server?.trust === 'trusted')
     const trust = trusted ? 'trusted' : 'untrusted'
     const [error, fail] = useState('')
-    const [saving, setSaving] = useState(false)
     const pending = useRef(false)
-    const unchanged = !!server && !replace && protocolMode === server.protocolMode && trust === server.trust
+    const sameSettings = !!server && !replace && protocolMode === server.protocolMode && trust === server.trust
+    const unchanged = sameSettings && !access?.drafts.length
     useBackAction(true, () => { if (!pending.current) cancel() })
 
     function clearSecrets() {
@@ -61,9 +71,11 @@ export default function ToolConnectionEditor({ request, server, replace, cancel,
                     ...(server.trust !== trust && { trust }),
                     ...(server.protocolMode !== protocolMode && { protocolMode }),
                 }
-                saved(replace
+                const updated = sameSettings ? server : replace
                     ? await request<ToolServer>('replaceToolHeader', { connection: server.id, headerName, headerValue })
-                    : await request<ToolServer>('updateToolConnection', { connection: server.id, ...changes }))
+                    : await request<ToolServer>('updateToolConnection', { connection: server.id, ...changes })
+                if (access?.drafts.length) await access.save()
+                saved(updated, undefined, !sameSettings)
             } else {
                 const result = await request<Discovery>('createToolConnection', {
                     name, url, authKind, trust, protocolMode,
@@ -108,6 +120,10 @@ export default function ToolConnectionEditor({ request, server, replace, cancel,
 
     const submit = replace ? 'Replace header' : server ? 'Save changes'
         : authKind === 'oauth' ? 'Save connection' : 'Save and discover tools'
+    const controls = <>
+        {access && <AccessSummary access={access} />}
+        <Button title={saving ? 'Saving…' : submit} primary disabled={saving || unchanged || access?.loadingPicks} press={save} />
+    </>
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -117,6 +133,7 @@ export default function ToolConnectionEditor({ request, server, replace, cancel,
                 </View>
                 <Button title="Cancel" disabled={saving} press={cancel} />
             </View>
+            {prompt}
             <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                 {server ? (
                     <>
@@ -195,9 +212,14 @@ export default function ToolConnectionEditor({ request, server, replace, cancel,
                         <T kind="sub">Only enable this if you trust the server to identify tools that cannot change data.</T>
                     </>
                 )}
+                {access && <ConnectionAccess access={access} catalog={catalog} disabled={saving} />}
+                {server && !replace && !access && <T kind="sub">Bot access is available after sign-in and successful tool discovery.</T>}
                 {!!error && <Problem text={error} />}
-                <Button title={saving ? 'Saving…' : submit} primary disabled={saving || unchanged} press={save} />
+                {!pinned && controls}
             </ScrollView>
+            {pinned && <View style={[s.page, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
+                {controls}
+            </View>}
         </View>
     )
 }
