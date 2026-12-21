@@ -7,9 +7,9 @@
 | State | .NET | develop | Wave 4 |
 | --- | --- | --- | --- |
 | Implemented | 113 | 50 | 52 |
-| Partial | 5 | 20 | 18 |
+| Partial | 5 | 21 | 18 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 55 | 55 |
+| Missing | 6 | 54 | 55 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -23,6 +23,7 @@
 | [Grant tools, set approvals and review changed tools](capabilities.md#botstools) | Partial | Implemented |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Partial | Implemented |
 | [Paired computers: pair, choose bots and remove](capabilities.md#computerspage) | Partial | Missing |
+| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Partial | Missing |
 | [Publish the Companion](capabilities.md#releasecompanion-apk) | Partial | Missing |
 | [iPhone app on TestFlight](capabilities.md#releaseios-testflight) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Missing | Partial |
@@ -92,8 +93,8 @@ These are new work, not regressions.
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 27 |
-| Offline tests | 46 |
+| None | 25 |
+| Offline tests | 48 |
 | Sample in an app | 36 |
 | Running server | 23 |
 | Physical device | 0 |

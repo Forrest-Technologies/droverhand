@@ -1323,11 +1323,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.browser-extension
 
-**Chromium extension for the person's browser.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Chromium extension for the person's browser.** .NET: implemented. develop: partial. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The extension source was removed with the Uno client. ADR 0049 still describes it and no decision retires it. Old packages remain on the releases page.
+- Gap: The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 - Work package: [connector](work-packages.md#connector)
 - Decision: [decide-browser-extension](decisions.md#decide-browser-extension)
+- Evidence, 2026-12-20: The Manifest V3 extension source and its unit, packaging, and browser checks are restored under src/Drover.Chromium. The companion release workflow packages droverhand-chromium.zip; no run has published it yet, and pairing against the Python server has not been recorded. [src/Drover.Chromium](../../src/Drover.Chromium)
 - Old source: [src/Drover.Chromium](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Chromium)
 - Related issues: [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603)
 
@@ -1442,12 +1443,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.companion-apk
 
-**Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: none.
+**Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
+- Gap: The workflow is set to attach the signed APK and the Chromium ZIP to the fixed companion release and to keep both workflow artifacts. No run with the ai.droverhand.client.companion package or the release step has happened, so it installs beside the retired .NET companion rather than updating it; no on-device update has been recorded.
 - Work package: [companion](work-packages.md#companion)
 - Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
-- Evidence, 2026-12-20: The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release. [.github/workflows/android-companion-release.yml](../../.github/workflows/android-companion-release.yml)
+- Evidence, 2026-12-20: The workflow built, tested, signed, and verified the Android companion APK at run 50689682307 and uploaded signed-companion-apk. That run used the old package com.forresttechnologies.droverhand.companion and published no release. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307](https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307)
 - Old source: [src/Drover.Companion/Phone/CompanionUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Companion/Phone/CompanionUpdates.cs)
 - Tracking issues: [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862)
 

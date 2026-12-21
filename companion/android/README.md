@@ -1,6 +1,6 @@
 # DroverHand Android Companion
 
-A native Kotlin + Jetpack Compose (Material 3) companion app for Android 11+ (`minSdk 30`, `com.forresttechnologies.drover.companion`). It is installed beside DroverHand, so the main app never declares an accessibility service or Shizuku permissions ([ADR 0044](../../docs/adr/0044-an-android-companion-offers-the-phones-screen.md)).
+A native Kotlin + Jetpack Compose (Material 3) companion app for Android 11+ (`minSdk 30`, `ai.droverhand.client.companion`). It is installed beside DroverHand, so the main app never declares an accessibility service or Shizuku permissions ([ADR 0044](../../docs/adr/0044-an-android-companion-offers-the-phones-screen.md)).
 
 It offers one phone screen, one folder chosen in Android's picker, notification reading, and (on Android 16+) outgoing calls through the phone's own SIM. Every capability is off until the person turns it on.
 
@@ -37,11 +37,13 @@ Every merge to `develop` runs [Android Companion release](https://github.com/For
 3. tests the signing script with a throwaway key, including a wrong certificate digest;
 4. uploads the unsigned release APK;
 5. in the protected `android-preview` environment, aligns and signs it with the DroverHand Android release key (ADR 0045), verifies the certificate, and writes `droverhand-companion.apk.sha256`;
-6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum.
+6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum;
+7. packages the Chromium browser companion as `droverhand-chromium.zip` with its checksum;
+8. updates the fixed [`companion` release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion) with both files.
 
-Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`. Workflow artifacts expire after 30 days. The README links here. The companion is never submitted to an app store. The workflow does not create a GitHub release.
+Download the signed APK and the Chromium ZIP from the [`companion` release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion), or from the newest green run on `develop` artifact `signed-companion-apk`. Workflow artifacts expire after 30 days; the release stays. The companion is never submitted to an app store.
 
-The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.<run>`.
+The version code is `3000 + GITHUB_RUN_NUMBER`; the version name is `0.1.<run>`. The application ID is `ai.droverhand.client.companion`, so this app installs beside the retired `com.forresttechnologies.drover.companion` companion; uninstall the old one.
 
 ### Local signing
 
@@ -61,7 +63,7 @@ bash tools/sign-release-apk.sh \
   app/build/outputs/apk/release/droverhand-companion.apk
 ```
 
-The default version code is 2536, above the last .NET companion. Pass a higher `-Pdrover.versionCode` for each local update.
+The default version code is 2536. Pass a higher `-Pdrover.versionCode` for each local update.
 
 The script also accepts `ANDROID_KEYSTORE_BASE64` instead of `ANDROID_KEYSTORE_FILE`, which is how the protected workflow passes the key.
 

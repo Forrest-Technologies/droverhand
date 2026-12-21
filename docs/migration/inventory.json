@@ -116,8 +116,14 @@
     },
     "companion-artifact": {
       "level": "offline",
-      "shows": "The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release.",
-      "source": ".github/workflows/android-companion-release.yml",
+      "shows": "The workflow built, tested, signed, and verified the Android companion APK at run 50689682307 and uploaded signed-companion-apk. That run used the old package com.forresttechnologies.droverhand.companion and published no release.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307",
+      "date": "2026-12-20"
+    },
+    "chromium-source": {
+      "level": "offline",
+      "shows": "The Manifest V3 extension source and its unit, packaging, and browser checks are restored under src/Drover.Chromium. The companion release workflow packages droverhand-chromium.zip; no run has published it yet, and pairing against the Python server has not been recorded.",
+      "source": "src/Drover.Chromium",
       "date": "2026-12-20"
     },
     "develop-ci": {
@@ -2443,14 +2449,15 @@
       "id": "connector.browser-extension",
       "title": "Chromium extension for the person's browser",
       "scope": "connector",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "none",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "missing"},
+      "tested": "offline",
       "legacySources": ["src/Drover.Chromium"],
+      "evidence": ["chromium-source"],
       "issues": [
         {"number": 1602, "role": "related"},
         {"number": 1603, "role": "related"}
       ],
-      "gap": "The extension source was removed with the Uno client. ADR 0049 still describes it and no decision retires it. Old packages remain on the releases page.",
+      "gap": "The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.",
       "package": "connector",
       "decision": "decide-browser-extension"
     },
@@ -2533,13 +2540,13 @@
       "title": "Publish the Companion",
       "scope": "companion",
       "states": {"dotnet": "implemented", "develop": "partial", "wave4": "missing"},
-      "tested": "none",
+      "tested": "offline",
       "legacySources": ["src/Drover.Companion/Phone/CompanionUpdates.cs"],
       "evidence": ["releases", "companion-artifact"],
       "issues": [
         {"number": 1862, "role": "tracks"}
       ],
-      "gap": "The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.",
+      "gap": "The workflow is set to attach the signed APK and the Chromium ZIP to the fixed companion release and to keep both workflow artifacts. No run with the ai.droverhand.client.companion package or the release step has happened, so it installs beside the retired .NET companion rather than updating it; no on-device update has been recorded.",
       "package": "companion"
     },
     {

@@ -139,15 +139,16 @@ Android 16+) calls through the phone's own SIM to a bot you already talk to. It 
 Compose in [companion/android](companion/android/README.md) and never ships inside the main app, so DroverHand itself
 declares no accessibility service.
 
-Every merge to `develop` builds and signs it with the DroverHand Android release key. The signed APK and its SHA-256
-are the `signed-companion-apk` artifact of the
-[Android Companion release workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop).
-Open the newest green run on `develop` and download `droverhand-companion.apk`; the artifact expires after 30 days. The
-companion installs beside DroverHand, not over it, and is never submitted to Google Play.
+Every merge to `develop` builds and signs it with the DroverHand Android release key and updates the fixed
+[companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). The release holds
+`droverhand-companion.apk` and `droverhand-chromium.zip`, each with a SHA-256 file. The same signed APK is the
+`signed-companion-apk` artifact of the
+[Android Companion release workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop)
+and expires after 30 days. The companion installs beside DroverHand, not over it, and is never submitted to Google Play.
 
 Every merge to `develop` also attaches unsigned desktop builds to that preview release: Windows x64 and arm64 exe, a macOS arm64 DMG, and a Linux x64 AppImage, each with a SHA-256 file. They are not signed or notarized, so macOS blocks a normal install and Windows SmartScreen warns. A macOS x64 DMG is not built. See [desktop installers](docs/desktop-installers.md).
 
-The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file. Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.
+The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file from the [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.
 
 On Android, expand a notification to read recent replies from a conversation. Updates to the same conversation
 share one notification, and updates from several conversations appear together. Tap a notification to open that

@@ -58,7 +58,7 @@ jobs:
           apk=companion/android/app/build/outputs/apk/release/app-release-unsigned.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
           badging=$("$tools/aapt2" dump badging "$apk")
-          grep -Fq "package: name='com.forresttechnologies.drover.companion' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
+          grep -Fq "package: name='ai.droverhand.client.companion' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
           "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/companion-manifest.txt"
           for component in \
             'ScreenService' \
@@ -98,6 +98,14 @@ jobs:
             exit 1
           fi
           grep -Fq "certificate does not match" <<< "$failure"
+      - name: Package the Chromium companion
+        run: python3 scripts/package-chromium.py artifacts/browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: companion-chromium
+          path: artifacts/browser/*
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-companion-apk
