@@ -384,7 +384,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 
 - [drover-connector program: folders and commands](capabilities.md#connectorcli): missing. Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.
 - [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): missing. No current app or program offers a desktop screen. #1861 names the CLI only.
-- [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension): missing. The extension source was removed with the Uno client. ADR 0049 still describes it and no decision retires it. Old packages remain on the releases page.
+- [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension): missing. The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 
 Decide first: [Restore or retire the Chromium extension?](decisions.md#decide-browser-extension), [What offers a desktop screen and folders to a bot?](decisions.md#decide-desktop-connector)
 
@@ -403,7 +403,7 @@ Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861
 
 - [Phone calls through the person's own SIM](capabilities.md#callscellular): partial. The bridge is ported but switched off by default. It has not run on a phone with the new app.
 - [Companion checks on a physical phone](capabilities.md#companiondevice-proof): missing. The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.
-- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
+- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The workflow is set to attach the signed APK and the Chromium ZIP to the fixed companion release and to keep both workflow artifacts. No run with the ai.droverhand.client.companion package or the release step has happened, so it installs beside the retired .NET companion rather than updating it; no on-device update has been recorded.
 
 Check before closing:
 

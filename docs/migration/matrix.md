@@ -210,7 +210,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Connector pairing, jobs and refresh on the server](capabilities.md#connectorprotocol) | Implemented | Implemented | Implemented | Offline tests | From source | None | None |
 | [drover-connector program: folders and commands](capabilities.md#connectorcli) | Implemented | Missing | Missing | None | No | [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861) | [connector](work-packages.md#connector) |
 | [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Partial | Missing | Missing | None | No | None | [connector](work-packages.md#connector) |
-| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Implemented | Missing | Missing | None | No | None | [connector](work-packages.md#connector) |
+| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Implemented | Partial | Missing | Offline tests, server only | No | None | [connector](work-packages.md#connector) |
 
 ## Android Companion
 
@@ -236,7 +236,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Publish the Companion](capabilities.md#releasecompanion-apk) | Implemented | Partial | Missing | None | No | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
+| [Publish the Companion](capabilities.md#releasecompanion-apk) | Implemented | Partial | Missing | Offline tests, server only | No | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
 | [Run the server from source with compose](capabilities.md#releaseserver) | Implemented | Implemented | Implemented | Running server | From source | None | None |
 | [Promote develop to production](capabilities.md#releasemain-promotion) | Implemented | Partial | Partial | None | From source | None | [server-release](work-packages.md#server-release) |
 | [Android app on Google Play internal testing](capabilities.md#releaseandroid-play) | Implemented | Partial | Partial | Offline tests | No | [#1641](https://github.com/Forrest-Technologies/droverhand/issues/1641) | [android-release](work-packages.md#android-release) |
