@@ -379,6 +379,7 @@ class ScreenAppRequest:
     id: str
     bot: str
     app: str
+    can_remember: bool = False
 
 
 @dataclass(frozen=True, slots=True)

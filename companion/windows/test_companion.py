@@ -11,6 +11,11 @@ from unittest.mock import patch
 
 from aiohttp import web
 from drover.desktop_screen.driver_pin import DriverPin
+from drover.desktop_screen.models import (
+    ScreenAppAnswer,
+    ScreenAppQuestion,
+    ScreenCaller,
+)
 
 from companion import Companion
 
@@ -130,6 +135,38 @@ async def exercise(home: Path, root: tk.Tk) -> None:
                         assert app.task, app.status.get()
                 assert not states[1]["folders"] and states[1]["screen"]["width"] > 0
                 assert app.host and not app.host.state.take_over
+                root.update()
+                minimize = next(
+                    w
+                    for w in app.area.winfo_children()
+                    if isinstance(w, tk.Button)
+                    and w.cget("text") == "Minimize to taskbar"
+                )
+                minimize.invoke()
+                root.update()
+                assert root.state() == "iconic"
+                for app_id in ("editor", "*"):
+                    question = ScreenAppQuestion(
+                        "Editor",
+                        app_id,
+                        "conversation",
+                        ScreenCaller("1", "Test", "Tester"),
+                        "Bot",
+                    )
+                    prompt = asyncio.create_task(app.host._ask(question))
+                    await asyncio.sleep(0)
+                    app.refresh()
+                    root.update()
+                    assert root.state() == "iconic"
+                    assert len(app.responses) == (3 if app_id == "editor" else 2)
+                    app.responses[-1].invoke()
+                    assert await prompt == (
+                        ScreenAppAnswer.ALWAYS_ALLOW
+                        if app_id == "editor"
+                        else ScreenAppAnswer.ALLOW_ONCE
+                    )
+                    app.refresh()
+                root.deiconify()
                 app.toggle()
                 assert app.host.state.paused
                 app.toggle()

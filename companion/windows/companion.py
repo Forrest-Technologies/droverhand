@@ -60,6 +60,7 @@ class Companion:
         root.iconbitmap(str(Path(__file__).with_name("DroverHand.ico")))
         root.configure(bg=self.bg)
         root.minsize(360, 480)
+        root.geometry("460x640")
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.area = tk.Frame(root, bg=self.bg)
         self.area.pack(fill="both", expand=True, padx=22, pady=18)
@@ -78,6 +79,7 @@ class Companion:
                     widget.configure(wraplength=max(240, event.width - 82))
 
     def clear(self, heading: str) -> None:
+        self.root.title(TITLE)
         for child in self.area.winfo_children():
             child.destroy()
         self.label(heading, title=True)
@@ -354,6 +356,7 @@ class Companion:
         self.clear("Session started")
         self.label(self.person.origin)
         self.button("Stop session", self.stop, True)
+        self.button("Minimize to taskbar", self.root.iconify)
         if self.folder:
             self.label(f"Files and commands enabled\n{self.folder}")
         self.prompt_id = None
@@ -388,14 +391,20 @@ class Companion:
         for button in self.responses:
             button.destroy()
         self.responses.clear()
+        self.root.title(TITLE)
         self.prompt.configure(text="")
         if request:
-            self.root.deiconify()
+            self.root.title("Approval needed - " + TITLE)
             self.prompt.configure(text=f"Allow {request.bot} to use {request.app}?")
-            for name, answer in (
+            choices = [
                 ("Deny", ScreenAppAnswer.DONT_ALLOW),
                 ("Allow once", ScreenAppAnswer.ALLOW_ONCE),
-            ):
+            ]
+            if request.can_remember:
+                choices.append(
+                    ("Allow app for this session", ScreenAppAnswer.ALWAYS_ALLOW)
+                )
+            for name, answer in choices:
                 self.responses.append(
                     self.button(name, lambda a=answer: self.answer(request.id, a))
                 )

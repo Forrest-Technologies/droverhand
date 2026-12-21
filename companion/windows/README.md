@@ -6,8 +6,8 @@ Choose x64 for Intel or AMD PCs, or ARM64 for Windows on Arm. Extract the **enti
 
 1. In DroverHand, open **Computers** and select **Add a computer**. Enter your server address and one-time code in the companion. Use HTTPS for a public server or HTTP on loopback. The connector blocks private network addresses other than loopback.
 2. Check the account, space and server. Pairing alone grants no access. Choose allowed bots in Computers.
-3. Choose screen access or a folder and select **Start session**. Screen access downloads the pinned driver on first use. Enable mouse and keyboard control separately. Review requests in the companion and choose **Allow once** or **Deny**.
-4. **Pause screen** pauses screen work only. **Stop session** or closing the window ends sharing. Minimizing leaves the session running. **Unpair computer** removes the pairing. If the server is offline, remove the record in Computers as well.
+3. Choose screen access or a folder and select **Start session**. Screen access downloads the pinned driver on first use. Enable mouse and keyboard control separately. Review requests in the companion and choose **Allow once**, **Deny** or **Allow app for this session**. The last choice covers that app for all permitted bots until the session stops. Whole-screen requests cannot be remembered.
+4. **Pause screen** pauses screen work only. **Stop session** or closing the window ends sharing. Use **Minimize to taskbar** to keep the session running. An approval changes the window title without restoring the window. **Unpair computer** removes the pairing. If the server is offline, remove the record in Computers as well.
 
 **Folder sharing allows programs to run as your Windows user.** File operations check that paths stay inside the offered folder. A command can reach other data available to your account. Leave the folder empty for screen-only sessions.
 

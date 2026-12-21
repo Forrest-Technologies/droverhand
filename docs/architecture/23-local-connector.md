@@ -144,6 +144,8 @@ The shared client lists the signed-in member’s computers in the active space w
 
 The [standalone Windows companion](../../companion/windows/README.md) packages the Python connector and desktop screen host for x64 and ARM64. It uses the shared outbound connector protocol and a separate per-user pairing. Each session needs local approval. Screen access, foreground control and a folder with command access are optional. The app offers no folder by default. Closing it stops the session. The CLI can also supply a screen host with the interactive option --allow-screen.
 
+In private chat a person can approve an eligible screen action for up to 15 minutes within the same run. The server advertises this option on the approval event. It records the chosen computer on the answer and checks the run, tool definition, owner, computer and current conversation consent again at execution. The timer starts with the explicit decision and does not slide. Independent rules, forced review, unreviewed tools and tainted runs cannot reuse it. Stopping the run ends the permission. The companion separately asks about apps and can remember an identified app until the current session ends.
+
 The following describes the retired .NET desktop app at tag `dotnet-final`.
 
 The desktop head of `Drover.Native` references `Drover.Connector` in its desktop-only item group, so Android, iOS and browser builds carry none of it, and only `Platforms/Desktop` uses it. `DesktopConnector` implements `IThisComputer` (`Drover.Presentation/Platform`); other heads register none, and the Computers screen then shows what layer 2c describes.
