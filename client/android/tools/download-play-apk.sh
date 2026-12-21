@@ -26,14 +26,20 @@ if ! jq -e 'length == 1' <<< "${universal:-[]}" >/dev/null; then
   exit 1
 fi
 id=$(jq -er '.[0].generatedUniversalApk.downloadId | select(length > 0) | @uri' <<< "$universal")
-expected=$(jq -er '.[0].certificateSha256Hash | ascii_downcase | gsub(":"; "")' <<< "$universal")
+# SHA-256 of the three app signing certificates exported from Play Console for
+# ai.droverhand.client. Review these pins when rotating keys. The source stamp
+# identifies the store and must never count as an app signing certificate.
+deployment=c39f7684781c9615e231d98b817061f09b35348e6be6f5a49e51473a97b3aa5b
+classical=299480b09b54fc56742c1e309fcb4c49c1628e20a6557c5d5d9e3db9609e922b
+pqc=c81088a4bcdc3ae98b91e81b911fdec2129ee63076aaa574cf8252630da0e26d
 mkdir play-apk
 cd play-apk
 apk="droverhand-play-$VERSION_CODE.apk"
 play_get "$base/downloads/$id:download?alt=media" > "$apk"
 signers=$("$tools/apksigner" verify --print-certs "$apk")
-actual=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$signers")
-if [[ ! $actual =~ ^[a-f0-9]{64}$ || $actual != "$expected" ]]; then
+actual=$(awk '/ certificate SHA-256 digest: / && !/^Source Stamp Signer:/ {sub(/\r$/, ""); print $NF}' <<< "$signers" | sort)
+expected=$(printf '%s\n' "$deployment" "$classical" "$pqc" | sort)
+if [[ $actual != "$expected" ]]; then
   echo "::error::APK signer does not match the Play certificate."
   exit 1
 fi
