@@ -35,6 +35,9 @@ test('sign-in enforces HTTPS, persists session per origin, and logout clears cre
         stepDelayMs: 5,
     })
 
+    const checked = await request('checkServer', { address: 'example.test/path' })
+    assert.deepEqual(checked, { address: 'https://example.test' })
+    assert.equal(storage.map.size, 0)
     const initialAddress = await request('address')
     assert.equal(initialAddress, 'https://sample.droverhand.local')
     assert.equal(await request('resume', { address: initialAddress }), null)

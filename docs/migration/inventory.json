@@ -1240,16 +1240,22 @@
       },
       "tested": "sample",
       "actions": [
-        "address"
+        "address",
+        "checkServer"
       ],
       "legacySources": [
         "src/Drover.Native/Device/ConnectPage.cs"
       ],
       "sources": [
-        "client/src/App.tsx"
+        "client/src/App.tsx",
+        "client/src/ServerChoice.tsx",
+        "client/src/serverCheck.ts"
       ],
       "tests": [
-        "client/tests/session.test.mjs"
+        "client/tests/session.test.mjs",
+        "client/tests/server-choice.test.mjs",
+        "client/tests/server-check.test.mjs",
+        "client/browser/serverChoice.mjs"
       ],
       "evidence": [
         "pr1858-apps"
@@ -1266,7 +1272,7 @@
           "note": "The page always uses the server that served it."
         }
       },
-      "gap": "The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.",
+      "gap": "Wave 49 checks the address before requesting credentials. Verify real device connections and add version compatibility reporting.",
       "package": "accounts"
     },
     {
@@ -2078,7 +2084,7 @@
           "role": "related"
         }
       ],
-      "gap": "Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.",
+      "gap": "Wave 50 adds native WAV and MP3 decoding alongside PCM. Verify provider playback and Android MP3 decoding on devices. Native Opus playback remains unavailable.",
       "package": "spoken-messages"
     },
     {
@@ -5318,12 +5324,21 @@
           "role": "tracks"
         }
       ],
-      "gap": "The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.",
+      "gap": "Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.",
       "package": "push",
       "platforms": [
         "android",
         "ios",
         "catalyst"
+      ],
+      "sources": [
+        "client/src/runStatus.ts",
+        "client/apple/RunStatus/RunStatus.swift",
+        "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverRunStatusModule.kt"
+      ],
+      "tests": [
+        "client/tests/run-status.test.mjs",
+        "client/apple/RunStatus/tests/RunStatusCheck.swift"
       ]
     },
     {

@@ -70,14 +70,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Choose a server on a device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
+- Gap: Wave 49 checks the address before requesting credentials. Verify real device connections and add version compatibility reporting.
 - Work package: [accounts](work-packages.md#accounts)
 - Web: Not applicable. The page always uses the server that served it.
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
-- Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs)
-- Current source: [client/src/App.tsx](../../client/src/App.tsx)
+- Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs), [client/tests/server-choice.test.mjs](../../client/tests/server-choice.test.mjs), [client/tests/server-check.test.mjs](../../client/tests/server-check.test.mjs), [client/browser/serverChoice.mjs](../../client/browser/serverChoice.mjs)
+- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/ServerChoice.tsx](../../client/src/ServerChoice.tsx), [client/src/serverCheck.ts](../../client/src/serverCheck.ts)
 - Old source: [src/Drover.Native/Device/ConnectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Device/ConnectPage.cs)
-- Client actions: `address`
+- Client actions: `address`, `checkServer`
 - Related issues: [#513](https://github.com/Forrest-Technologies/droverhand/issues/513)
 
 ### access.spaces
@@ -318,7 +318,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Read a reply aloud.** .NET: implemented. Wave 4: missing. develop: partial. Tested: running server.
 
-- Gap: Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- Gap: Wave 50 adds native WAV and MP3 decoding alongside PCM. Verify provider playback and Android MP3 decoding on devices. Native Opus playback remains unavailable.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
 - Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
@@ -1232,8 +1232,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Run status and actions outside the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
-- Gap: The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
+- Gap: Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 - Work package: [push](work-packages.md#push)
+- Tests: [client/tests/run-status.test.mjs](../../client/tests/run-status.test.mjs), [client/apple/RunStatus/tests/RunStatusCheck.swift](../../client/apple/RunStatus/tests/RunStatusCheck.swift)
+- Current source: [client/src/runStatus.ts](../../client/src/runStatus.ts), [client/apple/RunStatus/RunStatus.swift](../../client/apple/RunStatus/RunStatus.swift), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverRunStatusModule.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverRunStatusModule.kt)
 - Old source: [src/Drover.Native/Platforms/Android/RunActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/RunActivity.cs), [src/Drover.Native/Platforms/iOS/RunActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/RunActivity.cs), [src/Drover.Native/Platforms/iOS/Activity](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/Activity), [src/Shared/Android/AndroidNotifications.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidNotifications.cs), [src/Shared/Android/AndroidNotificationContent.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidNotificationContent.cs), [src/Shared/Android/NotificationReceivers.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/NotificationReceivers.cs), [src/Drover.Native/Platforms/Desktop/DesktopNotifications.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopNotifications.cs), [src/Drover.Native/Platforms/Desktop/DesktopNotificationSink.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopNotificationSink.cs)
 - Tracking issues: [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666)
 

@@ -81,7 +81,7 @@ Tracking: None. Related: [#514](https://github.com/Forrest-Technologies/droverha
 
 - [Create an account where registration is open](capabilities.md#accessregistration): missing. Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
 - [Change a password or use a reset code](capabilities.md#accesspassword): missing. Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
-- [Choose a server on a device](capabilities.md#accessserver-choice): partial. The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
+- [Choose a server on a device](capabilities.md#accessserver-choice): partial. Wave 49 checks the address before requesting credentials. Verify real device connections and add version compatibility reporting.
 
 Check before closing:
 
@@ -270,7 +270,7 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): partial. Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- [Read a reply aloud](capabilities.md#chatread-aloud): partial. Wave 50 adds native WAV and MP3 decoding alongside PCM. Verify provider playback and Android MP3 decoding on devices. Native Opus playback remains unavailable.
 - [Dictate a message](capabilities.md#chatdictation): implemented. Verify draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 
 Check before closing:
@@ -311,7 +311,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 - [Web push in the browser](capabilities.md#pushweb): missing. Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
-- [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
+- [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 
 Decide first: [Which push channels do the new apps support?](decisions.md#decide-push-channels)
 

@@ -1,3 +1,4 @@
+import { readServerAddress } from './serverAddress.ts'
 import day from '../assets/daybreak.json' with { type: 'json' }
 import type {
     Activity,
@@ -586,6 +587,11 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
         switch (action) {
             case 'themes':
                 return themes as T
+
+            case 'checkServer': {
+                const { origin } = readServerAddress(String(args.address ?? ''))
+                return { address: normalizeOrigin(origin) } as T
+            }
 
             case 'address': {
                 const stored = await host.secureStorage.get(ADDRESS_KEY)

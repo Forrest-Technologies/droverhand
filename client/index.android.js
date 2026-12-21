@@ -56,6 +56,7 @@ const request = createAndroidEntryTransport({
     sharing: files && NativeModules.Drover?.takeShare
         ? createAndroidSharing(NativeModules.Drover, files, new NativeEventEmitter(NativeModules.Drover))
         : undefined,
+    runStatus: NativeModules.DroverRunStatus ?? null,
     push: live ? androidPushOptions(pushNative, createAndroidExpoFetch(http)) : undefined,
     call:
         live && liveFetch

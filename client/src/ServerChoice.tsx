@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, TextInput, View } from 'react-native'
 import { openExternal } from './bridge'
 import { call, failure } from './client'
@@ -20,6 +20,13 @@ export function Connect({ initial, connected, error, setError }: {
     const input = useRef<React.ComponentRef<typeof TextInput>>(null)
     const pending = useRef(false)
 
+    // Focus only after the failed request has made the field editable again.
+    useEffect(() => {
+        if (busy || !error) return
+        const frame = requestAnimationFrame(() => input.current?.focus())
+        return () => cancelAnimationFrame(frame)
+    }, [busy, error])
+
     async function connect() {
         if (pending.current) return
         pending.current = true
@@ -34,7 +41,6 @@ export function Connect({ initial, connected, error, setError }: {
             setError(failure(error))
             setBusy(false)
             pending.current = false
-            requestAnimationFrame(() => input.current?.focus())
         }
     }
 

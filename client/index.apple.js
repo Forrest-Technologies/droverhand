@@ -29,6 +29,7 @@ const request = createAppleEntryTransport({
     fetch: appleFetch,
     attachmentFetch: appleAttachmentFetch,
     files: createAppleFileOperations(NativeModules.DroverFiles),
+    runStatus: NativeModules.DroverRunStatus ?? null,
     push: applePushOptions(NativeModules.DroverPush),
     call: createAppleCallHost({
         media,
