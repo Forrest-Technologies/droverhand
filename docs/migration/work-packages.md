@@ -100,8 +100,8 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
 - [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
-- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. The shared client supports extension review, import, connection and removal. React still needs a management screen.
+- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. Verify provider tests and cellular voice with a live phone service and on devices.
+- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. Verify native file selection and connections to a live extension service.
 
 Check before closing:
 
@@ -119,7 +119,7 @@ Tracking: None. Related: [#241](https://github.com/Forrest-Technologies/droverha
 
 **Git connections.** A person connects a Git account by sign-in or token and picks repositories and bots.
 
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
+- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. Verify sign-in and repository permissions with live Git accounts and on native devices.
 
 Check before closing:
 
@@ -176,8 +176,8 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 - [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
+- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
+- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
 
 Check before closing:
 
@@ -196,11 +196,11 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
-- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. The actions are registered but no screen calls them.
+- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
-- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
+- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 
 Check before closing:
 
@@ -236,7 +236,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
 - [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
+- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
 
 Check before closing:
 
@@ -351,8 +351,8 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
-- [Themes added by an extension](capabilities.md#accountextension-themes): missing. The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
-- [Server status and health checks](capabilities.md#systemstatus): missing. The client can read policy and stored health observations. React still needs a status screen.
+- [Themes added by an extension](capabilities.md#accountextension-themes): missing. Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
+- [Server status and health checks](capabilities.md#systemstatus): missing. Check the rendered policy and health reports against a running server and on native devices.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)

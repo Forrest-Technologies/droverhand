@@ -264,12 +264,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.outreach-cards
 
-**Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
+- Gap: Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
-- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
+- Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
+- Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ConversationCard.tsx](../../client/src/ConversationCard.tsx), [client/src/conversationDecisions.ts](../../client/src/conversationDecisions.ts), [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs)
 - Server operations: `DismissOutreach`, `GiveOutreachFeedback`
 - Client actions: `dismissOutreach`, `giveOutreachFeedback`
@@ -277,12 +278,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.rule-suggestions
 
-**Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
+- Gap: Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
-- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
+- Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
+- Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ConversationCard.tsx](../../client/src/ConversationCard.tsx), [client/src/conversationDecisions.ts](../../client/src/conversationDecisions.ts), [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs)
 - Server operations: `AnswerRuleSuggestion`
 - Client actions: `answerRuleSuggestion`
@@ -423,13 +425,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.removal
 
-**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
+- Gap: Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
 - Work package: [files-projects](work-packages.md#files-projects)
+- Evidence, 2026-12-20: Chromium at 360 and 1280 px in light and dark checks exact downloaded bytes, cancellation, member restrictions, owner and admin confirmation, stale responses and retained chats when the project list fails to refresh. [client/browser/projectRemoval.mjs](../../client/browser/projectRemoval.mjs)
 - Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
-- Current source: [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
+- Tests: [client/browser/projectRemoval.mjs](../../client/browser/projectRemoval.mjs), [client/tests/project-view.test.mjs](../../client/tests/project-view.test.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx), [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx), [client/src/App.tsx](../../client/src/App.tsx), [client/src/project.ts](../../client/src/project.ts), [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Server operations: `RemoveProject`, `RemoveProjectFile`, `DownloadProjectFile`
 - Client actions: `downloadProjectFile`, `removeProjectFile`, `removeProject`
@@ -689,13 +692,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.initiative
 
-**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
+- Gap: Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - Work package: [space-automation](work-packages.md#space-automation)
+- Evidence, 2026-12-20: Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark. [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs)
 - Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
-- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
-- Current source: [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
+- Tests: [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs), [client/tests/initiative-routines.test.mjs](../../client/tests/initiative-routines.test.mjs), [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/Initiative.tsx](../../client/src/Initiative.tsx), [client/src/InitiativeFields.tsx](../../client/src/InitiativeFields.tsx), [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
 - Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`
@@ -779,12 +783,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### git.connections
 
-**Git accounts, sign-in, tokens and bot access.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Git accounts, sign-in, tokens and bot access.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
+- Gap: Verify sign-in and repository permissions with live Git accounts and on native devices.
 - Work package: [git](work-packages.md#git)
-- Tests: [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py), [client/tests/git-connections.test.mjs](../../client/tests/git-connections.test.mjs)
-- Current source: [client/src/gitConnections.ts](../../client/src/gitConnections.ts), [client/src/gitConnectionHandlers.ts](../../client/src/gitConnectionHandlers.ts)
+- Evidence, 2026-12-20: Chromium fixtures exercise Git sign-in and repository access, phone providers, cellular voice and extension review and management at 360 and 1280 px in light and dark. [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs)
+- Tests: [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs), [client/tests/service-connections.test.mjs](../../client/tests/service-connections.test.mjs), [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py), [client/tests/git-connections.test.mjs](../../client/tests/git-connections.test.mjs)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ServiceScreen.tsx](../../client/src/ServiceScreen.tsx), [client/src/GitAccounts.tsx](../../client/src/GitAccounts.tsx), [client/src/gitConnections.ts](../../client/src/gitConnections.ts), [client/src/gitConnectionHandlers.ts](../../client/src/gitConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Git/GitPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitPage.cs), [src/Drover.Native/Pages/Git/GitView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitView.cs)
 - Old routes: `/git`
 - Server operations: `ListBotGitAccess`, `GetGitOverview`, `ConnectGitAccount`, `DisconnectGitAccount`, `SetGitAccess`, `ListGitRepositories`, `StartGitSignIn`, `CheckGitSignIn`, `CheckGitToken`
@@ -838,11 +843,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.routines
 
-**All routines in a space, and turning off your own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**All routines in a space, and turning off your own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The actions are registered but no screen calls them.
+- Gap: Verify paging and member turn-off with multiple live accounts and on native devices.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [client/tests/bot-routines.test.mjs](../../client/tests/bot-routines.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py)
+- Evidence, 2026-12-20: Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark. [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs)
+- Tests: [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs), [client/tests/initiative-routines.test.mjs](../../client/tests/initiative-routines.test.mjs), [client/tests/bot-routines.test.mjs](../../client/tests/bot-routines.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py)
+- Current source: [client/src/SpaceRoutines.tsx](../../client/src/SpaceRoutines.tsx), [client/src/App.tsx](../../client/src/App.tsx), [client/src/botRoutinesHandlers.ts](../../client/src/botRoutinesHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Routines/RoutinesPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Routines/RoutinesPage.cs)
 - Old routes: `/routines`
 - Server operations: `ListSpaceSchedules`, `ListSpaceSchedulePage`, `TurnOffMySchedule`
@@ -883,11 +890,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.model-fallbacks
 
-**Fallback models for a whole space.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Fallback models for a whole space.** .NET: missing. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
+- Gap: Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [client/tests/bot-model-fallbacks.test.mjs](../../client/tests/bot-model-fallbacks.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/tests/bot-model-fallbacks.test.mjs](../../client/tests/bot-model-fallbacks.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/WorkspaceSettings.tsx](../../client/src/WorkspaceSettings.tsx), [client/src/SpaceFallbacks.tsx](../../client/src/SpaceFallbacks.tsx), [client/src/FallbackEditor.tsx](../../client/src/FallbackEditor.tsx), [client/src/botModelFallbacks.ts](../../client/src/botModelFallbacks.ts), [client/src/botModelFallbacksHandlers.ts](../../client/src/botModelFallbacksHandlers.ts)
 - Server operations: `GetSpaceModelFallbacks`, `UpdateSpaceModelFallbacks`
 - Client actions: `spaceFallbacks`, `saveSpaceFallbacks`
 - Related issues: [#400](https://github.com/Forrest-Technologies/droverhand/issues/400)
@@ -956,12 +965,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.phone
 
-**Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
+- Gap: Verify provider tests and cellular voice with a live phone service and on devices.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [client/tests/phone-connections.test.mjs](../../client/tests/phone-connections.test.mjs), [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
-- Current source: [client/src/phoneConnections.ts](../../client/src/phoneConnections.ts), [client/src/phoneConnectionHandlers.ts](../../client/src/phoneConnectionHandlers.ts)
+- Evidence, 2026-12-20: Chromium fixtures exercise Git sign-in and repository access, phone providers, cellular voice and extension review and management at 360 and 1280 px in light and dark. [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs)
+- Tests: [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs), [client/tests/service-connections.test.mjs](../../client/tests/service-connections.test.mjs), [client/tests/phone-connections.test.mjs](../../client/tests/phone-connections.test.mjs), [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ServiceScreen.tsx](../../client/src/ServiceScreen.tsx), [client/src/PhoneProviders.tsx](../../client/src/PhoneProviders.tsx), [client/src/phoneConnections.ts](../../client/src/phoneConnections.ts), [client/src/phoneConnectionHandlers.ts](../../client/src/phoneConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs)
 - Old routes: `/tools/phone`
 - Server operations: `GetPhoneConnections`, `ConnectPhoneConnection`, `DisconnectPhoneConnection`, `ReplacePhoneConnectionKey`, `TestPhoneConnection`, `SaveCellularVoice`
@@ -970,14 +980,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.extensions
 
-**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The shared client supports extension review, import, connection and removal. React still needs a management screen.
+- Gap: Verify native file selection and connections to a live extension service.
 - Work package: [tools-admin](work-packages.md#tools-admin)
+- Evidence, 2026-12-20: Chromium fixtures exercise Git sign-in and repository access, phone providers, cellular voice and extension review and management at 360 and 1280 px in light and dark. [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs)
 - Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
-- Current source: [client/src/extensions.ts](../../client/src/extensions.ts), [client/src/extensionHandlers.ts](../../client/src/extensionHandlers.ts)
+- Tests: [client/browser/serviceConnections.mjs](../../client/browser/serviceConnections.mjs), [client/tests/service-connections.test.mjs](../../client/tests/service-connections.test.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ServiceScreen.tsx](../../client/src/ServiceScreen.tsx), [client/src/ExtensionLibrary.tsx](../../client/src/ExtensionLibrary.tsx), [client/src/extensions.ts](../../client/src/extensions.ts), [client/src/extensionHandlers.ts](../../client/src/extensionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs), [src/Drover.Native/Pages/Extensions/ExtensionReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionReview.cs), [src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs)
 - Old routes: `/extensions`
 - Server operations: `ListExtensions`, `ImportExtension`, `PreviewExtension`, `RemoveExtension`, `ConnectExtension`
@@ -1000,16 +1011,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.extension-themes
 
-**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
+- Gap: Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
 - Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
-- Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/useAppearance.ts](../../client/src/useAppearance.ts), [client/src/palette.ts](../../client/src/palette.ts), [client/src/theme.ts](../../client/src/theme.ts), [client/src/App.tsx](../../client/src/App.tsx), [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
 - Server operations: `ListSpaceThemes`
-- Client actions: `spaceThemes`
+- Client actions: `spaceThemes`, `deviceTheme`
 - Related issues: [#778](https://github.com/Forrest-Technologies/droverhand/issues/778), [#779](https://github.com/Forrest-Technologies/droverhand/issues/779), [#782](https://github.com/Forrest-Technologies/droverhand/issues/782)
 
 ## Status and usage
@@ -1028,13 +1040,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.status
 
-**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The client can read policy and stored health observations. React still needs a status screen.
+- Gap: Check the rendered policy and health reports against a running server and on native devices.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
 - Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
-- Current source: [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Current source: [client/src/WorkspaceSettings.tsx](../../client/src/WorkspaceSettings.tsx), [client/src/SystemStatusPanel.tsx](../../client/src/SystemStatusPanel.tsx), [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Status/StatusPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Status/StatusPage.cs)
 - Old routes: `/status`
 - Server operations: `GetSpaceStatus`, `GetStatus`

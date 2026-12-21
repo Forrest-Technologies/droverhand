@@ -223,7 +223,7 @@ export function providerLabel(provider: AvatarServiceProvider): string {
     return provider === 'simli' ? 'Simli' : 'Talking Avatar'
 }
 
-function slotChoice(slot: VoiceSlot): VoiceChoice | null {
+export function slotChoice(slot: VoiceSlot): VoiceChoice | null {
     const selected = slot.selected
     if (!selected || selected.automatic || selected.isServer || !selected.connectionId) return null
     return {

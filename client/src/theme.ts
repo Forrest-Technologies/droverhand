@@ -13,6 +13,9 @@ export type Colors = {
     sub: string
     intent: string
     on: string
+    delegation?: string
+    warning?: string
+    success?: string
     live: string
     error: string
     mine: string
@@ -21,7 +24,7 @@ export type Colors = {
 export type Mode = 'system' | 'dark' | 'light' | 'black'
 export type Appearance = { themeId: string; mode: Mode; accent: string; liveness: string }
 export type Variant = { id: string; name: string; light: Colors; dark: Colors; black: Colors }
-export type Choice = { id: string; name: string; variants: Variant[] }
+export type Choice = { source?: string; intent?: string; id: string; name: string; variants: Variant[] }
 export const initial: Appearance = {
     themeId: 'daybreak',
     mode: 'system',

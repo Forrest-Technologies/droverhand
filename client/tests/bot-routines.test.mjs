@@ -479,6 +479,9 @@ test('tenant switching keeps routines inside the chosen space', async () => {
     await assert.rejects(pending, /session changed/)
     const listed = await switched
     assert.equal(listed[0].prompt, 'Other space routine.')
+    for (const action of ['myRoutines', 'turnOffMyRoutine', 'spaceRoutines']) {
+        await assert.rejects(request(action, { ...scope, routine: ids.routine }), /another space/)
+    }
 })
 
 test('space routine pages fall back to the older list route', async () => {

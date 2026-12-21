@@ -46,6 +46,16 @@ import Options from './Options'
 import { RecordingBar, SpeechButton, useChatSpeech } from './SpeechBar'
 import { appendTranscript } from './speechControls'
 import ConversationCall from './ConversationCall'
+import { Outreach, SuggestedRule } from './ConversationCard'
+import {
+    applyDecision,
+    decide,
+    decisionFailure,
+    outreachFor,
+    refreshDecisions,
+    suggestionFor,
+    type Decision,
+} from './conversationDecisions'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
@@ -309,13 +319,78 @@ export default function Chat({
             seek(saved && box ? restoreAnchor(saved, box) : offset.current)
         }
     }
+    const [cardAction, setCardAction] = useState<{
+        id: string
+        busy?: string
+        error?: string
+        status?: string
+    }>()
+    // A number holds the last history revision that might predate the write.
+    const answering = useRef<'writing' | number | undefined>(undefined)
+    const readingHistory = useRef(false)
+    const [refreshCards, setRefreshCards] = useState(false)
+    const suggested = useRef<string | undefined>(undefined)
+    const suggestion = activity?.ruleSuggestion
+    useEffect(() => {
+        // Activity repeats the last notice on every delta. Only history carries the author's offer.
+        if (!suggestion || suggested.current === suggestion.suggestionId) return
+        suggested.current = suggestion.suggestionId
+        setRefreshCards(true)
+    }, [suggestion])
+    useEffect(() => {
+        if (!refreshCards || loading || sending || paused) return
+        setRefreshCards(false)
+        load(cursor.current.at(-1), 'cards')
+    }, [refreshCards, loading, sending, paused])
+
+    async function chooseCard(message: Message, intent: Decision) {
+        if (answering.current !== undefined || loading || !live.current) return
+        answering.current = 'writing'
+        const revision = counter.current
+        setCardAction({ id: message.id, busy: intent.action === 'open' ? 'Opening side chat…' : 'Saving…' })
+        try {
+            const result = await decide(request, thread, message, intent)
+            if (!live.current) return
+            if ('thread' in result) {
+                if (counter.current !== revision) throw new Error('The conversation changed.')
+                forked(result.thread)
+            } else {
+                setMessages((rows) => rows.map((row) => applyDecision(row, message, result)))
+                if (
+                    'reload' in result || message.outreach?.kind === 'draft_ready' ||
+                    revision !== counter.current || readingHistory.current
+                ) {
+                    answering.current = counter.current
+                    setCardAction({ id: message.id, busy: 'Checking the conversation…' })
+                    setRefreshCards(true)
+                    return
+                }
+            }
+            setCardAction(undefined)
+        } catch (e) {
+            if (!live.current) return
+            setCardAction({
+                id: message.id,
+                error: decisionFailure(intent, e),
+                status: message.suggestion?.status ?? message.outreach?.approval?.state,
+            })
+            if (intent.action !== 'open') {
+                answering.current = counter.current
+                setRefreshCards(true)
+            }
+        } finally {
+            if (answering.current === 'writing') answering.current = undefined
+        }
+    }
+
     async function load(
         before?: string,
-        mode: 'refresh' | 'older' | 'newer' | 'latest' | 'signal' | 'next' | 'quote' = 'refresh',
+        mode: 'refresh' | 'older' | 'newer' | 'latest' | 'signal' | 'cards' | 'next' | 'quote' = 'refresh',
         link?: { target: string; reply?: string },
     ) {
         const revision = ++counter.current
-        if (mode !== 'signal') {
+        readingHistory.current = true
+        if (mode !== 'signal' && mode !== 'cards') {
             setLoading(true)
             setError('')
         }
@@ -329,6 +404,20 @@ export default function Chat({
                     : match
             const page = await request<History>('history', { thread: id, before, around })
             if (!live.current || revision !== counter.current) return
+            if (typeof answering.current === 'number' && revision > answering.current) {
+                answering.current = undefined
+                setCardAction((action) => {
+                    if (!action?.error) return undefined
+                    const row = page.messages.find((m) => m.id === action.id)
+                    const status = row?.suggestion?.status ?? row?.outreach?.approval?.state
+                    return row && status === action.status ? action : undefined
+                })
+            }
+            if (mode === 'cards') {
+                // Leave streaming text, queued sends, the reading position and the run subscription alone.
+                setMessages((rows) => refreshDecisions(rows, page.messages))
+                return
+            }
             if (link) {
                 const state = quoteTarget(page.messages, link.target)
                 if (
@@ -408,12 +497,20 @@ export default function Chat({
             // A refresh or the end of a run must leave readers at their current offset.
         } catch (e) {
             if (revision !== counter.current) return
-            if (link && (e as { status?: number })?.status === 404) {
+            if (typeof answering.current === 'number') {
+                setCardAction(undefined)
+                setError('Couldn’t check the result. Reload the conversation before responding again.')
+            } else if (mode === 'cards') {
+                setError('Couldn’t refresh suggestions. Reload the conversation.')
+            } else if (link && (e as { status?: number })?.status === 404) {
                 setNotice('This message is no longer visible.')
                 if (!link.reply) returnTo(undefined)
             } else setError(failure(e))
         } finally {
-            if (revision === counter.current) setLoading(false)
+            if (revision === counter.current) {
+                readingHistory.current = false
+                setLoading(false)
+            }
         }
     }
     useEffect(() => {
@@ -687,11 +784,19 @@ export default function Chat({
     const older = cursor.current.length > 1 || !!match
     function shown(m: Message) {
         return (
-            m.text || m.links?.length || m.quote || m.files.length || m.tools.length || m.role === 'user'
+            m.text || m.links?.length || m.quote || m.files.length || m.tools.length || m.role === 'user' || outreachFor(m)
         )
     }
     const visible = messages.filter(shown)
     const content = (m: Message) => {
+        const outreach = outreachFor(m)
+        const rule = suggestionFor(m, thread)
+        const cardControls = {
+            disabled: loading || answering.current !== undefined,
+            busy: cardAction?.id === m.id ? cardAction.busy : undefined,
+            error: cardAction?.id === m.id ? cardAction.error : undefined,
+            choose: (intent: Decision) => chooseCard(m, intent),
+        }
         const previewQuote = quoteDraft(m)
         const user = m.role === 'user'
         const mine = user && m.owned
@@ -767,6 +872,7 @@ export default function Chat({
                                 {mine ? 'You' : user ? 'Member' : m.role === 'assistant' ? name : m.role}
                             </T>
                         </View>
+                        {outreach && <T kind="sub">On its own</T>}
                     </View>
                 )}
                 <View
@@ -844,7 +950,11 @@ export default function Chat({
                         </T>
                     )}
                     {buttons}
+                    {outreach && <Outreach card={outreach} {...cardControls} />}
                 </View>
+                {rule && (
+                    <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
+                )}
             </View>
         )
     }

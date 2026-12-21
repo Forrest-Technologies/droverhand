@@ -29,8 +29,8 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Partial | Partial | Partial | Offline tests |
-| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
 | [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server |
 | [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server |
@@ -40,7 +40,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | None |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Implemented | Running server |
-| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | Missing | Missing | Missing | Running server |
 | [See the crew and its tree](../capabilities.md#botslist) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
@@ -62,30 +62,30 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Offline tests |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Running server |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing | Missing | Missing | Running server, server only |
-| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Approval levels for a space](../capabilities.md#spaceapprovals) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Shared instructions and reply style](../capabilities.md#spaceinstructions) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Rules for every bot in a space](../capabilities.md#spacerules) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Sample in an app |
-| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Sample in an app |
-| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Running server |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
-| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | None |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

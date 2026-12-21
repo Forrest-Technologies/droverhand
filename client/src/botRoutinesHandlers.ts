@@ -44,6 +44,13 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
     }
     if (action === 'turnOffMyRoutine') {
         const routineId = routineIdOf(args)
+        if (args.reviewed) {
+            const mine = readRoutines(await call(http, 'GET', spacePath(http, '/schedules/mine')))
+            const current = mine.find((row) => row.id === routineId)
+            if (!current || !current.enabled || JSON.stringify(args.reviewed) !== JSON.stringify(withoutSecret(current))) {
+                throw new ApiError(409, 'Your routine changed. Reload before turning it off.')
+            }
+        }
         return withoutSecret(
             readRoutine(
                 await call(http, 'POST', spacePath(http, `/schedules/mine/${encodeURIComponent(routineId)}/turn-off`)),

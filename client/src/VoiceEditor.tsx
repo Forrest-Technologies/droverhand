@@ -78,7 +78,7 @@ export function SlotEditor({
     value,
     change,
 }: Props & {
-    spaceSlot?: import('./voiceSettings').VoiceSlotName
+    spaceSlot?: import('./voiceSettings').VoiceSlotName | 'cellular'
     slot: VoiceSlot
     value: VoiceChoice | null
     change: (choice: VoiceChoice | null) => void
