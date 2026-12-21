@@ -107,7 +107,63 @@ class _Live:
 
 
 _LIVE: dict[tuple[UUID, UUID, str], _Live] = {}
+_PENDING: dict[tuple[UUID, UUID], int] = {}
 _LOCK = asyncio.Lock()
+
+
+def _held(space_id: UUID, sandbox_id: UUID) -> int:
+    live = sum(
+        1
+        for item in _LIVE.values()
+        if item.space_id == space_id and item.sandbox_id == sandbox_id and not item.closed
+    )
+    return live + _PENDING.get((space_id, sandbox_id), 0)
+
+
+def _reserve(space_id: UUID, sandbox_id: UUID) -> None:
+    key = (space_id, sandbox_id)
+    _PENDING[key] = _PENDING.get(key, 0) + 1
+
+
+def _release(space_id: UUID, sandbox_id: UUID) -> None:
+    key = (space_id, sandbox_id)
+    left = _PENDING.get(key, 0) - 1
+    if left > 0:
+        _PENDING[key] = left
+    else:
+        _PENDING.pop(key, None)
+
+
+async def _close_stream(stream: AsyncIterator[TerminalEvent] | None) -> None:
+    if stream is None:
+        return
+    close = getattr(stream, "aclose", None)
+    if not callable(close):
+        return
+    try:
+        await close()
+    except Exception:  # noqa: BLE001 - abandon must not hide the open failure.
+        return
+
+
+async def _close_provider_terminal(
+    provider: TerminalProvider, handle: Handle, terminal_id: str
+) -> None:
+    try:
+        await provider.close_terminal(handle, terminal_id)
+    except Exception:  # noqa: BLE001 - abandon must not hide the open failure.
+        return
+
+
+async def _abandon_open(
+    provider: TerminalProvider,
+    handle: Handle,
+    stream: AsyncIterator[TerminalEvent] | None,
+    terminal_id: str | None,
+) -> None:
+    if terminal_id:
+        await _close_provider_terminal(provider, handle, terminal_id)
+    await _close_stream(stream)
 
 
 class SandboxTerminals:
@@ -139,44 +195,60 @@ class SandboxTerminals:
         provider = self._terminals()
         row, handle = await self._runtime.ready_person_sandbox(bot_id, create=True, wake=True)
         limit = self._policy.limit("MaxSandboxTerminalsPerSandbox")
-        async with _LOCK:
-            open_here = [
-                live
-                for live in _LIVE.values()
-                if live.space_id == self._space and live.sandbox_id == row["id"] and not live.closed
-            ]
-            if len(open_here) >= limit:
-                raise SandboxRefusal(
-                    409,
-                    f"This sandbox has {limit} terminals open. Close one to open another.",
-                )
-        started: TerminalEvent | None = None
-        stream = provider.open_terminal(handle, TerminalRequest(size))
+        sandbox_id = row["id"]
+        reserved = False
+        registered = False
+        stream: AsyncIterator[TerminalEvent] | None = None
+        started_id: str | None = None
         try:
-            first = await anext(stream)
-        except SandboxProviderError as error:
-            raise _from_provider(error) from error
-        if first.kind != "started" or not first.terminal_id:
-            close = getattr(stream, "aclose", None)
-            if callable(close):
-                await close()
-            raise SandboxRefusal(409, "The sandbox did not start a terminal.")
-        started = first
-        live = _Live(
-            space_id=self._space,
-            sandbox_id=row["id"],
-            bot_id=bot_id,
-            terminal_id=started.terminal_id,
-            handle=handle,
-            started_at=datetime.now(UTC),
-            idle_seconds=self._runtime.idle_seconds_for(row["id"]),
-            scrubber=TokenScrubber(handle.access_token),
-        )
-        async with _LOCK:
-            _LIVE[(self._space, row["id"], live.terminal_id)] = live
-        live.pump = asyncio.create_task(self._pump(live, stream, provider))
-        await self._audit(row["id"], "sandbox.terminal_opened", {})
-        return {"terminalId": live.terminal_id}
+            async with _LOCK:
+                if _held(self._space, sandbox_id) >= limit:
+                    raise SandboxRefusal(
+                        409,
+                        f"This sandbox has {limit} terminals open. Close one to open another.",
+                    )
+                _reserve(self._space, sandbox_id)
+                reserved = True
+            stream = provider.open_terminal(handle, TerminalRequest(size))
+            try:
+                first = await anext(stream)
+            except StopAsyncIteration:
+                raise SandboxRefusal(409, "The sandbox did not start a terminal.") from None
+            except SandboxProviderError as error:
+                raise _from_provider(error) from error
+            if first.terminal_id:
+                started_id = first.terminal_id
+            if first.kind != "started" or not first.terminal_id:
+                raise SandboxRefusal(409, "The sandbox did not start a terminal.")
+            live = _Live(
+                space_id=self._space,
+                sandbox_id=sandbox_id,
+                bot_id=bot_id,
+                terminal_id=first.terminal_id,
+                handle=handle,
+                started_at=datetime.now(UTC),
+                idle_seconds=self._runtime.idle_seconds_for(sandbox_id),
+                scrubber=TokenScrubber(handle.access_token),
+            )
+            async with _LOCK:
+                _LIVE[(self._space, sandbox_id, live.terminal_id)] = live
+                _release(self._space, sandbox_id)
+                reserved = False
+            live.pump = asyncio.create_task(self._pump(live, stream, provider))
+            registered = True
+            await self._audit(sandbox_id, "sandbox.terminal_opened", {})
+            return {"terminalId": live.terminal_id}
+        finally:
+            if not registered:
+                cleanup = asyncio.create_task(_abandon_open(provider, handle, stream, started_id))
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await cleanup
+                    raise
+            if reserved:
+                async with _LOCK:
+                    _release(self._space, sandbox_id)
 
     async def listed(self, bot_id: UUID) -> list[dict[str, str]]:
         provider = self._terminals()
@@ -428,3 +500,4 @@ def reset_terminals() -> None:
         if live.pump is not None:
             live.pump.cancel()
     _LIVE.clear()
+    _PENDING.clear()
