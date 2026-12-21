@@ -14,6 +14,7 @@ import {
     type ScreenPoint,
     type ScreenStatus,
 } from './screenAccess'
+import { LiveSandboxScreen } from './LiveSandboxScreen'
 import { MaskedEntry, ScreenTarget } from './ScreenTarget'
 import { Button, Input, Problem, T, s } from './ui'
 
@@ -72,7 +73,10 @@ export default function ScreenRequest({
     const refreshSoon = useRef(false)
     const visibility = useRef<'closed' | 'visible' | 'hidden'>('closed')
     const bot = call.botId
-    const live = screenLive(opened && !uncertain, shown, status)
+    const [snapshots, setSnapshots] = useState(false)
+    const [takeOnOpen, setTakeOnOpen] = useState(false)
+    const streaming = opened && !snapshots && !declining && screenLive(allowed && !uncertain, shown, status)
+    const live = screenLive(opened && snapshots && !declining && !uncertain, shown, status)
 
     useLayoutEffect(() => {
         visibility.current = AppState.currentState === 'background' ? 'hidden' : 'visible'
@@ -82,6 +86,7 @@ export default function ScreenRequest({
             visibility.current = next ? 'visible' : 'hidden'
             visible(next)
             if (!next) {
+                setTakeOnOpen(false)
                 clear()
                 setStatus(undefined)
             } else if (allowed && handover && visibility.current === 'visible') {
@@ -161,6 +166,7 @@ export default function ScreenRequest({
     }
     function start(message: string) {
         if (busy.current || visibility.current !== 'visible') return false
+        setTakeOnOpen(false)
         busy.current = true
         report('')
         progress(message)
@@ -215,6 +221,16 @@ export default function ScreenRequest({
                 await request('takeOver', { call: call.id })
                 record(true)
             }
+            if (visibility.current !== 'visible') return
+            if (status.screenStream !== false && !snapshots && (status.state === 'running' || status.screenStream)) {
+                setTakeOnOpen(!already)
+                if (status.state === 'paused') {
+                    await picture(true)
+                    show(undefined)
+                }
+                return
+            }
+            setSnapshots(true)
             const ok = await picture(status.state === 'paused')
             if (ok && !already && visibility.current === 'visible') take(true)
         } catch {
@@ -224,6 +240,19 @@ export default function ScreenRequest({
             )
         } finally {
             end()
+        }
+    }
+    function fallback() {
+        setSnapshots(true)
+        if (!start('Getting a snapshot…')) return
+        void picture(false).finally(end)
+    }
+    function answer(done: boolean) {
+        setTakeOnOpen(false)
+        if (done) void handBack(true)
+        else {
+            clear()
+            explain(true)
         }
     }
     async function input(action: ScreenInput) {
@@ -303,7 +332,7 @@ export default function ScreenRequest({
                     Only space owners and admins can use the screen. You can still answer the request.
                 </T>
             )}
-            {allowed && !uncertain && (
+            {allowed && !uncertain && !streaming && (
                 <T kind="sub">
                     Others may use this screen and existing processes can keep running. The bot may see
                     what’s on screen and use any signed-in session.
@@ -336,10 +365,13 @@ export default function ScreenRequest({
                             <Button title="Check sandbox" press={check} />
                         </>
                     )}
-                    {!declining && allowed && status && !unavailable && (
+                    {streaming && <LiveSandboxScreen {...{ request, bot, answer, fallback, takeOnOpen }}
+                        name={call.botName} working={!!status?.botWorking} />}
+                    {!streaming && !declining && allowed && status && !unavailable && (
                         <>
                             {status.botWorking && <T>The bot has an active run.</T>}
                             {paused && <T>The sandbox is paused. Opening the screen will resume it.</T>}
+                            {snapshots && <T>Live screen unavailable. Snapshot input isn’t exclusive.</T>}
                             {frame && (
                                 <>
                                     {opened && !control && (
@@ -399,7 +431,7 @@ export default function ScreenRequest({
                                 }}
                             />
                         </>
-                    ) : (
+                    ) : !streaming && (
                         <>
                             <Button
                                 title="Hand back as done"
@@ -408,10 +440,7 @@ export default function ScreenRequest({
                             />
                             <Button
                                 title="I couldn’t do it"
-                                press={() => {
-                                    clear()
-                                    explain(true)
-                                }}
+                                press={() => answer(false)}
                             />
                         </>
                     )}
