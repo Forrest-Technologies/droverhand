@@ -1679,8 +1679,11 @@ async def _conversation(
                                 str(output.get("arguments")),
                             )
                         else:
-                            yield output
                             ended_by_server = not await _words_after(words, output)
+                            if ended_by_server:
+                                break
+                            yield output
+                            continue
                         if ended_by_server:
                             break
                         continue

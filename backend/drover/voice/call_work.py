@@ -172,6 +172,15 @@ class CallWork:
     def _scope(self, call: CallScope) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(call.space_id, call.user_id))
 
+    async def check_standing(self, call: CallScope, check: Check) -> bool:
+        """Whether the call still stands, read in one short transaction of its own."""
+        try:
+            async with self._scope(call).begin() as work:
+                await check(work)
+        except Exception:  # noqa: BLE001 - any doubt about the call's standing ends it.
+            return False
+        return True
+
     async def record_exchange(
         self, call: CallScope, person: str | None, bot: str | None, check: Check
     ) -> str:
@@ -424,6 +433,7 @@ class CallWords:
         return await self._write(None, _take(self, "_bot"))
 
     async def person_said(self, text: str) -> bool:
+        await self._standing()
         if self._ignore_transcript:
             # The request came in the handover tool's request field; this is its late transcript.
             self._ignore_transcript = False
@@ -436,6 +446,7 @@ class CallWords:
         return True
 
     async def bot_said(self, text: str) -> bool:
+        await self._standing()
         if self.hands_over:
             # What the model says about handed-over work is the run's reply in other words, and
             # that is already written.
@@ -448,6 +459,10 @@ class CallWords:
         written = await self._write(None, _take(self, "_bot"))
         self._bot = text
         return written
+
+    async def _standing(self) -> None:
+        if not await self.work.check_standing(self.call, self.check):
+            raise Problem(403, "This live call is no longer authorized.")
 
     def handed_over(self, work_id: str) -> None:
         """What the person said since the last exchange is what they asked. Work handed over a
