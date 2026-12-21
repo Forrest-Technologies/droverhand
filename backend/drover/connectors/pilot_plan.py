@@ -168,7 +168,10 @@ def read_steps(listed: object) -> tuple[PilotStep, ...]:
     """Steps given outside a plan, as the watcher's correction gives them. Same bounds as a plan."""
     if not isinstance(listed, list) or len(listed) > MAX_STEPS:
         raise PilotPlanError(f"Give 1 to {MAX_STEPS} steps.")
-    return tuple(_step(value, index + 1) for index, value in enumerate(listed))
+    steps = tuple(_step(value, index + 1) for index, value in enumerate(listed))
+    if len({step.id for step in steps}) != len(steps):
+        raise PilotPlanError("Each step needs its own id.")
+    return steps
 
 
 def _step(value: object, number: int) -> PilotStep:
@@ -317,6 +320,42 @@ def _validate_move(action: str, values: dict[str, object], number: int) -> None:
         raise PilotPlanError(f"Step {number} wait needs ms.")
     if action == "touch":
         _validate_fingers(values.get("fingers"), number)
+    if _uses_point(values) and _watches(values):
+        raise PilotPlanError(
+            f"Step {number} cannot both use a point and wait for words. Use two steps."
+        )
+
+
+def _uses_point(values: dict[str, object]) -> bool:
+    if any(values.get(name) is not None for name in ("x", "y", "toX", "toY")):
+        return True
+    fingers = values.get("fingers")
+    if isinstance(fingers, list):
+        for finger in fingers:
+            if not isinstance(finger, dict):
+                continue
+            points = finger.get("points")
+            if isinstance(points, list) and any(
+                isinstance(point, dict) and point.get("x") is not None for point in points
+            ):
+                return True
+    return False
+
+
+def _watches(values: dict[str, object]) -> bool:
+    if any(values.get(name) is not None for name in ("see", "gone", "on", "toOn")):
+        return True
+    fingers = values.get("fingers")
+    if isinstance(fingers, list):
+        for finger in fingers:
+            if not isinstance(finger, dict):
+                continue
+            points = finger.get("points")
+            if isinstance(points, list) and any(
+                isinstance(point, dict) and point.get("on") is not None for point in points
+            ):
+                return True
+    return False
 
 
 def _validate_fingers(value: object, number: int) -> None:

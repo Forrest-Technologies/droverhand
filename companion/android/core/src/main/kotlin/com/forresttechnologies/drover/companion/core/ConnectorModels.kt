@@ -12,9 +12,27 @@ object ConnectorLimits {
     const val MAX_TREE_NODES: Int = 4000
     const val MAX_NODE_TEXT_CHARACTERS: Int = 1000
     const val DEFAULT_PICTURE_SIDE: Int = 1280
+    const val MIN_PICTURE_SIDE: Int = 256
+    const val MAX_PICTURE_SIDE: Int = 1280
+    const val MAX_SCREEN_ID_CHARACTERS: Int = 256
+    const val MAX_TYPED_CHARACTERS: Int = 2000
+    const val MAX_NAVIGATION_PRESSES: Int = 20
+    const val MAX_SCROLL_CLICKS: Int = 20
+    const val MAX_QUEUE_STEPS: Int = 24
+    const val MAX_QUEUE_WAIT_MS: Int = 30_000
+    const val MAX_QUEUE_MS: Int = 90_000
+    const val MAX_STROKES: Int = 5
+    const val MAX_STROKE_POINTS: Int = 16
+    const val MAX_TOUCH_MS: Int = 30_000
+    const val MAX_WATCH_CHARACTERS: Int = 120
+    const val MAX_TREE_CHARACTERS: Int = 200_000
+    const val MAX_SETTLE_MS: Int = 2000
 }
 
-class ConnectorRefusedException(message: String) : Exception(message)
+class ConnectorRefusedException(
+    message: String,
+    val reason: String? = null,
+) : Exception(message)
 
 class ConnectorRemovedException(
     message: String = "This phone was removed from the server. Pair it again to reconnect.",

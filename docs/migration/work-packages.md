@@ -156,14 +156,14 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
 - [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Runs can take over from a snapshot and hand the screen back. Live streaming, exclusive control and device verification remain open.
-- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
+- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
 
 Check before closing:
 
 - Pair the Kotlin Companion with a code made in React
 - Take over and hand back during a waiting run
 
-Files: [client/src/App.tsx](../../client/src/App.tsx), [client/src/actions.ts](../../client/src/actions.ts)
+Files: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Computers.tsx](../../client/src/Computers.tsx), [client/src/computerScreen.ts](../../client/src/computerScreen.ts), [client/src/actions.ts](../../client/src/actions.ts)
 
 Same files: [first-run](work-packages.md#first-run), [accounts](work-packages.md#accounts), [git](work-packages.md#git), [navigation](work-packages.md#navigation)
 

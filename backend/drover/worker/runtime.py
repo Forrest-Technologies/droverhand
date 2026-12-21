@@ -46,6 +46,7 @@ from drover.vault import Vault
 from drover.voice.call_work import CARD_MODEL_NAME, CARD_RUN_GUIDANCE
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import ensure_search_tool
+from drover.worker.browser_pilot import BROWSER_PILOT_RUN_GUIDANCE, BROWSER_RUN_GUIDANCE
 from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.feed import MemoryFeed
@@ -142,7 +143,8 @@ async def run_secret(work: TenantWork, claim: Claim, vault: Vault) -> str | None
         )
         if row["kind"] != "oauth_tokens":
             return value
-        token = json.loads(value).get("access_token")
+        tokens = json.loads(value)
+        token = tokens.get("access_token", tokens.get("accessToken"))
     except (ValueError, AttributeError):
         return None
     return token if isinstance(token, str) else None
@@ -530,6 +532,12 @@ class Runtime:
             # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(CARD_RUN_GUIDANCE)]))
+        if any(tool.name == "local_browser" for tool in tools):
+            guidance = BROWSER_RUN_GUIDANCE
+            if governor.browser_pilot_ready:
+                guidance = f"{guidance}\n\n{BROWSER_PILOT_RUN_GUIDANCE}"
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
         if len(tools) > DIRECT_TOOL_LIMIT:
             async with claim.begin(self.pool) as work:
                 governor.unlisted = await unlisted_tools(

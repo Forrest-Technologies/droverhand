@@ -25,6 +25,7 @@ from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
+from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.judge import judgments
@@ -52,6 +53,7 @@ from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import search_tools
 from drover.worker import delegation
+from drover.worker.browser_pilot import browser_schema_for
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
 from drover.worker.guardrails import (
@@ -267,6 +269,44 @@ class Governor:
         # is written when the person is asked): written to the log when the call is refused or
         # starts, with the call's id.
         self.ruled: dict[str, RuleDecision] = {}
+        # Browsers the run may use right now, and whether fast computer use is ready for them.
+        self.browser_names: tuple[str, ...] = ()
+        self.browser_pilot_ready = False
+
+    async def _browsers(self, work: TenantWork, c: Claim) -> tuple[str, ...]:
+        rows = await work.connection.fetch(
+            """SELECT c.name FROM runs r JOIN runs root ON root.id=r.root_run_id
+                 JOIN threads h ON h.id=root.thread_id
+                 JOIN connectors c ON c.space_id=root.space_id
+                   AND c.audience_user_id=root.principal_user_id AND c.platform='browser'
+                WHERE r.id=$1 AND r.principal_user_id=$2 AND root.principal_user_id=$2
+                  AND h.audience_user_id=$2 AND root.trigger='message'
+                  AND c.paired_at IS NOT NULL
+                  AND c.last_seen_at>now()-interval '60 seconds'
+                  AND (NOT c.only_chosen_bots OR EXISTS(SELECT 1 FROM connector_bots cb
+                       WHERE cb.connector_id=c.id AND cb.bot_id=r.bot_id))
+                ORDER BY c.name,c.id""",
+            c.run,
+            c.user,
+        )
+        return tuple(str(row["name"]) for row in rows)
+
+    async def _pilot_ready(self, work: TenantWork, c: Claim) -> bool:
+        if not self.policy.enabled("AllowScreenPilot"):
+            return False
+        offered = offered_decision_kinds(self.policy)
+        if not offered:
+            return False
+        ready = await work.connection.fetchval(
+            """SELECT coalesce((s.settings->>'fast_computer_use')::boolean,false)
+                   AND EXISTS(SELECT 1 FROM decision_connections d
+                               WHERE d.space_id=s.id AND d.status='ready'
+                                 AND d.kind=ANY($2::text[]))
+                 FROM spaces s WHERE s.id=$1""",
+            c.space,
+            list(offered),
+        )
+        return bool(ready)
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -315,6 +355,14 @@ class Governor:
             c.thread,
             list(self.catalog),
         )
+        self.browser_names = ()
+        self.browser_pilot_ready = False
+        if any(row["name"] == "local.browser" for row in rows):
+            self.browser_names = await self._browsers(work, c)
+            if self.browser_names and any(
+                row["name"] == "local.browser" and row["effect"] == "allow" for row in rows
+            ):
+                self.browser_pilot_ready = await self._pilot_ready(work, c)
         rules = await RuleRuntime(self.policy).load(work, c.bot)
         ask = enabled(rules, "before_tool", ask=True) or any(
             rule.enabled
@@ -350,6 +398,8 @@ class Governor:
             if tool.name.startswith("phone.") and not self.policy.enabled("AllowPhoneCalls"):
                 continue
             if tool.name in LOCAL and not self.policy.enabled("AllowLocalConnectors"):
+                continue
+            if tool.name == "local.browser" and not self.browser_names:
                 continue
             if tool.name == "local.pilot" and not self.policy.enabled("AllowScreenPilot"):
                 continue
@@ -426,6 +476,17 @@ class Governor:
             run["thread_id"],
         )
 
+    def _schema(self, grant: Grant) -> dict[str, object]:
+        if grant.tool.name != "local.browser":
+            return grant.tool.inputSchema
+        pilot = next(tool for tool in builtins() if tool.name == "local.pilot")
+        return browser_schema_for(
+            grant.tool.inputSchema,
+            self.browser_names,
+            pilot.inputSchema,
+            fast_ready=self.browser_pilot_ready,
+        )
+
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
         async with self.claim.begin(self.pool) as work:
             grants = await self.grants(work)
@@ -444,7 +505,7 @@ class Governor:
                     str(g.id),
                     g.model_name,
                     g.tool.description,
-                    g.tool.inputSchema,
+                    self._schema(g),
                     g.effect == "ask" or g.later or consent.scope_of(g.tool.name) is not None,
                     defined_by_server=g.remote_name is not None,
                     group=g.connection,

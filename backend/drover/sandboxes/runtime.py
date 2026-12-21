@@ -323,6 +323,7 @@ class SandboxRuntime:
             )
             has_sandbox = bot["sandbox_policy"] != "none"
             state = _state(live, bool(replacing)) if has_sandbox else "none"
+            held = live if has_sandbox and live and live["hold_run"] else None
             return {
                 "available": available,
                 "hasSandbox": has_sandbox,
@@ -339,7 +340,13 @@ class SandboxRuntime:
                     and not newest["provider_sandbox_id"]
                     and newest["state"] == "destroyed"
                 ),
-                "hold": None,
+                "hold": None
+                if held is None
+                else {
+                    "runId": str(held["hold_run"]),
+                    "forYou": held["hold_user"] == self._user,
+                    "since": held["hold_since"],
+                },
                 "pauseKeepsProcesses": (
                     self._provider.capabilities.pause_keeps_processes if self._provider else True
                 ),
@@ -1168,6 +1175,12 @@ class SandboxRuntime:
             if bot["sandbox_policy"] == "none":
                 raise SandboxRefusal(409, "This bot does not have a sandbox.")
             live = await _live(work, owner["id"])
+            if (
+                live is not None
+                and live["hold_run"]
+                and (self._of_a_run or live["hold_user"] != self._user)
+            ):
+                raise SandboxRefusal(409, "The sandbox screen is held for another task.")
             if live is not None:
                 handle = await self._handle(work, live)
                 settings = _settings(owner)
@@ -1738,9 +1751,22 @@ async def _bot_and_owner(work: TenantWork, bot_id: UUID) -> tuple[asyncpg.Record
 
 
 async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
+    # Runs expose the reservation across the space. Tool calls are audience-private.
+    # release_screen changes the reason atomically with the last answer.
     return await work.connection.fetchrow(
-        """SELECT * FROM sandboxes WHERE owner_bot_id=$1
-        AND state IN ('creating','running','paused')""",
+        """SELECT s.*,h.hold_run,h.hold_user,h.hold_since FROM sandboxes s
+           LEFT JOIN LATERAL (
+             SELECT r.root_run_id AS hold_run,r.principal_user_id AS hold_user,
+                    r.waiting_since AS hold_since
+             FROM runs r JOIN bots b ON b.id=r.bot_id
+             WHERE r.status='waiting' AND r.status_reason='awaiting_takeover'
+               AND r.cancel_requested_at IS NULL
+               AND (b.id=s.owner_bot_id OR (b.sandbox_policy='subtree' AND EXISTS (
+                  SELECT 1 FROM bot_ancestors path
+                  WHERE path.descendant_bot_id=b.id AND path.ancestor_bot_id=s.owner_bot_id)))
+             ORDER BY r.waiting_since NULLS FIRST,r.id LIMIT 1
+           ) h ON true
+           WHERE s.owner_bot_id=$1 AND s.state IN ('creating','running','paused')""",
         owner,
     )
 

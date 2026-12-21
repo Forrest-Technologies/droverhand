@@ -1,8 +1,24 @@
 import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { ActivityIndicator, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot } from './client'
-import { Button, Face, Problem, Row, T, s } from './ui'
-import { price, runFilter, statusName, type Filter, type Totals } from './runActivity'
+import { Button, Face, Problem, T, s } from './ui'
+import {
+    price,
+    runActive,
+    runFilter,
+    runReasonText,
+    runStatusName,
+    statusName,
+    toolDetail,
+    toolIsOpen,
+    toolOutcomeText,
+    toolOutputLabel,
+    toolStateName,
+    type Filter,
+    type Totals,
+} from './runActivity'
+import { isSandboxHandover } from './screenAccess'
+import { Confirmation } from './AutomationControls'
 import ScreenRequest from './ScreenRequest'
 import SecretRequest from './SecretRequest'
 import type { WaitingCallView as Call } from './runDetail'
@@ -260,15 +276,42 @@ function Numbers({ data, currency, title }: { data: Totals; currency: string; ti
 function Step({ tool }: { tool: Tool }) {
     const c = useTheme(),
         [open, expand] = useState(false)
+    const title = tool.title || tool.toolName
+    const label = toolStateName(tool)
+    const detail = toolDetail(tool)
+    const outcome = toolOutcomeText(tool)
+    const failed =
+        tool.isError ||
+        tool.state === 'failed' ||
+        tool.state === 'denied' ||
+        tool.state === 'interrupted'
+    const color = tool.state === 'running' ? c.live : failed ? c.error : c.sub
     return (
         <View style={{ marginLeft: Math.min(tool.depth, 3) * 12 }}>
-            <Row
-                title={tool.title || tool.toolName}
-                detail={tool.effect}
-                tag={tool.isError ? 'Failed' : statusName(tool.state)}
+            <Button
+                title={[title, label, detail].filter(Boolean).join(', ')}
                 active={open}
                 press={() => expand(!open)}
-            />
+                style={[s.item, { paddingHorizontal: 2, alignItems: 'flex-start' }]}
+            >
+                <View style={[s.fill, { gap: 3 }]}>
+                    <View style={s.row}>
+                        <View style={s.fill}>
+                            <T one kind="name">
+                                {title}
+                            </T>
+                        </View>
+                        <T kind="sub" color={color}>
+                            {label}
+                        </T>
+                    </View>
+                    {!!detail && (
+                        <T one kind="sub">
+                            {detail}
+                        </T>
+                    )}
+                </View>
+            </Button>
             {open && (
                 <View style={[s.panel, { backgroundColor: c.panel }]}>
                     <T kind="mono" one select>
@@ -276,6 +319,7 @@ function Step({ tool }: { tool: Tool }) {
                     </T>
                     {tool.approvedByPerson && <T>Approved by a person</T>}
                     {tool.durationMs > 0 && <T>{tool.durationMs.toLocaleString()} ms</T>}
+                    {!!outcome && <T>{outcome}</T>}
                     {!!tool.arguments && (
                         <>
                             <T kind="name">Arguments</T>
@@ -286,7 +330,7 @@ function Step({ tool }: { tool: Tool }) {
                     )}
                     {!!tool.output && (
                         <>
-                            <T kind="name">Output</T>
+                            <T kind="name">{toolOutputLabel(tool)}</T>
                             <T kind="mono" select>
                                 {tool.output}
                             </T>
@@ -298,7 +342,9 @@ function Step({ tool }: { tool: Tool }) {
                             <T select>{tool.preview}</T>
                         </>
                     )}
-                    {!!tool.outcome && <T>{statusName(tool.outcome)}</T>}
+                    {!!tool.outcome && !outcome && (
+                        <T color={failed ? c.error : c.sub}>{statusName(tool.outcome)}</T>
+                    )}
                 </View>
             )}
         </View>
@@ -315,9 +361,16 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
         [busy, work] = useState(false),
         [rev, refresh] = useState(0)
     const [newRun, setNewRun] = useState<string>()
+    const [confirmation, ask] = useState<'stop' | 'retry'>()
+    const [stopRequested, markStopped] = useState(false)
     function reload() {
         refresh((v) => v + 1)
     }
+    useEffect(() => {
+        ask(undefined)
+        markStopped(false)
+        setNewRun(undefined)
+    }, [id])
     useEffect(() => {
         let active = true
         problem('')
@@ -368,15 +421,19 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
             work(false)
         }
     }
-    function confirm() {
-        Alert.alert(
-            'Retry this run?',
-            'This sends the original message to the bot again and may incur usage charges.',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Retry', onPress: () => open(true) },
-            ],
-        )
+    async function stop() {
+        if (!summary || busy) return
+        work(true)
+        problem('')
+        try {
+            const result = await request<{ status: string }>('stop', { run: id })
+            markStopped(runActive(result.status))
+            reload()
+        } catch (e) {
+            problem(failure(e))
+        } finally {
+            work(false)
+        }
     }
     return (
         <View style={s.fill}>
@@ -387,6 +444,25 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                 </View>
                 <Button title="Refresh run" icon="↻" press={reload} disabled={busy} />
             </View>
+            {confirmation && (
+                <Confirmation
+                    title={confirmation === 'stop' ? 'Stop this run?' : 'Retry this run?'}
+                    summary={
+                        confirmation === 'stop'
+                            ? 'The bot stops after its current step. Work already done stays in the run activity.'
+                            : 'This sends the original message to the bot again and may incur usage charges.'
+                    }
+                    action={confirmation === 'stop' ? 'Confirm stop' : 'Confirm retry'}
+                    danger={confirmation === 'stop'}
+                    busy={busy}
+                    cancel={() => ask(undefined)}
+                    confirm={() => {
+                        ask(undefined)
+                        if (confirmation === 'stop') void stop()
+                        else void open(true)
+                    }}
+                />
+            )}
             {!!error && <Problem text={error} retry={summary ? undefined : reload} />}
             {((!error && !summary) || busy) && <ActivityIndicator color={c.live} />}
             {summary && (
@@ -398,13 +474,21 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                     ListHeaderComponent={
                         <View style={s.group}>
                             <T kind="title" color={summary.status === 'failed' ? c.error : c.ink}>
-                                {statusName(summary.status)}
+                                {runStatusName(summary.status, summary.statusReason)}
                             </T>
                             {!!summary.startedAt && <T>Started {time(summary.startedAt)}</T>}
                             {!!summary.finishedAt && <T>Ended {time(summary.finishedAt)}</T>}
                             {summary.attempt > 1 && <T>Attempt {summary.attempt}</T>}
-                            {!!(summary.error?.message || summary.statusReason) && (
-                                <T select>{summary.error?.message || summary.statusReason}</T>
+                            {(summary.error?.message || runReasonText(summary.statusReason)) && (
+                                <T select>
+                                    {summary.error?.message || runReasonText(summary.statusReason)}
+                                </T>
+                            )}
+                            {stopRequested && runActive(summary.status) && (
+                                <T kind="sub">
+                                    Stop requested. The run ends after its current step. Work already
+                                    done is kept below.
+                                </T>
                             )}
                             <View style={controls}>
                                 {show && (
@@ -415,8 +499,20 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                                         press={() => open()}
                                     />
                                 )}
+                                {runActive(summary.status) && !stopRequested && (
+                                    <Button
+                                        title="Stop run"
+                                        disabled={busy}
+                                        press={() => ask('stop')}
+                                        style={{ backgroundColor: c.panel }}
+                                    >
+                                        <T kind="name" color={c.error}>
+                                            Stop run
+                                        </T>
+                                    </Button>
+                                )}
                                 {summary.status === 'failed' && !newRun && (
-                                    <Button title="Retry run" disabled={busy} press={confirm} />
+                                    <Button title="Retry run" disabled={busy} press={() => ask('retry')} />
                                 )}
                             </View>
                             {!!newRun && <T>The retry started. Open the chat to follow it.</T>}
@@ -563,8 +659,12 @@ function Decision({
                 {error && <Problem text={error} />}
                 {call.kind === 'secret' ? (
                     <SecretRequest {...{ call, request, settled }} />
-                ) : call.kind === 'takeover' ? (
+                ) : call.kind === 'takeover' && isSandboxHandover(call.toolName) ? (
                     <ScreenRequest {...{ role, call, request, settled }} />
+                ) : call.kind === 'takeover' ? (
+                    <T>
+                        This request is not a sandbox screen handover. Answer it where the bot asked.
+                    </T>
                 ) : call.kind === 'approval' ? (
                     <View style={controls}>
                         <Button title="Deny" disabled={busy} press={() => decide(false)} />

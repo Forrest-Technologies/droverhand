@@ -33,7 +33,7 @@ The internal release decision covers the six entries in the [Android review reco
 - Accept the Android Software Development Kit License for the exact Google Play services and Firebase interop dependencies identified in the audited release inventory. The packaged notices identify the upstream terms.
 - Distribute the Lucent notices and IJG acknowledgment in the package and in the accompanying [Android README](../../client/android/README.md#native-component-notices).
 
-This decision supersedes the proposed Android Bolts exception process for this scope. The Play Internal testing workflow verifies the signed bundle, release inventory, native libraries, notices and SBOM before requesting a Play token. Dependency changes follow the standard review process above. Production, open testing, closed testing and other distribution channels require their own decisions.
+This decision supersedes the proposed Android Bolts exception process for this scope. The Play Internal testing workflow verifies the signed bundle, release inventory, native libraries, notices and SBOM before requesting a Play token. Dependency changes follow the standard review process above. Steven Forrest also approved public GitHub prereleases of the Google Play-signed universal APK generated from that same verified `develop` bundle. The six decisions above apply to this APK. The release includes a checksum and links to the native notices at the source commit. Anyone can download the APK without joining the Play test. Production, open testing, closed testing and other distribution channels require their own decisions.
 
 ## Bundled component review
 

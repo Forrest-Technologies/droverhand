@@ -11,11 +11,13 @@ export function ScreenTarget({
     initial,
     failed,
     children,
+    interactive = true,
 }: {
     picture: Picture
     initial?: ScreenPoint
     failed: () => void
     children: (point?: ScreenPoint) => React.ReactNode
+    interactive?: boolean
 }) {
     const c = useTheme()
     const first = useRef<React.ComponentRef<typeof TextInput>>(null)
@@ -32,9 +34,11 @@ export function ScreenTarget({
     return (
         <View style={s.group}>
             <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Choose a point on the sandbox screen"
-                disabled={!ready}
+                accessibilityRole={interactive ? 'button' : 'image'}
+                accessibilityLabel={
+                    interactive ? 'Choose a point on the sandbox screen' : 'Sandbox screen picture'
+                }
+                disabled={!ready || !interactive}
                 style={{
                     width: '100%',
                     aspectRatio: picture.width / picture.height,
@@ -54,6 +58,7 @@ export function ScreenTarget({
                         offsetY?: number
                         detail?: number
                     }
+                    if (!interactive) return
                     if (Platform.OS === 'web' && !event.detail) return first.current?.focus()
                     const next = screenPoint(
                         event.offsetX ?? event.locationX,
@@ -90,7 +95,7 @@ export function ScreenTarget({
                     )}
                 </View>
             </Pressable>
-            {ready ? (
+            {ready && interactive ? (
                 <View style={s.row}>
                     <T kind="sub">X</T>
                     <Input
@@ -110,11 +115,13 @@ export function ScreenTarget({
                         onChangeText={(v) => change(x, v)}
                     />
                 </View>
-            ) : (
+            ) : !ready ? (
                 <T>Loading picture…</T>
+            ) : null}
+            {ready && interactive && !point && (
+                <T kind="sub">Choose a point or enter X (0–1023) and Y (0–767).</T>
             )}
-            {ready && !point && <T kind="sub">Choose a point or enter X (0–1023) and Y (0–767).</T>}
-            {ready && children(point)}
+            {ready && interactive && children(point)}
         </View>
     )
 }

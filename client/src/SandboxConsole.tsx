@@ -7,6 +7,7 @@ import { CrewDialog } from './CrewActions'
 import { useOptions } from './EditorChoices'
 import { GitAccessRows } from './GitAccounts'
 import type { BotGitAccess } from './gitConnections'
+import { ScreenTarget } from './ScreenTarget'
 import { ScreenControls } from './ScreenRequest'
 import type { ScreenFrame, ScreenInput } from './screenAccess'
 import { useServiceAction } from './ServiceScreen'
@@ -256,7 +257,9 @@ function Desktop({ request, bot }: { request: Request; bot: string }) {
             </View>
             {feedback}
             {frame && (control ? <>
-                <ScreenControls frame={frame} failed={failed} input={refresh} />
+                <ScreenTarget picture={frame} failed={failed}>
+                    {point => <ScreenControls point={point} input={refresh} />}
+                </ScreenTarget>
                 <Button title="Open terminal" press={() => refresh({ kind: 'open_terminal' })} />
             </> : <Image accessibilityLabel="Sandbox screen snapshot" source={{ uri: frame.screenshot }}
                 style={{ width: '100%', aspectRatio: frame.width / frame.height }} onError={failed} />)}

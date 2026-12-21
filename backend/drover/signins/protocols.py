@@ -321,7 +321,7 @@ async def refresh_protocol(kind: SignInKind, current: OAuthTokens) -> OAuthToken
         renewed = _oauth_tokens(response, refresh)
     except ProviderError:
         raise SignInUnreachableError from None
-    account = _jwt_claim(renewed.access_token, "https://api.openai.com/auth.chatgpt_account_id")
+    account = _plan_account(renewed.access_token) if kind == "openai_signin" else None
     if (
         kind == "openai_signin"
         and isinstance(account, str)
@@ -520,7 +520,9 @@ async def _finish_openai(attempt: ProtocolAttempt, answer: str) -> OAuthTokens:
     if attempt.kept.get("subject") not in (None, subject):
         raise ProviderError("That is a different ChatGPT account. Sign out first.")
     scopes = set((_text(_body(response), "scope") or "").split())
-    if "chatgpt.tokens.use.direct" not in scopes:
+    # Only the direct browser grant requests this scope. Device grants use the
+    # Codex endpoint and must identify the account to route each request to.
+    if attempt.redirect_uri is not None and "chatgpt.tokens.use.direct" not in scopes:
         raise ProviderError("ChatGPT signed in without allowing plan use.")
     details = {
         "flow": "code" if attempt.redirect_uri is None else "browser",
@@ -532,8 +534,12 @@ async def _finish_openai(attempt: ProtocolAttempt, answer: str) -> OAuthTokens:
         details["client_id"] = attempt.kept["client_id"]
     if "host_id" in attempt.kept:
         details["host_id"] = attempt.kept["host_id"]
-    account = _jwt_claim(tokens.access_token, "https://api.openai.com/auth.chatgpt_account_id")
-    if isinstance(account, str):
+    account = _plan_account(tokens.access_token) or _plan_account(
+        _text(_body(response), "id_token")
+    )
+    if attempt.redirect_uri is None and not account:
+        raise ProviderError("ChatGPT did not identify the account for device sign-in.")
+    if account:
         details["account_id"] = account
     return OAuthTokens(
         tokens.access_token,
@@ -844,6 +850,17 @@ def _kept(attempt: ProtocolAttempt, name: str) -> str:
     if not value:
         raise ProviderError("The sign-in attempt cannot be resumed.")
     return value
+
+
+def _plan_account(token: str | None) -> str | None:
+    if not token:
+        return None
+    auth = _jwt_claim(token, "https://api.openai.com/auth")
+    if isinstance(auth, dict):
+        return _text(auth, "chatgpt_account_id")
+    # Also accept the flat claim used by earlier integrations.
+    flat = _jwt_claim(token, "https://api.openai.com/auth.chatgpt_account_id")
+    return flat if isinstance(flat, str) and flat else None
 
 
 def _jwt_claim(token: str, name: str) -> object:

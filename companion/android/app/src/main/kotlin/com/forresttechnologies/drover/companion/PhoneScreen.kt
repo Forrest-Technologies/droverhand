@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.forresttechnologies.drover.companion.core.ConnectorLimits
+import com.forresttechnologies.drover.companion.core.ConnectorRefusalCodes
 import com.forresttechnologies.drover.companion.core.ConnectorRefusedException
 import com.forresttechnologies.drover.companion.core.LocalScreenNotificationsResult
 import com.forresttechnologies.drover.companion.core.PhoneGuide
@@ -28,6 +29,7 @@ import com.forresttechnologies.drover.companion.core.ScreenDriver
 import com.forresttechnologies.drover.companion.core.ScreenLimits
 import com.forresttechnologies.drover.companion.core.ScreenLookResult
 import com.forresttechnologies.drover.companion.core.ScreenNotifications
+import com.forresttechnologies.drover.companion.core.ScreenStroke
 import com.forresttechnologies.drover.companion.core.ScreenWindowInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,9 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * [ScreenDriver] backed by Android's [AccessibilityService].
@@ -115,7 +120,7 @@ class PhoneScreen(
             val window = requireAllowedWindow(windowId, choices)
             val bounds = Rect().also { window.getBoundsInScreen(it) }
             val scale = PhonePicture.computeScale(RectInt(bounds.left, bounds.top, bounds.right, bounds.bottom))
-            lastPictureScale[windowId] = scale
+            lastPictureScale.remove(windowId)
             val root = window.root ?: throw ConnectorRefusedException("That window has no readable content.")
             serializeTree(windowId, root, scale, find)
         }
@@ -141,7 +146,7 @@ class PhoneScreen(
         }
         val scale = PhonePicture.computeScale(crop, maxSide)
         if (windowId != null) {
-            lastPictureScale[windowId] = scale
+            lastPictureScale.remove(windowId)
         }
 
         val tree = if (window != null) {
@@ -163,6 +168,7 @@ class PhoneScreen(
         }
 
         val bytes = captureScreenshot(scale, quality)
+        if (windowId != null && !isPaused && !isLocked) lastPictureScale[windowId] = scale
         val mediaType = if (quality != null) "image/jpeg" else "image/png"
         return ScreenLookResult(
             windowId = windowId,
@@ -172,6 +178,18 @@ class PhoneScreen(
             pictureBytes = bytes,
             mediaType = mediaType,
         )
+    }
+
+    private fun pictureForPoint(windowId: String, bounds: RectInt, x: Int, y: Int): Pair<Int, Int> {
+        val scale = lastPictureScale[windowId]
+        if (scale == null || scale.crop != bounds || x !in 0 until scale.pictureWidth || y !in 0 until scale.pictureHeight) {
+            throw ConnectorRefusedException("Look at the window again before touching a point.")
+        }
+        return PhonePicture.onDisplay(x, y, scale)
+    }
+
+    override suspend fun clearPicture(windowId: String) {
+        lastPictureScale.remove(windowId)
     }
 
     override suspend fun click(
@@ -201,9 +219,8 @@ class PhoneScreen(
             } else {
                 val px = x ?: throw ConnectorRefusedException("An element id or x, y point is needed.")
                 val py = y ?: throw ConnectorRefusedException("An element id or x, y point is needed.")
-                val scale = lastPictureScale[windowId]
-                    ?: PhonePicture.computeScale(Rect().also { window.getBoundsInScreen(it) }.toRectInt())
-                val point = PhonePicture.onDisplay(px, py, scale)
+                val bounds = Rect().also { window.getBoundsInScreen(it) }.toRectInt()
+                val point = pictureForPoint(windowId, bounds, px, py)
                 ensurePointNotCovered(window.id, point.first, point.second)
                 point
             }
@@ -239,7 +256,10 @@ class PhoneScreen(
         }
 
         if (target.isPassword) {
-            throw ConnectorRefusedException("Bots cannot type into password fields.")
+            throw ConnectorRefusedException(
+                "Bots cannot type into password fields.",
+                ConnectorRefusalCodes.NEEDS_PERSON,
+            )
         }
         if (!target.isEditable) {
             throw ConnectorRefusedException("That element is not an editable text field.")
@@ -318,9 +338,8 @@ class PhoneScreen(
         val swipe = withContext(Dispatchers.Main) {
             val window = requireAllowedWindow(windowId, choices)
             val rect = Rect().also { window.getBoundsInScreen(it) }.toRectInt()
-            val scale = lastPictureScale[windowId] ?: PhonePicture.computeScale(rect)
             val anchor = if (x != null && y != null) {
-                PhonePicture.onDisplay(x, y, scale).also {
+                pictureForPoint(windowId, rect, x, y).also {
                     ensurePointNotCovered(window.id, it.first, it.second)
                 }
             } else {
@@ -338,6 +357,108 @@ class PhoneScreen(
         }
         dispatchSwipe(swipe.startX.toFloat(), swipe.startY.toFloat(), swipe.endX.toFloat(), swipe.endY.toFloat())
         return "Scrolled $direction."
+    }
+
+    override suspend fun touch(
+        windowId: String,
+        strokes: List<ScreenStroke>,
+        choices: ScreenChoices,
+    ): String {
+        if (strokes.isEmpty() || strokes.any { it.points.isEmpty() }) {
+            throw ConnectorRefusedException(PhoneGuide.TOUCH_SENTENCE)
+        }
+        val prepared: List<Pair<List<Pair<Int, Int>>, ScreenStroke>> = withContext(Dispatchers.Main) {
+            val window = requireAllowedWindow(windowId, choices)
+            val raw = Rect().also { window.getBoundsInScreen(it) }.toRectInt()
+            val display = RectInt(0, 0, displayWidth, displayHeight)
+            val area = RectInt(
+                max(raw.left, display.left),
+                max(raw.top, display.top),
+                min(raw.right, display.right),
+                min(raw.bottom, display.bottom),
+            )
+            val side = max(1, min(area.width, area.height))
+            strokes.map { stroke ->
+                val places = stroke.points.map { point ->
+                    val px = point.x
+                    val py = point.y
+                    val base = when {
+                        point.element != null -> {
+                            val cached = elements[point.element]
+                            if (cached == null || cached.windowId != windowId) {
+                                throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
+                            }
+                            cached.bounds.centerX to cached.bounds.centerY
+                        }
+                        px != null && py != null -> pictureForPoint(windowId, raw, px, py)
+                        point.x != null || point.y != null ->
+                            throw ConnectorRefusedException("Give both x and y for a point, or neither.")
+                        else -> ((area.left + area.right) / 2) to ((area.top + area.bottom) / 2)
+                    }
+                    val x = (base.first + (point.dx * side).roundToInt())
+                        .coerceIn(area.left, max(area.left, area.right - 1))
+                    val y = (base.second + (point.dy * side).roundToInt())
+                        .coerceIn(area.top, max(area.top, area.bottom - 1))
+                    ensurePointNotCovered(window.id, x, y)
+                    x to y
+                }
+                places to stroke
+            }
+        }
+        if (prepared.size == 1 && prepared[0].second.holdMs > 0 && prepared[0].second.points.size > 1) {
+            val places = prepared[0].first
+            val stroke = prepared[0].second
+            val held = GestureDescription.StrokeDescription(
+                pathThrough(listOf(places.first())),
+                0L,
+                stroke.holdMs.toLong(),
+                true,
+            )
+            dispatchGestureSuspend(GestureDescription.Builder().addStroke(held).build())
+            var moved = false
+            try {
+                withContext(Dispatchers.Main) {
+                    if (isPaused || isLocked) throw ConnectorRefusedException("The phone stopped the gesture.")
+                    val current = requireAllowedWindow(windowId, choices)
+                    for ((x, y) in places) ensurePointNotCovered(current.id, x, y)
+                }
+                val continued = held.continueStroke(
+                    pathThrough(places),
+                    0L,
+                    stroke.ms.toLong(),
+                    false,
+                )
+                dispatchGestureSuspend(GestureDescription.Builder().addStroke(continued).build())
+                moved = true
+            } finally {
+                if (!moved) {
+                    try {
+                        val lift = held.continueStroke(
+                            pathThrough(listOf(places.first())),
+                            0L,
+                            1L,
+                            false,
+                        )
+                        dispatchGestureSuspend(GestureDescription.Builder().addStroke(lift).build())
+                    } catch (_: Exception) {
+                        // Android already ended the touch, which lifts its fingers.
+                    }
+                }
+            }
+            return "Touched ${places.size} place${if (places.size == 1) "" else "s"}."
+        }
+        val builder = GestureDescription.Builder()
+        for ((places, stroke) in prepared) {
+            val duration = (stroke.holdMs + stroke.ms).toLong().coerceAtLeast(1L)
+            val description = GestureDescription.StrokeDescription(
+                pathThrough(places),
+                stroke.startMs.toLong(),
+                duration,
+            )
+            builder.addStroke(description)
+        }
+        dispatchGestureSuspend(builder.build())
+        return "Touched ${prepared.size} finger${if (prepared.size == 1) "" else "s"}."
     }
 
     override suspend fun open(target: String, choices: ScreenChoices): String = withContext(Dispatchers.Main) {
@@ -574,6 +695,20 @@ class PhoneScreen(
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 280L)
         dispatchGestureSuspend(GestureDescription.Builder().addStroke(stroke).build())
+    }
+
+    private fun pathThrough(places: List<Pair<Int, Int>>): Path {
+        val path = Path()
+        val first = places.first()
+        path.moveTo(first.first.toFloat(), first.second.toFloat())
+        if (places.size == 1) {
+            path.lineTo(first.first.toFloat(), first.second.toFloat())
+        } else {
+            for (index in 1 until places.size) {
+                path.lineTo(places[index].first.toFloat(), places[index].second.toFloat())
+            }
+        }
+        return path
     }
 
     private suspend fun dispatchGestureSuspend(gesture: GestureDescription) {

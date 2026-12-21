@@ -715,6 +715,8 @@
       "outcome": "A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.",
       "touches": [
         "client/src/App.tsx",
+        "client/src/Computers.tsx",
+        "client/src/computerScreen.ts",
         "client/src/actions.ts"
       ],
       "dependsOn": [],
@@ -3637,10 +3639,13 @@
         "setConnectorBots"
       ],
       "sources": [
+        "client/src/Computers.tsx",
+        "client/src/computerScreen.ts",
         "client/src/connectorHandlers.ts",
         "client/src/connectors.ts"
       ],
       "tests": [
+        "client/tests/computers.test.mjs",
         "client/integration/connectors.mjs",
         "client/tests/connectors.test.mjs",
         "backend/tests/test_connectors_postgres.py"
@@ -3663,7 +3668,7 @@
           "role": "related"
         }
       ],
-      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.",
+      "gap": "Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.",
       "package": "computers-page"
     },
     {
