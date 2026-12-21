@@ -235,7 +235,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
-- [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
+- [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Wave 38 lacked PDF, isolated HTML and attachment saves. Wave 40 adds these on the branch. Native hosts offer saving instead of isolated HTML. Device checks remain open.
 - [Remove a project or a project file, and download one](capabilities.md#projectsremoval): implemented. Verify file saving and cancellation on native devices and exercise the project controls against a live server.
 
 Check before closing:
@@ -251,7 +251,7 @@ Tracking: None. Related: [#617](https://github.com/Forrest-Technologies/droverha
 
 **Paste, drop and share.** Content reaches a conversation by paste, drop or a system share, and a file can leave by the share sheet.
 
-- [Paste or drop a file into the composer](capabilities.md#filespaste-drop): missing. The composer transfer hook does nothing on every host.
+- [Paste or drop a file into the composer](capabilities.md#filespaste-drop): missing. Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.
 - [Send content into DroverHand from another app](capabilities.md#filesshare-in): missing. The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
 - [Share a file through the system sheet](capabilities.md#filesshare-out): missing. No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
 

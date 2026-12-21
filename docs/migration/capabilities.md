@@ -348,15 +348,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.preview-save
 
-**Preview a file and save it to the device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
+**Preview a file and save it to the device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
+- Gap: Wave 38 lacked PDF, isolated HTML and attachment saves. Wave 40 adds these on the branch. Native hosts offer saving instead of isolated HTML. Device checks remain open.
 - Work package: [files-projects](work-packages.md#files-projects)
+- Evidence, 2026-12-20: Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes. [client/browser/fileExperience.mjs](../../client/browser/fileExperience.mjs)
 - Tests: [client/tests/attachments.test.mjs](../../client/tests/attachments.test.mjs)
-- Current source: [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx)
+- Current source: [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx), [client/src/HtmlPreview.web.tsx](../../client/src/HtmlPreview.web.tsx), [client/src/HtmlPreview.tsx](../../client/src/HtmlPreview.tsx)
 - Old source: [src/Drover.Native/Chat/NativeFilePreviewControl.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/NativeFilePreviewControl.cs), [src/Drover.Native/Platforms/Desktop/DesktopFileDelivery.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopFileDelivery.cs), [src/Drover.Native/Platforms/WebAssembly/PlatformFiles.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/PlatformFiles.cs), [src/Shared/Android/AndroidFileDelivery.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidFileDelivery.cs)
 - Server operations: `DownloadFile`, `ReadNativeFilePreview`, `MintFilePreview`, `RevokeFilePreview`
-- Client actions: `preview`
+- Client actions: `preview`, `saveAttachment`, `openHtmlPreview`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669)
 
 ### files.exchanged
@@ -371,10 +372,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.paste-drop
 
-**Paste or drop a file into the composer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Paste or drop a file into the composer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The composer transfer hook does nothing on every host.
+- Gap: Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.
 - Work package: [sharing](work-packages.md#sharing)
+- Evidence, 2026-12-20: Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes. [client/browser/fileExperience.mjs](../../client/browser/fileExperience.mjs)
 - Current source: [client/src/attachmentHost.ts](../../client/src/attachmentHost.ts)
 - Old source: [src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs)
 - Related issues: [#836](https://github.com/Forrest-Technologies/droverhand/issues/836)

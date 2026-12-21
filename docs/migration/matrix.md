@@ -54,9 +54,9 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Attach, upload and remove files before sending](capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Offline tests | From source, web | [#1849](https://github.com/Forrest-Technologies/droverhand/issues/1849) | None |
-| [Preview a file and save it to the device](capabilities.md#filespreview-save) | Implemented | Partial | Partial | Offline tests | From source, web | None | [files-projects](work-packages.md#files-projects) |
+| [Preview a file and save it to the device](capabilities.md#filespreview-save) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [files-projects](work-packages.md#files-projects) |
 | [Files exchanged with a bot](capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Paste or drop a file into the composer](capabilities.md#filespaste-drop) | Implemented | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
+| [Paste or drop a file into the composer](capabilities.md#filespaste-drop) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
 | [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
 | [Share a file through the system sheet](capabilities.md#filesshare-out) | Implemented | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
 

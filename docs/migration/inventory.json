@@ -455,6 +455,12 @@
       "shows": "android-companion-release signed and uploaded signed-companion-apk on e499b2c. The file is not a GitHub release asset.",
       "source": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407897",
       "date": "2026-12-20"
+    },
+    "react-file-experience": {
+      "level": "sample",
+      "shows": "Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes.",
+      "source": "client/browser/fileExperience.mjs",
+      "date": "2026-12-20"
     }
   },
   "decisions": {
@@ -2089,7 +2095,7 @@
         "develop": "partial",
         "wave4": "partial"
       },
-      "tested": "offline",
+      "tested": "sample",
       "operations": [
         "DownloadFile",
         "ReadNativeFilePreview",
@@ -2097,7 +2103,9 @@
         "RevokeFilePreview"
       ],
       "actions": [
-        "preview"
+        "preview",
+        "saveAttachment",
+        "openHtmlPreview"
       ],
       "legacySources": [
         "src/Drover.Native/Chat/NativeFilePreviewControl.cs",
@@ -2106,7 +2114,9 @@
         "src/Shared/Android/AndroidFileDelivery.cs"
       ],
       "sources": [
-        "client/src/FilePreview.tsx"
+        "client/src/FilePreview.tsx",
+        "client/src/HtmlPreview.web.tsx",
+        "client/src/HtmlPreview.tsx"
       ],
       "tests": [
         "client/tests/attachments.test.mjs"
@@ -2121,8 +2131,11 @@
           "role": "related"
         }
       ],
-      "gap": "Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.",
-      "package": "files-projects"
+      "gap": "Wave 38 lacked PDF, isolated HTML and attachment saves. Wave 40 adds these on the branch. Native hosts offer saving instead of isolated HTML. Device checks remain open.",
+      "package": "files-projects",
+      "evidence": [
+        "react-file-experience"
+      ]
     },
     {
       "id": "files.exchanged",
@@ -2159,7 +2172,7 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "sample",
       "legacySources": [
         "src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs"
       ],
@@ -2172,8 +2185,11 @@
           "role": "related"
         }
       ],
-      "gap": "The composer transfer hook does nothing on every host.",
-      "package": "sharing"
+      "gap": "Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.",
+      "package": "sharing",
+      "evidence": [
+        "react-file-experience"
+      ]
     },
     {
       "id": "files.share-in",

@@ -35,9 +35,9 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Read a reply aloud](../capabilities.md#chatread-aloud) | Partial | Partial | Partial | Partial | Running server |
 | [Dictate a message](../capabilities.md#chatdictation) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
-| [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Offline tests |
+| [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
-| [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | None |
+| [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Implemented | Implemented | Implemented | Implemented | Running server |
