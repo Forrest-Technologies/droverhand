@@ -1,0 +1,8 @@
+{
+    "name": "droverhand-browser",
+    "version": "1.0.8",
+    "private": true,
+    "type": "module",
+    "description": "DroverHand Browser Manifest V3 connector for sharing selected tabs with bots.",
+    "license": "Apache-2.0"
+}

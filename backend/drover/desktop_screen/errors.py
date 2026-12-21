@@ -1,0 +1,23 @@
+"""Errors raised inside the screen host adapter. Messages are fixed app sentences."""
+
+from __future__ import annotations
+
+
+class ConnectorRefusedError(Exception):
+    """The computer refuses this screen call; the message is the sentence for the bot/person."""
+
+
+class ScreenStartError(Exception):
+    """The screen could not be started for a reason the person can act on."""
+
+
+class DriverFailedError(Exception):
+    """The screen driver failed, ended, or answered a request with an error."""
+
+
+class _ClosedError(Exception):
+    """Internal: the ScreenJobs instance was closed while this job was running."""
+
+
+class _ScreenStopped(Exception):
+    """Internal: Pause stopped an action between or during its steps."""

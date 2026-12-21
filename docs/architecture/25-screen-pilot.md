@@ -41,7 +41,7 @@ the server's floors for confirming completion and selecting an action, target or
 
 ## A paired Chromium tab
 
-With Fast computer use enabled and a ready decision model, the run can give `local_browser` a `pilot`
+With Fast computer use enabled, a ready decision model and an Allow grant for `local.browser`, the run can give `local_browser` a `pilot`
 action, a shared tab and a plan. The tab supplies the window. The server keeps the goal, guidance and future
 steps and sends the extension only the browser actions for this batch. For example, after opening a sample
 page in tab 42 the bot can ask for:
@@ -66,6 +66,16 @@ The extension uses its existing tab access checks. Clicks, typing, keys, scrolli
 Points use CSS pixels and each scroll increment is 100 CSS pixels. A batch returns the number performed,
 the new page text and controls, and a tab screenshot when requested and supported. The next decision reuses
 that response. An uncertain delivery stops the plan. Read the tab before deciding whether to repeat input.
+An Ask grant keeps ordinary browser actions available for approval. It does not offer pilot mode.
+Tree reads and screenshots have separate rule checks. A failed optional screenshot can still return
+the authorized tree. Typing requires a named control or element reference.
+
+The server gives a queue up to 100 seconds to report the result of its 90-second device budget.
+An expired claim cannot redeliver browser input. When sharing stops, the extension reports the
+confirmed prefix without a screenshot or page text. If withdrawal reaches the server before that
+report, the pilot reports takeover and warns that delivery is unconfirmed. Check the tab before
+repeating input.
+
 Older extensions can still run individual browser commands.
 
 ## One tick

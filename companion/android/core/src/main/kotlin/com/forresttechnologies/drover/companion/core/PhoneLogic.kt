@@ -20,6 +20,20 @@ object PhoneGuide {
     const val PAUSED_SENTENCE = "Paused. No bot can use this screen."
     const val OVERLAY_COVERED_SENTENCE = "Something else is over that point now. Look at the window again."
     const val STALE_ELEMENT_SENTENCE = "That element is no longer on the screen. Look at the window again."
+    const val TAKEN_BACK_SENTENCE = "The person took the screen back. Ask them before you try again."
+    const val INCOMPLETE_SENTENCE = "The job came without what it needs."
+    const val FAILED_SENTENCE = "The screen could not do that."
+    const val QUEUE_TIME_SENTENCE = "The steps took too long together, so the rest were not done."
+    const val LOCKED_QUEUE_SENTENCE = "The computer was locked, so the rest of the steps were not done."
+    const val QUEUE_MIX_SENTENCE =
+        "A queue acts by points in a picture or by the window's tree, not both. Send them as two queues."
+    const val TOUCH_SENTENCE =
+        "A touch is 1 to 5 fingers, each through 1 to 16 places, and lasts at most 30 seconds. Only a touch of one finger holds still first."
+    const val NO_TOUCH_SENTENCE = "This computer's screen takes no touches. Use a click, a key or a scroll."
+    const val BAD_PICTURE_SENTENCE = "The screen gave no picture that can be sent. Try again."
+    const val TREE_CUT_LINE = "(The rest of the tree was left out.)"
+    const val LOCKED_GUIDE_SENTENCE = "The screen locked. Look again before continuing."
+    const val DIRECTION_SENTENCE = "The direction is up, down, left or right."
 }
 
 @Serializable

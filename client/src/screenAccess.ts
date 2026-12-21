@@ -193,6 +193,29 @@ export function canUseScreen(role: string): boolean {
     return role === 'owner' || role === 'admin'
 }
 
+/** A sandbox handover uses the bot's sandbox screen. Personal computer tools stay on their peer. */
+export function isSandboxHandover(toolName: string): boolean {
+    return toolName === 'computer.handover' || toolName === 'computer_handover'
+}
+
+export function holdWords(hold: ScreenHold): string {
+    return hold.forYou
+        ? 'This bot asked you to take over this screen.'
+        : 'This bot asked another member of this space to take over this screen.'
+}
+
+/** How long to wait before the next sandbox picture: faster while driving, backing off on failure. */
+export function screenRefreshDelay(control: boolean, failures: number): number {
+    const base = control ? 1000 : 2000
+    const count = Number.isFinite(failures) ? Math.max(0, Math.min(4, Math.trunc(failures))) : 0
+    return Math.min(30000, base * 2 ** count)
+}
+
+/** Pictures are fetched only for a running sandbox the person has opened and can see. */
+export function screenLive(opened: boolean, visible: boolean, status?: ScreenStatus): boolean {
+    return opened && visible && !!status && !screenUnavailable(status) && status.state === 'running'
+}
+
 export function screenUnavailable(status: ScreenStatus): string | undefined {
     if (!status.available) return 'This server has no sandbox provider.'
     if (!status.hasSandbox) return 'This bot has no sandbox.'

@@ -1,5 +1,7 @@
 package com.forresttechnologies.drover.companion.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -75,6 +77,13 @@ interface ScreenDriver {
     suspend fun open(target: String, choices: ScreenChoices): String
     suspend fun writeClipboard(text: String): String
     suspend fun readNotifications(choices: ScreenChoices): LocalScreenNotificationsResult
+
+    /** Sends one touch: every finger of [strokes] down together, each along its own places. */
+    suspend fun touch(windowId: String, strokes: List<ScreenStroke>, choices: ScreenChoices): String =
+        throw ConnectorRefusedException(PhoneGuide.NO_TOUCH_SENTENCE)
+
+    /** Drops the geometry of the last picture of a window when a tree read replaces it. */
+    suspend fun clearPicture(windowId: String) {}
 }
 
 /**
@@ -85,7 +94,13 @@ class CompanionJobRouter(
     private val screen: ScreenDriver?,
     private val folderJobs: FolderTreeJobs?,
     private val choicesProvider: () -> ScreenChoices,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
+    private data class QueueEnd(val stop: String, val note: String?, val reason: String? = null)
+
+    private val repeatableKeys: Set<String> = setOf("up", "down", "left", "right", "page_up", "page_down")
+
     suspend fun execute(job: ConnectorJobAssignment): LocalJobOutcome {
         val req = job.request as? JsonObject ?: JsonObject(emptyMap())
         return try {
@@ -98,6 +113,8 @@ class CompanionJobRouter(
                 "screen_clipboard_read" -> FolderTreeJobs.error(PhoneGuide.CLIPBOARD_READ_REFUSAL)
                 else -> executeScreenJob(job.kind, req)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (refused: ConnectorRefusedException) {
             FolderTreeJobs.error(refused.message ?: "The phone refused that action.")
         } catch (error: Exception) {
@@ -109,9 +126,20 @@ class CompanionJobRouter(
         folderJobs ?: throw ConnectorRefusedException(FolderTreeJobs.NO_FOLDER_SENTENCE)
 
     private suspend fun executeScreenJob(kind: String, req: JsonObject): LocalJobOutcome {
-        val driver = screen ?: return FolderTreeJobs.error(
-            "This phone's screen service is off. Turn on DroverHand Companion in Android Accessibility settings.",
-        )
+        val driver = screen ?: return if (kind == "screen_queue") {
+            queueOutcome(
+                ran = 0,
+                stop = ScreenQueueStops.REFUSED,
+                note = "This phone's screen service is off. Turn on DroverHand Companion in Android Accessibility settings.",
+            )
+        } else {
+            FolderTreeJobs.error(
+                "This phone's screen service is off. Turn on DroverHand Companion in Android Accessibility settings.",
+            )
+        }
+        if (kind == "screen_queue") return executeScreenQueue(driver, req)
+        if (kind == "screen_repeat") return executeScreenRepeat(driver, req)
+
         if (driver.isPaused) return FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
         if (driver.isLocked) return FolderTreeJobs.error("${driver.phoneName} is locked.")
 
@@ -120,7 +148,7 @@ class CompanionJobRouter(
         val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
 
         if (choices.askForEachApp && kind != "screen_windows" && kind != "screen_notifications") {
-            val allowed = driver.requestConversationConsent(conversationId, botName)
+            val allowed = requestConsent(driver, conversationId, botName)
             if (!allowed) {
                 return FolderTreeJobs.error("You did not allow $botName to use ${driver.phoneName}.")
             }
@@ -185,6 +213,9 @@ class CompanionJobRouter(
                 okJson(buildJsonObject { put("ok", true); put("summary", summary) })
             }
             "screen_key" -> {
+                if (req.containsKey("repeat")) {
+                    return actionOutcome(false, PhoneGuide.INCOMPLETE_SENTENCE)
+                }
                 val keys = req.strList("keys").ifEmpty { listOfNotNull(req.str("key")) }
                 val keyName = PhoneKeys.normalize(keys).getOrThrow()
                 val summary = driver.key(req.str("window"), keyName, choices)
@@ -223,6 +254,535 @@ class CompanionJobRouter(
             else -> FolderTreeJobs.error("This phone does not support job kind '$kind'.")
         }
     }
+
+    private suspend fun executeScreenRepeat(driver: ScreenDriver, req: JsonObject): LocalJobOutcome {
+        val choices = choicesProvider()
+        if (driver.isPaused) {
+            return actionOutcome(false, PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+        }
+        val keys = req.strList("keys")
+        val repeat = req.int("repeat")
+        if (
+            repeat == null || repeat !in 2..ConnectorLimits.MAX_NAVIGATION_PRESSES ||
+            keys.size != 1 || keys[0] !in repeatableKeys
+        ) {
+            return actionOutcome(false, PhoneGuide.INCOMPLETE_SENTENCE)
+        }
+        val window = req.str("window")
+        if (window.isNullOrBlank()) {
+            return actionOutcome(false, PhoneGuide.INCOMPLETE_SENTENCE)
+        }
+        if (driver.isLocked) {
+            return actionOutcome(false, "${driver.phoneName} is locked.", ConnectorRefusalCodes.NEEDS_PERSON)
+        }
+        val conversationId = req.str("conversation").orEmpty()
+        val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
+        if (choices.askForEachApp && !requestConsent(driver, conversationId, botName)) {
+            return actionOutcome(
+                false,
+                "You did not allow $botName to use ${driver.phoneName}.",
+                ConnectorRefusalCodes.NEEDS_PERSON,
+            )
+        }
+        val normalized = try {
+            PhoneKeys.normalize(keys).getOrThrow()
+        } catch (refused: ConnectorRefusedException) {
+            return actionOutcome(false, refused.message ?: PhoneGuide.INCOMPLETE_SENTENCE, refused.reason)
+        }
+        var summary = ""
+        for (press in 0 until repeat) {
+            if (driver.isPaused) {
+                return actionOutcome(false, PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+            }
+            if (driver.isLocked) {
+                return actionOutcome(
+                    false,
+                    PhoneGuide.LOCKED_GUIDE_SENTENCE,
+                    ConnectorRefusalCodes.NEEDS_PERSON,
+                )
+            }
+            summary = try {
+                driver.key(window, normalized, choices)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ConnectorRefusedException) {
+                return actionOutcome(false, refused.message ?: PhoneGuide.FAILED_SENTENCE, refused.reason)
+            } catch (_: Exception) {
+                return actionOutcome(false, PhoneGuide.FAILED_SENTENCE)
+            }
+        }
+        return LocalJobOutcome(
+            result = buildJsonObject {
+                put("done", true)
+                put("ok", true)
+                put("summary", summary)
+            },
+            isError = false,
+        )
+    }
+
+    private suspend fun executeScreenQueue(driver: ScreenDriver, req: JsonObject): LocalJobOutcome {
+        val choices = choicesProvider()
+        if (driver.isPaused) {
+            return queueOutcome(
+                0,
+                ScreenQueueStops.REFUSED,
+                PhoneGuide.PAUSED_SENTENCE,
+                ConnectorRefusalCodes.PAUSED,
+            )
+        }
+        val spec = ScreenQueueRequest.parse(req)
+            ?: return queueOutcome(0, ScreenQueueStops.REFUSED, PhoneGuide.INCOMPLETE_SENTENCE)
+        if (spec.steps.any { it.usesPoint } && spec.steps.any { it.watches }) {
+            return queueOutcome(0, ScreenQueueStops.REFUSED, PhoneGuide.QUEUE_MIX_SENTENCE)
+        }
+        if (driver.isLocked) {
+            return queueOutcome(
+                0,
+                ScreenQueueStops.REFUSED,
+                "${driver.phoneName} is locked.",
+                ConnectorRefusalCodes.NEEDS_PERSON,
+            )
+        }
+        val conversationId = req.str("conversation").orEmpty()
+        val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
+        val started = nowMs()
+        var ran = 0
+        var ended: QueueEnd? = null
+        for ((index, step) in spec.steps.withIndex()) {
+            if (nowMs() - started >= ConnectorLimits.MAX_QUEUE_MS) {
+                ended = QueueEnd(ScreenQueueStops.TIMEOUT, PhoneGuide.QUEUE_TIME_SENTENCE)
+                break
+            }
+            if (driver.isPaused) {
+                ended = QueueEnd(
+                    ScreenQueueStops.REFUSED,
+                    PhoneGuide.PAUSED_SENTENCE,
+                    ConnectorRefusalCodes.PAUSED,
+                )
+                break
+            }
+            if (ran > 0 && driver.isLocked) {
+                ended = QueueEnd(
+                    ScreenQueueStops.REFUSED,
+                    PhoneGuide.LOCKED_QUEUE_SENTENCE,
+                    ConnectorRefusalCodes.NEEDS_PERSON,
+                )
+                break
+            }
+            if (choices.askForEachApp && !requestConsent(driver, conversationId, botName)) {
+                ended = QueueEnd(
+                    ScreenQueueStops.REFUSED,
+                    "You did not allow $botName to use ${driver.phoneName}.",
+                    ConnectorRefusalCodes.NEEDS_PERSON,
+                )
+                break
+            }
+            val failure = runQueueStep(driver, spec.window, step, index + 1, started, choices)
+            if (failure != null) {
+                ended = failure
+                break
+            }
+            ran++
+        }
+        return finishQueue(driver, spec, ran, ended ?: QueueEnd(ScreenQueueStops.DONE, null), choices)
+    }
+
+    private suspend fun runQueueStep(
+        driver: ScreenDriver,
+        window: String,
+        step: ScreenQueueStep,
+        number: Int,
+        started: Long,
+        choices: ScreenChoices,
+    ): QueueEnd? {
+        val found = mutableMapOf<String, String>()
+        if (step.watches) {
+            val watched = watchQueueStep(driver, window, step, number, started, found, choices)
+            if (watched != null) return watched
+        }
+        interruption(driver)?.let { return it }
+        if (nowMs() - started >= ConnectorLimits.MAX_QUEUE_MS) {
+            return QueueEnd(ScreenQueueStops.TIMEOUT, PhoneGuide.QUEUE_TIME_SENTENCE)
+        }
+        return try {
+            runQueueAction(driver, window, step, found, choices)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (refused: ConnectorRefusedException) {
+            val reason = refused.reason ?: if (
+                step.action == ScreenQueueActions.TYPE &&
+                refused.message?.contains("password", ignoreCase = true) == true
+            ) {
+                ConnectorRefusalCodes.NEEDS_PERSON
+            } else {
+                null
+            }
+            QueueEnd(ScreenQueueStops.REFUSED, refused.message ?: PhoneGuide.FAILED_SENTENCE, reason)
+        } catch (_: Exception) {
+            QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.FAILED_SENTENCE)
+        }
+    }
+
+    private suspend fun watchQueueStep(
+        driver: ScreenDriver,
+        window: String,
+        step: ScreenQueueStep,
+        number: Int,
+        started: Long,
+        found: MutableMap<String, String>,
+        choices: ScreenChoices,
+    ): QueueEnd? {
+        val wait = (step.waitMs ?: 0).coerceIn(0, ConnectorLimits.MAX_QUEUE_WAIT_MS).toLong()
+        val began = nowMs()
+        val names = step.namedByText()
+        while (true) {
+            interruption(driver)?.let { return it }
+            driver.clearPicture(window)
+            val tree = ScreenTreeText.read(
+                try {
+                    driver.readTree(window, null, choices)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (refused: ConnectorRefusedException) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, refused.message ?: PhoneGuide.FAILED_SENTENCE, refused.reason)
+                } catch (_: Exception) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.FAILED_SENTENCE)
+                },
+            )
+            var shown = (step.see == null || tree.shows(step.see)) &&
+                (step.gone == null || !tree.shows(step.gone))
+            found.clear()
+            if (shown) {
+                for (name in names) {
+                    val match = tree.element(name)
+                    if (match.many) {
+                        return QueueEnd(
+                            ScreenQueueStops.AMBIGUOUS,
+                            "Step $number: more than one element of the window fits \"$name\".",
+                        )
+                    }
+                    val element = match.element
+                    if (element == null) {
+                        shown = false
+                        break
+                    }
+                    found[name] = element
+                }
+            }
+            if (shown) return null
+            if (nowMs() - began >= wait || nowMs() - started >= ConnectorLimits.MAX_QUEUE_MS) {
+                return QueueEnd(
+                    ScreenQueueStops.TIMEOUT,
+                    "Step $number waited $wait ms and the window did not show what it watches for.",
+                )
+            }
+            try {
+                sleep(80L)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
+        }
+    }
+
+    private suspend fun runQueueAction(
+        driver: ScreenDriver,
+        window: String,
+        step: ScreenQueueStep,
+        found: Map<String, String>,
+        choices: ScreenChoices,
+    ): QueueEnd? {
+        val element = if (step.on == null) step.element else found[step.on]
+        when (step.action) {
+            ScreenQueueActions.CLICK -> {
+                if (element != null && (step.x != null || step.y != null)) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                }
+                if ((step.x == null) != (step.y == null)) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                }
+                if (element == null && step.x == null) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        "Give element from the window's tree, or both x and y in the last picture's pixels.",
+                    )
+                }
+                val button = step.button?.lowercase() ?: "left"
+                if (button == "middle") {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "A phone has no middle mouse button.")
+                }
+                if (button != "left" && button != "right") {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "Button must be left or right.")
+                }
+                driver.click(window, element, step.x, step.y, button, step.twice, choices)
+            }
+            ScreenQueueActions.TYPE -> {
+                val text = step.text ?: ""
+                if (text.isEmpty() || text.length > ConnectorLimits.MAX_TYPED_CHARACTERS) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        "The text to type is 1 to ${ConnectorLimits.MAX_TYPED_CHARACTERS} characters long.",
+                    )
+                }
+                if (text.any { it.code < 0x20 && it != '\n' && it != '\t' || it.code in 0x7F..0x9F }) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        "The text to type cannot hold control characters other than new lines and tabs.",
+                    )
+                }
+                if (ScreenLimits.isRefusedText(text, choices)) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "That text looks like a private key and will not be typed.")
+                }
+                driver.type(window, element, text, choices)
+            }
+            ScreenQueueActions.KEY -> {
+                val keys = step.keys.orEmpty()
+                val normalized = try {
+                    PhoneKeys.normalize(keys).getOrThrow()
+                } catch (refused: ConnectorRefusedException) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, refused.message ?: PhoneGuide.INCOMPLETE_SENTENCE, refused.reason)
+                }
+                driver.key(window, normalized, choices)
+            }
+            ScreenQueueActions.SCROLL -> {
+                val direction = step.direction?.lowercase().orEmpty()
+                if (direction !in setOf("up", "down", "left", "right")) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.DIRECTION_SENTENCE)
+                }
+                val amount = step.amount ?: 0
+                if (amount !in 1..ConnectorLimits.MAX_SCROLL_CLICKS) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        "Scroll by 1 to ${ConnectorLimits.MAX_SCROLL_CLICKS}.",
+                    )
+                }
+                if (element != null && (step.x != null || step.y != null)) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                }
+                if ((step.x == null) != (step.y == null)) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                }
+                driver.scroll(window, direction, amount, element, step.x, step.y, choices)
+            }
+            ScreenQueueActions.TOUCH -> {
+                val strokes = step.strokes.orEmpty()
+                if (strokes.isEmpty() || strokes.size > ConnectorLimits.MAX_STROKES) {
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.TOUCH_SENTENCE)
+                }
+                val fingers = mutableListOf<ScreenStroke>()
+                for (stroke in strokes) {
+                    if (
+                        stroke.points.isEmpty() || stroke.points.size > ConnectorLimits.MAX_STROKE_POINTS ||
+                        stroke.ms < 1 || stroke.startMs < 0 || stroke.holdMs < 0 ||
+                        stroke.ms.toLong() + stroke.startMs + stroke.holdMs > ConnectorLimits.MAX_TOUCH_MS ||
+                        (stroke.holdMs > 0 && strokes.size > 1)
+                    ) {
+                        return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.TOUCH_SENTENCE)
+                    }
+                    val places = mutableListOf<ScreenTouchPoint>()
+                    for (point in stroke.points) {
+                        if (!touchShare(point.dx) || !touchShare(point.dy)) {
+                            return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.TOUCH_SENTENCE)
+                        }
+                        val target = when {
+                            point.on != null -> found[point.on]?.let { id ->
+                                ScreenTouchPoint(element = id, dx = point.dx, dy = point.dy)
+                            } ?: return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.INCOMPLETE_SENTENCE)
+                            else -> ScreenTouchPoint(
+                                element = point.element,
+                                x = point.x,
+                                y = point.y,
+                                dx = point.dx,
+                                dy = point.dy,
+                            )
+                        }
+                        if (
+                            target.element != null &&
+                            (target.x != null || target.y != null)
+                        ) {
+                            return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                        }
+                        if ((target.x == null) != (target.y == null)) {
+                            return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                        }
+                        places.add(target)
+                    }
+                    fingers.add(ScreenStroke(places, stroke.ms, stroke.startMs, stroke.holdMs))
+                }
+                driver.touch(window, fingers, choices)
+            }
+            ScreenQueueActions.WAIT -> {
+                val milliseconds = step.ms ?: 0
+                if (milliseconds !in 1..ConnectorLimits.MAX_QUEUE_WAIT_MS) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        "A wait is 1 to ${ConnectorLimits.MAX_QUEUE_WAIT_MS} milliseconds.",
+                    )
+                }
+                var remaining = milliseconds.toLong()
+                while (remaining > 0) {
+                    if (driver.isPaused) {
+                        return QueueEnd(
+                            ScreenQueueStops.REFUSED,
+                            PhoneGuide.PAUSED_SENTENCE,
+                            ConnectorRefusalCodes.PAUSED,
+                        )
+                    }
+                    val chunk = minOf(remaining, 80L)
+                    sleep(chunk)
+                    remaining -= chunk
+                }
+                if (driver.isPaused) {
+                    return QueueEnd(
+                        ScreenQueueStops.REFUSED,
+                        PhoneGuide.PAUSED_SENTENCE,
+                        ConnectorRefusalCodes.PAUSED,
+                    )
+                }
+            }
+            else -> return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.INCOMPLETE_SENTENCE)
+        }
+        return null
+    }
+
+    private suspend fun finishQueue(
+        driver: ScreenDriver,
+        spec: ScreenQueueSpec,
+        ran: Int,
+        end: QueueEnd,
+        choices: ScreenChoices,
+    ): LocalJobOutcome {
+        if (
+            end.reason == ConnectorRefusalCodes.PAUSED ||
+            end.reason == ConnectorRefusalCodes.NEEDS_PERSON
+        ) {
+            return queueOutcome(ran, end.stop, end.note, end.reason)
+        }
+        fun interruptedResult(): LocalJobOutcome? = interruption(driver)?.let {
+            queueOutcome(ran, it.stop, it.note, it.reason)
+        }
+        interruptedResult()?.let { return it }
+        if (ran > 0 && spec.settleMs != null && spec.settleMs > 0) {
+            sleep(spec.settleMs.coerceAtMost(ConnectorLimits.MAX_SETTLE_MS).toLong())
+            interruptedResult()?.let { return it }
+        }
+        return try {
+            if (spec.picture) {
+                val side = (spec.side ?: ConnectorLimits.MAX_PICTURE_SIDE)
+                    .coerceIn(ConnectorLimits.MIN_PICTURE_SIDE, ConnectorLimits.MAX_PICTURE_SIDE)
+                val quality = spec.quality?.takeIf { it in 1..100 }
+                val capture = driver.look(spec.window, false, null, side, quality, choices)
+                interruptedResult()?.let { return it }
+                val bytes = capture.pictureBytes
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val (tree, truncated) = cutTree(capture.tree)
+                    queueOutcome(
+                        ran = ran,
+                        stop = end.stop,
+                        note = end.note,
+                        reason = end.reason,
+                        tree = tree,
+                        truncated = truncated,
+                        width = capture.width,
+                        height = capture.height,
+                        pictureBytes = bytes,
+                    )
+                } else {
+                    queueOutcome(
+                        ran,
+                        end.stop,
+                        end.note ?: PhoneGuide.BAD_PICTURE_SENTENCE,
+                        end.reason,
+                    )
+                }
+            } else {
+                val rawTree = driver.readTree(spec.window, null, choices)
+                interruptedResult()?.let { return it }
+                val (tree, truncated) = cutTree(rawTree)
+                queueOutcome(
+                    ran = ran,
+                    stop = end.stop,
+                    note = end.note,
+                    reason = end.reason,
+                    tree = tree,
+                    truncated = truncated,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (refused: ConnectorRefusedException) {
+            queueOutcome(ran, end.stop, end.note ?: refused.message ?: PhoneGuide.FAILED_SENTENCE, end.reason)
+        } catch (_: Exception) {
+            queueOutcome(ran, end.stop, end.note ?: PhoneGuide.FAILED_SENTENCE, end.reason)
+        }
+    }
+
+    private fun interruption(driver: ScreenDriver): QueueEnd? = try {
+        when {
+            driver.isPaused -> QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+            driver.isLocked -> QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.LOCKED_QUEUE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
+            else -> null
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.FAILED_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
+    }
+
+    private fun cutTree(tree: String?): Pair<String?, Boolean> {
+        if (tree.isNullOrBlank()) return null to false
+        if (tree.length <= ConnectorLimits.MAX_TREE_CHARACTERS) return tree to false
+        var length = ConnectorLimits.MAX_TREE_CHARACTERS
+        if (length > 1 && tree[length - 1].isHighSurrogate()) length--
+        return "${tree.substring(0, length)}\n${PhoneGuide.TREE_CUT_LINE}" to true
+    }
+
+    private fun queueOutcome(
+        ran: Int,
+        stop: String,
+        note: String? = null,
+        reason: String? = null,
+        tree: String? = null,
+        truncated: Boolean = false,
+        width: Int? = null,
+        height: Int? = null,
+        pictureBytes: ByteArray? = null,
+    ): LocalJobOutcome = LocalJobOutcome(
+        result = buildJsonObject {
+            put("ran", ran)
+            put("stop", stop)
+            if (note != null) put("note", note)
+            if (reason != null) put("reason", reason)
+            if (tree != null) put("tree", tree)
+            if (truncated) put("truncated", true)
+            if (width != null) put("width", width)
+            if (height != null) put("height", height)
+        },
+        isError = false,
+        pictureBytes = pictureBytes,
+    )
+
+    private fun actionOutcome(done: Boolean, note: String? = null, reason: String? = null): LocalJobOutcome =
+        LocalJobOutcome(
+            result = buildJsonObject {
+                put("done", done)
+                put("ok", done)
+                if (!done) {
+                    if (note != null) put("note", note)
+                    if (reason != null) put("reason", reason)
+                }
+            },
+            isError = false,
+        )
+
+    private suspend fun requestConsent(driver: ScreenDriver, conversationId: String, botName: String): Boolean =
+        try {
+            driver.requestConversationConsent(conversationId, botName)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
 
     private fun okJson(element: JsonElement): LocalJobOutcome = LocalJobOutcome(result = element, isError = false)
 

@@ -45,6 +45,24 @@ export type CrewTool = {
 
 export type ApprovalChoice = { level: string; locked: boolean }
 
+/** Search individual tools without changing the groups used to review or save grants. */
+export function toolSearchRows<Group extends { name: string; tools: CrewTool[] }>(
+    groups: Group[],
+    query: string,
+): (CrewTool | Group)[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+    if (!terms.length) {
+        return groups.map((group) => (group.tools.length === 1 ? group.tools[0] : group))
+    }
+    return groups.flatMap((group) =>
+        group.tools.filter((tool) => {
+            const fields = [tool.title, tool.name, tool.description, tool.connectionName, group.name]
+            const searchable = fields.join(' ').toLowerCase()
+            return terms.every((term) => searchable.includes(term))
+        }),
+    )
+}
+
 export function botIdOf(args: Record<string, unknown>): string {
     return idOf(args.bot, 'Choose a bot first.')
 }

@@ -1,0 +1,642 @@
+import { ConnectorClient, ConnectorError } from "./connector-client.js";
+import { approve, decisionMatches, defaultSettings, mayRun, normalizeSettings, validBrowserJob, waitForDecision } from "./consent.js";
+import { execute, forgetAll, release, share, setStopHandler } from "./control.js";
+import { supportsDebugger } from "./mobile.js";
+import { extensionStorage } from "./storage.js";
+
+const POLL_ALARM = "drover-browser-poll";
+const HEARTBEAT_MS = 15_000;
+const RETRY_MS = 5_000;
+const MAX_ATTEMPTED_JOBS = 64;
+const RESULT_ATTEMPTS = 2;
+const RESULT_RETRY_MS = 200;
+const WITHDRAW_GRACE_MS = 2_000;
+const POPUP_URL = chrome.runtime.getURL("popup.html");
+const client = new ConnectorClient({ storage: extensionStorage });
+
+let settings = defaultSettings();
+let initialization = null;
+let polling = null;
+let pollController = null;
+let active = null;
+let status = "Starting";
+let retryTimer = null;
+let reportedEnabled = null;
+let withdrawing = Promise.resolve();
+let resuming = false;
+let stateReporting = Promise.resolve();
+let failedPolls = 0;
+let nextWakeDelay = null;
+
+chrome.runtime.onInstalled.addListener(() => void ensureInitialized().then(wake));
+chrome.runtime.onStartup.addListener(() => void ensureInitialized().then(wake));
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === POLL_ALARM) {
+        void wake();
+    }
+});
+chrome.notifications?.onClicked?.addListener((notificationId) => {
+    if (notificationId === active?.notificationId && typeof chrome.action?.openPopup === "function") {
+        void chrome.action.openPopup().catch(() => undefined);
+    }
+});
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "stop-browser-control" && sender.id === chrome.runtime.id && Number.isInteger(sender.tab?.id)) {
+        void ensureInitialized()
+            .then(() => stopAccess("Access paused from the controlled page."))
+            .then(() => sendResponse({ ok: true }))
+            .catch((error) => sendResponse({ ok: false, error: visibleError(error) }));
+        return true;
+    }
+    if (!isPopup(sender)) {
+        sendResponse({ ok: false, error: "This message did not come from the DroverHand popup." });
+        return false;
+    }
+    void ensureInitialized()
+        .then(() => handlePopup(message))
+        .then(sendResponse)
+        .catch((error) => sendResponse({ ok: false, error: visibleError(error) }));
+    return true;
+});
+
+if (typeof setStopHandler === "function") {
+    setStopHandler(() => stopAccess("Access paused from the controlled page."));
+}
+
+void ensureInitialized().then(wake);
+
+function ensureInitialized() {
+    initialization ??= initialize();
+    return initialization;
+}
+
+async function initialize() {
+    await extensionStorage.protect();
+    settings = normalizeSettings(await extensionStorage.loadSettings());
+    await client.load();
+    if (!client.paired) {
+        status = "Not connected";
+        settings = defaultSettings();
+        await extensionStorage.clearAttemptedJobs();
+        await forgetAll();
+    } else if (settings.paused || settings.blocked) {
+        status = settings.blocked ? "Blocked" : "Paused";
+        if (settings.blocked) await forgetAll();
+        else await release();
+    }
+    await chrome.alarms.create(POLL_ALARM, { periodInMinutes: 0.5 });
+}
+
+async function wake() {
+    await ensureInitialized();
+    if (resuming) return;
+    if (!compatible()) {
+        status = "Browser tab control is unavailable";
+        await reportState(false).catch(() => undefined);
+        await updateAction();
+        return;
+    }
+    if (client.paired && (settings.paused || settings.blocked)) {
+        await reportState(false).catch(() => undefined);
+        await updateAction();
+        return;
+    }
+    if (!client.paired || polling || active) {
+        await updateAction();
+        return;
+    }
+
+    polling = pollOnce();
+    try {
+        await polling;
+    } finally {
+        polling = null;
+        if (nextWakeDelay !== null) {
+            const delay = nextWakeDelay;
+            nextWakeDelay = null;
+            scheduleWake(delay);
+        }
+    }
+}
+
+async function pollOnce() {
+    pollController = new AbortController();
+    try {
+        await reportState(true);
+        if (settings.paused || settings.blocked || pollController.signal.aborted) {
+            return;
+        }
+        status = "Connected";
+        const job = await client.claim(pollController.signal);
+        if (settings.paused || settings.blocked || pollController.signal.aborted) return;
+        failedPolls = 0;
+        if (job) {
+            await handleJob(job);
+        }
+        nextWakeDelay = 0;
+    } catch (error) {
+        if (error?.name === "AbortError" || pollController.signal.aborted) {
+            return;
+        }
+        if (error instanceof ConnectorError && error.code === "removed") {
+            status = error.message;
+            settings = defaultSettings();
+            await extensionStorage.saveSettings(settings);
+            reportedEnabled = null;
+            await extensionStorage.clearAttemptedJobs();
+            await forgetAll();
+        } else {
+            status = "Cannot reach the server. Trying again.";
+            nextWakeDelay = failedPolls++ === 0 ? 0 : RETRY_MS;
+        }
+    } finally {
+        pollController = null;
+        await updateAction();
+    }
+}
+
+async function handleJob(job) {
+    if (!validBrowserJob(job)) {
+        await refuse(job, "This browser accepts browser jobs only from an attended, private conversation.");
+        return;
+    }
+
+    const controller = new AbortController();
+    const finished = deferred();
+    active = {
+        job,
+        controller,
+        finished,
+        stopReason: null,
+        failure: null,
+        terminal: false,
+        decision: null,
+        notificationId: null,
+    };
+    let heartbeat = Promise.resolve();
+    let attempted = false;
+    let executed = false;
+    let settled = null;
+    try {
+        if (!await client.heartbeat(job, controller.signal)) {
+            controller.abort();
+            await release();
+            return;
+        }
+        heartbeat = keepAlive(job, controller);
+        if (!mayRun(settings, job.request)) {
+            const allowed = await ask(job.request);
+            if (!allowed) {
+                await refuse(job, "The person did not allow this browser request.");
+                return;
+            }
+            settings = approve(settings, job.request);
+            await extensionStorage.saveSettings(settings);
+        }
+
+        if (settings.paused || settings.blocked || !mayRun(settings, job.request)
+            || !await client.heartbeat(job, controller.signal)) {
+            controller.abort();
+            await release();
+            return;
+        }
+        if (settings.paused || settings.blocked || !mayRun(settings, job.request)) {
+            controller.abort();
+            return;
+        }
+
+        // Record the job before any page action. If the worker or browser stops before delivery,
+        // a later claim of the same job fails closed instead of replaying input.
+        if (!await markAttempted(job)) {
+            await refuse(job, "The browser stopped while this request was running. Read the tab before trying again.");
+            return;
+        }
+        attempted = true;
+        status = `${botName(job.request)} is controlling this browser`;
+        await updateAction();
+        const result = await execute({ ...job.request, origin: client.credential.origin }, controller.signal);
+        executed = true;
+        if (!active?.terminal) {
+            const picture = typeof result?.picture === "string" ? result.picture : null;
+            const answer = picture ? { ...result, picture: undefined } : result;
+            settled = await deliverResult(job, answer, false, picture);
+        }
+    } catch (error) {
+        if (error instanceof ConnectorError && error.code === "removed") {
+            throw error;
+        }
+        if (error?.name === "AbortError" && active?.failure) {
+            throw active.failure;
+        }
+        if (!active?.terminal) {
+            if (executed) {
+                // Input may already have run. Never replace its result with a synthetic error.
+                settled ??= { state: "ambiguous" };
+            } else if (error?.name === "AbortError" && active?.stopReason) {
+                settled = await deliverResult(job, { error: active.stopReason, reason: "paused" }, true, null);
+            } else if (error?.name !== "AbortError") {
+                settled = await deliverResult(job, { error: visibleError(error) }, true, null);
+            }
+        }
+    } finally {
+        controller.abort();
+        await heartbeat.catch(() => undefined);
+        try {
+            const clearMarker = active?.terminal === true
+                || settled?.state === "delivered" || settled?.state === "terminal";
+            if (attempted && clearMarker) {
+                await finishAttempt(job).catch(() => undefined);
+            }
+            if (active?.notificationId) {
+                await chrome.notifications?.clear?.(active.notificationId).catch(() => undefined);
+            }
+        } finally {
+            active = null;
+            if (!settings.paused && !settings.blocked) status = "Connected";
+            await updateAction().catch(() => undefined);
+            finished.resolve();
+        }
+    }
+}
+
+async function deliverResult(job, result, isError, picture) {
+    for (let attempt = 1; attempt <= RESULT_ATTEMPTS; attempt++) {
+        let outcome;
+        try {
+            // Withdrawal also fences a retry scheduled before the person pressed Stop.
+            // Only a progress acknowledgement may cross that boundary.
+            if (active?.terminal) return { state: "terminal" };
+            if (active?.controller.signal.aborted) {
+                if (!active.stopReason) return { state: "ambiguous" };
+                const stopped = job.request.action === "pilot" && Number.isInteger(result?.ran)
+                    ? { ran: result.ran, stop: "refused", reason: "paused" }
+                    : { reason: "paused", error: active.stopReason };
+                outcome = await client.resultOutcome(job, stopped, !Number.isInteger(stopped.ran), null);
+            } else {
+                outcome = await client.resultOutcome(job, result, isError, picture, active?.controller.signal);
+            }
+        } catch (error) {
+            if (error instanceof ConnectorError && error.code === "removed") {
+                throw error;
+            }
+            if (error instanceof ConnectorError && error.code === "changed") {
+                return { state: "ambiguous" };
+            }
+            if (attempt < RESULT_ATTEMPTS) {
+                await pause(RESULT_RETRY_MS);
+                continue;
+            }
+            return { state: "ambiguous" };
+        }
+        if (outcome.state === "retryable" && attempt < RESULT_ATTEMPTS) {
+            await pause(RESULT_RETRY_MS);
+            continue;
+        }
+        return outcome.state === "retryable" ? { state: "ambiguous", status: outcome.status } : outcome;
+    }
+    return { state: "ambiguous" };
+}
+
+function pause(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+async function markAttempted(job) {
+    const jobs = await extensionStorage.loadAttemptedJobs();
+    if (jobs.some(item => item?.id === job.id)) {
+        return false;
+    }
+    // Never evict an ambiguous attempt. A restarted worker or lost reply could otherwise replay input.
+    if (jobs.length >= MAX_ATTEMPTED_JOBS) {
+        throw new Error("Too many interrupted jobs. Disconnect and pair this browser again.");
+    }
+    await extensionStorage.saveAttemptedJobs([...jobs, { id: job.id }]);
+    return true;
+}
+
+async function finishAttempt(job) {
+    const jobs = await extensionStorage.loadAttemptedJobs();
+    const next = jobs.filter(item => item?.id !== job.id);
+    if (next.length === jobs.length) {
+        return;
+    }
+    if (next.length === 0) {
+        await extensionStorage.clearAttemptedJobs();
+    } else {
+        await extensionStorage.saveAttemptedJobs(next);
+    }
+}
+
+async function ask(request) {
+    status = `${botName(request)} requests browser access`;
+    active.notificationId = `drover-browser-${active.job.id}`;
+    const decision = { ...deferred(), nonce: crypto.randomUUID(), jobId: active.job.id };
+    active.decision = decision;
+    await updateAction();
+    await chrome.notifications?.create?.(active.notificationId, {
+        type: "basic",
+        iconUrl: "icon128.png",
+        title: "Browser access requested",
+        message: `${botName(request)} asks to control shared tabs. Open DroverHand Browser to allow or deny it.`,
+        priority: 2,
+        requireInteraction: true,
+    }).catch(() => undefined);
+    return waitForDecision(decision, active.controller.signal);
+}
+
+async function keepAlive(job, controller) {
+    try {
+        while (!controller.signal.aborted) {
+            await delay(HEARTBEAT_MS, controller.signal);
+            const outcome = await client.heartbeatOutcome(job, controller.signal);
+            if (outcome.state === "continue") {
+                continue;
+            }
+            if (active?.job.id === job.id) {
+                if (outcome.state === "cancelled" || outcome.state === "terminal") {
+                    active.terminal = true;
+                } else {
+                    active.failure = new ConnectorError(
+                        `The server refused this browser job heartbeat (${outcome.status}).`, "network");
+                }
+            }
+            controller.abort();
+            await release();
+            return;
+        }
+    } catch (error) {
+        if (error?.name !== "AbortError") {
+            if (active?.job.id === job.id) {
+                active.failure = error;
+            }
+            controller.abort();
+            await release();
+        }
+    }
+}
+
+async function refuse(job, sentence) {
+    try {
+        return await client.result(job, { error: sentence }, true);
+    } catch {
+        return false;
+    }
+}
+
+function stopAccess(reason, block = false) {
+    // Cancel locally at once. Resume also waits for debugger teardown and withdrawal of outstanding jobs.
+    withdrawing = withdraw(reason, block);
+    return withdrawing;
+}
+
+async function withdraw(reason, block) {
+    settings = block ? { ...defaultSettings(), paused: true, blocked: true } : { ...settings, paused: true };
+    const current = active;
+    if (current) {
+        current.stopReason = reason;
+        current.decision?.resolve(false);
+        current.decision = null;
+        current.controller.abort();
+    }
+    pollController?.abort();
+    clearTimeout(retryTimer);
+    nextWakeDelay = null;
+    status = "Stopping";
+    await extensionStorage.saveSettings(settings);
+    const locallyStopped = block ? forgetAll() : release();
+    // The server ends unfinished browser jobs when browserEnabled becomes false.
+    // Give the active job a bounded chance to deliver its confirmed result first.
+    if (current) await waitForSettlement(current);
+    const withdrawn = reportState(false).catch(() => undefined);
+    await Promise.all([locallyStopped, withdrawn]);
+    status = settings.blocked ? "Blocked" : "Paused";
+    await updateAction();
+    await withdrawn;
+}
+
+async function waitForSettlement(current) {
+    let timer;
+    try {
+        await Promise.race([
+            current.finished.promise,
+            new Promise(resolve => { timer = setTimeout(resolve, WITHDRAW_GRACE_MS); }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function resumeAccess() {
+    if (!compatible()) throw new Error("This browser does not expose tab control to add-ons.");
+    const stopped = withdrawing;
+    const checkStop = () => {
+        if (stopped !== withdrawing) throw new Error("Browser access changed while it was resuming.");
+    };
+    await stopped;
+    checkStop();
+    if (!client.paired) throw new Error("Pair this browser again to resume access.");
+    // An offline pause has to withdraw old jobs before this browser can start polling again.
+    await reportState(false);
+    checkStop();
+    try {
+        await reportState(true);
+        checkStop();
+        const resumed = { ...settings, paused: false, blocked: false };
+        await extensionStorage.saveSettings(resumed);
+        checkStop();
+        settings = resumed;
+    } catch (error) {
+        // The server may have applied a change even if its reply never reached us.
+        if (stopped === withdrawing) await reportState(false).catch(() => undefined);
+        throw error;
+    }
+    status = "Connected";
+    requestWake(0);
+}
+
+async function handlePopup(message) {
+    if (!message || typeof message.type !== "string") {
+        throw new Error("The popup message was invalid.");
+    }
+    if (message.type === "state") {
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "pair") {
+        if (!compatible()) {
+            throw new Error("This browser does not expose tab control to add-ons.");
+        }
+        if (client.paired) {
+            throw new Error("This browser is already paired.");
+        }
+        await extensionStorage.clearAttemptedJobs();
+        await forgetAll();
+        const credential = await client.pair({
+            origin: message.origin,
+            code: String(message.code ?? ""),
+            name: String(message.name ?? ""),
+            version: chrome.runtime.getManifest().version,
+        });
+        settings = defaultSettings();
+        await extensionStorage.saveSettings(settings);
+        reportedEnabled = null;
+        // Pairing has already succeeded. A deployment between pair and state must not lose server access.
+        status = "Connecting";
+        requestWake(0);
+        return { ok: true, state: publicState(), credential };
+    }
+    if (message.type === "mode") {
+        if (resuming) throw new Error("Wait for browser access to resume, then change its mode.");
+        if (!client.paired || settings.blocked) throw new Error("Resume browser access before changing its mode.");
+        const mode = message.mode === "auto" ? "auto" : "ask";
+        if (settings.mode === "auto" && mode === "ask" && active) {
+            active.stopReason = "The person changed browser access to ask first.";
+            active.decision?.resolve(false);
+            active.decision = null;
+            active.controller.abort();
+            await release();
+        }
+        settings = { ...settings, mode, approvals: [] };
+        await extensionStorage.saveSettings(settings);
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "pause") {
+        await stopAccess("The person paused browser access.");
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "resume") {
+        if (resuming) throw new Error("Browser access is already resuming.");
+        resuming = true;
+        try {
+            await resumeAccess();
+            return { ok: true, state: publicState() };
+        } finally {
+            resuming = false;
+        }
+    }
+    if (message.type === "block") {
+        await stopAccess("The person blocked browser access.", true);
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "decide") {
+        if (!decisionMatches(active?.decision, message)) {
+            throw new Error("There is no browser request waiting for an answer.");
+        }
+        const decision = active.decision;
+        active.decision = null;
+        decision.resolve(message.allow === true);
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "share") {
+        if (!client.paired || settings.paused || settings.blocked) {
+            throw new Error("Connect and allow access before sharing a tab.");
+        }
+        await share(Number(message.tabId), client.credential.origin);
+        return { ok: true, state: publicState() };
+    }
+    if (message.type === "disconnect") {
+        await stopAccess("The person disconnected this browser.");
+        const origin = client.credential?.origin;
+        const removed = await client.disconnect().then(() => true, () => false);
+        await extensionStorage.clearAttemptedJobs();
+        await forgetAll();
+        await extensionStorage.clearSettings();
+        settings = defaultSettings();
+        status = "Not connected";
+        await updateAction();
+        return { ok: true, state: publicState(), origin, removed };
+    }
+    throw new Error("The popup message was not recognized.");
+}
+
+function publicState() {
+    const credential = client.credential;
+    return {
+        paired: client.paired,
+        compatible: compatible(),
+        credential,
+        mode: settings.mode,
+        paused: settings.paused,
+        resuming,
+        blocked: settings.blocked,
+        status,
+        pending: active?.decision ? {
+            bot: botName(active.job.request),
+            action: String(active.job.request.action ?? "use this browser").slice(0, 80),
+            jobId: active.decision.jobId,
+            nonce: active.decision.nonce,
+        } : null,
+        controlling: Boolean(active && !active.decision),
+    };
+}
+
+async function updateAction() {
+    if (!chrome.action) {
+        return;
+    }
+    const waiting = Boolean(active?.decision);
+    await chrome.action.setBadgeText?.({ text: waiting ? "1" : active ? "ON" : settings.blocked ? "×" : settings.paused ? "Ⅱ" : "" });
+    await chrome.action.setBadgeBackgroundColor?.({ color: waiting ? "#F5B84B" : active ? "#43B581" : "#936DFF" });
+    await chrome.action.setTitle?.({ title: `DroverHand Browser — ${status}` });
+}
+
+function botName(request) {
+    const name = typeof request?.bot === "string"
+        ? request.bot.replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim()
+        : "";
+    return name.slice(0, 80) || "A bot";
+}
+
+function isPopup(sender) {
+    return sender.id === chrome.runtime.id && sender.url === POPUP_URL;
+}
+
+function compatible() {
+    return Boolean(chrome.tabs && (supportsDebugger() || typeof chrome.scripting?.executeScript === "function"));
+}
+
+function scheduleWake(milliseconds) {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => void wake(), milliseconds);
+}
+
+function requestWake(milliseconds) {
+    if (polling) {
+        nextWakeDelay = nextWakeDelay === null ? milliseconds : Math.min(nextWakeDelay, milliseconds);
+    } else {
+        scheduleWake(milliseconds);
+    }
+}
+
+function delay(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+        const timeout = setTimeout(resolve, milliseconds);
+        signal.addEventListener("abort", () => {
+            clearTimeout(timeout);
+            reject(new DOMException("Stopped", "AbortError"));
+        }, { once: true });
+    });
+}
+
+function reportState(enabled) {
+    const before = stateReporting.catch(() => undefined);
+    stateReporting = before.then(async () => {
+        if (reportedEnabled === enabled || !client.paired) {
+            return;
+        }
+        // A dropped response can hide a successful state change. Retry even if the next request reverses it.
+        reportedEnabled = null;
+        await client.sendState(enabled);
+        reportedEnabled = enabled;
+    });
+    return stateReporting;
+}
+
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+}
+
+function visibleError(error) {
+    return typeof error?.message === "string" && error.message ? error.message : "The browser request failed.";
+}

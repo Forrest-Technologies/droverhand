@@ -29,6 +29,7 @@ _SCREEN = frozenset(
         "local.clipboard_write",
         "local.notifications",
         "local.pilot",
+        "local.browser",
     }
 )
 
@@ -92,12 +93,14 @@ async def resolve_connection(
     requested = arguments.get("computer")
     if not scope or (requested is not None and not isinstance(requested, str)):
         return None
+    canonical = catalog_name(name)
     rows = await connection.fetch(
         """SELECT c.id,c.name,b.name bot_name,root.trigger='schedule' routine,
                   h.audience_user_id<>root.principal_user_id shared,
-                  EXISTS(SELECT 1 FROM connector_thread_approvals a
-                      WHERE a.connector_id=c.id AND a.thread_id=h.id AND a.bot_id=root.bot_id
-                        AND a.scope=$2 AND (a.approved_shared OR h.audience_user_id=root.principal_user_id)) approved,
+                  CASE WHEN c.platform='browser' AND $3='local.browser' THEN true
+                       ELSE EXISTS(SELECT 1 FROM connector_thread_approvals a
+                         WHERE a.connector_id=c.id AND a.thread_id=h.id AND a.bot_id=root.bot_id
+                           AND a.scope=$2 AND (a.approved_shared OR h.audience_user_id=root.principal_user_id)) END approved,
                   EXISTS(SELECT 1 FROM unnest(ARRAY[r.bot_id,root.bot_id]) AS bots(id)
                      CROSS JOIN LATERAL effective_grants(bots.id) g
                      JOIN tools tool ON tool.id=g.tool_id
@@ -112,7 +115,9 @@ async def resolve_connection(
              AND (h.audience_user_id=root.principal_user_id OR c.allow_shared)
              AND (NOT c.only_chosen_bots OR EXISTS(SELECT 1 FROM connector_bots cb
                   WHERE cb.connector_id=c.id AND cb.bot_id=r.bot_id))
-             AND (c.platform<>'browser' OR ($3='local.pilot' AND h.audience_user_id=root.principal_user_id))
+             AND (c.platform<>'browser' OR ($3 IN ('local.pilot','local.browser')
+                  AND h.audience_user_id=root.principal_user_id))
+             AND ($3<>'local.browser' OR c.platform='browser')
              AND ($2='folder' OR c.screen IS NOT NULL OR c.platform='browser')
              AND (root.trigger='message' OR (
                  root.trigger='schedule' AND $2='folder' AND c.allow_routines
@@ -125,10 +130,14 @@ async def resolve_connection(
            ORDER BY c.id""",
         run,
         scope,
-        name,
+        canonical,
     )
     if requested:
-        rows = [row for row in rows if row["name"].casefold() == requested.casefold()]
+        rows = [
+            row
+            for row in rows
+            if row["name"].casefold() == requested.casefold() or str(row["id"]) == requested
+        ]
     if len(rows) != 1:
         return None
     row = rows[0]

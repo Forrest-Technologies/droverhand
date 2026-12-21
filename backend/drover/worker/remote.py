@@ -34,6 +34,7 @@ from drover.voice.providers import BlandPhoneProvider
 from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
 from drover.websearch import tool as web_search
+from drover.worker.browser_pilot import is_browser_pilot, prepare_browser_pilot
 from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
 from drover.worker.publication import PendingFile
@@ -246,30 +247,34 @@ class Remote:
             )
             if not root:
                 raise PilotPlanError("The root conversation is no longer available.")
-            if tool.name == "local.pilot":
+            if tool.name == "local.pilot" or (
+                tool.name == "local.browser" and is_browser_pilot(request.arguments)
+            ):
                 pilot = LocalPilot(
                     self.pool,
                     ConnectorBroker(self.pool, ScreenPreviews(), self.policy),
                     self.policy,
                     self.vault,
                 )
-                plan = await pilot.prepare(
-                    work,
-                    PilotContext(
-                        c.space,
-                        c.user,
-                        c.audience,
-                        c.bot,
-                        c.thread,
-                        c.run,
-                        call,
-                        c.owner,
-                        c.attempt,
-                        unattended=root["trigger"] != "message",
-                        shared=root["audience_user_id"] != c.user,
-                    ),
-                    request.arguments,
+                context = PilotContext(
+                    c.space,
+                    c.user,
+                    c.audience,
+                    c.bot,
+                    c.thread,
+                    c.run,
+                    call,
+                    c.owner,
+                    c.attempt,
+                    unattended=root["trigger"] != "message",
+                    shared=root["audience_user_id"] != c.user,
                 )
+                if tool.name == "local.pilot":
+                    plan = await pilot.prepare(work, context, request.arguments)
+                else:
+                    plan = await prepare_browser_pilot(
+                        work, context, request.arguments, self.policy
+                    )
                 return lambda: pilot.invoke(plan)
             local = ConnectorCall(
                 c.space,

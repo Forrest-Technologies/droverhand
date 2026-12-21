@@ -40,6 +40,7 @@ import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import Connections from './Connections'
+import Computers from './Computers'
 import FirstAccount from './FirstAccount'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
@@ -50,7 +51,7 @@ import Inbox from './Inbox'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
 
-const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Settings'] as const
+const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'] as const
 type Tab = (typeof choices)[number]
 
 const closedSetup: SetupStatus = { open: false, requiresCode: false }
@@ -654,7 +655,11 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                       }
             }
         >
-            <Icon name={t} color={tab === t ? c.intent : c.sub} size={22} />
+            <Icon
+                name={t}
+                color={tab === t ? c.intent : c.sub}
+                size={22}
+            />
             {(wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
                 <Text
                     numberOfLines={1}
@@ -875,6 +880,8 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                         )}
                         {creating ? (
                             form
+                        ) : tab === 'Computers' ? (
+                            <Computers request={request} space={space.name} origin={address} />
                         ) : tab === 'Connections' ? (
                             <Connections request={request} space={space.name} manage={canManage} />
                         ) : project && tab === 'Projects' ? (

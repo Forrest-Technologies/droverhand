@@ -1,0 +1,28 @@
+{
+  "plan": {
+    "window": "7",
+    "goal": "Review filters",
+    "steps": [
+      {"intent": "Expand filters", "do": "tap", "on": "Filters", "routine": true},
+      {"intent": "Wait for the panel", "do": "wait", "ms": 50, "routine": true}
+    ]
+  },
+  "steps": [
+    {"do": "click", "on": "Filters", "button": "left", "twice": false, "waitMs": 2000},
+    {"do": "wait", "ms": 50}
+  ],
+  "jobs": [
+    {"stored": "screen_look", "request": {"window": "7", "treeOnly": true}, "claimed": "screen_tree"},
+    {"stored": "screen_look", "request": {"window": "7", "treeOnly": false}, "claimed": "screen_look"},
+    {"stored": "screen_key", "request": {"window": "7", "keys": ["page_down"], "repeat": 3}, "claimed": "screen_repeat"},
+    {"stored": "screen_key", "request": {"window": "7", "keys": ["page_down"]}, "claimed": "screen_key"},
+    {"stored": "screen_click", "request": {"window": "7", "element": "Filters"}, "claimed": "screen_click"},
+    {"stored": "browser", "request": {"tab": 7, "action": "pilot", "steps": [], "picture": false}, "claimed": "browser"}
+  ],
+  "responses": [
+    {"ran": 2, "stop": "done", "tree": "Filters expanded"},
+    {"ran": 1, "stop": "refused", "tree": "Stopped by user"},
+    {"ran": 0, "stop": "timeout", "tree": "Loading"},
+    {"ran": 0, "stop": "ambiguous", "tree": "Filters\nFilters"}
+  ]
+}

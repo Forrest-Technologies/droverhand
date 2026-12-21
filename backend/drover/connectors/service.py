@@ -24,6 +24,7 @@ from drover.connectors.contracts import (
     PairConnectorRequest,
 )
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data.wakes import JOB_CHANNEL
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
@@ -216,6 +217,19 @@ class Connectors:
             last_seen = row["last_seen_at"]
             write_seen = last_seen is None or now - last_seen >= LAST_SEEN_WRITE_INTERVAL
             if browser and not request.browserEnabled:
+                # Withdrawal can race the extension's last acknowledgement. Preserve any
+                # completed reply and never infer how many unacknowledged inputs landed.
+                await work.connection.execute(
+                    """WITH stopped AS (
+                           UPDATE connector_jobs SET status='done',lease_expires_at=NULL,
+                             result='{"isError":true,"result":{"reason":"paused",
+                               "note":"Browser sharing stopped. Check the tab before repeating any action."}}'::jsonb
+                           WHERE connector_id=$1 AND kind='browser' AND request->>'action'='pilot'
+                             AND status<>'done' RETURNING id
+                       ) SELECT pg_notify($2,replace(id::text,'-','')) FROM stopped""",
+                    identity.connector_id,
+                    JOB_CHANNEL,
+                )
                 await work.connection.execute(
                     "DELETE FROM connector_jobs WHERE connector_id=$1 AND status<>'done'",
                     identity.connector_id,

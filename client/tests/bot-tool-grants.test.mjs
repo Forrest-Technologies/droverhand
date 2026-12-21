@@ -2,6 +2,7 @@ import { groupOptions, toolGroups } from '../src/toolGroups.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { ApiError } from '../src/http.ts'
 import { botLevels } from '../src/approvals.ts'
 import { botToolGrantActions, handleBotToolGrant } from '../src/botToolGrantHandlers.ts'
@@ -20,6 +21,7 @@ import {
     refuseReview,
     refuseSpaceLevel,
     spaceLevelProblem,
+    toolSearchRows,
 } from '../src/botToolGrants.ts'
 import { readApprovals } from '../src/botEditor.ts'
 
@@ -599,4 +601,68 @@ test('bulk changes reject duplicate targets and missing or unexpected acknowledg
     await assert.rejects(save(), /Unexpected access/)
     response = [response[0], response[0]]
     await assert.rejects(save(), /Unexpected access/)
+})
+
+test('tool search matches names, descriptions and categories while grants stay unchanged', () => {
+    const rows = readBotTools([
+        ...childTools(),
+        tool({
+            toolId: ids.bot,
+            name: 'local.list_files',
+            title: 'List files',
+            description: 'Lists files in a shared folder.',
+            grant: 'ask',
+        }),
+        tool({
+            toolId: ids.space,
+            name: 'notes.write',
+            title: 'Write a note',
+            description: 'Appends to the notes server.',
+            source: 'connection',
+            connectionId: ids.connection,
+            connectionName: 'Notes',
+            grant: 'allow',
+            ceiling: 'allow',
+        }),
+    ])
+    const groups = toolGroups(rows)
+    const titles = (query) =>
+        toolSearchRows(groups, query).map((row) => ('tools' in row ? row.name : row.title))
+    const snapshot = JSON.stringify(rows)
+
+    assert.deepEqual(titles('Search the web'), ['Search the web'])
+    assert.deepEqual(titles('crew.add'), ['Add a bot'])
+    assert.deepEqual(titles('beneath this one'), ['Add a bot'])
+    assert.deepEqual(titles('public page'), ['Search the web'])
+    assert.deepEqual(titles('Built in'), ['Search the web', 'Add a bot'])
+    assert.deepEqual(titles('Your computers'), ['List files'])
+    assert.deepEqual(titles('Notes'), ['Search notes', 'Write a note'])
+    assert.deepEqual(titles('notes server'), ['Search notes', 'Write a note'])
+    assert.deepEqual(titles('  '), ['Built in', 'Notes', 'List files'])
+    assert.deepEqual(titles('nebula'), [])
+    assert.deepEqual(titles('  BuILt   IN    crew.add '), ['Add a bot'])
+    assert.deepEqual(titles('nebula built in'), [])
+    assert.deepEqual(titles('\t'), titles(''))
+    const notes = toolSearchRows(groups, 'Notes').filter((row) => !('tools' in row))
+    assert.equal(notes.find((row) => row.toolId === ids.space).grant, 'allow')
+    assert.equal(JSON.stringify(rows), snapshot)
+})
+
+test('the bot grants editor uses search, an explicit clear control and accessible empty states', () => {
+    const source = readFileSync(new URL('../src/Tools.tsx', import.meta.url), 'utf8')
+    assert.match(source, /toolSearchRows,\s*type CrewTool as Tool/)
+    assert.match(source, /const rows: \(Tool \| ToolGroup\)\[\] = group \? group\.tools : toolSearchRows\(groups, filter\)/)
+    assert.match(source, /label="Find a tool"/)
+    assert.match(source, /title="Clear search"/)
+    assert.match(source, /\{!!filter && \(\s*<Button title="Clear search" press=\{clearSearch\}>/)
+    assert.match(source, /function clearSearch\(\) \{\s*setFilter\(''\)\s*\}/)
+    assert.match(source, /autoCapitalize="none"/)
+    assert.match(source, /autoCorrect=\{false\}/)
+    assert.match(source, /keyboardShouldPersistTaps="handled"/)
+    assert.match(source, /accessibilityLiveRegion="polite"/)
+    assert.match(source, /No matching tools\./)
+    assert.match(source, /Try another word or clear the search\./)
+    assert.match(source, /No tools available\./)
+    assert.doesNotMatch(source, /clearButtonMode/)
+    assert.doesNotMatch(source, /\[t\.name, t\.title, t\.connectionName\]/)
 })

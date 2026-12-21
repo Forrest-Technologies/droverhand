@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { decisionDraft, decisionWrite, fastUseBlock, keepsKey } from '../src/decisionModelForm.ts'
 
 const provider = { kind: 'sample', addressRule: 'account', keyRule: 'required', defaultModel: 'sample-default' }
@@ -60,10 +61,32 @@ test('key replacement writes only the new key and cannot target another provider
 test('fast computer use needs server permission and a ready model still offered in this space', () => {
     const state = { connection: saved, kinds: [provider], fastComputerUseAllowed: true, judgedRulesAllowed: false }
     assert.equal(fastUseBlock(state), null)
+    assert.equal(fastUseBlock({ ...state, judgedRulesAllowed: true }), null)
     assert.match(fastUseBlock({ ...state, fastComputerUseAllowed: false }), /server/)
+    assert.match(fastUseBlock({ ...state, fastComputerUseAllowed: false, connection: null }), /server/)
     assert.match(fastUseBlock({ ...state, kinds: [] }), /available/)
+    assert.match(fastUseBlock({ ...state, kinds: [{ ...provider, kind: 'other' }] }), /available/)
     assert.match(fastUseBlock({ ...state, connection: null }), /Connect/)
     for (const status of ['pending', 'failed', 'unknown']) {
         assert.match(fastUseBlock({ ...state, connection: { ...saved, status } }), /test/)
     }
+})
+
+test('the decision model settings disclose routing and show fast-mode readiness states accessibly', () => {
+    const source = readFileSync(new URL('../src/DecisionModelSettings.tsx', import.meta.url), 'utf8')
+    assert.match(source, /import \{ fastUseBlock \} from '\.\/decisionModelForm'/)
+    assert.match(source, /const block = fastUseBlock\(state\)/)
+    assert.match(source, /if \(action === 'fast' && !state\.fastComputerUse && fastUseBlock\(state\)\) return/)
+    assert.match(source, /accessibilityLabel="Fast computer use"/)
+    assert.match(source, /value=\{state\.fastComputerUse\}/)
+    assert.match(source, /disabled=\{busy\}/)
+    assert.match(source, /onValueChange=\{toggle\}/)
+    assert.match(source, /accessibilityLiveRegion="polite"/)
+    assert.match(source, /state\.fastComputerUse \? 'Paused\. ' : ''/)
+    assert.match(source, /Fast computer use will stay on but needs a ready model\./)
+    assert.match(source, /Only space owners and admins can change or test this connection\./)
+    assert.match(source, /this space’s decision model to choose\s+screen actions/)
+    assert.match(source, /decision model’s provider can receive screen text and\s+permitted screenshots/)
+    assert.match(source, /Each action still needs the bot’s screen permission and\s+your approval\./)
+    assert.match(source, /Turning it off stops new plans\./)
 })

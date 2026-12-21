@@ -39,6 +39,7 @@ _PYTHON = (
     ("20261220100000_UserSessionRefreshGeneration", True),
     ("20261220103000_ConnectorRefreshRotation", True),
     ("20261220110000_SharedRateLimits", True),
+    ("20261220120000_BrowserConnectorJobs", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 
