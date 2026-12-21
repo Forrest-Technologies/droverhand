@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,19 @@ from urllib.parse import SplitResult, urlencode, urlsplit
 import aiohttp
 
 from drover.providers.transport import SecureTransport
+
+_SCOPE = re.compile(r'(?:^|[\s,])scope=(?:"([^"]*)"|([^,\s]+))', re.IGNORECASE)
+_RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"', re.IGNORECASE)
+_INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {"name": "DroverHand", "version": "0"},
+    },
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +36,15 @@ class OAuthMetadata:
     registration_endpoint: str | None = None
     client_documents: bool = False
     """Whether the service reads client id metadata documents (a client id that is a URL)."""
+    scopes_supported: tuple[str, ...] = ()
+    grant_types: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SignInDiscovery:
+    metadata: OAuthMetadata
+    resource: str
+    scope: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,17 +68,33 @@ class OAuthRefreshError(ValueError):
 
 async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
     parsed = _origin(issuer)
-    path = f"/.well-known/oauth-authorization-server{parsed.path.rstrip('/')}"
+    suffix = parsed.path.rstrip("/")
+    paths = [
+        f"/.well-known/oauth-authorization-server{suffix}",
+        (
+            f"{suffix}/.well-known/openid-configuration"
+            if suffix
+            else "/.well-known/openid-configuration"
+        ),
+        f"/.well-known/openid-configuration{suffix}",
+    ]
+    published: dict[str, object] | None = None
     async with SecureTransport(
         parsed._replace(path="", query="", fragment="").geturl(),
         allow_private_network=allow_private_network,
         max_json_bytes=256 * 1024,
         timeout_seconds=20,
     ) as transport:
-        response = await transport.request_json("GET", path)
-    if response.status != 200 or not isinstance(response.body, dict):
+        for path in dict.fromkeys(paths):
+            try:
+                response = await transport.request_json("GET", path)
+            except (aiohttp.ClientError, OSError, ValueError):
+                continue
+            if response.status == 200 and isinstance(response.body, dict):
+                published = response.body
+                break
+    if published is None:
         raise ValueError("The sign-in service did not publish usable metadata.")
-    published = response.body
     found_issuer = published.get("issuer")
     authorization = published.get("authorization_endpoint")
     token = published.get("token_endpoint")
@@ -74,7 +113,48 @@ async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMe
         cast_str(token),
         cast_str(registration) if isinstance(registration, str) else None,
         published.get("client_id_metadata_document_supported") is True,
+        _strings(published.get("scopes_supported")),
+        _strings(published.get("grant_types_supported")),
     )
+
+
+async def discover_tool_sign_in(
+    mcp_url: str,
+    *,
+    pinned_issuer: str | None,
+    allow_private_network: bool,
+    challenge: str | None = None,
+) -> SignInDiscovery:
+    """The sign-in service, resource, and scopes for one MCP server.
+
+    The MCP address is the resource, not the issuer. The issuer comes from the
+    server's protected-resource document, or from a client id's pinned service.
+    """
+    parsed = urlsplit(mcp_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("The tool server address is invalid.")
+    challenge = challenge or await _challenge(mcp_url, allow_private_network=allow_private_network)
+    resource, offered, document_scopes = await _protected_resource(
+        mcp_url, challenge, allow_private_network=allow_private_network
+    )
+    if pinned_issuer:
+        if offered and not any(same_service(found, pinned_issuer) for found in offered):
+            raise ValueError(
+                "The tool server names a different sign-in service than the one this "
+                "connection was set up with. Nothing was sent to it."
+            )
+        issuer = pinned_issuer
+    elif offered:
+        issuer = offered[0]
+    else:
+        raise ValueError("The tool server does not say which sign-in service it uses.")
+    if parsed.scheme == "https" and urlsplit(issuer).scheme != "https":
+        raise ValueError(
+            "The tool server pointed this server's credentials at an address they must not "
+            "go to. Nothing was sent."
+        )
+    metadata = await discover_oauth(issuer, allow_private_network=allow_private_network)
+    return SignInDiscovery(metadata, resource, _scope(challenge, document_scopes, metadata))
 
 
 def begin_oauth(
@@ -83,6 +163,7 @@ def begin_oauth(
     client_id: str,
     redirect_uri: str,
     scope: str = "",
+    resource: str = "",
 ) -> OAuthAttempt:
     state = _token()
     verifier = _token()
@@ -99,6 +180,10 @@ def begin_oauth(
     }
     if scope:
         parameters["scope"] = scope
+    if resource:
+        parameters["resource"] = resource
+        # Some sign-in services still key the access token off audience.
+        parameters["audience"] = resource
     separator = "&" if urlsplit(metadata.authorization_endpoint).query else "?"
     return OAuthAttempt(
         f"{metadata.authorization_endpoint}{separator}{urlencode(parameters)}", state, verifier
@@ -114,6 +199,7 @@ async def exchange_code(
     code: str,
     verifier: str,
     allow_private_network: bool,
+    resource: str = "",
 ) -> dict[str, object]:
     endpoint = _origin(metadata.token_endpoint)
     if not _same_origin(endpoint, _origin(metadata.issuer)):
@@ -125,6 +211,9 @@ async def exchange_code(
         "code": code,
         "code_verifier": verifier,
     }
+    if resource:
+        form["resource"] = resource
+        form["audience"] = resource
     if client_secret is not None:
         form["client_secret"] = client_secret
     async with SecureTransport(
@@ -148,6 +237,7 @@ async def refresh_tokens(
     client_secret: str | None,
     current: dict[str, object],
     allow_private_network: bool,
+    resource: str = "",
 ) -> dict[str, object]:
     refresh = current.get("refresh_token")
     if not isinstance(refresh, str) or not refresh or len(refresh) > 16 * 1024:
@@ -161,6 +251,9 @@ async def refresh_tokens(
         "client_id": client_id,
         "refresh_token": refresh,
     }
+    if resource:
+        form["resource"] = resource
+        form["audience"] = resource
     if client_secret is not None:
         form["client_secret"] = client_secret
     try:
@@ -227,7 +320,7 @@ async def register_client(
             body={
                 "client_name": client_name[:200],
                 "redirect_uris": [redirect_uri],
-                "grant_types": ["authorization_code", "refresh_token"],
+                "grant_types": _registration_grants(metadata),
                 "response_types": ["code"],
                 "token_endpoint_auth_method": "none",
             },
@@ -273,3 +366,119 @@ def _path(endpoint: SplitResult) -> str:
 
 def _same_origin(left: SplitResult, right: SplitResult) -> bool:
     return left.scheme == right.scheme and left.netloc.lower() == right.netloc.lower()
+
+
+def same_service(one: str, other: str) -> bool:
+    first, second = urlsplit(one), urlsplit(other)
+    return (
+        first.scheme == second.scheme
+        and first.port == second.port
+        and (first.hostname or "").lower() == (second.hostname or "").lower()
+        and first.path.rstrip("/") == second.path.rstrip("/")
+    )
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str) and item)
+
+
+def _registration_grants(metadata: OAuthMetadata) -> list[str]:
+    grants = ["authorization_code"]
+    if not metadata.grant_types or "refresh_token" in metadata.grant_types:
+        grants.append("refresh_token")
+    return grants
+
+
+def _scope(challenge: str | None, document_scopes: tuple[str, ...], metadata: OAuthMetadata) -> str:
+    named = _challenge_scopes(challenge) or document_scopes
+    scopes = list(dict.fromkeys(named))
+    if "offline_access" in metadata.scopes_supported and "offline_access" not in scopes:
+        scopes.append("offline_access")
+    return " ".join(scopes)
+
+
+def _challenge_scopes(challenge: str | None) -> tuple[str, ...]:
+    if not challenge:
+        return ()
+    match = _SCOPE.search(challenge)
+    if match is None:
+        return ()
+    raw = match.group(1) if match.group(1) is not None else match.group(2)
+    return tuple(part for part in raw.split() if part)
+
+
+async def _challenge(mcp_url: str, *, allow_private_network: bool) -> str | None:
+    parsed = urlsplit(mcp_url)
+    origin = parsed._replace(path="", query="", fragment="").geturl()
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    try:
+        async with (
+            SecureTransport(
+                origin,
+                allow_private_network=allow_private_network,
+                max_json_bytes=256 * 1024,
+                timeout_seconds=20,
+            ) as transport,
+            transport.stream(
+                "POST",
+                path,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                },
+                body=_INITIALIZE,
+            ) as response,
+        ):
+            header = response.headers.get("WWW-Authenticate")
+            return header if isinstance(header, str) and header else None
+    except (aiohttp.ClientError, OSError, ValueError):
+        return None
+
+
+async def _protected_resource(
+    mcp_url: str, challenge: str | None, *, allow_private_network: bool
+) -> tuple[str, list[str], tuple[str, ...]]:
+    parsed = urlsplit(mcp_url)
+    origin = parsed._replace(path="", query="", fragment="").geturl()
+    paths: list[str] = []
+    pointed = _RESOURCE_METADATA.search(challenge) if challenge else None
+    if pointed is not None:
+        target = urlsplit(pointed.group(1))
+        if (target.scheme, target.netloc.lower()) == (parsed.scheme, parsed.netloc.lower()):
+            paths.append(target.path + (f"?{target.query}" if target.query else ""))
+    suffix = parsed.path.rstrip("/")
+    if suffix:
+        paths.append(f"/.well-known/oauth-protected-resource{suffix}")
+    paths.append("/.well-known/oauth-protected-resource")
+    async with SecureTransport(
+        origin,
+        allow_private_network=allow_private_network,
+        max_json_bytes=256 * 1024,
+        timeout_seconds=20,
+    ) as transport:
+        for path in dict.fromkeys(paths):
+            try:
+                response = await transport.request_json("GET", path)
+            except (aiohttp.ClientError, OSError, ValueError):
+                continue
+            if response.status != 200 or not isinstance(response.body, dict):
+                continue
+            servers = response.body.get("authorization_servers")
+            offered = (
+                [found for found in servers if isinstance(found, str) and found][:8]
+                if isinstance(servers, list)
+                else []
+            )
+            if not offered:
+                continue
+            resource = response.body.get("resource")
+            return (
+                resource if isinstance(resource, str) and resource else mcp_url,
+                offered,
+                _strings(response.body.get("scopes_supported")),
+            )
+    return mcp_url, [], ()

@@ -21,7 +21,7 @@ from drover.http import Problem
 from drover.mcp.oauth import (
     OAuthMetadata,
     begin_oauth,
-    discover_oauth,
+    discover_tool_sign_in,
     exchange_code,
     register_client,
 )
@@ -72,6 +72,8 @@ class _Pending:
     expires: float
     app_return: str | None
     web_path: str
+    resource: str
+    scope: str
 
 
 def mcp_routes(
@@ -273,20 +275,30 @@ def mcp_routes(
             account = (user, connection_id)
             if (earlier := by_account.pop(account, None)) is not None:
                 pending.pop(earlier, None)
-            metadata = await discover_oauth(
-                str(config.get("issuer") or config["resource"]),
+            pinned = config.get("issuer")
+            found = await discover_tool_sign_in(
+                str(config["resource"]),
+                pinned_issuer=pinned if isinstance(pinned, str) and pinned else None,
                 allow_private_network=await service.private_allowed(space_id, user),
             )
+            metadata = found.metadata
             redirect_uri = f"{public_origin}/oauth/mcp/callback"
             client_id, client_secret = config.get("clientId"), None
             if not isinstance(client_id, str) or not client_id:
-                registered = await register_client(
+                client_id, client_secret = await _name_client(
                     metadata,
+                    public_origin=public_origin,
                     redirect_uri=redirect_uri,
                     allow_private_network=await service.private_allowed(space_id, user),
                 )
-                client_id, client_secret = registered.client_id, registered.client_secret
-                config.update({"clientId": client_id, "issuer": metadata.issuer})
+                config.update(
+                    {
+                        "clientId": client_id,
+                        "issuer": metadata.issuer,
+                        "resourceIndicator": found.resource,
+                        "scope": found.scope,
+                    }
+                )
                 attempt_context = await service.store_oauth_client(
                     space_id,
                     user,
@@ -296,16 +308,39 @@ def mcp_routes(
                     attempt_context,
                     marker_hash,
                 )
-            elif isinstance(config.get("clientSecretId"), str):
-                client_secret = await service.reveal_oauth_sign_in_client_secret(
-                    space_id,
-                    user,
-                    connection_id,
-                    UUID(str(config["clientSecretId"])),
-                    attempt_context,
-                    marker_hash,
-                )
-            attempt = begin_oauth(metadata, client_id=client_id, redirect_uri=redirect_uri)
+            else:
+                if isinstance(config.get("clientSecretId"), str):
+                    client_secret = await service.reveal_oauth_sign_in_client_secret(
+                        space_id,
+                        user,
+                        connection_id,
+                        UUID(str(config["clientSecretId"])),
+                        attempt_context,
+                        marker_hash,
+                    )
+                if (
+                    config.get("resourceIndicator") != found.resource
+                    or config.get("scope") != found.scope
+                ):
+                    config.update({"resourceIndicator": found.resource, "scope": found.scope})
+                    attempt_context = await service.store_oauth_client(
+                        space_id,
+                        user,
+                        connection_id,
+                        config,
+                        None,
+                        attempt_context,
+                        marker_hash,
+                    )
+            if not isinstance(client_id, str) or not client_id:
+                raise ValueError("The sign-in service did not name this server.")
+            attempt = begin_oauth(
+                metadata,
+                client_id=client_id,
+                redirect_uri=redirect_uri,
+                scope=found.scope,
+                resource=found.resource,
+            )
             state_hash = hashlib.sha256(attempt.state.encode()).hexdigest()
             attempt_context = await service.replace_oauth_flow(
                 space_id,
@@ -329,6 +364,8 @@ def mcp_routes(
                 time.monotonic() + 600,
                 destination[0],
                 destination[1],
+                found.resource,
+                found.scope,
             )
             return {
                 "step": "redirect",
@@ -341,7 +378,10 @@ def mcp_routes(
             raise Problem(403) from failure
         except Problem:
             raise
-        except (ValueError, TypeError, OSError):
+        except ValueError as failure:
+            message = str(failure).strip()
+            return _sign_in_failure(message or "The sign-in could not be started safely.")
+        except (TypeError, OSError):
             return _sign_in_failure("The sign-in could not be started safely.")
 
     @root.get("/oauth/mcp/callback")
@@ -439,6 +479,7 @@ def mcp_routes(
                 code=code,
                 verifier=flow.verifier,
                 allow_private_network=await service.private_allowed(flow.space, flow.user),
+                resource=flow.resource,
             )
             stored = await service.store_oauth_tokens(
                 flow.space,
@@ -471,6 +512,24 @@ def mcp_routes(
 
     root.include_router(router)
     return root
+
+
+async def _name_client(
+    metadata: OAuthMetadata,
+    *,
+    public_origin: str,
+    redirect_uri: str,
+    allow_private_network: bool,
+) -> tuple[str, str | None]:
+    document = f"{public_origin}/oauth/client.json"
+    if metadata.client_documents and _public_client_document_allowed(public_origin):
+        return document, None
+    registered = await register_client(
+        metadata,
+        redirect_uri=redirect_uri,
+        allow_private_network=allow_private_network,
+    )
+    return registered.client_id, registered.client_secret
 
 
 def _sign_in_failure(problem: str) -> dict[str, object]:

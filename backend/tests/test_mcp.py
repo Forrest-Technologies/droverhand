@@ -5,9 +5,10 @@ from typing import Any, Self
 from uuid import uuid4
 
 import pytest
+from aiohttp import web
 
 from drover.mcp.client import McpClient, McpEndpoint, McpError, _decode_response
-from drover.mcp.oauth import OAuthMetadata, begin_oauth, register_client
+from drover.mcp.oauth import OAuthMetadata, begin_oauth, discover_tool_sign_in, register_client
 from drover.mcp.routes import _public_client_document_allowed, _public_origin, _read_return
 from drover.mcp.service import ConnectionBody, _valid_header
 
@@ -91,6 +92,7 @@ class _JsonResponse:
 
 class _OAuthTransport:
     requested_path: str | None = None
+    requested_body: object | None = None
 
     def __init__(self, *_: object, **__: object) -> None:
         pass
@@ -104,8 +106,9 @@ class _OAuthTransport:
     async def request_json(
         self, method: str, path: str, *, body: object | None = None
     ) -> _JsonResponse:
-        del method, body
+        del method
         type(self).requested_path = path
+        type(self).requested_body = body
         return _JsonResponse()
 
 
@@ -157,6 +160,20 @@ def test_oauth_attempt_uses_pkce_and_hides_state() -> None:
     assert attempt.state in attempt.authorization_url
     assert attempt.verifier not in repr(attempt)
     assert attempt.verifier not in attempt.authorization_url
+    asked = begin_oauth(
+        OAuthMetadata(
+            "https://login.example.test",
+            "https://login.example.test/authorize",
+            "https://login.example.test/token",
+        ),
+        client_id="public-client",
+        redirect_uri="https://drover.example.test/oauth/mcp/callback",
+        scope="mcp.access offline_access",
+        resource="https://tools.example.test/mcp",
+    )
+    assert "scope=mcp.access+offline_access" in asked.authorization_url
+    assert "resource=https%3A%2F%2Ftools.example.test%2Fmcp" in asked.authorization_url
+    assert "audience=https%3A%2F%2Ftools.example.test%2Fmcp" in asked.authorization_url
 
 
 def test_native_return_allowlist_refuses_open_redirects() -> None:
@@ -213,3 +230,92 @@ async def test_oauth_registration_preserves_endpoint_query_and_refuses_downgrade
             redirect_uri="https://drover.example.test/oauth/mcp/callback",
             allow_private_network=False,
         )
+
+
+async def test_oauth_registration_asks_only_for_listed_grants(monkeypatch: Any) -> None:
+    monkeypatch.setattr("drover.mcp.oauth.SecureTransport", _OAuthTransport)
+    await register_client(
+        OAuthMetadata(
+            "https://login.example.test",
+            "https://login.example.test/authorize",
+            "https://login.example.test/token",
+            "https://login.example.test/register",
+            grant_types=("authorization_code",),
+        ),
+        redirect_uri="https://drover.example.test/oauth/mcp/callback",
+        allow_private_network=False,
+    )
+    assert isinstance(_OAuthTransport.requested_body, dict)
+    assert _OAuthTransport.requested_body["grant_types"] == ["authorization_code"]
+
+
+async def test_sign_in_discovery_reads_the_issuer_from_a_path_resource() -> None:
+    seen: list[str] = []
+    origin = ""
+
+    async def routed(request: web.Request) -> web.StreamResponse:
+        if request.path == "/mcp":
+            return web.Response(
+                status=401,
+                headers={
+                    "WWW-Authenticate": (
+                        'Bearer realm="MCP", scope="read write", '
+                        f'resource_metadata="{origin}/.well-known/'
+                        'oauth-protected-resource/mcp"'
+                    )
+                },
+            )
+        if request.path == "/.well-known/oauth-protected-resource/mcp":
+            seen.append("resource")
+            return web.json_response(
+                {
+                    "resource": f"{origin}/mcp",
+                    "authorization_servers": [origin],
+                    "scopes_supported": ["read", "write"],
+                }
+            )
+        if request.path == "/.well-known/oauth-authorization-server":
+            seen.append("metadata")
+            return web.json_response(
+                {
+                    "issuer": origin,
+                    "authorization_endpoint": f"{origin}/oauth/authorize",
+                    "token_endpoint": f"{origin}/oauth/token",
+                    "registration_endpoint": f"{origin}/oauth/register",
+                    "scopes_supported": ["read", "write"],
+                    "grant_types_supported": ["authorization_code"],
+                    "client_id_metadata_document_supported": True,
+                }
+            )
+        return web.json_response({"error": "missing"}, status=404)
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", routed)
+    runner = web.AppRunner(app, handle_signals=False, shutdown_timeout=1)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    server = site._server
+    sockets = getattr(server, "sockets", None)
+    assert sockets
+    origin = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+    try:
+        found = await discover_tool_sign_in(
+            f"{origin}/mcp",
+            pinned_issuer=None,
+            allow_private_network=True,
+        )
+        assert found.metadata.issuer == origin
+        assert found.resource == f"{origin}/mcp"
+        assert found.scope == "read write"
+        assert found.metadata.client_documents
+        assert found.metadata.grant_types == ("authorization_code",)
+        assert seen == ["resource", "metadata"]
+        with pytest.raises(ValueError, match="different sign-in service"):
+            await discover_tool_sign_in(
+                f"{origin}/mcp",
+                pinned_issuer="https://login.example.test",
+                allow_private_network=True,
+            )
+    finally:
+        await runner.cleanup()
