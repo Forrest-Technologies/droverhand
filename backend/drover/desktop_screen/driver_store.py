@@ -17,6 +17,8 @@ import zipfile
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
+import aiohttp
+
 from drover.desktop_screen.driver_pin import DriverArtifact, DriverFile, DriverPin
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.sentences import (
@@ -24,6 +26,7 @@ from drover.desktop_screen.sentences import (
     DRIVER_START_FAILED_SENTENCE,
     DRIVER_WRONG_FILE_SENTENCE,
 )
+from drover.providers.transport import guarded_connector, outbound_host
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,28 +41,25 @@ async def https_fetch(url: str, max_bytes: int) -> AsyncIterator[bytes]:
     The package is streamed in chunks and the caller stops reading past max_bytes. Nothing
     here runs until the person turns the switch on and a pinned file is missing.
     """
-    del max_bytes
-    import urllib.request
-    from typing import Any
-
-    def open_stream() -> Any:
-        # The URL is the https package artifact checked by DriverPin, never user input.
-        request = urllib.request.Request(  # noqa: S310
-            url,
+    if not url.startswith("https://"):
+        raise InvalidPackage("The package address must use HTTPS.")
+    outbound_host(url, allow_private_network=False)
+    async with (
+        aiohttp.ClientSession(
+            connector=guarded_connector(allow_private_network=False),
+            cookie_jar=aiohttp.DummyCookieJar(),
+            timeout=aiohttp.ClientTimeout(total=60),
+            auto_decompress=False,
             headers={"User-Agent": "DroverHand-screen-driver"},
-            method="GET",
-        )
-        return urllib.request.urlopen(request, timeout=60)  # noqa: S310
-
-    response: Any = await asyncio.to_thread(open_stream)
-    try:
-        while True:
-            chunk = await asyncio.to_thread(response.read, FETCH_CHUNK_BYTES)
-            if not chunk:
-                break
+        ) as session,
+        session.get(url, allow_redirects=False) as response,
+    ):
+        if response.status != 200:
+            raise InvalidPackage("The package could not be fetched.")
+        if response.content_length is not None and response.content_length > max_bytes:
+            raise InvalidPackage("The package is longer than the pinned one.")
+        async for chunk in response.content.iter_chunked(FETCH_CHUNK_BYTES):
             yield chunk
-    finally:
-        await asyncio.to_thread(response.close)
 
 
 class DriverStore:

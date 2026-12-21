@@ -12,6 +12,7 @@ from typing import Final, Protocol, Self
 import aiohttp
 
 from drover.connector_cli.errors import ConnectorRefusedError, ConnectorRemovedError
+from drover.connector_cli.http import is_loopback, origin_host
 from drover.connector_cli.models import (
     ConnectorCredential,
     JobAssignment,
@@ -19,6 +20,7 @@ from drover.connector_cli.models import (
     json_bytes,
     json_object,
 )
+from drover.providers.transport import guarded_connector, outbound_host
 
 REFRESH_MARGIN: Final = timedelta(minutes=2)
 UNREACHABLE_SENTENCE: Final = (
@@ -71,7 +73,13 @@ class ConnectorApi:
 
     async def _client(self) -> aiohttp.ClientSession:
         if self._session is None:
+            allow_local = is_loopback(origin_host(self._origin))
+            try:
+                outbound_host(self._origin, allow_private_network=allow_local)
+            except (ValueError, ConnectionError) as error:
+                raise ConnectorRefusedError("Check the server address and try again.") from error
             self._session = aiohttp.ClientSession(
+                connector=guarded_connector(allow_private_network=allow_local),
                 timeout=aiohttp.ClientTimeout(total=None),
                 cookie_jar=aiohttp.CookieJar(unsafe=False),
             )

@@ -33,7 +33,7 @@ def check_origin(address: str) -> tuple[str | None, str | None]:
         or parsed.password is not None
     ):
         return None, NOT_AN_ADDRESS_SENTENCE
-    if parsed.scheme == "http" and not _is_loopback(host):
+    if parsed.scheme == "http" and not is_loopback(host):
         return None, NOT_SECURE_SENTENCE
     authority = f"[{host}]" if ":" in host else host
     if port is not None:
@@ -46,7 +46,7 @@ def origin_host(origin: str) -> str:
     return urlsplit(origin).hostname or origin
 
 
-def _is_loopback(host: str) -> bool:
+def is_loopback(host: str) -> bool:
     if host.lower() == "localhost":
         return True
     try:

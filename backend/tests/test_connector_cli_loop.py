@@ -1103,3 +1103,10 @@ async def test_disconnect_recovers_a_pairing_without_settings(tmp_path: Path) ->
         assert code == 0
         assert server.removed_self
         assert await tokens.load() is None
+
+
+@pytest.mark.asyncio
+async def test_pair_rejects_non_loopback_private_address(tmp_path: Path) -> None:
+    async with ConnectorApi("https://192.168.1.10", _store(tmp_path)) as api:
+        with pytest.raises(ConnectorRefusedError, match="server address"):
+            await api.pair("ABC123", "Test", "linux")

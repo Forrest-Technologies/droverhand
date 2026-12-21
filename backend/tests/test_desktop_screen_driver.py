@@ -50,7 +50,7 @@ from drover.desktop_screen.driver_screen import (
     default_screen_system,
 )
 from drover.desktop_screen.driver_source import DriverScreenSource
-from drover.desktop_screen.driver_store import DriverStore
+from drover.desktop_screen.driver_store import DriverStore, InvalidPackage, https_fetch
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
     DriverFailedError,
@@ -72,6 +72,7 @@ from drover.desktop_screen.picture_format import (
     PNG_MEDIA_TYPE,
     media_type,
 )
+from drover.providers.transport import OutboundBlockedError
 
 WINDOW = "4242.77"
 
@@ -1158,3 +1159,11 @@ def test_driver_answer_helpers_read_only_structured_and_valid_numbers() -> None:
     assert DriverAnswer.from_result("not an object").is_error
     assert default_screen_system().app_of(1) is None
     assert default_screen_system().elevated(1) is False
+
+
+@pytest.mark.asyncio
+async def test_driver_fetch_requires_public_https() -> None:
+    with pytest.raises(InvalidPackage, match="HTTPS"):
+        await anext(https_fetch("http://example.org/package", 1024))
+    with pytest.raises(OutboundBlockedError):
+        await anext(https_fetch("https://127.0.0.1/package", 1024))
