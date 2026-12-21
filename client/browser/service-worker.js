@@ -32,6 +32,7 @@ self.addEventListener('activate', (event) => {
 })
 
 self.addEventListener('message', (event) => {
+    if (event.origin !== self.location.origin) return
     if (event.data && event.data.type === 'SKIP_WAITING') {
         event.waitUntil(self.skipWaiting())
     }

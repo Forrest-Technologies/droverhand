@@ -130,14 +130,15 @@ test('the fragment is classic script and does not register a worker', () => {
 test('a valid wake asks this origin and stores only authorized chat data', async () => {
     const current = worker()
     await current.push({ kind: 'run.finished', thread: threadId, user: userId, url: 'https://evil.example' })
-    assert.equal(current.shown.length, 1)
-    assert.equal(current.shown[0].title, 'DroverHand')
-    assert.equal(current.shown[0].init.body, 'Ada finished.')
-    assert.equal(JSON.stringify(current.shown[0].init.data), JSON.stringify({ threadId, spaceId, kind: 'run.finished', user: userId }))
-    assert.equal(current.fetches[0].url.includes('/api/push/wake?'), true)
+    const data = { threadId, spaceId, kind: 'run.finished', user: userId }
+    // The notification options come from a separate VM realm.
+    assert.deepEqual(JSON.parse(JSON.stringify(current.shown)), [{
+        title: 'DroverHand',
+        init: { lang: 'en', body: 'Ada finished.', tag: threadId, renotify: true, data },
+    }])
+    const query = new URLSearchParams({ kind: data.kind, thread: threadId, user: userId })
+    assert.equal(current.fetches[0].url, '/api/push/wake?' + query)
     assert.equal(current.fetches[0].headers['Push-Endpoint'], endpoint)
-    assert.equal(current.fetches[0].url.includes(endpoint), false)
-    assert.equal(JSON.stringify(current.shown).includes(endpoint), false)
 })
 
 test('invalid payloads, missing recipients, and refused wakes show nothing useful', async () => {

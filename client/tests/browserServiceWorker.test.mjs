@@ -91,9 +91,14 @@ test('install stores the shell and does not take over', async () => {
 
 test('SKIP_WAITING is the only message that lets a waiting worker take over', async () => {
     const world = workerWorld()
-    await dispatch(world.listeners, 'message', { data: { type: 'OTHER' } })
+    const origin = world.self.location.origin
+    const data = { type: 'SKIP_WAITING' }
+    for (const other of [undefined, '', 'null', 'https://drover.example.invalid', 'http://drover.example']) {
+        await dispatch(world.listeners, 'message', { origin: other, data })
+    }
+    await dispatch(world.listeners, 'message', { origin, data: { type: 'OTHER' } })
     assert.equal(world.self.skipWaitingCalls, 0)
-    await dispatch(world.listeners, 'message', { data: { type: 'SKIP_WAITING' } })
+    await dispatch(world.listeners, 'message', { origin, data })
     assert.equal(world.self.skipWaitingCalls, 1)
 })
 

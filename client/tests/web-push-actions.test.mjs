@@ -230,7 +230,7 @@ test('browser notification actions use web push and never prompt before enable',
         const enabled = await request('enableNotifications', scope)
         assert.equal(enabled.status, 'on')
         assert.equal(host.state.prompts, 1)
-        assert.equal(JSON.stringify(enabled).includes(endpoint), false)
+        assert.deepEqual(enabled, { status: 'on', problem: null, available: true, permission: 'granted' })
         await request('logout')
         assert.equal(server.devices.size, 0)
         const off = server.seen.findIndex((item) => item.path === '/api/push/device/off')

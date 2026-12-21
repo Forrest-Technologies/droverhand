@@ -14,11 +14,12 @@ const brand = path.join(root, '../assets/brandkit/03-platforms/web')
 test('the browser page registers a root worker and uses the branded install files', () => {
     const page = html()
     assert.match(page, /<base href="\/">/)
-    assert.match(page, /<script src="\/boot.js"><\/script>/)
-    assert.match(page, /<script src="\/app.js"><\/script>/)
+    assert.deepEqual(page.match(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi), [
+        '<script src="/boot.js"></script>',
+        '<script src="/app.js"></script>',
+    ])
     assert.match(page, /rel="manifest" href="\/manifest.webmanifest"/)
     assert.match(page, /apple-touch-icon/)
-    assert.doesNotMatch(page, /<script>/)
     assert.match(boot, /register\('\/service-worker.js', \{ scope: '\/', updateViaCache: 'none' \}\)/)
     assert.doesNotMatch(boot, /postMessage|location\.reload|controllerchange/)
     const manifest = JSON.parse(webManifest())
