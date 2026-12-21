@@ -28,7 +28,7 @@ fi
 sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm")
 shopt -s nullglob
 # #1851 drops self-registering modules here. #1853 drops Media modules here.
-for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm; do
+for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm "$apple_root"/Sharing/*.mm; do
   sources+=("$extra")
 done
 shopt -u nullglob

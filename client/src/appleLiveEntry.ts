@@ -26,6 +26,7 @@ export type AppleEntryHost = {
     fetch?: FetchLike
     attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
+    sharing?: import('./fileSharing').ShareHost
     push?: PushHostOptions
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
@@ -49,6 +50,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         fetch: host.fetch,
         attachmentFetch: host.attachmentFetch,
         files: host.files,
+        sharing: host.sharing,
         push: host.push,
         runStatus: host.runStatus,
         call: host.call,

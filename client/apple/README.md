@@ -46,6 +46,7 @@ The release scripts do not accept or install that profile.
 | #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts`, `client/src/appleAttachmentFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. `appleAttachmentFetch` sends and reads attachment bytes. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
 | #1853 | `client/apple/Media/*.mm`, `client/apple/Networking/DroverSocket*.mm` | Self-registering microphone, playback, avatar, and authenticated call-socket modules. Compiled when present. |
 | #1856 | `client/apple/Push/*.mm`, `client/src/expoNative.ts`, `client/src/expoNativeRegistration.ts`, `client/src/applePush.ts` | Self-registering `DroverPush` module. Permission is explicit. Unconfigured builds stay disabled. Typed actions live on the shared transport. See [Push/README.md](Push/README.md). |
+| Wave 53 | `client/apple/Sharing/*`, `client/apple/ShareExtension/*`, `client/src/appleSharing.ts` | Self-registering `DroverSharing` module. Default builds compile the host and omit the share extension. See [Sharing/README.md](Sharing/README.md). |
 
 Keep standalone test executables in subdirectories so the app links only one main function.
 
