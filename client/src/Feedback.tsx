@@ -54,6 +54,13 @@ export function Disclosure({ title, children }: { title: string; children: React
     )
 }
 
+// Restore focus only to a mounted control. Passive refreshes must not move it.
+export function focusControl(node: React.ComponentRef<typeof View> | null) {
+    if (!node) return
+    if (Platform.OS === 'web') node.focus()
+    else AccessibilityInfo.sendAccessibilityEvent(node, 'focus')
+}
+
 // Focus a new view after its triggering control unmounts. Never take focus on a background refresh.
 export function FocusTarget({ label, children }: { label: string; children: React.ReactNode }) {
     const ref = useRef<React.ComponentRef<typeof View>>(null)

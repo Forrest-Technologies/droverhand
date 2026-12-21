@@ -38,6 +38,10 @@ export function useOptions<T>(request: Request, action: string, args: Record<str
         previous: match?.previous,
         loading,
         refresh,
+        invalidate() {
+            set(undefined)
+            retry(n => n + 1)
+        },
         notice: match?.error ? (
             <Problem text={match.error} retry={refresh} />
         ) : loading ? (

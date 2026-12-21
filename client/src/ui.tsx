@@ -19,7 +19,7 @@ import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'
 import glyphs from '../assets/icons.json'
 import artwork from '../assets/characters.json'
-import { useTheme } from './theme'
+import { cardLayout, useTheme } from './theme'
 import type { Bot, Request } from './client'
 
 export const s = StyleSheet.create({
@@ -150,6 +150,9 @@ export function Button({
     expanded,
     disabled,
     primary,
+    destructive,
+    mark,
+    label,
     style,
     children,
 }: {
@@ -162,10 +165,15 @@ export function Button({
     expanded?: boolean
     disabled?: boolean
     primary?: boolean
+    destructive?: boolean
+    mark?: keyof typeof glyphs
+    label?: string
     style?: StyleProp<ViewStyle>
     children?: React.ReactNode
 }) {
     const c = useTheme()
+    const ink = disabled ? c.sub : destructive ? (primary ? c.base : c.error)
+        : primary ? c.on : active ? c.live : c.ink
     return (
         <Pressable
             ref={ref}
@@ -179,24 +187,29 @@ export function Button({
             onPress={press}
             style={({ pressed }) => [
                 s.button,
-                { backgroundColor: primary && !disabled ? c.intent : pressed || active || primary ? c.over : 'transparent' },
+                { backgroundColor: primary && !disabled ? (destructive ? c.error : c.intent) : pressed || active || primary ? c.over : 'transparent' },
                 style,
                 pressed && s.muted,
             ]}
         >
             {children != null ? <Disabled.Provider value={!!disabled}>{children}</Disabled.Provider> :
                 (icon && symbols[icon] ? (
-                    <Icon name={symbols[icon]} color={disabled ? c.sub : primary ? c.on : c.ink} />
+                    <Icon name={symbols[icon]} color={ink} />
                 ) : (
-                    <Text
-                        style={{
-                            color: disabled ? c.sub : primary ? c.on : active ? c.live : c.ink,
-                            fontSize: icon ? 23 : 16,
-                            fontWeight: '600',
-                        }}
-                    >
-                        {icon ?? title}
-                    </Text>
+                    <View style={[s.row, { maxWidth: '100%' }]}>
+                        {mark && <Icon name={mark} size={cardLayout.mark} color={ink} />}
+                        <Text
+                            style={{
+                                flexShrink: 1,
+                                textAlign: 'center',
+                                color: ink,
+                                fontSize: icon ? 23 : 16,
+                                fontWeight: '600',
+                            }}
+                        >
+                            {icon ?? label ?? title}
+                        </Text>
+                    </View>
                 ))}
         </Pressable>
     )

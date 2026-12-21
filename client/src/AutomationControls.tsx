@@ -92,9 +92,8 @@ export function ConfirmationBody({
             {busy && <Pending focus slow="Wait for confirmation before trying again.">Waiting for the server…</Pending>}
             <View style={actions}>
                 <Button title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'} disabled={busy} press={cancel} />
-                <Button title={action} primary={!danger} disabled={busy} press={confirm}>
-                    {danger ? <T color={c.error} kind="name">{action}</T> : undefined}
-                </Button>
+                <Button title={action} primary destructive={danger} disabled={busy} press={confirm}
+                    mark={danger && action.startsWith('Remove ') ? 'Trash' : undefined} />
             </View>
         </View>
     )

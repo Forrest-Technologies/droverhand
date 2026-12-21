@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { Pending as Progress } from './Feedback'
+import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot } from './client'
 import { Button, Face, Problem, T, s } from './ui'
 import {
@@ -94,23 +95,29 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
     const [error, problem] = useState('')
     const [waiting, calls] = useState<Pending>(),
         [call, answer] = useState<Call>()
+    useEffect(() => {
+        loaded(undefined)
+        calls(undefined)
+    }, [request, filter, pages])
+    const [refreshing, setRefreshing] = useState(false)
     function reload() {
+        // Never leave old decisions actionable while refreshing the waiting queue.
         calls(undefined)
         refresh((v) => v + 1)
     }
     useEffect(() => {
         let active = true
         problem('')
-        loaded(undefined)
-        calls(undefined)
+        setRefreshing(true)
         if (runFilter(filter).waiting) {
+            calls(undefined)
             request<Pending>('waiting', { after: pages.at(-1) })
                 .then((value) => {
                     if (active) calls(value)
                 })
                 .catch((e) => {
                     if (active) problem(failure(e))
-                })
+                }).finally(() => { if (active) setRefreshing(false) })
         } else
             request<Page>('runs', { after: pages.at(-1), ...runFilter(filter) })
                 .then((value) => {
@@ -118,7 +125,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                 })
                 .catch((e) => {
                     if (active) problem(failure(e))
-                })
+                }).finally(() => { if (active) setRefreshing(false) })
         return () => {
             active = false
         }
@@ -173,7 +180,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                             <View style={s.fill}>
                                 <T kind="name">Runs</T>
                             </View>
-                            <Button title="Reload runs" icon="↻" press={reload} />
+                            <Button title="Reload runs" disabled={refreshing} icon="↻" press={reload} />
                         </View>
                         <View style={[s.page, s.fill]}>
                             <View style={controls}>
@@ -189,9 +196,9 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                                     />
                                 ))}
                             </View>
-                            {error ? (
-                                <Problem text={error} retry={reload} />
-                            ) : waiting ? (
+                            {!!error && <Problem text={error} retry={reload} />}
+                            {refreshing && page && <Progress>Refreshing runs…</Progress>}
+                            {waiting ? (
                                 <FlatList
                                     data={waiting.calls}
                                     keyExtractor={(item) => item.id}
@@ -208,7 +215,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                                     ListEmptyComponent={<T>Nothing is waiting for you.</T>}
                                 />
                             ) : !page ? (
-                                <ActivityIndicator accessibilityLabel="Loading runs" color={c.live} />
+                                !error && <Progress>{runFilter(filter).waiting ? 'Loading requests…' : 'Loading runs…'}</Progress>
                             ) : (
                                 <FlatList
                                     data={page.runs}
@@ -236,13 +243,13 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                                 <View style={controls}>
                                     {pages.length > 0 && (
                                         <Button
-                                            title="Newer runs"
+                                            title="Newer runs" disabled={refreshing}
                                             press={() => stack(pages.slice(0, -1))}
                                         />
                                     )}
                                     {!!next && (
                                         <Button
-                                            title="Earlier runs"
+                                            title="Earlier runs" disabled={refreshing}
                                             press={() => stack([...pages, next])}
                                         />
                                     )}
@@ -464,7 +471,7 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                 />
             )}
             {!!error && <Problem text={error} retry={summary ? undefined : reload} />}
-            {((!error && !summary) || busy) && <ActivityIndicator color={c.live} />}
+            {((!error && !summary) || busy) && <Progress>{busy ? 'Waiting for the server…' : 'Loading run…'}</Progress>}
             {summary && (
                 <FlatList
                     data={tools ?? []}
@@ -545,7 +552,7 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                             ) : tools ? (
                                 <T kind="sub">No tool activity recorded.</T>
                             ) : (
-                                !issues.length && <ActivityIndicator color={c.live} />
+                                !issues.length && <Progress>Loading activity…</Progress>
                             )}
                         </View>
                     }

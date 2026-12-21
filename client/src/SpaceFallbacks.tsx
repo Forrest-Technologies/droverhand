@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { ConfirmationBody, actions } from './AutomationControls'
 import { Pending, Recovery } from './Feedback'
-import { FallbackPicker, RowActions } from './FallbackEditor'
+import { FallbackLabel, FallbackPicker, RowActions, useFallbackDrag } from './FallbackEditor'
 import type { ModelFallback } from './botDefinition'
 import type { SpaceFallbackView } from './botModelFallbacksHandlers'
 import {
@@ -79,6 +79,7 @@ export default function SpaceFallbacks({ request, manage, guard }: {
         report('')
     }
     const disabled = !!busy || stale
+    const drag = useFallbackDrag(rows, disabled || !manage, change)
     const retry = manage && !stale && view && (!view.spaceModels || view.spaceModels.unavailable.length > 0 ||
         (!view.connections.length && view.spaceModels.models.length > 0))
     if (discard) return (
@@ -106,11 +107,10 @@ export default function SpaceFallbacks({ request, manage, guard }: {
                     <T kind="name">{dirty ? 'Draft order' : 'Saved order'}</T>
                     {!rows.length && <T kind="sub">No fallback models. Bots using this list have only their primary model.</T>}
                     {rows.map(row => (
-                        <View key={row.key} style={{
+                        <View key={row.key} onLayout={drag.layout(row)} style={{
                             borderTopColor: c.line, borderTopWidth: s.bar.borderBottomWidth, paddingTop: s.group.gap,
                         }}>
-                            <T one>{row.index + 1}. {row.label}</T>
-                            <T one kind="sub">{row.connectionName || row.connectionId}</T>
+                            <FallbackLabel row={row} order={row.index + 1} drag={drag} />
                             {manage && !stale && <RowActions {...{ row, change, disabled }} count={rows.length} />}
                         </View>
                     ))}

@@ -1,10 +1,10 @@
 import React, { useRef, useState } from 'react'
-import { Platform, View } from 'react-native'
+import { PanResponder, Platform, View, type LayoutRectangle } from 'react-native'
 import type { SpaceModelChoices } from './botModel'
 import type { BotFallbackEdit, BotFallbackProjection, FallbackRow, ModelChainEntry } from './botModelFallbacks'
 import { Choices } from './EditorChoices'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
-import { useTheme } from './theme'
+import { editor, useTheme } from './theme'
 
 type Props = {
     projection: BotFallbackProjection
@@ -28,6 +28,7 @@ export default function FallbackEditor({
     const c = useTheme()
     const [adding, showChoices] = useState(false)
     const { primary, inheritsSpace, inherit, rows, chain, dirty, problem } = projection
+    const drag = useFallbackDrag(rows, disabled || inheritsSpace, change)
     const draft = dirty || primaryChanged
     const isPrimary = (item: { connectionId: string | null; model: string }) =>
         item.connectionId === primary.connectionId && item.model === primary.model
@@ -79,13 +80,12 @@ export default function FallbackEditor({
                     const entry = effective[index]
                     const order = draft ? row.index + 1 : index + 1
                     return (
-                        <View key={row.key} style={{
+                        <View key={row.key} onLayout={drag.layout(row)} style={{
                             borderTopColor: c.line,
                             borderTopWidth: s.bar.borderBottomWidth,
                             paddingTop: s.group.gap,
                         }}>
-                            <T one>{order ? order + '. ' : ''}{row.label}</T>
-                            <T one kind="sub">{row.connectionName || row.connectionId}</T>
+                            <FallbackLabel row={row} order={order} drag={drag} />
                             {!draft && !entry && <T color={c.error}>Skipped in the effective order.</T>}
                             {!draft && entry && <ChainNotes entry={entry} />}
                             {row.canRemove && <RowActions {...{ row, change, disabled }} count={rows.length} />}
@@ -180,6 +180,130 @@ export function RowActions({ row, count, change, disabled }: Pick<Props, 'change
             <Button title={'Remove ' + target} disabled={disabled} press={() => change({ remove: row.index })}>
                 <T color={c.error}>Remove</T>
             </Button>
+        </View>
+    )
+}
+
+type PointerTarget = {
+    setPointerCapture(id: number): void
+    hasPointerCapture(id: number): boolean
+}
+type CancelEvent = { key: string; stopPropagation(): void }
+type DragWindow = {
+    addEventListener(name: string, listener: (e: CancelEvent) => void, capture?: boolean): void
+    removeEventListener(name: string, listener: (e: CancelEvent) => void, capture?: boolean): void
+}
+
+// Rows can wrap independently. Use their actual heights, and edit the draft only on drop.
+export function useFallbackDrag(rows: FallbackRow[], disabled: boolean, change: (edit: { move: { from: number; to: number } }) => void) {
+    const boxes = useRef<LayoutRectangle[]>([])
+    const [preview, show] = useState<{ from: number; to: number }>()
+    const active = useRef<number | null>(null)
+    const order = JSON.stringify(rows.map(row => row.key))
+    function cancel() {
+        active.current = null
+        show(undefined)
+    }
+    React.useLayoutEffect(cancel, [disabled, order])
+    React.useLayoutEffect(() => {
+        if (Platform.OS !== 'web') return
+        const window = globalThis as unknown as DragWindow
+        function escape(event: CancelEvent) {
+            if (event.key !== 'Escape' || active.current === null) return
+            event.stopPropagation()
+            cancel()
+            // React Native Web dialogs dismiss on keyup. Consume the matching release.
+            window.addEventListener('keyup', release, true)
+        }
+        function release(event: CancelEvent) {
+            if (event.key !== 'Escape') return
+            event.stopPropagation()
+            window.removeEventListener('keyup', release, true)
+        }
+        window.addEventListener('keydown', escape, true)
+        window.addEventListener('blur', cancel)
+        return () => {
+            window.removeEventListener('keyup', release, true)
+            window.removeEventListener('keydown', escape, true)
+            window.removeEventListener('blur', cancel)
+        }
+    }, [])
+    function update(dy: number, drop = false) {
+        const from = active.current
+        if (from === null || disabled) return
+        const source = boxes.current[from]
+        if (!source) return cancel()
+        const y = source.y + source.height / 2 + dy
+        const to = rows.findIndex((_, index) => {
+            const box = boxes.current[index]
+            return box && y >= box.y && y <= box.y + box.height
+        })
+        if (!drop) return show({ from, to })
+        cancel()
+        if (to >= 0 && to !== from) change({ move: { from, to } })
+    }
+    return {
+        enabled: !disabled && rows.length > 1,
+        layout: (row: FallbackRow) => (event: import('react-native').LayoutChangeEvent) => {
+            boxes.current[row.index] = event.nativeEvent.layout
+        },
+        start(index: number) {
+            active.current = index
+            show({ from: index, to: index })
+        },
+        update, cancel, preview,
+    }
+}
+
+export function FallbackLabel({ row, order, drag }: {
+    row: FallbackRow; order: number; drag: ReturnType<typeof useFallbackDrag>
+}) {
+    const c = useTheme()
+    const start = useRef(0)
+    const target = drag.preview?.to === row.index
+    const grabbed = drag.preview?.from === row.index
+    const current = useRef(drag)
+    current.current = drag
+    const handlers = React.useMemo(() => Platform.OS === 'web' ? {
+        onPointerDown(event: React.PointerEvent<PointerTarget>) {
+            if (!event.isPrimary || event.button !== 0) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            start.current = event.clientY
+            current.current.start(row.index)
+        },
+        onPointerMove(event: React.PointerEvent<PointerTarget>) {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) current.current.update(event.clientY - start.current)
+        },
+        onPointerUp(event: React.PointerEvent<PointerTarget>) {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) current.current.update(event.clientY - start.current, true)
+        },
+        onPointerCancel: drag.cancel,
+        onLostPointerCapture: drag.cancel,
+    } : PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => current.current.start(row.index),
+        onPanResponderMove: (_, gesture) => current.current.update(gesture.dy),
+        onPanResponderRelease: (_, gesture) => current.current.update(gesture.dy, true),
+        onPanResponderTerminate: drag.cancel,
+    }).panHandlers, [row.index])
+    return (
+        <View style={[s.row, target && { backgroundColor: c.over }]}>
+            <View style={s.fill}>
+                <T one>{order ? order + '. ' : ''}{row.label}</T>
+                <T one kind="sub">{target && !grabbed
+                    ? 'Drop here for position ' + (row.index + 1)
+                    : row.connectionName || row.connectionId}</T>
+            </View>
+            {drag.enabled && row.canRemove && (
+                <View accessible={false} testID={'drag-fallback-' + row.index}
+                    {...handlers as React.ComponentProps<typeof View>}
+                    style={{ width: editor.target, height: editor.target, justifyContent: 'center', alignItems: 'center',
+                        gap: editor.small, ...(Platform.OS === 'web' ? { touchAction: 'none', cursor: grabbed ? 'grabbing' : 'grab' } as unknown as import('react-native').ViewStyle : {}) }}>
+                    {[0, 1, 2].map(line => <View key={line} style={{
+                        width: editor.compact, height: editor.hairline, backgroundColor: grabbed ? c.intent : c.sub,
+                    }} />)}
+                </View>
+            )}
         </View>
     )
 }

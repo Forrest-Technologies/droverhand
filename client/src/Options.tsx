@@ -2,9 +2,9 @@ import { addresses } from './browserHistory'
 import { ScreenModal } from './ScreenNavigation'
 import Copy from './Copy'
 import { acceptsBot } from './project'
+import { Pending } from './Feedback'
 import React, { useEffect, useState } from 'react'
 import {
-    ActivityIndicator,
     FlatList,
     ScrollView,
     Keyboard,
@@ -58,11 +58,13 @@ export default function Options({ locked, thread, request, close, updated, chang
     const [selected, setSelected] = useState<Model | null | undefined>()
     const [effort, setEffort] = useState<string | null>(null),
         [search, setSearch] = useState<string | null>(null)
+    useEffect(() => { setQuery('') }, [tab, thread.id])
     useEffect(() => {
         Keyboard.dismiss()
         let mounted = true
         setError('')
-        setQuery('')
+        setData(undefined)
+        setProjects(undefined)
         setSelected(undefined)
         setReceipt(null)
         if (tab === 'Context' || tab === 'Export') return
@@ -80,7 +82,7 @@ export default function Options({ locked, thread, request, close, updated, chang
         return () => {
             mounted = false
         }
-    }, [tab, retry])
+    }, [tab, retry, thread.id, request])
     async function apply(task: () => Promise<void>) {
         if (busy) return
         setBusy(true)
@@ -252,10 +254,7 @@ export default function Options({ locked, thread, request, close, updated, chang
                                         press={() => download('json')}
                                     />
                                     {busy ? (
-                                        <ActivityIndicator
-                                            accessibilityLabel="Preparing export"
-                                            color={c.live}
-                                        />
+                                        <Pending>Preparing export…</Pending>
                                     ) : receipt ? (
                                         <T kind="sub">{receipt}</T>
                                     ) : null}
@@ -293,7 +292,7 @@ export default function Options({ locked, thread, request, close, updated, chang
                                             clearButtonMode="while-editing"
                                         />
                                     )}
-                                    {!error && !options.length && <ActivityIndicator color={c.live} />}
+                                    {!error && !options.length && <Pending>{tab === 'Model' ? 'Loading models…' : 'Loading projects…'}</Pending>}
                                     <FlatList
                                         data={rows}
                                         keyboardShouldPersistTaps="handled"
@@ -378,6 +377,7 @@ export default function Options({ locked, thread, request, close, updated, chang
                             )}
                         />
                     )}
+                    {busy && tab !== 'Export' && <Pending>Saving changes…</Pending>}
                     {!!error && (
                         <Problem
                             text={error}

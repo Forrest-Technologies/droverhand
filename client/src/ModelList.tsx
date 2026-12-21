@@ -17,10 +17,11 @@ export function useFavorites(request: Request, connection?: string) {
     const problem = failed?.source === space.data ? failed : undefined
     const [saving, setSaving] = useState('')
     const pending = useRef(false)
+    const visible = space.data ?? space.previous
     const values = useMemo(
         () =>
-            saved && saved.source === space.data ? saved.values : catalogFavorites(space.data, connection ?? ''),
-        [space.data, connection, saved],
+            saved && saved.source === visible ? saved.values : catalogFavorites(visible, connection ?? ''),
+        [visible, connection, saved],
     )
     const unavailable = space.data?.unavailable.find((item) => item.connectionId === connection)
     async function toggle(model: string) {
@@ -41,7 +42,6 @@ export function useFavorites(request: Request, connection?: string) {
     }
     function refresh() {
         report(undefined)
-        filter(false)
         space.refresh()
     }
     const notice = space.loading ? (
@@ -83,6 +83,7 @@ export function Favorite({ item, favorites }: { item: ModelInfo; favorites: Favo
 
 export default function ModelList({
     items,
+    refreshing,
     favorites,
     header,
     query,
@@ -91,6 +92,7 @@ export default function ModelList({
     current,
     empty,
 }: {
+    refreshing?: boolean
     items: ModelInfo[]
     favorites: Favorites
     header?: React.ReactNode
@@ -159,10 +161,11 @@ export default function ModelList({
                                 }
                                 active={current === undefined ? undefined : current === item.model}
                                 tag={current === item.model ? 'Selected' : undefined}
+                                disabled={refreshing}
                                 press={() => choose(item)}
                             />
                         </View>
-                        <Favorite item={item} favorites={favorites} />
+                        {!refreshing && <Favorite item={item} favorites={favorites} />}
                     </View>
                     {favorites.problem?.model === item.model && <Problem text={favorites.problem.text} />}
                 </View>

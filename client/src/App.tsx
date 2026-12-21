@@ -1089,7 +1089,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             ) : tab === 'Computers' ? (
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
-                                <Connections key={section} section={section} choose={connection} request={request} space={space.name} manage={canManage} />
+                                <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} request={request} space={space.name} manage={canManage} />
                             ) : project && tab === 'Projects' ? (
                                 <ProjectView
                                     key={project.id + space.role}

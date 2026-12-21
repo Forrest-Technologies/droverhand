@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, ScrollView, View } from 'react-native'
-import { failure, type Request } from './client'
+import Tools from './Tools'
+import type { Guard } from './useEditorExit'
+import { failure, type Bot, type Request } from './client'
 import { useBackAction } from './bridge'
 import DefinitionComparison, { ConfirmDefinition } from './DefinitionComparison'
 import { FocusTarget, Pending } from './Feedback'
@@ -12,6 +14,7 @@ import type { CatalogTool, Discovery, SignInStart, ToolServer } from './toolConn
 import { listenForToolReturn, openToolSignIn } from './toolReturn'
 
 type Props = {
+    beforeLeave?: Guard
     request: Request
     space: string
     manage: boolean
@@ -40,7 +43,7 @@ const prompts = {
     signOut: 'Remove your sign-in? Bots will lose access to this account until you sign in again.',
 }
 
-export default function ToolServers({ request, space, manage, tabs }: Props) {
+export default function ToolServers({ beforeLeave, request, space, manage, tabs }: Props) {
     const c = useTheme()
     const list = useOptions<ToolServer[]>(request, 'toolConnections', { view: 'editor' })
     const [server, select] = useState<ToolServer>()
@@ -49,6 +52,10 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     const catalog = useOptions<CatalogTool[]>(request, 'connectionTools',
         server && !discovered ? { connection: server.id, view: 'editor' } : null)
     const [tool, inspect] = useState<CatalogTool>()
+    const [choosing, choose] = useState(false)
+    const [bot, assign] = useState<Bot>()
+    const [botQuery, findBot] = useState('')
+    const crew = useOptions<Bot[]>(request, 'bots', choosing && manage ? {} : null)
     const [query, search] = useState('')
     const [problem, report] = useState('')
     const [message, notify] = useState('')
@@ -76,13 +83,18 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     }
     function back() {
         if (pending.current) return
+        if (choosing) {
+            choose(false)
+            findBot('')
+            return
+        }
         const stay = confirm || redirect
         clear()
         if (stay) return
         if (tool) inspect(undefined)
         else backToList()
     }
-    useBackAction(!!server && !editing, back)
+    useBackAction(!!server && !editing && !bot, back)
 
     function showDiscovery(result: Discovery, keepQuery = false) {
         select(result.connection)
@@ -91,7 +103,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         if (result.failed && result.connection.status !== 'failed' && !result.connection.signIn?.startsWith('needs_')) {
             report('Couldn’t discover tools. Check the address and authentication, then try again.')
         } else if (!result.failed && result.tools.length) {
-            notify('Tools updated. Manage bot access in Crew.')
+            notify('Tools updated. Choose a tool to review bot access.')
         }
     }
 
@@ -137,7 +149,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         catalog.refresh()
         setTools(undefined)
         search('')
-        list.refresh()
+        list.invalidate()
     }
     function finish(ticket?: string) {
         void run('Checking sign-in…', async () => {
@@ -211,23 +223,24 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                 {header}
                 <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                     {tabs}
-                    {list.loading ? <View style={s.inset}><Pending>Loading tool connections…</Pending></View> : list.notice ?? (
-                        <FlatList data={list.data} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
+                    {list.loading && !list.previous ? <View style={s.inset}><Pending>Loading tool connections…</Pending></View> : (!list.previous && list.notice) || (
+                        <FlatList data={list.data ?? list.previous} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
                             ListHeaderComponent={
                                 <View style={s.group}>
                                     {(!!problem || !!message) && feedback}
-                                    {!list.data?.length && (
+                                    {list.loading && <Pending>Refreshing tool connections…</Pending>}
+                                    {!list.loading && !list.data?.length && (
                                         <>
                                             <T kind="name">No tool servers connected</T>
                                             <T>{manage ? 'Connect an MCP server to discover its tools. Choose which bots can use them in Crew.'
                                                 : 'Ask a space owner or admin to add a tool server.'}</T>
                                         </>
                                     )}
-                                    {manage && <Button title="Add tool server" primary press={() => { clear(); edit('add') }} />}
+                                    {manage && !list.loading && <Button title="Add tool server" mark="Plus" primary press={() => { clear(); edit('add') }} />}
                                 </View>
                             }
                             renderItem={({ item }) => (
-                                <Button title={item.name} style={[s.item, { backgroundColor: c.panel }]}
+                                <Button title={item.name} disabled={list.loading} style={[s.item, { backgroundColor: c.panel }]}
                                     press={() => { clear(); select(item) }}>
                                     <Icon name="Connections" color={c.sub} />
                                     <View style={s.fill}>
@@ -281,9 +294,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                                 : prompts[confirm]}</T>
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <Button title="Cancel" press={clear} />
-                                <Button title="Confirm removal" press={() => confirmed(confirm)}>
-                                    <T color={c.error}>Confirm removal</T>
-                                </Button>
+                                <Button title="Confirm removal" primary destructive mark="Trash" press={() => confirmed(confirm)} />
                             </View>
                         </>
                     ) : redirect && (
@@ -315,6 +326,33 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         )
     }
 
+    if (tool && choosing && manage && beforeLeave) {
+        if (bot) return <Tools key={bot.id} bot={bot} request={request} guard={beforeLeave}
+            target={{ toolId: tool.id, connection: server.id }} backTitle="Back to bot selection"
+            back={() => assign(undefined)} />
+        const query = botQuery.trim().toLowerCase()
+        const bots = crew.data?.filter(b => [b.name, b.handle].some(v => v.toLowerCase().includes(query)))
+        return (
+            <View style={s.fill}>
+                <View style={[s.bar, { borderColor: c.line }]}>
+                    <Button title="Back to tool" icon="‹" press={back} />
+                    <View style={s.fill}>
+                        <FocusTarget label="Choose a bot"><T kind="name">Choose a bot</T></FocusTarget>
+                        <T kind="sub" one>{tool.title || tool.name}</T>
+                    </View>
+                </View>
+                <FlatList data={bots} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
+                    keyExtractor={b => b.id}
+                    ListHeaderComponent={<View style={s.group}>
+                        <T>Review one bot’s access. Nothing changes until you save.</T>
+                        <Input label="Find a bot" value={botQuery} onChangeText={findBot} autoCapitalize="none" />
+                    </View>}
+                    ListEmptyComponent={crew.loading ? <Pending>Loading bots…</Pending> : crew.notice ??
+                        <T>{query ? 'No matching bots.' : 'No bots in this space yet.'}</T>}
+                    renderItem={({ item }) => <Row title={item.name} detail={item.handle} press={() => assign(item)} />} />
+            </View>
+        )
+    }
     if (tool) {
         return (
             <View style={s.fill}>
@@ -323,7 +361,9 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                     <T kind="mono" select>{tool.name}</T>
                     <T color={tool.needsReview ? c.error : c.live}>{toolStatus(tool)}</T>
                     <T kind="sub">Sensitivity: {tool.sensitivity}</T>
-                    {manage && <T kind="sub">To change access for one bot, choose Tools in Crew.</T>}
+                    {manage && beforeLeave && !confirm && !busy && tool.state !== 'missing' && (
+                        <Button title="Review bot access" mark="Crew" primary={!tool.needsReview} press={() => choose(true)} />
+                    )}
                     {!!problem && feedback}
                     {tool.change ? (
                         <>
@@ -402,9 +442,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                                             <T color={c.error}>Sign out</T>
                                         </Button>
                                     )}
-                                    {manage && <Button title="Remove connection" disabled={discovering} press={() => ask('remove')}>
-                                        <T color={c.error}>Remove server</T>
-                                    </Button>}
+                                    {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering} press={() => ask('remove')} />}
                                 </View>
                             )}
                         </View>

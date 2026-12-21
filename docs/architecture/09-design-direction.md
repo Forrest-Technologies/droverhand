@@ -294,6 +294,8 @@ picture or seeded character. The call state and captions remain available with e
 
 ## Waiting, recovery and input
 
+- Use the theme action fill for a primary button and danger fill for a destructive confirmation. Use danger text for the action that opens it. A familiar mark such as a trash can may accompany the verb. Keep the full accessible name.
+- Drag a fallback by its handle to change its position in the draft. Show the destination in words. Escape or a cancelled gesture leaves the order alone. Keep Move up and Move down available and save separately.
 - Keep progress near the operation. The shared client uses `Pending` for a named wait. After four seconds it adds a single explanation. An action already showing its progress can use the delayed message alone. Keep the current scope visible on a refresh and disable incompatible changes. Projects keep the same project’s files while reading, Status keeps previous observations while reading and tool discovery keeps its filter. Drop old project and status data when a read fails or the scope changes.
 - Leaving a preview cancels its outstanding read. Cancel save stops an attachment fetch before the device starts writing. A submitted permission change waits for the server. A failed acknowledgment calls for reading saved access again before a new decision. Reopening a confirmation never submits it.
 - Confirmation keeps the decision, consequences and item list together. Long reviews reserve space for actions where height and text scale permit. Short screens scroll the actions with the content. On the web, return to the initiating control where it still exists and direct focus to a replacement heading or failure when the action disappears.
@@ -385,7 +387,7 @@ Its job: add a tool server, see whether it is connected, sign in to it, review c
 - A sign-in that is missing or has lapsed is said in a sentence with the one button that fixes it. One sign-in for the whole space is an owner's or admin's to give; a person's own is theirs.
 - The provider's page sends the browser back to the start page, which hands it to this screen; the screen says how the sign-in went.
 - Crew and Connections use the same comparison. Show changed fields, both descriptions and the space-wide consequence up front. Schemas are available together on request. Confirm for all bots applies existing grants to the reviewed definition and adds no grants. A changed definition hash requires fresh review. Removing a server asks first and says what goes with it.
-- Assign individual access in Crew. Connection detail names that route. Its definition review applies to the space.
+- From a connected tool, an administrator can choose a bot and open the same access editor as Crew. Match the tool and its server by ID. Keep both searches on return. Only Save tool access changes a grant. Definition review still applies to the space.
 
 ### 3b. Rules for all bots
 

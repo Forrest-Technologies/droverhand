@@ -175,8 +175,42 @@ export async function checkToolServers(context, origin, checkLayouts) {
     assert.equal(await button('Sample search').isEnabled(), false)
     assert.equal(await field('Search tools').inputValue(), 'search')
     refreshing.resolve()
-    await text('Tools updated. Manage bot access in Crew.').waitFor()
+    await text('Tools updated. Choose a tool to review bot access.').waitFor()
     assert.equal(await field('Search tools').inputValue(), 'search')
+    const access = { ...second, toolId: second.id, source: 'connection', connectionName: name,
+        grant: 'off', ceiling: 'allow', ceilingBotName: null, alwaysAsks: false, reviewed: null, setup: null }
+    let saves = 0
+    const botId = randomUUID()
+    await page.route('**/bots', route => route.fulfill({ json: [
+        { id: botId, name: 'Sample bot 1844', handle: 'sample', status: 'ready', model: 'sample' },
+    ] }))
+    await page.route('**/bots/' + botId + '/tools**', route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: [access] })
+        assert.equal(route.request().method(), 'PUT')
+        assert.ok(route.request().url().endsWith('/tools/' + second.id))
+        assert.deepEqual(route.request().postDataJSON(), { grant: 'ask' })
+        saves++
+        access.grant = 'ask'
+        return route.fulfill({ json: access })
+    })
+    await field('Search tools').fill('copy')
+    await button('Sample copy').click()
+    await button('Review bot access').press('Enter')
+    await field('Find a bot').fill('sample')
+    await button('Sample bot 1844').click()
+    await checkLayouts(page, text('Saved as off'))
+    await button('Ask').press('Space')
+    await button('Back to bot selection').click()
+    await button('Keep editing').press('Enter')
+    assert.equal(saves, 0)
+    await button('Save tool access').click()
+    await text('Saved as ask').waitFor()
+    assert.equal(saves, 1)
+    await button('Back to bot selection').click()
+    assert.equal(await field('Find a bot').inputValue(), 'sample')
+    await button('Back to tool').click()
+    await button('Back to tools').click()
+    assert.equal(await field('Search tools').inputValue(), 'copy')
     await field('Search tools').fill('')
     for (let i = 0; i < 2; i++) {
         await button('Sample search').click()

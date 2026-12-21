@@ -1,6 +1,6 @@
-import { FocusTarget, Pending } from './Feedback'
+import { focusControl, FocusTarget, Pending } from './Feedback'
 import React, { useState } from 'react'
-import { Platform, ScrollView, View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { failure, type Message, type Thread, type Request, type Reaction } from './client'
 import Copy from './Copy'
 import { canCopy, actions, reactions, type Removed } from './messageActions'
@@ -41,7 +41,7 @@ export default function MessagePanel({
         [busy, setBusy] = useState(false)
     const back = React.useRef<React.ComponentRef<typeof View>>(null)
     React.useLayoutEffect(() => {
-        if (Platform.OS === 'web' && !inspect && !mode) back.current?.focus()
+        if (!inspect && !mode) focusControl(back.current)
     }, [mode, inspect])
     const available = actions(m, messages, run)
     const title = m.pending ? 'Remove from queue' : m.role === 'user' ? 'Delete message' : 'Delete reply'
@@ -139,13 +139,9 @@ export default function MessagePanel({
                         <Button
                             title={title}
                             disabled={busy || !available.remove}
-                            style={{ backgroundColor: c.panel }}
+                            primary destructive mark="Trash"
                             press={() => act('remove')}
-                        >
-                            <T kind="name" color={c.error}>
-                                {title}
-                            </T>
-                        </Button>
+                        />
                         {!!m.text && <T select>{m.text}</T>}
                         {m.files.map((f) => (
                             <T one key={f.id} kind="sub">
@@ -277,10 +273,9 @@ export default function MessagePanel({
                                 title={title}
                                 disabled={busy}
                                 style={{ alignSelf: 'flex-start' }}
+                                destructive mark="Trash"
                                 press={() => setMode('remove')}
-                            >
-                                <T color={c.error}>{title}</T>
-                            </Button>
+                            />
                         )}
                         {!!m.versions && m.versions.length > 1 && available.number > 0 && (
                             <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}>

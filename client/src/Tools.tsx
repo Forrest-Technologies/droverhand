@@ -25,12 +25,14 @@ export default function Tools({
     request,
     back,
     guard,
+    target,
     backTitle = 'Back to crew',
 }: {
     bot: Bot
     request: Request
     back: () => void
     guard: Guard
+    target?: { toolId: string; connection: string }
     backTitle?: string
 }) {
     const c = useTheme()
@@ -64,7 +66,14 @@ export default function Tools({
         setItems([])
         request<Tool[]>('tools', { bot: bot.id })
             .then((rows) => {
-                if (active) setItems(rows)
+                if (!active) return
+                if (target) {
+                    const match = rows.find(t => t.toolId === target.toolId && t.groupId === target.connection)
+                    if (!match) return setError('This tool is unavailable for this bot. Go back and choose another bot.')
+                    select(match)
+                    setGrant(match.grant)
+                }
+                setItems(rows)
             })
             .catch((e) => {
                 if (active) setError(failure(e))
@@ -75,7 +84,7 @@ export default function Tools({
         return () => {
             active = false
         }
-    }, [bot.id, request, retry])
+    }, [bot.id, request, retry, target?.toolId, target?.connection])
     const groups = toolGroups(items)
     const group = groups.find((entry) => entry.id === groupId)
     function reload() {
@@ -90,6 +99,7 @@ export default function Tools({
         setError('')
         notify('')
         if (review) showReview(false)
+        else if (target) back()
         else if (selected) select(undefined)
         else if (group) openGroup('')
         else back()
@@ -101,14 +111,14 @@ export default function Tools({
         if (dirty) leave(goBack)
         else goBack()
     }
-    useBackAction(!!selected || !!group, close)
+    useBackAction(!!target || !!selected || !!group, close)
     async function verify() {
         if (!selected || busy) return
         setBusy(true)
         check(true)
         try {
             const listed = await request<Tool[]>('tools', { bot: bot.id })
-            const current = listed.find((t) => t.toolId === selected.toolId)
+            const current = listed.find(t => t.toolId === selected.toolId && (!target || t.groupId === target.connection))
             setItems(listed)
             setError('')
             select(current)
@@ -134,7 +144,8 @@ export default function Tools({
             const saved = await request<Tool>('grant', { bot: bot.id, tool: selected.toolId, grant, reviewed: selected })
             apply([saved])
             notify('Access saved as ' + saved.grant + ' for ' + bot.name + '.')
-            select(undefined)
+            if (target) { select(saved); setGrant(saved.grant) }
+            else select(undefined)
         } catch {
             setError('Couldn’t confirm this change. Reload tools to check saved access before trying again.')
         } finally {
@@ -155,6 +166,7 @@ export default function Tools({
                     title={
                         review
                             ? 'Back to tool'
+                            : target ? backTitle
                             : selected && group
                               ? 'Back to group'
                               : selected || group
@@ -206,7 +218,7 @@ export default function Tools({
                 <ScrollView contentContainerStyle={s.group}>
                     <FocusTarget label={selected.title}>
                         <T kind="chatName">{selected.title}</T>
-                        <T kind="sub">{selected.connectionName || (selected.groupId === 'local' ? 'Your computers' : selected.source === 'connection' ? 'Connected tool' : 'Built in')}</T>
+                        <T kind="sub" lines={2}>{selected.connectionName || (selected.groupId === 'local' ? 'Your computers' : selected.source === 'connection' ? 'Connected tool' : 'Built in')}</T>
                     </FocusTarget>
                     {selected.name !== selected.title && <T kind="mono" select>{selected.name}</T>}
                     <T kind="name">Access</T>
@@ -263,7 +275,7 @@ export default function Tools({
                         )}
                 </ScrollView>
             ) : null}
-            <View style={[s.fill, s.group, !!selected && { display: 'none' }]}>
+            <View style={[s.fill, s.group, !!(selected || target) && { display: 'none' }]}>
                 {!group && (
                     <View style={[s.row, { alignItems: 'stretch' }]}>
                         <View style={s.fill}>

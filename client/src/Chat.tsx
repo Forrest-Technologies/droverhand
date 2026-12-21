@@ -1,4 +1,4 @@
-import { Pending, Recovery } from './Feedback'
+import { focusControl, Pending, Recovery } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
 import {
@@ -874,7 +874,7 @@ export default function Chat({
         )
     }
     const visible = messages.filter(shown)
-    const content = (m: Message) => {
+    const content = (m: Message, index: number) => {
         const outreach = outreachFor(m)
         const rule = suggestionFor(m, thread)
         const cardControls = {
@@ -943,10 +943,10 @@ export default function Chat({
                         ref={node => {
                             if (node && returnAction.current === m.id) {
                                 returnAction.current = undefined
-                                if (Platform.OS === 'web') node.focus()
+                                focusControl(node)
                             }
                         }}
-                        title="Message actions"
+                        title={'Message actions, ' + (mine ? 'your message' : user ? 'shared message' : 'reply') + ' ' + (index + 1)}
                         disabled={sending || fileBusy}
                         press={() => setActionId(m.id)}
                         hold={() => setActionId(m.id)}
@@ -1285,7 +1285,7 @@ export default function Chat({
                 ref={node => {
                     if (node && returnToReload.current) {
                         returnToReload.current = false
-                        if (Platform.OS === 'web') node.focus()
+                        focusControl(node)
                     }
                 }}
                 title="Reload conversation"
@@ -1338,7 +1338,7 @@ export default function Chat({
                         accessibilityLabel="Conversation history"
                         ref={list}
                         data={visible}
-                        renderItem={({ item }) => content(item)}
+                        renderItem={({ item, index }) => content(item, index)}
                         keyExtractor={(item) => item.id}
                         onScrollToIndexFailed={({ index, averageItemLength }) => {
                             list.current?.scrollToOffset({
