@@ -10,7 +10,7 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.models.catalog import project
-from drover.models.connections import _view
+from drover.models.connections import _view, uses_sign_in
 from drover.policy import Policy
 from drover.providers import ProviderClientFactory, ProviderConfig, ProviderError
 from drover.signins import load_signed_in_provider
@@ -109,7 +109,7 @@ def discovery_routes(
             if not original:
                 raise Problem(404)
             model = original["default_model"] or "discovery"
-            personal = original["auth_kind"] == "sign_in"
+            personal = uses_sign_in(original)
             config = None
             if not personal:
                 try:
