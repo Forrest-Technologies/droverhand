@@ -43,6 +43,7 @@ class _ToolRenewal:
     client_id: str
     client_secret_id: UUID | None
     tokens: dict[str, object]
+    resource: str
 
 
 class SignInRenewal:
@@ -186,7 +187,8 @@ class SignInRenewal:
         credential = cast("UUID", item["credential_id"])
         async with TenantScope(self._pool.raw_pool, TenantContext(space, audience)).begin() as work:
             row = await work.connection.fetchrow(
-                """SELECT c.secret_id,c.status,s.ciphertext,s.created_by_user_id,t.oauth,t.status AS connection_status
+                """SELECT c.secret_id,c.status,s.ciphertext,s.created_by_user_id,t.oauth,t.url,
+                          t.status AS connection_status
                      FROM tool_connection_credentials c
                      JOIN tool_connections t ON t.id=c.tool_connection_id AND t.space_id=c.space_id
                      JOIN secrets s ON s.id=c.secret_id AND s.space_id=c.space_id
@@ -233,6 +235,9 @@ class SignInRenewal:
         if not isinstance(tokens, dict):
             return None
         client_secret_id = oauth.get("clientSecretId")
+        resource = oauth.get("resourceIndicator")
+        if not isinstance(resource, str) or not resource:
+            resource = row["url"] if isinstance(row["url"], str) else ""
         return _ToolRenewal(
             space,
             audience,
@@ -244,6 +249,7 @@ class SignInRenewal:
             client_id,
             UUID(client_secret_id) if isinstance(client_secret_id, str) else None,
             tokens,
+            resource,
         )
 
     async def _refresh_tool(self, renewal: _ToolRenewal) -> bool:
@@ -267,6 +273,7 @@ class SignInRenewal:
             client_secret=client_secret,
             current=renewal.tokens,
             allow_private_network=private,
+            resource=renewal.resource,
         )
         return await self._mcp.rotate_oauth_tokens(
             renewal.space,

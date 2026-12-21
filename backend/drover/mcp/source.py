@@ -34,7 +34,6 @@ import weakref
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import aiohttp
@@ -58,7 +57,6 @@ from drover.mcp.client import (
     _transport_failure,
     read_tool,
 )
-from drover.providers.transport import SecureTransport
 
 _LOG = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -423,6 +421,8 @@ class _Gate:
         self.users = 0
         self.renewed_at: float | None = None
         self.metadata: oauth.OAuthMetadata | None = None
+        self.resource = ""
+        self.scope = ""
 
     def renewed_within(self, seconds: float) -> bool:
         return self.renewed_at is not None and time.monotonic() - self.renewed_at < seconds
@@ -527,6 +527,7 @@ class _Use:
                     client_secret=secret if isinstance(secret, str) else None,
                     current=current,
                     allow_private_network=self.endpoint.allow_private_network,
+                    resource=self.gate.resource or self.endpoint.url,
                 )
             except oauth.OAuthRefreshError as failure:
                 if failure.sign_in_required:
@@ -567,7 +568,11 @@ class _Use:
         if sign_in.redirect_url is None:
             raise McpError(_SIGN_IN_REQUIRED, McpFailure.SIGN_IN_REQUIRED)
         attempt = oauth.begin_oauth(
-            metadata, client_id=client_id, redirect_uri=sign_in.redirect_url
+            metadata,
+            client_id=client_id,
+            redirect_uri=sign_in.redirect_url,
+            scope=self.gate.scope,
+            resource=self.gate.resource or self.endpoint.url,
         )
         answer = await ask(SignInPrompt(attempt.authorization_url))
         if answer.state != attempt.state or answer.issuer not in (None, metadata.issuer):
@@ -583,6 +588,7 @@ class _Use:
                 code=answer.code,
                 verifier=attempt.verifier,
                 allow_private_network=self.endpoint.allow_private_network,
+                resource=self.gate.resource or self.endpoint.url,
             )
         except (ValueError, aiohttp.ClientError, OSError) as failure:
             raise McpError(
@@ -635,67 +641,33 @@ class _Use:
         if self.gate.metadata is not None:
             return self.gate.metadata
         sign_in = self._sign_in_of()
-        offered = await self._offered(challenge)
-        if sign_in.issuer is not None:
-            if offered and not any(_same_service(found, sign_in.issuer) for found in offered):
-                raise McpError(_ELSEWHERE, McpFailure.BLOCKED)
-            issuer = sign_in.issuer
-        elif offered:
-            issuer = offered[0]
-        else:
-            raise McpError(
-                "The tool server does not say which sign-in service it uses.",
-                McpFailure.SERVER_ERROR,
-            )
-        if urlsplit(self.endpoint.url).scheme == "https" and urlsplit(issuer).scheme != "https":
-            raise McpError(
-                "The tool server pointed this server's credentials at an address they must not "
-                "go to. Nothing was sent.",
-                McpFailure.BLOCKED,
-            )
         try:
-            metadata = await oauth.discover_oauth(
-                issuer, allow_private_network=self.endpoint.allow_private_network
+            found = await oauth.discover_tool_sign_in(
+                self.endpoint.url,
+                pinned_issuer=sign_in.issuer,
+                allow_private_network=self.endpoint.allow_private_network,
+                challenge=challenge,
             )
-        except (ValueError, TypeError, aiohttp.ClientError, OSError) as failure:
+        except ValueError as failure:
+            message = str(failure)
+            if "different sign-in service" in message or "must not go to" in message:
+                raise McpError(
+                    message or _ELSEWHERE,
+                    McpFailure.BLOCKED,
+                ) from failure
+            if "does not say which sign-in service" in message:
+                raise McpError(message, McpFailure.SERVER_ERROR) from failure
             raise McpError(
                 "The tool server's sign-in service could not be used.", McpFailure.SERVER_ERROR
             ) from failure
-        self.gate.metadata = metadata
-        return metadata
-
-    async def _offered(self, challenge: str | None) -> list[str]:
-        """The sign-in services the tool server's resource document names. The document is read on
-        the tool server's own origin, at the address its challenge gives or the well-known one."""
-        parsed = urlsplit(self.endpoint.url)
-        origin = parsed._replace(path="", query="", fragment="").geturl()
-        paths = []
-        pointed = _resource_metadata(challenge)
-        if pointed is not None:
-            target = urlsplit(pointed)
-            if (target.scheme, target.netloc.lower()) == (parsed.scheme, parsed.netloc.lower()):
-                paths.append(target.path + (f"?{target.query}" if target.query else ""))
-        suffix = parsed.path.rstrip("/")
-        if suffix:
-            paths.append(f"/.well-known/oauth-protected-resource{suffix}")
-        paths.append("/.well-known/oauth-protected-resource")
-        async with SecureTransport(
-            origin,
-            allow_private_network=self.endpoint.allow_private_network,
-            max_json_bytes=256 * 1024,
-            timeout_seconds=20,
-        ) as transport:
-            for path in dict.fromkeys(paths):
-                try:
-                    response = await transport.request_json("GET", path)
-                except (aiohttp.ClientError, OSError, ValueError):
-                    continue
-                if response.status != 200 or not isinstance(response.body, dict):
-                    continue
-                servers = response.body.get("authorization_servers")
-                if isinstance(servers, list):
-                    return [found for found in servers if isinstance(found, str) and found][:8]
-        return []
+        except (TypeError, aiohttp.ClientError, OSError) as failure:
+            raise McpError(
+                "The tool server's sign-in service could not be used.", McpFailure.SERVER_ERROR
+            ) from failure
+        self.gate.metadata = found.metadata
+        self.gate.resource = found.resource
+        self.gate.scope = found.scope
+        return found.metadata
 
 
 def _parse(text: str | None) -> dict[str, Any] | None:
@@ -722,27 +694,6 @@ def _runs_out(tokens: dict[str, Any]) -> datetime | None:
     except ValueError:
         return None
     return found if found.tzinfo is not None else None
-
-
-def _same_service(one: str, other: str) -> bool:
-    first, second = urlsplit(one), urlsplit(other)
-    return (
-        first.scheme == second.scheme
-        and first.port == second.port
-        and (first.hostname or "").lower() == (second.hostname or "").lower()
-        and first.path.rstrip("/") == second.path.rstrip("/")
-    )
-
-
-def _resource_metadata(challenge: str | None) -> str | None:
-    if not challenge:
-        return None
-    marker = 'resource_metadata="'
-    start = challenge.find(marker)
-    if start < 0:
-        return None
-    end = challenge.find('"', start + len(marker))
-    return challenge[start + len(marker) : end] if end > start else None
 
 
 # endregion
