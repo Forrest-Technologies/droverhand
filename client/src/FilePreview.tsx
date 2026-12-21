@@ -91,7 +91,7 @@ function Viewer({ file, request, project, close, actions }: Props) {
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button ref={back} title="Close file" icon="‹" press={close} />
                 <View style={s.fill}>
-                    <T kind="name" one>{file.name}</T>
+                    <T kind="name" select lines={2}>{file.name}</T>
                     <T kind="sub" one>{bytes(file.size)}</T>
                 </View>
                 {!project && (
@@ -104,12 +104,12 @@ function Viewer({ file, request, project, close, actions }: Props) {
                 )}
             </View>
             <ScrollView contentContainerStyle={s.page}>
-                {actions}
                 {(!!status || !!saving) && (
                     <View accessibilityRole={saveFailed ? 'alert' : undefined} accessibilityLiveRegion="polite">
                         <T kind="sub" color={saveFailed ? c.error : c.sub}>{saving ? 'Saving file…' : status}</T>
                     </View>
                 )}
+                {actions}
                 {html ? (
                     <HtmlPreview file={file.id} request={request} />
                 ) : (error || contents === null) && project ? (

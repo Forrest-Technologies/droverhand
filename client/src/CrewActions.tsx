@@ -1,20 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { Modal, SafeAreaView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { failure, type Bot, type Request } from './client'
 import type { BotNotifySetting } from './botNotifyHandlers'
 import { sizeWords } from './attachmentBounds'
 import { botFileMaxBytes, type BotExportReceipt, type BotImportPreview } from './botTransfer'
 import { Pending, Recovery } from './Feedback'
-import { useTheme } from './theme'
+import { feedback, useTheme } from './theme'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
 
-export function CrewDialog({ title, close, locked, children }: {
+export function CrewDialog({ title, close, locked, cancelTitle, footer, children }: {
     title: string
     close: () => void
     locked?: boolean
+    cancelTitle?: string
+    footer?: React.ReactNode
     children: React.ReactNode
 }) {
     const c = useTheme()
+    const { height, fontScale } = useWindowDimensions()
+    const pinned = !!footer && height / fontScale >= feedback.footerRoom
     return (
         <Modal visible transparent accessibilityLabel={title} supportedOrientations={['portrait', 'landscape']}
             onRequestClose={() => { if (!locked) close() }}>
@@ -26,12 +30,19 @@ export function CrewDialog({ title, close, locked, children }: {
                     }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>
                             <View style={s.fill}><T kind="chatName">{title}</T></View>
-                            <Button title={'Close ' + title.toLowerCase()} icon="×" disabled={locked} press={close} />
+                            <Button title={cancelTitle ?? 'Close ' + title.toLowerCase()} icon={cancelTitle ? undefined : '×'}
+                                disabled={locked} press={close} />
                         </View>
                         <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
                             contentContainerStyle={s.inset}>
                             {children}
+                            {!pinned && footer}
                         </ScrollView>
+                        {pinned && (
+                            <View style={[s.inset, { borderTopColor: c.line, borderTopWidth: s.bar.borderBottomWidth }]}>
+                                {footer}
+                            </View>
+                        )}
                     </View>
                 </View>
             </SafeAreaView>
