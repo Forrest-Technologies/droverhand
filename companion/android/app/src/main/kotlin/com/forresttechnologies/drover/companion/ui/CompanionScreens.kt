@@ -41,7 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.forresttechnologies.drover.companion.BuildConfig
-import com.forresttechnologies.drover.companion.CellularBridge
+import com.forresttechnologies.drover.companion.core.SimSetup
+import com.forresttechnologies.drover.companion.core.simSetup
 import com.forresttechnologies.drover.companion.CompanionUiState
 import com.forresttechnologies.drover.companion.core.ConnectorLoop
 import com.forresttechnologies.drover.companion.core.CompanionAppearance
@@ -147,6 +148,7 @@ fun CompanionHomeScaffold(
                             )
                             SimCallingSection(
                                 state = state,
+                                onUpdateSettings = onUpdateSettings,
                                 onSetUpCellular = onSetUpCellular,
                                 onPauseCellular = onPauseCellular,
                                 onOpenShizukuGuide = onOpenShizukuGuide,
@@ -181,6 +183,7 @@ fun CompanionHomeScaffold(
                     )
                     SimCallingSection(
                         state = state,
+                        onUpdateSettings = onUpdateSettings,
                         onSetUpCellular = onSetUpCellular,
                         onPauseCellular = onPauseCellular,
                         onOpenShizukuGuide = onOpenShizukuGuide,
@@ -549,82 +552,34 @@ private fun SafeguardsSection(
 @Composable
 private fun SimCallingSection(
     state: CompanionUiState,
+    onUpdateSettings: ((PhoneSettings) -> PhoneSettings) -> Unit,
     onSetUpCellular: () -> Unit,
     onPauseCellular: () -> Unit,
     onOpenShizukuGuide: () -> Unit,
 ) {
     val colors = LocalCompanionColors.current
-    val android16 = Build.VERSION.SDK_INT >= 36
-    val shizuku = state.shizukuStatus
-
-    val badge: String
-    val badgeColor: Color
-    val detail: String
-    val action: (@Composable () -> Unit)?
-
-    when {
-        !android16 -> {
-            badge = "Unavailable"
-            badgeColor = colors.textSecondary
-            detail = "SIM calling needs Android 16 or newer to verify every voice output. Screen, folder, and notification tools work normally."
-            action = null
+    val setup = simSetup(
+        Build.VERSION.SDK_INT, state.cellularSetupInProgress, state.cellularEnabled,
+        state.simPaused, state.cellularConfigured,
+    )
+    val (badge, badgeColor, detail) = when (setup) {
+        SimSetup.UNAVAILABLE -> Triple("Unavailable", colors.textSecondary,
+            "SIM calling needs Android 16 or newer to verify every voice output.")
+        SimSetup.CHECKING -> Triple("Setting up", colors.warn,
+            "Finish the Android and Shizuku prompts. This screen updates when you return.")
+        SimSetup.ENABLED -> when {
+            !state.accessibilityEnabled -> Triple("Offline", colors.warn,
+                "Turn on Companion accessibility access to connect this phone.")
+            state.cellularError != null -> Triple("Reconnecting", colors.warn, state.cellularError)
+            else -> Triple("On", colors.ok,
+                "Bots with call access can use this SIM. Your ordinary dialer stays in place.")
         }
-        state.cellularSetupInProgress -> {
-            badge = "Setting up"
-            badgeColor = colors.warn
-            detail = "Finish the Android and Shizuku prompts. This screen updates when you return."
-            action = null
-        }
-        state.cellularEnabled -> {
-            badge = "On"
-            badgeColor = colors.ok
-            detail = "Bots with the phone-call grant can place calls through this SIM. The ordinary dialer stays in place."
-            action = { SecondaryAction("Pause SIM calling", onPauseCellular) }
-        }
-        state.simPaused && shizuku == CellularBridge.ShizukuStatus.READY -> {
-            badge = "Paused"
-            badgeColor = colors.warn
-            detail = "Android access and the SIM choice are saved. Set up again to make new calls."
-            action = { SecondaryAction("Set up SIM calling", onSetUpCellular) }
-        }
-        state.simPaused -> {
-            badge = "Needs Shizuku"
-            badgeColor = colors.warn
-            detail = "SIM calling is paused and the SIM choice is saved. Start Shizuku, then set up again."
-            action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
-        }
-        state.cellularConfigured && shizuku != CellularBridge.ShizukuStatus.READY -> {
-            badge = "Needs Shizuku"
-            badgeColor = colors.warn
-            detail = "The SIM choice is saved, but Shizuku is not ready. Start it, then open setup again."
-            action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
-        }
-        state.cellularConfigured -> {
-            badge = "Not ready"
-            badgeColor = colors.warn
-            detail = "The SIM choice is saved, but Android access, notifications, or the selected call account changed. Set up again."
-            action = { SecondaryAction("Set up SIM calling", onSetUpCellular) }
-        }
-        shizuku == CellularBridge.ShizukuStatus.READY -> {
-            badge = "Off"
-            badgeColor = colors.textSecondary
-            detail = "Use this phone's SIM for bot calls. Shizuku is ready. Android will ask for the last approvals during setup."
-            action = { SecondaryAction("Set up SIM calling", onSetUpCellular) }
-        }
-        else -> {
-            badge = "Needs Shizuku"
-            badgeColor = colors.warn
-            detail = when (shizuku) {
-                CellularBridge.ShizukuStatus.NOT_INSTALLED ->
-                    "Install Shizuku and start its shell service, then set up SIM calling."
-                CellularBridge.ShizukuStatus.NOT_RUNNING ->
-                    "Start Shizuku, then set up SIM calling."
-                CellularBridge.ShizukuStatus.PERMISSION_NEEDED ->
-                    "Allow Companion in Shizuku, then set up SIM calling."
-                CellularBridge.ShizukuStatus.READY -> ""
-            }
-            action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
-        }
+        SimSetup.PAUSED -> Triple("Paused", colors.warn,
+            "Your SIM choice is saved. Set up again to check Android and Shizuku access.")
+        SimSetup.RECHECK -> Triple("Not ready", colors.warn,
+            "Your SIM choice is saved. Set up again to check Shizuku, Android access and the SIM.")
+        SimSetup.OFF -> Triple("Off", colors.textSecondary,
+            "Set up this SIM for bot calls. Setup checks Shizuku and Android call access.")
     }
 
     Section("SIM calling") {
@@ -656,7 +611,28 @@ private fun SimCallingSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
-                action?.invoke()
+                when (setup) {
+                    SimSetup.ENABLED -> {
+                        SwitchRow(
+                            title = "Ask before continuing",
+                            detail = "Only turn this off for people who already agreed to AI calls.",
+                            checked = state.settings.askBeforeContinuing,
+                            onCheckedChange = { ask -> onUpdateSettings { it.copy(askBeforeContinuing = ask) } },
+                        )
+                        SwitchRow(
+                            title = "Announce as AI",
+                            detail = "Introduce the caller as AI at the start of the call.",
+                            checked = state.settings.announceAsAi,
+                            onCheckedChange = { announce -> onUpdateSettings { it.copy(announceAsAi = announce) } },
+                        )
+                        SecondaryAction("Pause SIM calling", onPauseCellular)
+                    }
+                    SimSetup.OFF, SimSetup.PAUSED, SimSetup.RECHECK -> {
+                        SecondaryAction("Set up SIM calling", onSetUpCellular)
+                        RowAction("Open the Shizuku guide", onOpenShizukuGuide)
+                    }
+                    SimSetup.UNAVAILABLE, SimSetup.CHECKING -> Unit
+                }
             }
         }
     }

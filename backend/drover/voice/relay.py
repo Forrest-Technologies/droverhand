@@ -15,6 +15,7 @@ from uuid import UUID
 
 from drover.catalog import stored_names
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.policy import DEFAULT, Policy
 from drover.voice.cellular import CellularQueue
 from drover.voice.protocols import (
     PhoneCallDetails,
@@ -22,11 +23,14 @@ from drover.voice.protocols import (
     PhoneCallTurn,
     PlacedPhoneCall,
 )
+from drover.voice.realtime import cellular_voice
 from drover.voice.tools import PhoneToolContext, PhoneToolError
 
 _MAX_MESSAGE = 64 * 1024
 _IO_SECONDS = 10
-type VoiceChoiceResolver = Callable[[PhoneToolContext], Awaitable[tuple[UUID, str, str]]]
+type VoiceChoiceResolver = Callable[
+    [PhoneToolContext, str | None], Awaitable[tuple[UUID, str, str]]
+]
 type RelayAuthorizer = Callable[[PhoneToolContext, str], Awaitable[None]]
 
 
@@ -38,8 +42,10 @@ class CellularRelayServer:
         queue: CellularQueue,
         choice: VoiceChoiceResolver | None = None,
         authorize: RelayAuthorizer | None = None,
+        policy: Policy = DEFAULT,
     ) -> None:
         self._path = _path(path)
+        self._policy = policy
         self._pool = pool
         self._queue = queue
         self._voice_choice = choice or self._choice
@@ -107,10 +113,8 @@ class CellularRelayServer:
             return await self._queue.tool_ready(context)
         if command == "place":
             call = _request(request.get("request"))
-            connection, model, voice = await self._voice_choice(context)
-            placed = await self._queue.tool_place(
-                context, call, connection, model, call.voice or voice
-            )
+            connection, model, voice = await self._voice_choice(context, call.voice)
+            placed = await self._queue.tool_place(context, call, connection, model, voice)
             return {"call_id": placed.call_id, "status": placed.status}
         call_id = _text(request, "call_id", 200)
         if command == "guide":
@@ -120,28 +124,23 @@ class CellularRelayServer:
             return _details(await self._queue.tool_read(context, call_id))
         raise ValueError("unknown relay command")
 
-    async def _choice(self, context: PhoneToolContext) -> tuple[UUID, str, str]:
+    async def _choice(
+        self, context: PhoneToolContext, requested: str | None
+    ) -> tuple[UUID, str, str]:
         async with TenantScope(
             self._pool.raw_pool, TenantContext(context.space, context.user)
         ).begin() as work:
-            raw = await work.connection.fetchval(
-                "SELECT settings::text FROM spaces WHERE id=$1", context.space
+            row = await work.connection.fetchrow(
+                """SELECT s.settings::text settings,b.voice::text bot_voice
+                     FROM spaces s JOIN bots b ON b.space_id=s.id WHERE s.id=$1 AND b.id=$2""",
+                context.space,
+                context.bot,
             )
-            selected = _voice_choice(raw)
-            if selected is None:
-                raise PhoneToolError("Choose a cellular live voice under Voice settings first.")
-            connection, model, voice = selected
-            if not await work.connection.fetchval(
-                """SELECT true FROM model_catalog m JOIN model_connections c
-                     ON c.id=m.model_connection_id
-                    WHERE c.id=$1 AND c.status='ready' AND m.model=$2 AND m.state='available'
-                      AND coalesce((m.operator_capabilities->>'realtime_voice')::boolean,
-                                   (m.capabilities->>'realtime_voice')::boolean,false)""",
-                connection,
-                model,
-            ):
-                raise PhoneToolError("The selected cellular live voice is no longer available.")
-            return connection, model, voice
+            if row is None:
+                raise PhoneToolError("This cellular relay request is no longer authorized.")
+            return await cellular_voice(
+                work.connection, self._policy, row["settings"], row["bot_voice"], requested
+            )
 
     async def _authorize(self, context: PhoneToolContext, command: str) -> None:
         names = {
@@ -399,19 +398,6 @@ def _read_details(value: object) -> PhoneCallDetails:
         _optional_text(value, "summary", 200_000),
         tuple(parsed),
     )
-
-
-def _voice_choice(raw: str | None) -> tuple[UUID, str, str] | None:
-    try:
-        settings = json.loads(raw or "{}")
-        voices = settings.get("voice", {})
-        choice = voices.get("cellular") or voices.get("live")
-        connection = UUID(str(choice.get("connectionId") or choice.get("connection_id")))
-        model = str(choice["model"]).strip()
-        voice = str(choice.get("voice") or "alloy").strip()
-        return (connection, model, voice) if model and voice else None
-    except (AttributeError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return None
 
 
 def _text(value: object, name: str, maximum: int) -> str:

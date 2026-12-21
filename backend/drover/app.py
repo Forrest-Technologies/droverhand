@@ -119,7 +119,7 @@ def create_app(
     cellular = CellularQueue(policy)
     socket_path = os.getenv("DROVER_CELLULAR_SOCKET")
     relay = (
-        CellularRelayServer(Path(socket_path), pool, cellular)
+        CellularRelayServer(Path(socket_path), pool, cellular, policy=policy)
         if vault and socket_path and policy.enabled("AllowPhoneCalls")
         else None
     )

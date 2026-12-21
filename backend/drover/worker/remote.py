@@ -103,6 +103,20 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
     return found
 
 
+def _phone_failure(error: Exception) -> str:
+    # Only fixed local setup messages may enter a tool result. Never echo provider errors.
+    if isinstance(error, PhoneToolError) and str(error) in {
+        "Enable cellular calling on one paired Android phone.",
+        "This bot cannot use the selected phone.",
+        "Choose a cellular live voice under Voice settings first.",
+        "The selected cellular live voice is no longer available.",
+        "The cellular API relay is unavailable.",
+        "This cellular relay request is no longer authorized.",
+    }:
+        return str(error)
+    return "The phone request could not be completed."
+
+
 class Remote:
     def __init__(
         self,
@@ -230,9 +244,9 @@ class Remote:
                     reply = await handlers.invoke(phone)
                     self.taints = reply.taints_run
                     return ToolOutcome(cast("JsonValue", reply.value))
-                except (PhoneToolError, ValueError, OSError):
+                except (PhoneToolError, ValueError, OSError) as error:
                     self.taints = False
-                    return ToolOutcome({"error": "The phone request could not be completed."}, True)
+                    return ToolOutcome({"error": _phone_failure(error)}, True)
                 finally:
                     await provider.close()
 

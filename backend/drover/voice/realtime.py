@@ -54,7 +54,7 @@ from drover.voice.protocols import (
     VoiceOption,
 )
 from drover.voice.providers import VoiceProviderError
-from drover.voice.tools import PhoneToolContext
+from drover.voice.tools import PhoneToolContext, PhoneToolError
 
 _MAX_PROVIDER_EVENT = 4 * 1024 * 1024
 _MAX_AUDIO_FRAME = 256 * 1024
@@ -1969,6 +1969,41 @@ async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
     if not clip:
         raise VoiceProviderError("The live voice returned no sample audio. Try again.")
     return bytes(clip)
+
+
+async def cellular_voice(
+    connection: QueryConnection,
+    policy: Policy,
+    settings: str,
+    bot_voice: str | None,
+    requested: str | None,
+) -> tuple[UUID, str, str]:
+    """Keep explicit SIM choices pinned. Automatic follows the caller's live voice."""
+    pinned = _choice(settings, "voice", "cellular")
+    preferred = pinned or _choice(bot_voice, "live") or _choice(settings, "voice", "live")
+    available = [
+        (row, model)
+        for row, model in await _candidates(connection)
+        if policy.offers(row["kind"]) and _live_voices(row["kind"], model)
+    ]
+    matched = [
+        (row, model)
+        for row, model in available
+        if _same_connection_model(preferred, row["id"]) == model
+    ]
+    if pinned is not None and not matched:
+        raise PhoneToolError("The selected cellular live voice is no longer available.")
+    options = matched if pinned is not None else matched + available
+    if not options:
+        raise PhoneToolError("Choose a cellular live voice under Voice settings first.")
+    voice = _voice(pinned) or requested or (_voice(preferred) if matched else None)
+    for row, model in options:
+        voices = _live_voices(row["kind"], model)
+        if voice is None:
+            return row["id"], model, voices[0].id
+        if row["kind"] == "openai_compatible" or any(item.id == voice for item in voices):
+            return row["id"], model, voice
+    raise PhoneToolError("The selected cellular live voice is no longer available.")
 
 
 async def _candidates(

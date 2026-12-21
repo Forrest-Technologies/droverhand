@@ -121,6 +121,17 @@ class CellularQueue:
         )
         async with self._lock:
             self._prune()
+            previous_phone = self._phones.get(identity.connector_id)
+            if previous_phone is not None and (
+                previous_phone[0].session != handset.session
+                or previous_phone[0].build != handset.build
+                or previous_phone[0].identity != identity
+            ):
+                # A waiting call cannot move to a different SIM setup, build or credential.
+                stale = self._offers.pop(identity.connector_id, None)
+                if stale is not None and (call := self._calls.get(stale.request_id)) is not None:
+                    call.status = "failed"
+                    call.ended = self._clock()
             self._phones[identity.connector_id] = (handset, self._clock())
             offer = self._for(handset)
             if offer is not None or not body.wait:
@@ -342,8 +353,11 @@ class CellularQueue:
         async with self._lock:
             self._prune()
             current = self._offers.get(identity.connector_id)
+            phone = self._phones.get(identity.connector_id)
             if (
-                current != supplied
+                phone is None
+                or phone[0].identity != identity
+                or current != supplied
                 or current.connector_id != identity.connector_id
                 or identity.connector_id in self._active
                 or not self._policy.enabled("AllowPhoneCalls")
@@ -364,7 +378,17 @@ class CellularQueue:
 
     def _for(self, handset: Handset) -> CellularOffer | None:
         offer = self._offers.get(handset.identity.connector_id)
-        return offer if offer and offer.verified_build == handset.build else None
+        current = self._phones.get(handset.identity.connector_id)
+        return (
+            offer
+            if current and current[0] == handset and offer and offer.verified_build == handset.build
+            else None
+        )
+
+    async def bot_offer(self, offer: CellularOffer) -> bool:
+        async with self._lock:
+            state = self._calls.get(offer.request_id)
+            return state is not None and state.offer == offer and state.request is not None
 
     def _handsets(self, space: UUID, user: UUID) -> list[Handset]:
         return [
@@ -611,7 +635,9 @@ def cellular_routes(
     @router.post("/poll", response_model=None)
     async def poll(request: Request, body: CellularPoll) -> Response | dict[str, object]:
         found = await queue.poll(await identity(request), body)
-        return Response(status_code=204) if found is None else _wire(found)
+        if found is None:
+            return Response(status_code=204)
+        return {**_wire(found), "fromBot": await queue.bot_offer(found)}
 
     @router.get("/call")
     @router.get("/media")

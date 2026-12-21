@@ -63,6 +63,25 @@ from drover.voice.tools import (
 )
 
 
+def test_phone_failure_exposes_only_fixed_setup_messages() -> None:
+    from drover.worker.remote import _phone_failure
+
+    setup = "Enable cellular calling on one paired Android phone."
+    assert _phone_failure(PhoneToolError(setup)) == setup
+    assert _phone_failure(PhoneToolError("provider details")) == _phone_failure(OSError(setup))
+    assert _phone_failure(OSError(setup)) == "The phone request could not be completed."
+
+
+async def test_new_sim_setup_cannot_claim_the_previous_offer() -> None:
+    queue = CellularQueue(DEFAULT)
+    identity = ConnectorIdentity(uuid4(), uuid4(), uuid4(), uuid4())
+    await queue.poll(identity, CellularPoll(build="verified", session=uuid4()))
+    offer = await queue.place(identity, uuid4(), uuid4(), "model", "voice", "+14155550123")
+    assert not await queue.bot_offer(offer)
+    assert await queue.poll(identity, CellularPoll(build="verified", session=uuid4())) is None
+    assert await queue.claim(identity, offer) is None
+
+
 async def test_cellular_queue_binds_offer_to_current_handset() -> None:
     queue = CellularQueue(DEFAULT)
     identity = ConnectorIdentity(uuid4(), uuid4(), uuid4(), uuid4())
@@ -750,7 +769,7 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
 
     queue.bind_reach(reach)
 
-    async def choice(context: PhoneToolContext) -> tuple[UUID, str, str]:
+    async def choice(context: PhoneToolContext, requested: str | None) -> tuple[UUID, str, str]:
         del context
         return connection, "gpt-realtime", "alloy"
 
@@ -784,6 +803,7 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
             assert placed.status == "queued"
             pending = await queue.pending(identity)
             assert pending is not None
+            assert await queue.bot_offer(pending)
             assert pending.connection_id == connection
             assert pending.destination == "+14155550123"
             details = await client.get_call(context, placed.call_id)
