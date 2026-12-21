@@ -14,7 +14,8 @@ const brand = path.join(root, '../assets/brandkit/03-platforms/web')
 test('the browser page registers a root worker and uses the branded install files', () => {
     const page = html()
     assert.match(page, /<base href="\/">/)
-    assert.deepEqual(page.match(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi), [
+    const scripts = page.split('\n').filter(line => line.toLowerCase().includes('script'))
+    assert.deepEqual(scripts, [
         '<script src="/boot.js"></script>',
         '<script src="/app.js"></script>',
     ])
