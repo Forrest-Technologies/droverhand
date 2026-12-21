@@ -1,6 +1,6 @@
 # Live call lifecycle
 
-The shared call session for #1848 powers the [conversation call screen](../ConversationCall.tsx) through the Apple, Android and browser live transports. Android and browser calls are audio only. The pilot entry still uses `pilotRequest` and has no call binding.
+The shared call session for #1848 powers the [conversation call screen](../ConversationCall.tsx) through the Apple, Android and browser live transports. The pilot entry still uses `pilotRequest` and has no call binding.
 
 A host asks for a call. This module probes, opens the socket, and drives the host's microphone, loudspeaker, and face. The screen reads `view()` and sends mute, video, hangup, and close. It does not see frames.
 
@@ -129,6 +129,14 @@ The Apple development host registers typed actions on `createApiTransport`: `cal
 On explicit start, the host reads `GET /api/spaces/{spaceId}/threads/{threadId}/call/capabilities` with the signed-in session. Only HTTP 200 and JSON `{ "videoAvailable": true }` authorize a face. That literal also means the bot has a configured live face, so the host sets `liveFace` and `policyAllowsAvatar`. A missing route, timeout, 403, 404, or a body that is not that literal still starts audio and leaves `videoAvailable` false. The default start stays voice-only. After the call is up, `videoCall` turns the face on or off through the existing ports. Reduced motion and a rejected JPEG keep the still face. The host caches the start result for later `callStatus` polls and reads capabilities again on the next explicit start. Hangup, a space change, or a session reset during that GET cancels the start. The screen imports `LiveAvatar`; the Apple host Metro resolver maps that to `LiveAvatar.apple.tsx`. See [Apple media](../../apple/Media/README.md).
 
 Hanging up, leaving the conversation or backgrounding the app ends the call. The screen releases a terminal call before retry. The host cancels pending starts when the person hangs up or changes spaces, even if microphone permission arrives later.
+
+## Browser and Android host ports
+
+Browser and Android follow the same capability gate as Apple. `callStatus` never fetches capabilities. Explicit `startCall` reads `GET .../call/capabilities`. Only a literal `videoAvailable: true` offers a face. Reduced motion, a missing decoder, or a rejected JPEG keeps the still face. A narrow layout adds `video=narrow`.
+
+The browser publishes JPEG bytes through `subscribeBrowserAvatar` in `browserAvatar.ts`. A subscriber immediately receives the current picture, or `null` to clear. Stall, video off, hangup, and teardown publish `null`. Pictures with `audioMs` wait for `playedMs`, at most three wait, and a stalled playback clock or a picture more than a second ahead shows the newest frame.
+
+Android decodes JPEG in `DroverVoice` and draws the latest picture on the registered `DroverLiveAvatar` view. The screen mounts that native view; this module does not.
 
 ## Remaining device checks
 

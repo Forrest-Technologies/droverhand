@@ -40,8 +40,15 @@ test('DroverSocket and DroverVoice export every method and event JS binds', () =
         'closeSpeaker',
         'openMicrophone',
         'closeMicrophone',
+        'showStill',
+        'showStalled',
+        'showLive',
     ]) {
-        assert.match(voiceModule, new RegExp(`@ReactMethod\\s+fun ${method}\\(`), `DroverVoice.${method}`)
+        assert.match(
+            voiceModule,
+            new RegExp(`@ReactMethod(?:\\(isBlockingSynchronousMethod = true\\))?\\s+fun ${method}\\(`),
+            `DroverVoice.${method}`,
+        )
     }
     const voiceTs = readSrc('call/androidVoice.ts')
     for (const [constant, eventName] of [
@@ -71,7 +78,7 @@ test('only DroverVoiceModule.requestMicrophone asks for RECORD_AUDIO permission'
     assert.doesNotMatch(entry, /requestMicrophone/)
 })
 
-test('Android live entry wires live voice without avatar claims', () => {
+test('Android live entry wires live voice and the DroverLiveAvatar decoder', () => {
     assert.match(entry, /createAndroidCallHost/)
     assert.match(entry, /androidCallVoice/)
     assert.match(entry, /createAndroidCallConnect/)
@@ -83,8 +90,14 @@ test('Android live entry wires live voice without avatar claims', () => {
         'androidCallSocket.ts',
         'call/androidPorts.ts',
         'call/androidVoice.ts',
+        'call/androidAvatar.ts',
     ]) {
         assert.doesNotMatch(readSrc(file), /DroverAvatarView/, file)
     }
-    assert.doesNotMatch(voiceModule, /fun showLive|fun showStill|fun showStalled|DroverAvatarView|droverMediaAvatar/)
+    assert.match(voiceModule, /fun showLive\(/)
+    assert.match(voiceModule, /fun showStill\(/)
+    assert.match(voiceModule, /fun showStalled\(/)
+    assert.match(pkg, /DroverLiveAvatarManager/)
+    assert.match(readNative('DroverLiveAvatarManager.kt'), /const val NAME = "DroverLiveAvatar"/)
+    assert.doesNotMatch(voiceModule, /DroverAvatarView|droverMediaAvatar/)
 })

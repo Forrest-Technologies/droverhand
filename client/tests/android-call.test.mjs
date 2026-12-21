@@ -101,6 +101,18 @@ function fakeAndroidVoice(initial = {}) {
             state.microphoneOpen = true
             return 'ok'
         },
+        showStill() {
+            state.faces = [...(state.faces ?? []), 'still']
+        },
+        showStalled() {
+            state.faces = [...(state.faces ?? []), 'stalled']
+        },
+        showLive(jpegBase64) {
+            if (!jpegBase64 || state.decodeOk === false) return false
+            state.faces = [...(state.faces ?? []), 'live']
+            state.lastJpeg = jpegBase64
+            return true
+        },
     }
     const voice = androidCallVoice(module, emitter)
     return {
@@ -331,7 +343,7 @@ test('missing Android voice or socket native module fails closed and never promp
     }
 })
 
-test('startCall checks capabilities, prompts only after start, authenticates socket, and makes no avatar claims', async () => {
+test('startCall checks capabilities, prompts only after start, authenticates socket, and offers a live face when authorized', async () => {
     const server = await serveCall({ capabilities: { videoAvailable: true } })
     const native = fakeAndroidVoice()
     const sockets = fakeSocketNative()
@@ -343,10 +355,10 @@ test('startCall checks capabilities, prompts only after start, authenticates soc
 
         assert.equal(native.state.requests, 1)
         assert.equal(started.available, true)
-        assert.equal(started.videoAvailable, false)
+        assert.equal(started.videoAvailable, true)
         assert.equal(started.view.authorization, 'upgrade')
         assert.equal(started.view.face, 'still')
-        assert.equal(started.view.videoRequested, false)
+        assert.equal(started.view.videoRequested, true)
         assert.equal(started.view.audio.playback, 'open')
         assert.equal(JSON.stringify(started).includes('access-1'), false)
 
@@ -363,17 +375,21 @@ test('startCall checks capabilities, prompts only after start, authenticates soc
         assert.equal(sockets.state.opens.length, 1)
         assert.equal(sockets.state.opens[0].headers.Authorization, 'Bearer access-1')
         assert.equal(sockets.state.opens[0].headers.Origin, undefined)
-        assert.equal(sockets.state.opens[0].url.includes('avatar=1'), false)
-        assert.match(sockets.state.opens[0].url, /\?vf=bin&va=1$/)
+        assert.equal(sockets.state.opens[0].url.includes('avatar=1'), true)
+        assert.match(sockets.state.opens[0].url, /avatar=1&video=narrow&vf=bin&va=1$/)
         assert.equal(sockets.state.opens[0].url.includes('access-1'), false)
 
-        // videoCall must never claim avatar support or send video_on on Android.
+        const videoOff = await request('videoCall', { ...scope, on: false })
+        assert.equal(videoOff.videoAvailable, true)
+        assert.equal(
+            sockets.state.sent.some((item) => item.text?.includes('video_off')),
+            true,
+        )
         const video = await request('videoCall', { ...scope, on: true })
-        assert.equal(video.videoAvailable, false)
-        assert.equal(video.view.face, 'still')
+        assert.equal(video.videoAvailable, true)
         assert.equal(
             sockets.state.sent.some((item) => item.text?.includes('video_on')),
-            false,
+            true,
         )
 
         // Mute drops capture locally without sending a mute frame.
@@ -594,6 +610,8 @@ test('native call routes work when URL only accepts HTTP and HTTPS', async () =>
         }
         const socket = await connect(url, scope)
         socket.close()
+        const avatar = await connect(url.replace('vf=bin&va=1', 'avatar=1&video=narrow&vf=bin&va=1'), scope)
+        avatar.close()
         await assert.rejects(connect(url + '&avatar=1', scope), /could not be connected/)
     } finally {
         globalThis.URL = OriginalURL

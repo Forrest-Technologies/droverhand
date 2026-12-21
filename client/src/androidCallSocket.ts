@@ -150,7 +150,7 @@ function decodeMessage(step: { text?: string | null; data?: string | null }): st
 }
 
 function assertCallUrl(url: string, scope: CallScope) {
-    const queries = [callQuery()]
+    const queries = [callQuery(), callQuery({ avatar: true }), callQuery({ avatar: true, narrow: true })]
     if (!queries.some((query) => url === callSocketUrl(scope.origin, scope.spaceId, scope.threadId, query))) {
         throw new Error(failed)
     }

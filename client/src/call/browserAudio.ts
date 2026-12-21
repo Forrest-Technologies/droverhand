@@ -2,8 +2,9 @@
 // Runs under backend/drover/http.py's CSP (`script-src 'self' 'wasm-unsafe-eval'`,
 // `connect-src 'self'`) without blob: scripts, data: media, or dynamic evaluation.
 
+import { createBrowserAvatar, type BrowserAvatarPort } from './browserAvatar.ts'
 import { limits } from './frames.ts'
-import type { AvatarPort, CaptureAvailability, MicrophonePort, SpeakerPort } from './ports.ts'
+import type { CaptureAvailability, MicrophonePort, SpeakerPort } from './ports.ts'
 
 const defaultCaptureBufferSize = 2048
 
@@ -80,11 +81,11 @@ export type BrowserAudioHost = {
     reducedMotion?: boolean
     narrow?: boolean
     captureBufferSize?: number
+    offersVideo?: boolean
+    policyAllowsAvatar?: boolean
 }
 
-export type BrowserAvatarPort = AvatarPort & {
-    readonly face: 'still'
-}
+export type { BrowserAvatarPort }
 
 export type BrowserCallPorts = {
     microphone: MicrophonePort
@@ -107,7 +108,7 @@ export function browserAudioAvailable(host: BrowserAudioHost = {}): boolean {
 /**
  * Builds the three host ports for one browser voice call.
  * Neither getUserMedia nor AudioContext is opened until the shared call session asks for them.
- * Live avatars stay withheld on this host (no avatar promise).
+ * Live faces stay withheld unless the caller passes `offersVideo` and `policyAllowsAvatar`.
  */
 export function createBrowserCallPorts(host: BrowserAudioHost = {}): BrowserCallPorts {
     const microphone = createBrowserMicrophone(host)
@@ -115,7 +116,15 @@ export function createBrowserCallPorts(host: BrowserAudioHost = {}): BrowserCall
     const avatar = createBrowserAvatar({
         reducedMotion: host.reducedMotion ?? defaultReducedMotion(),
         narrow: host.narrow ?? defaultNarrow(),
+        offersVideo: host.offersVideo === true,
+        policyAllowsAvatar: host.policyAllowsAvatar === true,
+        playedMs: () => speaker.playedMs(),
     })
+    const flushSpeaker = speaker.flush.bind(speaker)
+    speaker.flush = () => {
+        flushSpeaker()
+        avatar.dropPending()
+    }
     return {
         microphone,
         speaker,
@@ -123,7 +132,7 @@ export function createBrowserCallPorts(host: BrowserAudioHost = {}): BrowserCall
         close() {
             microphone.close()
             speaker.close()
-            avatar.showStill()
+            avatar.close()
         },
     }
 }
@@ -448,19 +457,7 @@ export function createBrowserSpeaker(host: BrowserAudioHost = {}): SpeakerPort {
     }
 }
 
-/** Voice-only browser face port. Never promises or renders a live avatar. */
-export function createBrowserAvatar(options: { reducedMotion?: boolean; narrow?: boolean } = {}): BrowserAvatarPort {
-    return {
-        reducedMotion: options.reducedMotion === true,
-        narrow: options.narrow === true,
-        offersVideo: false,
-        policyAllowsAvatar: false,
-        face: 'still',
-        showStill() {},
-        showLive() {},
-        showStalled() {},
-    }
-}
+export { createBrowserAvatar, subscribeBrowserAvatar } from './browserAvatar.ts'
 
 function encodeFloat32Pcm16(samples: ArrayLike<number>): Uint8Array {
     const out = new Uint8Array(samples.length * limits.bytesPerSample)
