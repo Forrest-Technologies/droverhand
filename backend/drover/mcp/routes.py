@@ -379,8 +379,7 @@ def mcp_routes(
         except Problem:
             raise
         except ValueError as failure:
-            message = str(failure).strip()
-            return _sign_in_failure(message or "The sign-in could not be started safely.")
+            return _sign_in_failure(_public_sign_in_problem(failure))
         except (TypeError, OSError):
             return _sign_in_failure("The sign-in could not be started safely.")
 
@@ -530,6 +529,40 @@ async def _name_client(
         allow_private_network=allow_private_network,
     )
     return registered.client_id, registered.client_secret
+
+
+_SAFE_SIGN_IN_PROBLEMS = frozenset(
+    {
+        "The tool server address is invalid.",
+        "The tool server does not say which sign-in service it uses.",
+        (
+            "The tool server names a different sign-in service than the one this "
+            "connection was set up with. Nothing was sent to it."
+        ),
+        (
+            "The tool server pointed this server's credentials at an address they must not "
+            "go to. Nothing was sent."
+        ),
+        "The sign-in service did not publish usable metadata.",
+        "The sign-in service metadata is incomplete.",
+        "The sign-in service named a different issuer.",
+        "The sign-in service endpoints leave their pinned issuer.",
+        "The sign-in service address is invalid.",
+        "The sign-in service does not register clients automatically.",
+        "The client registration endpoint leaves its pinned issuer.",
+        "The sign-in service did not register the client.",
+        "The sign-in service returned an invalid client id.",
+        "The sign-in service returned an invalid client secret.",
+        "The sign-in service did not name this server.",
+    }
+)
+
+
+def _public_sign_in_problem(failure: ValueError) -> str:
+    message = str(failure).strip()
+    if message in _SAFE_SIGN_IN_PROBLEMS:
+        return message
+    return "The sign-in could not be started safely."
 
 
 def _sign_in_failure(problem: str) -> dict[str, object]:
