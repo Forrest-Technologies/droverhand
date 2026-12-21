@@ -54,7 +54,8 @@ export function useChatDisplay(request: Request) {
     return { value: keyboard ? value : { ...value, shortcut: 'Modified' as const }, keyboard, saving, error, select }
 }
 
-export function ChatDisplay({ value, keyboard, saving, error, select }: ReturnType<typeof useChatDisplay>) {
+export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
+    ReturnType<typeof useChatDisplay> & { sidebar?: boolean }) {
     const [visible, open] = useState(false),
         c = useTheme()
     function group<K extends Exclude<keyof ChatPreferences, 'statusBar'>>(
@@ -122,6 +123,11 @@ export function ChatDisplay({ value, keyboard, saving, error, select }: ReturnTy
                                 Standard: 'Standard',
                                 Wide: 'Wide',
                                 Full: 'Full width',
+                            })}
+                            {sidebar && group('Sidebar width', 'sidebar', {
+                                Narrow: 'Narrow',
+                                Regular: 'Regular',
+                                Roomy: 'Roomy',
                             })}
                             {group('Message timestamps', 'time', {
                                 TwelveHour: '12-hour',

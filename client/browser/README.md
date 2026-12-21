@@ -4,6 +4,10 @@ This is the opt-in static web build for the shared React `App` on the bridge-fre
 
 The live browser entry is `index.browser.js`. It mounts the shared `App` into a page root, keeps requests on the page origin, and uses the page file picker and download save.
 
+## Offline Crew and reading checks
+
+After the static build, run `node client/browser/desktopReading.mjs` from the repository root. Set `DROVER_READING_SHOTS` to a directory to capture Crew and the conversation at 360, 1280 and 2000 pixels in dark, light and black. The sample exercises touch and keyboard navigation, rendered contrast, tool history, inline emphasis and saved sidebar width without a live account.
+
 ## Static build
 
 From the repository root, with Node 26 and the client packages installed:

@@ -31,3 +31,6 @@ export async function buildInfo() {
 export async function notices() {
     return (await asset('/THIRD-PARTY-NOTICES.txt', 'text/plain')).text()
 }
+
+// Browser zoom already scales the whole page and owns its shortcuts.
+export function useWorkspaceZoom() { return 1 }

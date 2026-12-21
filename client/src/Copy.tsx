@@ -39,7 +39,9 @@ export default function Copy({
                 title={label ?? (code ? 'Copy code' : 'Copy message')}
                 disabled={disabled || state === 'writing'}
                 press={copy}
-            />
+            >
+                {label && c.desktop && <T kind="sub">{label}</T>}
+            </Button>
             {state === 'copied' && (
                 <View accessibilityLiveRegion="polite">
                     <T kind="sub" color={c.live}>

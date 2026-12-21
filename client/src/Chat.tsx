@@ -38,6 +38,8 @@ import { DelegatedWork, Delegation, type WorkSelection } from './Delegation'
 import { answerState } from './richHistory'
 import { workOutcome } from './delegatedProgress'
 import Reply from './Reply'
+import Copy from './Copy'
+import { toolGroups } from './messageReading'
 import ReplyLinks from './ReplyLinks'
 import MessagePanel from './MessagePanel'
 import {
@@ -121,7 +123,10 @@ export default function Chat({
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions()
     const { busy: preferred, scrolling: reading } = prefs
-    const { document, maxWidth } = readingStyle(prefs, c.document)
+    const desktop = c.desktop
+    const { document, maxWidth } = readingStyle(prefs, c.document, desktop)
+    const measure = desktop && c.type && prefs.width === 'Standard'
+        ? Math.round(c.type.measure * c.type.reading.fontSize * 0.62) : undefined
     const [viewport, setViewport] = useState({ width: 0, height: 0 })
     const [messages, setMessages] = useState<Message[]>([]),
         [run, setRun] = useState(thread.activeRunId),
@@ -171,6 +176,8 @@ export default function Chat({
     }
     const [refusals, setRefusals] = useState(new Map<string, string>())
     const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
+    const [expandedTools, expandTools] = useState<string>()
+    const resizingTools = useRef(false)
     const [actionId, setActionId] = useState<string>()
     const returnAction = useRef<string | undefined>(undefined)
     function closeActions() {
@@ -967,6 +974,8 @@ export default function Chat({
         )
     }
     const visible = messages.filter(shown)
+    // Search and quote destinations use their ungrouped message indices.
+    const history = match ? undefined : toolGroups(visible, run)
     const content = (m: Message, index: number) => {
         const outreach = outreachFor(m)
         const rule = suggestionFor(m, thread)
@@ -998,6 +1007,7 @@ export default function Chat({
                     {m.edited ? '  Edited' : ''}
                     {(m.versions?.length ?? 0) > 1 ? '  ' + m.versions!.length + ' versions' : ''}
                 </T>
+                {desktop && canCopy(m) && <Copy text={m.text} label="Copy" disabled={sending || fileBusy} />}
                 {previewQuote && (
                     <Button
                         title="Quote message"
@@ -1043,8 +1053,13 @@ export default function Chat({
                         disabled={sending || fileBusy}
                         press={() => setActionId(m.id)}
                         hold={() => setActionId(m.id)}
-                        icon="…"
-                    />
+                        icon={desktop ? undefined : '…'}
+                    >
+                        {desktop && <View style={s.row}>
+                            <Icon name="More" color={c.sub} size={desktop.text.sub.fontSize} />
+                            <T kind="sub">More</T>
+                        </View>}
+                    </Button>
                 </View>
             </View>
         )
@@ -1052,7 +1067,7 @@ export default function Chat({
             <View
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
-                    maxWidth: bubble ? '85%' : '100%',
+                    maxWidth: bubble ? '85%' : measure ?? '100%',
                     gap: bubble ? 4 : 1,
                     paddingVertical: 7,
                 }}
@@ -1064,7 +1079,7 @@ export default function Chat({
                 )}
                 {!bubble && (
                     <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
-                        {!user && <Face bot={bot} size={36} />}
+                        {!user && <Face bot={bot} size={desktop?.portrait ?? 36} />}
                         <View style={s.fill}>
                             <T kind="name">
                                 {mine ? 'You' : user ? 'Member' : m.role === 'assistant' ? name : m.role}
@@ -1077,6 +1092,7 @@ export default function Chat({
                     style={
                         bubble
                             ? {
+                                  maxWidth: measure,
                                   backgroundColor: c.mine,
                                   borderRadius: 21,
                                   borderBottomRightRadius: 5,
@@ -1085,7 +1101,7 @@ export default function Chat({
                                   paddingBottom: 6,
                                   gap: 3,
                               }
-                            : { paddingLeft: width > 440 && !document ? 44 : 2, gap: 6 }
+                            : { paddingLeft: width > 440 && !document ? (desktop?.portrait ?? 36) + 8 : 2, gap: desktop?.gap ?? 6 }
                     }
                 >
                     {m.quote && (
@@ -1113,7 +1129,7 @@ export default function Chat({
                             </View>
                         </Button>
                     )}
-                    {!!m.text && <Reply copy={canCopy(m)} text={m.text} blocks={m.blocks} />}
+                    {!!m.text && <Reply format={!user} copy={canCopy(m)} text={m.text} blocks={m.blocks} />}
                     {m.files.map((f) => (
                         <Button
                             title={'Open ' + f.name}
@@ -1256,7 +1272,7 @@ export default function Chat({
                                 settleStream()
                             }}
                         >
-                            <T select>{activity.text}</T>
+                            <Reply text={activity.text} />
                         </View>
                     )}
                     {activity?.tools.map(tool => {
@@ -1306,7 +1322,7 @@ export default function Chat({
                     )}
                 </View>
             ) : activity?.text && !visible.some(m => m.id === activity.message) ? (
-                <View testID="live-reply"><T select>{activity.text}</T></View>
+                <View testID="live-reply"><Reply text={activity.text} /></View>
             ) : undefined}
             {!!notice && <T kind="sub">{notice}</T>}
         </>
@@ -1365,7 +1381,7 @@ export default function Chat({
                 bot={bot}
                 working={!!run && !approval && !reconnecting}
                 pose={pose}
-                size={narrow ? 32 : 45}
+                size={narrow ? 32 : desktop?.header ?? 45}
             />
             <View style={s.fill}>
                 <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
@@ -1442,8 +1458,28 @@ export default function Chat({
                         maxToRenderPerBatch={pageSize}
                         accessibilityLabel="Conversation history"
                         ref={list}
-                        data={visible}
-                        renderItem={({ item, index }) => content(item, index)}
+                        data={history?.rows ?? visible}
+                        renderItem={({ item, index }) => {
+                            const group = history?.groups.get(item.id)
+                            const position = history?.positions[index] ?? index
+                            if (!group) return content(item, position)
+                            const calls = group.reduce((sum, m) => sum + m.tools.length, 0)
+                            const open = expandedTools === item.id
+                            const title = calls + ' tool calls'
+                            return (
+                                <View>
+                                    <Button title={title} expanded={open} style={[s.row, { backgroundColor: c.panel }]}
+                                        press={() => {
+                                            resizingTools.current = true
+                                            expandTools(open ? undefined : item.id)
+                                        }}>
+                                        <View style={s.fill}><T kind="sub">{title}</T></View>
+                                        <T kind="sub" color={c.intent}>{open ? 'Hide' : 'Show'}</T>
+                                    </Button>
+                                    {open && group.map((m, i) => <View key={m.id}>{content(m, position + i)}</View>)}
+                                </View>
+                            )
+                        }}
                         keyExtractor={(item) => item.id}
                         onScrollToIndexFailed={({ index, averageItemLength }) => {
                             list.current?.scrollToOffset({
@@ -1455,7 +1491,7 @@ export default function Chat({
                         keyboardDismissMode="interactive"
                         style={s.fill}
                         contentContainerStyle={{
-                            paddingHorizontal: width > 620 ? 26 : 16,
+                            paddingHorizontal: desktop?.inset ?? (width > 620 ? 26 : 16),
                             paddingVertical: short ? 5 : 15,
                             gap: 5,
                         }}
@@ -1528,7 +1564,12 @@ export default function Chat({
                         }}
                         onContentSizeChange={(_, height) => {
                             bodyHeight.current = height
-                            if (!older) settleStream()
+                            if (resizingTools.current) {
+                                resizingTools.current = false
+                                const near = !older && isNearEnd(height, listHeight.current, offset.current)
+                                follow.current = near
+                                setAway(!near)
+                            } else if (!older) settleStream()
                         }}
                         onLayout={(event) => {
                             listWidth.current = event.nativeEvent.layout.width
@@ -1678,7 +1719,7 @@ export default function Chat({
                         backgroundColor: c.card,
                         borderWidth: 1,
                         borderColor: c.edge,
-                        marginHorizontal: width >= 800 ? 28 : 10,
+                        marginHorizontal: desktop?.inset ?? (width >= 800 ? 28 : 10),
                         marginBottom: short ? 12 : width >= 800 ? 16 : 9,
                         padding: short ? 4 : 6,
                         gap: 3,
@@ -1778,6 +1819,7 @@ export default function Chat({
                             }}
                             style={[
                                 { borderWidth: 0, maxHeight, minHeight: 46, paddingHorizontal: 11 },
+                                desktop && { fontSize: desktop.reading, lineHeight: desktop.leading },
                                 short && { paddingVertical: 5 },
                                 inline && { flex: 1 },
                             ]}
@@ -1860,7 +1902,8 @@ export default function Chat({
                     <Button
                         title={'Chat settings, model ' + model}
                         press={() => setOptions(true)}
-                        style={[s.row, { alignSelf: 'flex-start', maxWidth: '100%' }]}
+                        style={[s.row, { alignSelf: 'flex-start', maxWidth: '100%' },
+                            desktop && { paddingHorizontal: desktop.inset }]}
                     >
                         <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                         <View style={{ flexShrink: 1 }}>

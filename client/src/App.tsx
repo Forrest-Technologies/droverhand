@@ -13,6 +13,8 @@ import {
     useColorScheme,
     useWindowDimensions,
 } from 'react-native'
+import { desktopLayout, desktopTheme } from './desktop'
+import { useWorkspaceZoom } from './deviceSettings'
 import { changes } from './signals'
 import {
     fileSharing,
@@ -412,9 +414,16 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
         wide = width >= 800
+    const catalyst = Platform.OS === 'ios' && Platform.isMacCatalyst
+    const zoom = useWorkspaceZoom()
+    const display = useChatDisplay(request)
+    const [hidden, collapse] = useState(false)
+    const desktop = Platform.OS === 'web' || catalyst
+        ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
+    const compact = desktop?.wide && hidden
+    const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
     const canManage = space.role === 'owner' || space.role === 'admin'
     const [guide, setGuide] = useState(firstRun && canManage)
-    const display = useChatDisplay(request)
     const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
     const pictures = useMemo(() => {
         const cache = new Map<string, Promise<string | null>>()
@@ -822,10 +831,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             key={t}
             active={tab === t}
             title={t}
-            press={() => navigate(() => load(t))}
+            press={() => navigate(() => {
+                if (compact && t === 'Chats') collapse(false)
+                load(t)
+            })}
             style={
                 wide
-                    ? { flexDirection: 'row', justifyContent: 'flex-start', gap: 14 }
+                    ? { flexDirection: 'row', justifyContent: compact ? 'center' : 'flex-start', gap: desktop?.gap ?? 14 }
                     : {
                           flex: width / fontScale < 480 && tab === t ? 1.65 : 1,
                           paddingHorizontal: 1,
@@ -836,13 +848,14 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             <Icon
                 name={t}
                 color={tab === t ? c.intent : c.sub}
-                size={22}
+                size={desktop?.icon ?? 22}
             />
-            {(wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
+            {!compact && (wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
                 <Text
                     numberOfLines={1}
                     style={{
-                        fontSize: wide ? 16 : 12,
+                        fontSize: wide ? desktop?.text.body.fontSize ?? 16 : 12,
+                        flexShrink: 1,
                         fontWeight: '600',
                         color: tab === t ? c.intent : c.sub,
                     }}
@@ -1012,7 +1025,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 space={space.name}
                 connections={() => load('Connections')}
             />
-            <ChatDisplay {...display} />
+            <ChatDisplay {...display} sidebar={desktop?.wide} />
             <AppearancePanel {...styles} />
             <About />
             <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
@@ -1040,15 +1053,26 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     style={[s.fill, wide && { flexDirection: 'row' }]}
                 >
                     {wide && (
-                        <View style={[s.rail, { backgroundColor: c.panel, borderColor: c.line }]}>
-                            <View style={[s.row, { padding: 10 }]}>
-                                <Face size={40} />
-                                <T kind="name">DroverHand</T>
+                        <Theme.Provider value={workspace}>
+                            <View style={[s.rail, { backgroundColor: c.panel, borderColor: c.line },
+                                desktop?.wide && { width: compact ? desktop.collapsed : desktop.rail }]}>
+                                <View style={[s.row, s.center]}>
+                                    {!compact && <>
+                                        <Face size={40} />
+                                        <View style={s.fill}><T one kind="name">DroverHand</T></View>
+                                    </>}
+                                    {desktop?.wide && (
+                                        <Button title={compact ? 'Show sidebar' : 'Collapse sidebar'}
+                                            icon={compact ? '›' : '‹'} expanded={!compact} press={() => collapse(!compact)} />
+                                    )}
+                                </View>
+                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : desktop?.navHeight }}
+                                    contentContainerStyle={{ gap: s.rail.gap }} keyboardShouldPersistTaps="handled">
+                                    {nav}
+                                </ScrollView>
+                                <View style={[s.fill, compact && { display: 'none' }]}>{rows}</View>
                             </View>
-                            {nav}
-                            <View style={{ height: 8 }} />
-                            {rows}
-                        </View>
+                        </Theme.Provider>
                     )}
                     <View style={s.fill}>
                         {loading && (
@@ -1119,22 +1143,24 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     }}
                                 />
                             ) : thread && tab === 'Chats' ? (
-                                <Chat
-                                    delivery={shared.delivery}
-                                    reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
-                                    prefs={display.value}
-                                    change={change}
-                                    forked={(made) => {
-                                        show(made)
-                                        updated(made)
-                                    }}
-                                    places={places}
-                                    scope={person.account + space.id}
-                                    key={thread.id + (focus || '')}
-                                    {...{ thread, bot, bots, request, focus, updated }}
-                                    back={() => load('Chats')}
-                                    details={() => bot && side(bot)}
-                                />
+                                <Theme.Provider value={workspace}>
+                                    <Chat
+                                        delivery={shared.delivery}
+                                        reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
+                                        prefs={display.value}
+                                        change={change}
+                                        forked={(made) => {
+                                            show(made)
+                                            updated(made)
+                                        }}
+                                        places={places}
+                                        scope={person.account + space.id}
+                                        key={thread.id + (focus || '')}
+                                        {...{ thread, bot, bots, request, focus, updated }}
+                                        back={() => load('Chats')}
+                                        details={() => bot && side(bot)}
+                                    />
+                                </Theme.Provider>
                             ) : (
                                 <>
                                     {tab !== 'Crew' && head}

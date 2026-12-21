@@ -257,7 +257,7 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                                                       ? 'Failed'
                                                       : undefined
                                             }
-                                            size={wide ? 42 : 52}
+                                            size={wide ? c.desktop?.portrait ?? 42 : 52}
                                         />
                                         <View style={{ flex: 1, gap: 3 }}>
                                             <T kind="name" one>

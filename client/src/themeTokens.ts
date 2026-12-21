@@ -150,17 +150,26 @@ function edgeOf(colors: Record<string, string>): string {
     return edge
 }
 
+// Resolve opaque fills once. Avatar pigments are checked against visors only.
+// A space theme can have almost no contrast headroom, even for a very faint tint.
+function characterColors(source: Record<string, string>, step: number) {
+    const accent = source[`hue-${step}`]!
+    const inks = [accent, source.text!, source['text-2']!, source['text-3']!, source.ember!,
+        source.ion!, source.violet!, source.ok!, source.warn!, source.danger!]
+    function tint(base: string, share: number) {
+        const fill = mix(accent, base, share)
+        return inks.every(ink => contrast(ink, fill) >= 4.5) ? fill : base
+    }
+    return { surface: tint(source['bg-1']!, 0.045), action: tint(source['bg-2']!, 0.1), accent }
+}
+
 function paintMode(theme: ThemeFile, light: boolean, black: boolean, options: LookOptions): Colors {
     const source = colorsOf(theme, light, black)
     const document = theme.surfaces.conversation === 'document'
     const panel = source['bg-1']!
     const card = source['bg-2']!
     const intent = source.ember!
-    const characters = Array.from({ length: 12 }, (_, step) => ({
-        surface: source[`head-${step}`]!,
-        action: source[`hue-${step}`]!,
-        accent: source[`hue-${step}`]!,
-    }))
+    const characters = Array.from({ length: 12 }, (_, step) => characterColors(source, step))
     return {
         document,
         characters,

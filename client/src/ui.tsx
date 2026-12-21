@@ -99,6 +99,7 @@ export function T({ children, kind = 'body', color, one, lines, select, center }
             accessibilityRole={kind === 'title' ? 'header' : undefined}
             style={[
                 s[kind],
+                kind !== 'title' && c.desktop?.text[kind],
                 {
                     color: disabled ? c.sub : color ?? (kind === 'sub' ? c.sub : c.ink),
                     textAlign: center ? 'center' : 'left',
@@ -125,17 +126,20 @@ const symbols: Record<string, keyof typeof glyphs> = {
 export function Icon({
     name,
     color,
-    size = 23,
+    size,
 }: {
     name: keyof typeof glyphs
     color: string
     size?: number
 }) {
+    const disabled = React.useContext(Disabled)
+    const c = useTheme()
+    size ??= c.desktop?.icon ?? 23
     return (
         <Image
             accessible={false}
             source={{ uri: glyphs[name] }}
-            style={{ width: size, height: size, tintColor: color }}
+            style={{ width: size, height: size, tintColor: disabled ? c.sub : color }}
         />
     )
 }
@@ -186,9 +190,10 @@ export function Button({
             onPress={press}
             style={({ pressed }) => [
                 s.button,
+                c.desktop && { minHeight: c.desktop.target, minWidth: c.desktop.target },
                 { backgroundColor: primary && !disabled ? (destructive ? c.error : c.intent) : pressed || active || primary ? c.over : 'transparent' },
                 style,
-                pressed && s.muted,
+                pressed && { transform: [{ scale: cardLayout.pressedScale }] },
             ]}
         >
             {children != null ? <Disabled.Provider value={!!disabled}>{children}</Disabled.Provider> :
@@ -202,7 +207,7 @@ export function Button({
                                 flexShrink: 1,
                                 textAlign: 'center',
                                 color: ink,
-                                fontSize: icon ? 23 : 16,
+                                fontSize: icon ? c.desktop?.icon ?? 23 : c.desktop?.text.body.fontSize ?? 16,
                                 fontWeight: '600',
                             }}
                         >
