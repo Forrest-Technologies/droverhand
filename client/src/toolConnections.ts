@@ -89,6 +89,7 @@ export type ToolServer = ToolSource & {
     signIn?: 'signed_in' | 'needs_sign_in' | 'needs_reconnect'
 }
 export type CatalogTool = ConnectedTool & {
+    definitionHash?: string
     change?: {
         definitionHash: string
         inputSchema: string
@@ -140,6 +141,7 @@ export function readCatalogTools(value: unknown, connection: string): CatalogToo
         const item = objectOf(entry, 'tool')
         if (item.connectionId !== connection) throw unreadable('tool connection')
         const tool: CatalogTool = readListedConnectionTool(item)
+        if (typeof item.definitionHash === 'string') tool.definitionHash = item.definitionHash
         if (tool.needsReview && item.reviewed && item.definitionHash && item.inputSchema) {
             const before = objectOf(item.reviewed, 'last accepted definition')
             tool.change = {

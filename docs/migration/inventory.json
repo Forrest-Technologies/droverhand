@@ -3069,10 +3069,12 @@
         "client/src/Tools.tsx",
         "client/src/ToolReview.tsx",
         "client/src/DefinitionComparison.tsx",
-        "client/src/GroupAccess.tsx"
+        "client/src/GroupAccess.tsx",
+        "client/src/ConnectionAccess.tsx"
       ],
       "tests": [
         "client/tests/bot-tool-grants.test.mjs",
+        "client/browser/connectionAccess.mjs",
         "client/tests/approvals.test.mjs"
       ],
       "evidence": [
@@ -4550,6 +4552,7 @@
         "client/src/ToolServers.tsx",
         "client/src/DefinitionComparison.tsx",
         "client/src/ToolConnectionEditor.tsx",
+        "client/src/ConnectionAccess.tsx",
         "client/src/toolConnections.ts",
         "client/src/toolConnectionHandlers.ts",
         "client/src/toolReturn.ts",
@@ -4559,6 +4562,7 @@
       ],
       "tests": [
         "client/browser/toolServers.mjs",
+        "client/browser/connectionAccess.mjs",
         "client/tests/tool-connections.test.mjs",
         "backend/tests/test_mcp_postgres.py"
       ],

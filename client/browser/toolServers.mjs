@@ -175,7 +175,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     assert.equal(await button('Sample search').isEnabled(), false)
     assert.equal(await field('Search tools').inputValue(), 'search')
     refreshing.resolve()
-    await text('Tools updated. Choose a tool to review bot access.').waitFor()
+    await text('Tools updated.').waitFor()
     assert.equal(await field('Search tools').inputValue(), 'search')
     const access = { ...second, toolId: second.id, source: 'connection', connectionName: name,
         grant: 'off', ceiling: 'allow', ceilingBotName: null, alwaysAsks: false, reviewed: null, setup: null }
@@ -185,7 +185,9 @@ export async function checkToolServers(context, origin, checkLayouts) {
         { id: botId, name: 'Sample bot 1844', handle: 'sample', status: 'ready', model: 'sample' },
     ] }))
     await page.route('**/bots/' + botId + '/tools**', route => {
-        if (route.request().method() === 'GET') return route.fulfill({ json: [access] })
+        if (route.request().method() === 'GET') return route.fulfill({ json: [
+            { ...access, ...first, toolId: first.id, grant: 'off' }, access,
+        ] })
         assert.equal(route.request().method(), 'PUT')
         assert.ok(route.request().url().endsWith('/tools/' + second.id))
         assert.deepEqual(route.request().postDataJSON(), { grant: 'ask' })
@@ -239,8 +241,14 @@ export async function checkToolServers(context, origin, checkLayouts) {
     await field('MCP server address').fill(url)
     await button('Sign in').click()
     await button('Who signs in?, One shared account').press('Enter')
+    await button('Sample bot 1844, sample, Off').press('Enter')
     await button('Save connection').click()
     await button('Sign in for everyone').waitFor()
+    await text('Connection saved. Bot access is pending until tools are discovered and you save access.').waitFor()
+    assert.equal(await button('Save bot access').count(), 0)
+    assert.equal(saves, 1)
+    await button('All connections').click()
+    await button('Discard draft').press('Space')
     member = true
     server.signIn = 'needs_reconnect'
     await open()
@@ -275,6 +283,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     await button('Sample search').waitFor()
     await text('Signed in with your account').waitFor()
     assert.equal(await button('Refresh tools').count(), 0)
+    assert.equal(await text('Bot access').count(), 0)
     await button('Remove sign-in').click()
     await button('Confirm removal').press('Enter')
     await button('Sign in').waitFor()

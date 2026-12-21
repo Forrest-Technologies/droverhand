@@ -34,6 +34,7 @@ export type CrewTool = {
     ceilingBotName?: string
     source: string
     groupId?: string
+    definitionHash?: string
     connectionName?: string
     sensitivity: string
     state: string
@@ -52,7 +53,8 @@ export function toolSearchRows<Group extends { name: string; tools: CrewTool[] }
 ): (CrewTool | Group)[] {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     if (!terms.length) {
-        return groups.map((group) => (group.tools.length === 1 ? group.tools[0] : group))
+        return groups.map((group) => (group.tools.length === 1 &&
+            !(group.tools[0].source === 'connection' && group.tools[0].groupId) ? group.tools[0] : group))
     }
     return groups.flatMap((group) =>
         group.tools.filter((tool) => {
@@ -85,9 +87,15 @@ export function approvalChoiceOf(args: Record<string, unknown>): ApprovalChoice 
     return { level, locked: args.locked }
 }
 
-export function readBotTools(value: unknown): CrewTool[] {
+export function readBotTools(value: unknown, includeVersions = false): CrewTool[] {
     if (!Array.isArray(value)) throw unreadable('tools')
-    return value.map(readBotTool)
+    return value.map(item => {
+        const tool = readBotTool(item)
+        if (includeVersions && tool.source === 'connection' && typeof item.definitionHash === 'string') {
+            tool.definitionHash = item.definitionHash
+        }
+        return tool
+    })
 }
 
 export function readBotTool(value: unknown): CrewTool {
