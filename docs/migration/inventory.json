@@ -503,6 +503,18 @@
       "source": "client/browser/characterDesigner.mjs",
       "date": "2026-12-20",
       "shows": "Wave 45 character editing, undo, saving and reload in Crew and chat at 360 and 1280 px in both themes."
+    },
+    "webInstall": {
+      "level": "sample",
+      "shows": "Chromium checked install guidance and update recovery with simulated browser events. The shared browser proof also checks shell registration and cache contents.",
+      "source": "client/browser/webInstall.mjs",
+      "date": "2026-12-20"
+    },
+    "webNotifications": {
+      "level": "sample",
+      "shows": "Chromium checked consent and recovery with simulated browser permissions. The shared browser proof opens the dialog without requesting permission.",
+      "source": "client/browser/webNotifications.mjs",
+      "date": "2026-12-20"
     }
   },
   "decisions": {
@@ -575,7 +587,7 @@
     "decide-push-channels": {
       "status": "open",
       "title": "Which push channels do the new apps support?",
-      "detail": "Expo push is optional by ADR 0054. Web push and UnifiedPush still have server code or stored subscriptions, and no client can use them.",
+      "detail": "Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. The UnifiedPush client and migration of existing subscriptions remain open.",
       "sources": [
         "docs/adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md"
       ],
@@ -5110,7 +5122,7 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
       "operations": [
         "GetPushKey",
         "TurnOnPush",
@@ -5127,7 +5139,11 @@
         "src/Drover.Native/Session/PushControl.cs"
       ],
       "tests": [
-        "backend/tests/test_push.py"
+        "backend/tests/test_push.py",
+        "client/tests/web-push.test.mjs",
+        "client/tests/web-push-actions.test.mjs",
+        "client/tests/web-push-worker.test.mjs",
+        "client/tests/notification-preference.test.mjs"
       ],
       "issues": [
         {
@@ -5135,11 +5151,20 @@
           "role": "related"
         }
       ],
-      "gap": "The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.",
+      "gap": "Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.",
       "package": "push",
       "decision": "decide-push-channels",
       "platforms": [
         "web"
+      ],
+      "sources": [
+        "client/src/push/web.ts",
+        "client/src/push/webHost.ts",
+        "client/src/Notifications.tsx",
+        "client/browser/pushWorker.js"
+      ],
+      "evidence": [
+        "webNotifications"
       ]
     },
     {
@@ -5325,7 +5350,7 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "sample",
       "legacySources": [
         "src/Shared/Web/service-worker.published.js",
         "src/Shared/Web/boot.js",
@@ -5337,10 +5362,27 @@
           "role": "related"
         }
       ],
-      "gap": "No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.",
+      "gap": "Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app.",
       "package": "web-install",
       "platforms": [
         "web"
+      ],
+      "sources": [
+        "client/src/AppInstall.tsx",
+        "client/src/AppInstall.web.tsx",
+        "client/src/browserInstall.ts",
+        "client/browser/boot.js",
+        "client/browser/service-worker.js",
+        "backend/drover/web.py"
+      ],
+      "tests": [
+        "client/tests/browserInstall.test.mjs",
+        "client/tests/browserInstallHost.test.mjs",
+        "client/tests/browserServiceWorker.test.mjs",
+        "backend/tests/test_web_client.py"
+      ],
+      "evidence": [
+        "webInstall"
       ]
     },
     {

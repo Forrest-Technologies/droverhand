@@ -1,5 +1,4 @@
-// The shared sample host serves only the page and script. Supply the companion
-// files from the same static build, without contacting a live deployment.
+// Verify the build hash and license text against the same static output the sample host serves.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -54,8 +53,10 @@ async function check(page, origin, width, manifest, notices) {
 
     const gate = Promise.withResolvers()
     let reads = 0
-    await page.route('**/manifest.json', route => route.fulfill({ json: manifest }))
-    await page.route('**/THIRD-PARTY-NOTICES.txt', async route => {
+    // Let the worker install its static shell before simulating a failed notice read.
+    let reading = false
+    await page.context().route('**/THIRD-PARTY-NOTICES.txt', async route => {
+        if (!reading) return route.continue()
         if (++reads === 1) {
             await gate.promise
             return route.fulfill({ status: 503 })
@@ -118,6 +119,8 @@ async function check(page, origin, width, manifest, notices) {
     await text(client.version).waitFor()
     await text(manifest.files['app.js'].slice(0, 12)).waitFor()
     await fit()
+    await page.evaluate(async () => { await navigator.serviceWorker.ready })
+    reading = true
     await alternate('Read third-party notices')
     await text('Loading third-party notices…').waitFor()
     gate.resolve()

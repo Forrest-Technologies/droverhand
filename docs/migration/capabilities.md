@@ -1187,12 +1187,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.web
 
-**Web push in the browser.** .NET: implemented. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Web push in the browser.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
+- Gap: Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - Work package: [push](work-packages.md#push)
 - Decision: [decide-push-channels](decisions.md#decide-push-channels)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py)
+- Evidence, 2026-12-20: Chromium checked consent and recovery with simulated browser permissions. The shared browser proof opens the dialog without requesting permission. [client/browser/webNotifications.mjs](../../client/browser/webNotifications.mjs)
+- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/web-push.test.mjs](../../client/tests/web-push.test.mjs), [client/tests/web-push-actions.test.mjs](../../client/tests/web-push-actions.test.mjs), [client/tests/web-push-worker.test.mjs](../../client/tests/web-push-worker.test.mjs), [client/tests/notification-preference.test.mjs](../../client/tests/notification-preference.test.mjs)
+- Current source: [client/src/push/web.ts](../../client/src/push/web.ts), [client/src/push/webHost.ts](../../client/src/push/webHost.ts), [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/browser/pushWorker.js](../../client/browser/pushWorker.js)
 - Old source: [src/Drover.Native/Platforms/WebAssembly/BrowserPushRegistration.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/BrowserPushRegistration.cs), [src/Shared/Web/push.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/push.js), [src/Shared/Web/push-worker.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/push-worker.js), [src/Drover.Native/Session/PushControl.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Session/PushControl.cs)
 - Server operations: `GetPushKey`, `TurnOnPush`, `TurnOffPush`, `MovePushDevice`, `GetPushDeviceState`, `TestPushDevice`, `GetPushWakeText`
 - Related issues: [#599](https://github.com/Forrest-Technologies/droverhand/issues/599)
@@ -1247,10 +1249,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.web-install
 
-**Install the browser app and update it in place.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Install the browser app and update it in place.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.
+- Gap: Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app.
 - Work package: [web-install](work-packages.md#web-install)
+- Evidence, 2026-12-20: Chromium checked install guidance and update recovery with simulated browser events. The shared browser proof also checks shell registration and cache contents. [client/browser/webInstall.mjs](../../client/browser/webInstall.mjs)
+- Tests: [client/tests/browserInstall.test.mjs](../../client/tests/browserInstall.test.mjs), [client/tests/browserInstallHost.test.mjs](../../client/tests/browserInstallHost.test.mjs), [client/tests/browserServiceWorker.test.mjs](../../client/tests/browserServiceWorker.test.mjs), [backend/tests/test_web_client.py](../../backend/tests/test_web_client.py)
+- Current source: [client/src/AppInstall.tsx](../../client/src/AppInstall.tsx), [client/src/AppInstall.web.tsx](../../client/src/AppInstall.web.tsx), [client/src/browserInstall.ts](../../client/src/browserInstall.ts), [client/browser/boot.js](../../client/browser/boot.js), [client/browser/service-worker.js](../../client/browser/service-worker.js), [backend/drover/web.py](../../backend/drover/web.py)
 - Old source: [src/Shared/Web/service-worker.published.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/service-worker.published.js), [src/Shared/Web/boot.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/boot.js), [src/Drover.Native/Platforms/WebAssembly/WasmScripts/AppManifest.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/WasmScripts/AppManifest.js)
 - Related issues: [#605](https://github.com/Forrest-Technologies/droverhand/issues/605)
 

@@ -37,7 +37,7 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 ### decide-push-channels
 
-**Which push channels do the new apps support?** Expo push is optional by ADR 0054. Web push and UnifiedPush still have server code or stored subscriptions, and no client can use them.
+**Which push channels do the new apps support?** Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. The UnifiedPush client and migration of existing subscriptions remain open.
 
 - Option: Bring back web push and UnifiedPush
 - Option: Keep web push and retire UnifiedPush

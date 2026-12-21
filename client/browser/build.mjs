@@ -198,11 +198,7 @@ async function writeServiceWorker(target) {
     let worker = await fs.readFile(path.join(client, 'browser/service-worker.js'), 'utf8')
     worker = worker.replaceAll('__DROVER_SHELL_VERSION__', version.digest('hex'))
     const push = path.join(client, 'browser/pushWorker.js')
-    try {
-        worker += `\n${await fs.readFile(push, 'utf8')}`
-    } catch (error) {
-        if (!error || error.code !== 'ENOENT') throw error
-    }
+    worker += `\n${await fs.readFile(push, 'utf8')}`
     assert.equal(worker.includes('__DROVER_SHELL_VERSION__'), false)
     await fs.writeFile(path.join(target, 'service-worker.js'), worker)
 }

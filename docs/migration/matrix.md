@@ -184,7 +184,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Offline tests, server only | No | None | [push](work-packages.md#push) |
+| [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Sample in an app | No | None | [push](work-packages.md#push) |
 | [Push on iPhone and Android through Expo](capabilities.md#pushexpo) | Not applicable | Implemented | Implemented | Offline tests | Preview | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856) | [push](work-packages.md#push) |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Missing | None | No | None | [push](work-packages.md#push) |
 | [Run status and actions outside the app](capabilities.md#pushlive-run-status) | Implemented | Missing | Missing | None | No | [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666) | [push](work-packages.md#push) |
@@ -194,7 +194,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Browser app served by the server](capabilities.md#hostweb-bundle) | Implemented | Implemented | Implemented | Running server | From source | [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |
-| [Install the browser app and update it in place](capabilities.md#hostweb-install) | Implemented | Missing | Missing | None | No | None | [web-install](work-packages.md#web-install) |
+| [Install the browser app and update it in place](capabilities.md#hostweb-install) | Implemented | Missing | Missing | Sample in an app | No | None | [web-install](work-packages.md#web-install) |
 | [Android app host](capabilities.md#hostandroid) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840) | None |
 | [iPhone and iPad app host](capabilities.md#hostios) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | None |
 | [Mac app host](capabilities.md#hostcatalyst) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |

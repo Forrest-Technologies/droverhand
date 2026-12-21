@@ -37,8 +37,8 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app. | [navigation](../work-packages.md#navigation) |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Partial | Chromium captured synthetic audio and interrupted playback over a loopback socket. Other browsers and live providers remain untested. | [calls](../work-packages.md#calls) |
 | [See a live avatar during a call](../capabilities.md#callslive-avatar) | Missing | Browser calls support audio only. | [calls](../work-packages.md#calls) |
-| [Web push in the browser](../capabilities.md#pushweb) | Missing | The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked. | [push](../work-packages.md#push) |
-| [Install the browser app and update it in place](../capabilities.md#hostweb-install) | Missing | No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked. | [web-install](../work-packages.md#web-install) |
+| [Web push in the browser](../capabilities.md#pushweb) | Missing | Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone. | [push](../work-packages.md#push) |
+| [Install the browser app and update it in place](../capabilities.md#hostweb-install) | Missing | Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app. | [web-install](../work-packages.md#web-install) |
 
 ## Everything else
 

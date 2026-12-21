@@ -4,6 +4,7 @@ import { extname, join } from 'node:path'
 import { shellFiles } from './build.mjs'
 
 const types = {
+    '.json': 'application/json',
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
     '.webmanifest': 'application/manifest+json',
@@ -15,7 +16,7 @@ const types = {
 
 export async function sampleShell(out) {
     const files = new Map()
-    for (const name of [...shellFiles, 'service-worker.js']) {
+    for (const name of [...shellFiles, 'service-worker.js', 'manifest.json']) {
         files.set('/' + name, { type: types[extname(name)], bytes: await readFile(join(out, name)) })
     }
     return (request, response, pathname) => {

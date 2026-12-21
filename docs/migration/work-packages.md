@@ -308,7 +308,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
 - [Choose when a bot notifies you](capabilities.md#botsnotify): implemented. A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
-- [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
+- [Web push in the browser](capabilities.md#pushweb): missing. Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
@@ -365,7 +365,7 @@ Tracking: None. Related: [#460](https://github.com/Forrest-Technologies/droverha
 
 **Installable web app.** The browser app installs, updates safely and replaces the old service worker.
 
-- [Install the browser app and update it in place](capabilities.md#hostweb-install): missing. No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.
+- [Install the browser app and update it in place](capabilities.md#hostweb-install): missing. Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app.
 
 Check before closing:
 

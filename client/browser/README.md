@@ -17,7 +17,7 @@ That writes `client/dist/browser/index.html`, `app.js`, `boot.js`, `service-work
 
 The build installs the pinned scratch packages in [scratch/package-lock.json](scratch/package-lock.json): `react@19.3.0`, `react-dom@19.3.0`, and `react-native-web@0.21.2`. It checks those package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. Metro runs with one worker. The scratch packages stay out of `client/package.json`.
 
-Serve the output from the same origin as the API. The page expects `/boot.js`, `/app.js`, and a `#root` element. `/boot.js` registers `/service-worker.js` with scope `/` and never reloads the page. A waiting worker takes over only after `postMessage({ type: 'SKIP_WAITING' })`. The worker stores the static shell and never stores `/api`, `/health`, or `/preview` answers. If `client/browser/pushWorker.js` is present, the build appends it to the worker. A production host still has to send the server content security policy.
+Serve the output from the same origin as the API. The page expects `/boot.js`, `/app.js`, and a `#root` element. `/boot.js` registers `/service-worker.js` with scope `/` and never reloads the page. A waiting worker takes over only after `postMessage({ type: 'SKIP_WAITING' })`. The worker stores the static shell and never stores `/api`, `/health`, or `/preview` answers. The build appends `client/browser/pushWorker.js` to that same worker. Settings → Notifications checks server setup before offering opt-in. A production host still has to send the server content security policy.
 
 ## Rendering proof
 
@@ -117,7 +117,7 @@ The adapter harness simulates the session reset notification. The shared speech 
 - Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
 - End-to-end browser audio with a live transcription or speech service and audible output
 - Non-Chromium browsers (Safari/WebKit, Firefox)
-- Live avatars and web push
+- Live avatars, delivery by a real push service and installation on a physical device
 - Cancelled system file picker dialog in a real browser page
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
