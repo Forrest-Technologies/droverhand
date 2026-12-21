@@ -19187,6 +19187,16 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional request identity for one deliberate send. A transparent replay of the same send repeats this UUID. The same key with a different payload is refused.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -19212,6 +19222,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
           }
         },
         "summary": "Stores the message and returns the run that answers it. While a run is active the message is pending: it steers that run or waits for it to end, as whenBusy says.",

@@ -474,6 +474,17 @@ SEEDERS: Mapping[str, Seeder] = {
         },
     ),
     "messages": Seeder(A, _message, extra_rows=_handoff_message),
+    "message_send_keys": Seeder(
+        A,
+        lambda seed: {
+            "thread_id": uuid7(),
+            "request_key": uuid7(),
+            "payload_hash": bytes(32),
+            "message_id": uuid7(),
+            "run_id": seed.parent("runs"),
+        },
+        one_person=True,
+    ),
     "runs": Seeder(S, _run),
     "run_events": Seeder(
         A,
