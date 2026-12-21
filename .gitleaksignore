@@ -7,3 +7,5 @@ ccb55dd116520aadad641d541096c1de83b9d500:backend/tests/test_push.py:generic-api-
 4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:19
 4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:20
 4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:21
+# RFC 8291 Appendix A public example in the original UnifiedPush test, now generated at runtime.
+bfbf75a2de1de65c4564da56d17f4d2701d2493c:client/tests/unified-push-actions.test.mjs:generic-api-key:19

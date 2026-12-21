@@ -2,6 +2,7 @@ import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { pushActions } from '../src/pushHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { memoryStore } from '../src/session.ts'
 
@@ -16,7 +17,7 @@ const user = {
 const distributor = { id: 'org.example.distributor', name: 'Example' }
 const endpoint = 'https://push.example.invalid/up/1'
 const publicKey = 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM'
-const authSecret = 'BTBZMqHH6r4Tts7J_aSIgg'
+const authSecret = randomBytes(16).toString('base64url')
 const vapid = 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM'
 
 async function listen(handler) {
