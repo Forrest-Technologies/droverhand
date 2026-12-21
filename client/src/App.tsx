@@ -15,6 +15,7 @@ import {
 } from 'react-native'
 import { changes } from './signals'
 import {
+    fileSharing,
     nextSubscription,
     type Signal,
     call,
@@ -49,6 +50,7 @@ import ProjectView from './ProjectView'
 import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
+import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
@@ -114,6 +116,12 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
             .catch((e) => setError(failure(e)))
             .finally(() => setBusy(false))
     }, [])
+    useEffect(() => {
+        if (busy || (person && space)) return
+        return fileSharing()?.watch(false, review => {
+            if (review && 'problem' in review) setError(review.problem)
+        })
+    }, [busy, person, space])
     async function logout(message = '') {
         await call('logout')
         setError(message)
@@ -644,22 +652,34 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         else if (picker) load(tab)
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
+    const shared = useShareReview(request, space.name, (target, recipients) => {
+        if (beforeLeave.current || creating) return false
+        ++serial.current
+        setLoading(false)
+        setGuide(false)
+        setBots(recipients)
+        show(target)
+        return true
+    })
     if (guide)
         return (
-            <FirstBot
-                request={request}
-                space={space.name}
-                later={() => {
-                    setGuide(false)
-                    load('Chats')
-                }}
-                started={(crew, thread) => {
-                    setGuide(false)
-                    setBots(crew)
-                    show(thread)
-                    updated(thread)
-                }}
-            />
+            <>
+                {shared.dialog}
+                <FirstBot
+                    request={request}
+                    space={space.name}
+                    later={() => {
+                        setGuide(false)
+                        load('Chats')
+                    }}
+                    started={(crew, thread) => {
+                        setGuide(false)
+                        setBots(crew)
+                        show(thread)
+                        updated(thread)
+                    }}
+                />
+            </>
         )
     const rows = (
         <Inbox
@@ -879,6 +899,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     return (
         <Characters.Provider value={characters}>
             <Pictures.Provider value={pictures}>
+                {shared.dialog}
                 <View
                     onLayout={(e) => setShort(e.nativeEvent.layout.height < 460)}
                     style={[s.fill, wide && { flexDirection: 'row' }]}
@@ -953,6 +974,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             />
                         ) : thread && tab === 'Chats' ? (
                             <Chat
+                                delivery={shared.delivery}
                                 reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
                                 prefs={display.value}
                                 change={change}

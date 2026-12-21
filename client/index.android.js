@@ -7,6 +7,7 @@ import { createAndroidAttachmentFetch } from './src/androidAttachmentFetch'
 import { androidCallVoice, createAndroidCallFetch } from './src/androidCall'
 import { createAndroidCallHost } from './src/androidCallRuntime'
 import { createAndroidCallConnect } from './src/androidCallSocket'
+import { createAndroidSharing } from './src/androidSharing'
 import { createAndroidFileOperations } from './src/androidFiles'
 import { createAndroidEntryTransport, createAndroidStreamingFetch } from './src/androidLiveEntry'
 import {
@@ -39,6 +40,7 @@ if (live) {
     bindExpoNative(pushNative, { projectId: androidExpoProjectId(pushNative) })
 }
 const voice = androidCallVoice(voiceModule, voiceModule ? new NativeEventEmitter(voiceModule) : undefined)
+const files = live ? androidFilesNative() : undefined
 const request = createAndroidEntryTransport({
     live,
     speech: voiceModule ? (session) => ({
@@ -51,6 +53,9 @@ const request = createAndroidEntryTransport({
     fetch: liveFetch,
     attachmentFetch: live ? createAndroidAttachmentFetch(http) : undefined,
     files: live ? createAndroidFileOperations(androidFilesNative()) : undefined,
+    sharing: files && NativeModules.Drover?.takeShare
+        ? createAndroidSharing(NativeModules.Drover, files, new NativeEventEmitter(NativeModules.Drover))
+        : undefined,
     push: live ? androidPushOptions(pushNative, createAndroidExpoFetch(http)) : undefined,
     call:
         live && liveFetch

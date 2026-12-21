@@ -315,16 +315,21 @@ export function createAttachmentHandlers(gateway: AttachmentGateway, files?: Hos
             if (type === 'text/html' && disposition !== 'attachment') {
                 throw new Error('This file cannot be shown on this server.')
             }
+            const limit = typeof args.maxBytes === 'number' ? Math.min(maxFileBytes, args.maxBytes) : maxFileBytes
+            if (!Number.isSafeInteger(limit) || limit <= 0 || response.status !== 200) {
+                throw new Error('The file could not be read.')
+            }
+            if (declared !== null && declared > limit) throw new ApiError(413, oversizeProblem(limit).problem, 'too_large')
             let bytes: Uint8Array
             try {
-                bytes = await response.bytes(maxFileBytes, gate.signal)
+                bytes = await response.bytes(limit, gate.signal)
             } catch (error) {
                 if (error instanceof Error && /larger than the limit/.test(error.message)) {
-                    throw new ApiError(413, oversizeProblem(maxFileBytes).problem, 'too_large')
+                    throw new ApiError(413, oversizeProblem(limit).problem, 'too_large')
                 }
                 throw error
             }
-            if (bytes.byteLength > maxFileBytes) throw new ApiError(413, oversizeProblem(maxFileBytes).problem, 'too_large')
+            if (bytes.byteLength > limit) throw new ApiError(413, oversizeProblem(limit).problem, 'too_large')
             ensure(gateway, scope)
             return {
                 fileId: file,

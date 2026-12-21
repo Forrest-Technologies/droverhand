@@ -45,6 +45,7 @@ class DroverApplication : Application(), ReactApplication {
     override fun onCreate() {
         super.onCreate()
         AndroidFileStaging.cleanupStaleFiles(cacheDir)
+        ShareFiles(cacheDir).clean(System.currentTimeMillis())
         heldFiles = AndroidHeldFiles(
             stagingDir = File(cacheDir, AndroidFileStaging.STAGED_DIR_NAME),
             savedDir = File(cacheDir, AndroidHeldFiles.SAVED_DIR_NAME),

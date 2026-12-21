@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="drover_staged" path="drover-staged/" />
+    <cache-path name="drover_outgoing" path="drover-outgoing/" />
 </paths>

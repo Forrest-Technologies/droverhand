@@ -140,6 +140,7 @@ export function nextSubscription() {
 export type Params = Record<string, unknown>
 export type Request = {
     <T>(action: string, args?: Params, onEvent?: (a: Activity | Signal) => void): Promise<T>
+    sharing?: import('./fileSharing').FileSharing
     speech?: import('./speechControls').SpeechControls
 }
 export type Scope = { account: string; space: string }
@@ -150,6 +151,10 @@ let transport: Request | undefined
 export function configureTransport(request: Request) {
     if (transport) throw new Error('Transport already configured')
     transport = request
+}
+
+export function fileSharing() {
+    return transport?.sharing
 }
 
 export function speechControls() {

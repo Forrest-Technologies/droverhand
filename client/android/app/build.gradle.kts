@@ -292,6 +292,7 @@ android {
 
     defaultConfig {
         applicationId = debugApplicationId
+        manifestPlaceholders["shareEnabled"] = liveTransport.get().toString()
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = droverVersionCode.get()
@@ -346,6 +347,7 @@ android {
         release {
             isMinifyEnabled = false
             isDebuggable = false
+            manifestPlaceholders["shareEnabled"] = "true"
             // Play / private internal testing always talks to a live server.
             // Debug keeps the labeled sample unless -Pdrover.liveTransport=true.
             buildConfigField("boolean", "USE_METRO_DEV_SERVER", "false")

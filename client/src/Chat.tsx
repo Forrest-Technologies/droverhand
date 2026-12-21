@@ -28,6 +28,7 @@ import {
 import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
 import { useTheme } from './theme'
 import { ordered, recover } from './outbox'
+import ShareFile from './ShareFile'
 import FilePreview from './FilePreview'
 import type { StoredFile } from './client'
 import AgentCardView from './AgentCard'
@@ -65,6 +66,7 @@ import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts 
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
 type Props = {
+    delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
     prefs: ChatPreferences
     change: { history: boolean; reactions: string[] }
@@ -81,6 +83,7 @@ type Props = {
     updated: (t: Thread) => void
 }
 export default function Chat({
+    delivery,
     reloadBots,
     prefs,
     change,
@@ -653,6 +656,22 @@ export default function Chat({
             setSavingFailed(true),
         )
     }
+    useEffect(() => {
+        if (!delivery || delivery.thread !== id || !draftReady || fileBusy || sending) return
+        if (savingFailed || speech.dictating) {
+            delivery.fail('Check your current draft, then share again.')
+            return
+        }
+        delivery.add(parts.files.length, (text, files) => {
+            if (!live.current) throw new Error('The chat was closed.')
+            setPreview(undefined)
+            setOptions(false)
+            setActionId(undefined)
+            expandCall(false)
+            if (text) edit(recover(input.current, text))
+            if (files.length) saveParts({ ...parts, files: [...parts.files, ...files] })
+        })
+    }, [delivery, id, draftReady, fileBusy, sending])
     const transfer = React.useEffectEvent((ticket?: number, problem?: string) => {
         if (problem) {
             fileProblem(problem)
@@ -1159,8 +1178,14 @@ export default function Chat({
         if (preview) setPreview(undefined)
         else if (selected) setActionId(undefined)
     })
-    if (preview)
-        return <FilePreview file={preview} request={request} close={() => setPreview(undefined)} />
+    if (preview) return (
+        <FilePreview
+            file={preview}
+            request={request}
+            close={() => setPreview(undefined)}
+            actions={<ShareFile key={preview.id} file={preview} />}
+        />
+    )
     if (selected)
         return (
             <MessagePanel

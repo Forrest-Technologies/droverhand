@@ -154,7 +154,7 @@ export function createApiTransport(options: DroverClientOptions): Request {
         }
         return dispatch(client, action, args, onEvent) as Promise<T>
     }
-    return Object.assign(transport, { speech: client.controls })
+    return Object.assign(transport, { speech: client.controls, sharing: client.sharing })
 }
 
 async function dispatch(

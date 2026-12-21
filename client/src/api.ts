@@ -5,6 +5,7 @@ import { handleBotRoutines } from './botRoutinesHandlers.ts'
 import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
 import { handleBotVoice } from './botVoiceHandlers.ts'
+import { createFileSharing, type ShareHost } from './fileSharing.ts'
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
 import { createAttachmentGateway } from './sessionGateway.ts'
 import {
@@ -119,6 +120,7 @@ export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
     push?: PushHostOptions
     files?: HostFileOperations
+    sharing?: ShareHost
     attachmentFetch?: AttachmentFetch
     speech?: SpeechHost
     call?: CallHostFactory
@@ -203,6 +205,7 @@ export function createDroverClient(options: DroverClientOptions) {
     return {
         push,
         controls,
+        sharing: options.sharing && createFileSharing(options.sharing, filesGateway, attachments),
         async bindForAuth(address: string, email?: string) {
             const next = parseOrigin(address)
             const prior = session.person

@@ -26,6 +26,7 @@ class DroverModule(
     private val heldFiles: AndroidHeldFiles,
 ) : ReactContextBaseJavaModule(reactContext) {
 
+    private val shares = AndroidShares(reactContext, heldFiles)
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     init {
@@ -38,6 +39,7 @@ class DroverModule(
         if (activeInstance.get() === this) {
             activeInstance = WeakReference(null)
         }
+        shares.close()
         ioExecutor.shutdownNow()
         super.invalidate()
     }
@@ -265,6 +267,26 @@ class DroverModule(
     fun removeListeners(@Suppress("UNUSED_PARAMETER") count: Int) {
         // Required by NativeEventEmitter contract.
     }
+
+    @ReactMethod
+    fun takeShare(accept: Boolean, promise: Promise) = shares.take(accept, promise)
+
+    @ReactMethod
+    fun cancelShareRead() = shares.cancelRead()
+
+    @ReactMethod
+    fun resetShares() = shares.reset()
+
+    @ReactMethod
+    fun writeShare(name: String?, chunk: String, promise: Promise) = shares.write(name, chunk, promise)
+
+    @ReactMethod
+    fun showShare(type: String, promise: Promise) = shares.show(type, promise)
+
+    @ReactMethod
+    fun cancelShare() = shares.cancel()
+
+    fun emitShare() = emitEvent("droverShare", null)
 
     fun emitComposerReturn(text: String) {
         emitEvent("composerReturn", text)

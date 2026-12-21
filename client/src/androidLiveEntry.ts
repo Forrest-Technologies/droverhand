@@ -13,6 +13,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     live: boolean
     fetch?: FetchLike
     attachmentFetch?: AttachmentFetch
+    sharing?: import('./fileSharing').ShareHost
     files?: HostFileOperations
     push?: PushHostOptions
     speech?: import('./speechControls.ts').SpeechHost
@@ -71,6 +72,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         fetch: host.fetch,
         attachmentFetch: host.attachmentFetch,
         files: host.files,
+        sharing: host.sharing,
         push: host.push,
         call: host.call,
         speech: host.speech,
