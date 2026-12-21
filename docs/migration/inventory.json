@@ -3402,7 +3402,7 @@
           "role": "related"
         }
       ],
-      "gap": "React shows sandbox settings, not whether the machine runs.",
+      "gap": "Sandbox settings show a status snapshot and Git access summary. There is no continuously updated state or links.",
       "package": "sandbox"
     },
     {

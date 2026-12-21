@@ -2,16 +2,19 @@
 
 Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and Routines follow-up uses baseline `756f6787` and a separate offline browser check. Thread model overrides and project bot scope were subsequently checked against the merged registrations and offline tests only. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
 
+Reconciled 2026-12-20 against Wave 38 develop `e499b2c`. That pass reads the merged Settings screens, waiting-run controls and registered actions. It does not credit later waves. Space rules and bot defaults have screens. Waiting runs can take over a sandbox snapshot, send input and answer a secret card. A standalone sandbox console is still missing.
+
 **Original verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The rollback `index.js` entry still uses `pilotRequest`.
 
 ## 1. Totals
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 64 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 66 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `partial` | 1 | A current React screen does part of the job. The rest is still absent. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 7 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 4 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +22,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 67 |
-| All required TypeScript actions registered | 69 |
-| Reachable on a live `createApiTransport` host | 64 |
+| Current React screen present (`yes` or `partial`) | 70 |
+| All required TypeScript actions registered | 72 |
+| Reachable on a live `createApiTransport` host | 66 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -96,10 +99,10 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `limits.accepts_bot_requests` | editable | yes | yes | yes | Memory and initiative switch. |
 | `secondary.bot_list_import` | editable | yes | yes | yes | Review the file and hidden characters before confirming a paused import. |
 | `secondary.meet_bot_onboarding` | editable | yes | yes | yes | Wave 5 FirstBot uses a ready connection and opens the new bot’s main chat. Tested with offline Chromium fixtures. |
-| `secondary.space_bot_defaults` | missing | no | no | no | Editor loads defaults only as fail-open locks. No Bot Defaults screen. |
+| `secondary.space_bot_defaults` | editable | yes | yes | yes | Settings → Bot defaults. Members can read. Admins preview impact, save and apply to existing bots. |
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
-| `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
+| `secondary.space_rules` | editable | yes | yes | yes | Settings → Rules for all bots. Admins create, edit, lock and remove space rules. Members do not see the row. |
 | `secondary.space_voice_and_avatars` | editable | yes | yes | yes | Settings → Voice lets admins choose models and voices, play samples and manage avatar keys. |
 | `secondary.space_routines` | editable | yes | yes | yes | Browse space and personal routines and turn off a personal routine. |
 | `secondary.chat_rule_suggestion` | editable | yes | yes | yes | The author can decline, reconsider or add a rule for one bot or all bots. |
@@ -107,7 +110,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
 | `secondary.bot_initiative_and_plan` | editable | yes | yes | yes | Edit personal initiative, quiet hours, budgets and plan entries, or pause and resume. |
-| `secondary.bot_sandbox_console` | missing | no | no | no | No sandbox console. |
+| `secondary.bot_sandbox_console` | partial | partial | yes | no | Waiting runs can take over a snapshot, send input and answer a secret card. There is no standalone console, terminal or lifecycle page. |
 | `secondary.sandbox_secrets` | missing | no | no | no | Server sandbox-secret routes remain. No UI in Native or React. |
 | `secondary.git_bot_access` | editable | yes | yes | yes | Choose repository access for bots from a connected Git account. |
 | `secondary.connector_bot_access` | missing | no | yes | no | The transport can replace the allowed bots. No computer access screen. |
@@ -117,9 +120,9 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 
 - Delivery history and advanced call setup remain outside the editor. Rule removal requires confirmation and has no undo.
 - Definition review starts in Tool permissions. Connections has no comparison view.
-- The model default action copies the current choice. Editing the shared space fallback list and administering space defaults remain open.
+- The model default action copies the current choice. Editing the shared space fallback list is a Settings job, not a bot-editor field.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
-- Sandbox sizing and console access still lack editors.
+- Sandbox sizing still lacks an editor. Console access is limited to waiting-run takeover and secret cards.
 
 ## 5. Evidence from the sample
 
@@ -179,6 +182,10 @@ The [Chromium sample](browser/conversationCards.mjs) at `8763c8f17` checks that 
 
 The [initiative and routines sample](browser/initiativeRoutines.mjs) checks plan and settings edits and routine turn-off. The [connections sample](browser/serviceConnections.mjs) checks Git repository choices. Both use simulated responses in Chromium. Neither proves live scheduling or provider access.
 
+### Wave 38 Settings and waiting-run controls
+
+At Wave 38 develop `e499b2c`, Settings mounts [Bot defaults](src/BotDefaultsSettings.tsx) and, for owners and admins, [Rules for all bots](src/SpaceRules.tsx). The [bot defaults sample](browser/botDefaults.mjs) and [space rules sample](browser/spaceRules.mjs) exercise those screens with simulated responses. Waiting [Runs](src/Runs.tsx) can open a [screen takeover](src/ScreenRequest.tsx) or a [secret card](src/SecretRequest.tsx). The [waiting sample](browser/waiting.mjs) covers those cards. None of these screens is a standalone sandbox console: there is no terminal, and pause, rebuild and turn-off stay off that path. This reconciliation reads the merged screens and registered actions. It does not add device checks, and it does not credit later waves.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -189,21 +196,22 @@ The coverage check reads this block. Status totals must stay equal to section 1.
 
 ```json bot-editor-react-audit
 {
-  "date": "2026-12-18",
+  "date": "2026-12-20",
   "issue": 1845,
-  "auditedCommit": "eaab3cf6",
+  "auditedCommit": "e499b2c",
   "inventoryBaseline": "2d9283c7",
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 64,
+    "editable": 66,
+    "partial": 1,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 7,
+    "missing": 4,
     "serverPresent": 74,
-    "screenPresent": 67,
-    "tsComplete": 69,
-    "liveReachable": 64
+    "screenPresent": 70,
+    "tsComplete": 72,
+    "liveReachable": 66
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -264,10 +272,10 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"limits.accepts_bot_requests","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"secondary.bot_list_import","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["bots","previewBotImport","importBot"]},
     {"id":"secondary.meet_bot_onboarding","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["connections","modelProviderKinds","createModelConnection","testModelConnection","fetchCatalog","catalog","newBot","makeBot","bots","open"]},
-    {"id":"secondary.space_bot_defaults","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.space_bot_defaults","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botDefaults","previewBotDefaultsSave","setBotDefaults","previewBotDefaults","applyBotDefaults"]},
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
-    {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.space_rules","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["spaceRules","spaceRuleOptions","createSpaceRule","updateSpaceRule","removeSpaceRule"]},
     {"id":"secondary.space_voice_and_avatars","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["answerRuleSuggestion"]},
@@ -275,7 +283,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
     {"id":"secondary.bot_initiative_and_plan","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botInitiative","setBotInitiative","pauseBotInitiative","botPlan","addBotPlanEntry","changeBotPlanEntry","removeBotPlanEntry"]},
-    {"id":"secondary.bot_sandbox_console","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.bot_sandbox_console","status":"partial","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["screenStatus","screenFrame","screenInput","takeOver","handBack","secretCard","sendSecret"]},
     {"id":"secondary.sandbox_secrets","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.git_bot_access","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["gitOverview","startGitSignIn","checkGitSignIn","checkGitToken","connectGitAccount","disconnectGitAccount","setGitAccess","gitRepositories","botGitAccess"]},
     {"id":"secondary.connector_bot_access","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["connectors","setConnectorBots"]},

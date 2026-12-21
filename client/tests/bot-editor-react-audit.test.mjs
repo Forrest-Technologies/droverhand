@@ -13,7 +13,7 @@ const inventory = JSON.parse(readFileSync(resolve(clientDir, 'bot-editor-invento
 const auditDoc = readFileSync(resolve(clientDir, 'bot-editor-react-audit.md'), 'utf8')
 const openApi = JSON.parse(readFileSync(resolve(repoRoot, 'contracts/openapi/v1.json'), 'utf8'))
 const registered = new Set(implementedActions)
-const statuses = new Set(['editable', 'preserved', 'pilot_only', 'missing'])
+const statuses = new Set(['editable', 'partial', 'preserved', 'pilot_only', 'missing'])
 const flags = new Set(['yes', 'partial', 'no'])
 
 function loadAudit() {
@@ -31,14 +31,16 @@ test('inventory still has 74 unique ids and the original baseline commit', () =>
 
 test('audit covers every inventory id once and totals match the counted statuses', () => {
     const audit = loadAudit()
-    assert.equal(audit.date, '2026-12-18')
+    assert.equal(audit.date, '2026-12-20')
     assert.equal(audit.issue, 1845)
-    assert.equal(audit.auditedCommit, 'eaab3cf6')
+    assert.equal(audit.auditedCommit, 'e499b2c')
     assert.equal(audit.inventoryBaseline, '2d9283c7')
     assert.equal(audit.deviceVerification, true)
     assert.match(auditDoc, /offline Crew sample in Chromium and on the iPhone Duo simulator/)
     assert.match(auditDoc, /no live account, server or external provider/)
     assert.match(auditDoc, /360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark/)
+    assert.match(auditDoc, /Reconciled 2026-12-20 against Wave 38 develop `e499b2c`/)
+    assert.match(auditDoc, /does not credit later waves/)
     for (const id of ['model.reasoning_effort', 'model.web_search', 'model.structured_output', 'model.screen_reader',
         'model.fallbacks_and_chain',
         'look.live_avatar_simli', 'look.live_avatar_talking_avatar', 'voice.speak', 'voice.live', 'bot.lifecycle.remove',
@@ -50,9 +52,13 @@ test('audit covers every inventory id once and totals match the counted statuses
         'secondary.chat_thread_model_override', 'bot.lifecycle.export', 'secondary.bot_list_import',
         'look.picture_generate', 'secondary.chat_bot_notify', 'secondary.space_voice_and_avatars',
         'secondary.chat_rule_suggestion', 'secondary.space_routines', 'secondary.bot_initiative_and_plan',
-        'secondary.git_bot_access']) {
+        'secondary.git_bot_access', 'secondary.space_rules', 'secondary.space_bot_defaults']) {
         assert.equal(audit.entries.find(entry => entry.id === id)?.status, 'editable', id)
     }
+    assert.equal(audit.entries.find(entry => entry.id === 'secondary.bot_sandbox_console')?.status, 'partial')
+    assert.equal(audit.entries.find(entry => entry.id === 'secondary.bot_sandbox_console')?.screen, 'partial')
+    assert.match(auditDoc, /Waiting runs can take over a snapshot, send input and answer a secret card/)
+    assert.match(auditDoc, /standalone sandbox console/)
 
     const inventoryIds = inventory.entries.map((entry) => entry.id)
     const auditIds = audit.entries.map((entry) => entry.id)
@@ -62,6 +68,7 @@ test('audit covers every inventory id once and totals match the counted statuses
     const counted = {
         entries: audit.entries.length,
         editable: 0,
+        partial: 0,
         preserved: 0,
         pilot_only: 0,
         missing: 0,
@@ -102,6 +109,17 @@ test('audit covers every inventory id once and totals match the counted statuses
                 `${entry.id} is pilot-only, so at least one screen action must be unregistered`,
             )
         }
+        if (entry.status === 'partial') {
+            assert.notEqual(entry.screen, 'no', `${entry.id} is partial, so a screen must exist`)
+            assert.equal(entry.live, 'no', `${entry.id} is partial, so the full job is not live-reachable`)
+            assert.equal(entry.ts, 'yes', `${entry.id} is partial, so the actions its screen calls must be registered`)
+            assert.ok(entry.actions.length > 0, `${entry.id} needs the actions its screen calls`)
+            assert.deepEqual(
+                registeredActions,
+                entry.actions,
+                `${entry.id} lists an action that createApiTransport does not register`,
+            )
+        }
         if (entry.status === 'preserved') {
             assert.equal(entry.live, 'no', `${entry.id} is preserved, not an editable live-host job`)
             assert.equal(entry.ts, 'yes', `${entry.id} is preserved, so the TypeScript definition path must keep it`)
@@ -115,13 +133,14 @@ test('audit covers every inventory id once and totals match the counted statuses
 
     assert.deepEqual(counted, audit.totals)
     assert.equal(
-        counted.editable + counted.preserved + counted.pilot_only + counted.missing,
+        counted.editable + counted.partial + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 64 \|/)
+    assert.match(auditDoc, /\| `editable` \| 66 \|/)
+    assert.match(auditDoc, /\| `partial` \| 1 \|/)
     assert.match(auditDoc, /\| `preserved` \| 3 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 0 \|/)
-    assert.match(auditDoc, /\| `missing` \| 7 \|/)
+    assert.match(auditDoc, /\| `missing` \| 4 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })
 

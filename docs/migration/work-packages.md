@@ -137,7 +137,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 **Sandbox page.** A person sees a sandbox's state, uses its console and screen, controls it, and manages its secrets.
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Saving keeps the stored size. React neither shows nor changes it.
-- [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. React shows sandbox settings, not whether the machine runs.
+- [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. Sandbox settings show a status snapshot and Git access summary. There is no continuously updated state or links.
 - [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Waiting runs can show snapshots and send input. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Server operations only. The old client had no screen either.
 

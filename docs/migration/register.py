@@ -53,7 +53,12 @@ SCOPES = {"shared", "host", "server", "connector", "companion", "process"}
 SHARED_HOSTS = ("web", "android", "ios", "catalyst")
 BROWSER_ONLY = ("windows", "linux")
 GAP_STATES = {"partial", "preserved", "missing", "unknown"}
-AUDIT_STATES = {"editable": "implemented", "preserved": "preserved", "missing": "missing"}
+AUDIT_STATES = {
+    "editable": "implemented",
+    "partial": "partial",
+    "preserved": "preserved",
+    "missing": "missing",
+}
 STATE_KEYS = ("dotnet", "wave4", "develop")
 CURRENT = "develop"
 HISTORICAL = "wave4"
@@ -373,6 +378,28 @@ def covers(prefix, path):
     return path == prefix or path.startswith(prefix.rstrip("/") + "/")
 
 
+def recorded_bot_state_allowed(recorded, derived):
+    """Retired is the only recorded state that may differ from the bot editor audit."""
+    return recorded in {derived, "retired"}
+
+
+def check_develop_audit(inventory):
+    """Compare every develop bot row with the working-tree audit. Explicit states count."""
+    derived = bot_states(
+        inventory, (ROOT / inventory["reused"]["botAudit"]).read_text(encoding="utf-8")
+    )
+    errors = []
+    for item in inventory["capabilities"]:
+        if item["id"] not in derived:
+            continue
+        recorded = item["states"][CURRENT]
+        if not recorded_bot_state_allowed(recorded, derived[item["id"]]):
+            errors.append(
+                f"{item['id']} says {recorded} on develop, the current audit says {derived[item['id']]}"
+            )
+    return errors
+
+
 def check_history(inventory):
     """Compare recorded facts with the audited commits. Needs full history and tags."""
     refs = inventory["refs"]
@@ -400,20 +427,15 @@ def check_history(inventory):
     routes = {r.replace(":guid", "") for r in re.findall(r'"(/(?:[a-z][^"\s]*)?)"', screens)}
     errors += exact_coverage("old route", routes, mapped(inventory, "legacyRoutes"))
     derived_wave4 = bot_states(inventory, audit_at(inventory, refs[HISTORICAL]["commit"]))
-    derived_develop = bot_states(inventory, (ROOT / inventory["reused"]["botAudit"]).read_text(encoding="utf-8"))
-    raw = {item["id"]: item for item in load()["capabilities"]}
     for item in inventory["capabilities"]:
         recorded_wave4 = item["states"][HISTORICAL]
-        if item["id"] in derived_wave4 and recorded_wave4 not in {derived_wave4[item["id"]], "retired"}:
+        if item["id"] in derived_wave4 and not recorded_bot_state_allowed(
+            recorded_wave4, derived_wave4[item["id"]]
+        ):
             errors.append(
                 f"history: {item['id']} says {recorded_wave4} on wave4, the audit there says {derived_wave4[item['id']]}"
             )
-        if raw.get(item["id"], {}).get("states", {}).get(CURRENT) == "from_audit":
-            recorded = item["states"][CURRENT]
-            if item["id"] in derived_develop and recorded not in {derived_develop[item["id"]], "retired"}:
-                errors.append(
-                    f"history: {item['id']} says {recorded} on develop, the current audit says {derived_develop[item['id']]}"
-                )
+    errors += [f"history: {error}" for error in check_develop_audit(inventory)]
     return errors
 
 
@@ -741,6 +763,8 @@ def check(history=False):
     raw, issues = load(), load_issues()
     inventory = resolve_states(raw)
     errors = check_rules(inventory, issues) + check_coverage(inventory)
+    if not history:
+        errors += check_develop_audit(inventory)
     if errors:
         return errors
     pages = render(inventory, issues)
@@ -756,7 +780,7 @@ def check(history=False):
 
 def write():
     inventory, issues = resolve_states(load()), load_issues()
-    errors = check_rules(inventory, issues) + check_coverage(inventory)
+    errors = check_rules(inventory, issues) + check_coverage(inventory) + check_develop_audit(inventory)
     if errors:
         return errors
     (HERE / "platforms").mkdir(exist_ok=True)

@@ -79,8 +79,46 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(register.combined_state(["editable", "editable"]), "implemented")
         self.assertEqual(register.combined_state(["editable", "missing"]), "partial")
         self.assertEqual(register.combined_state(["pilot_only"]), "partial")
+        self.assertEqual(register.combined_state(["partial"]), "partial")
         self.assertEqual(register.combined_state(["preserved"]), "preserved")
         self.assertEqual(register.combined_state(["missing", "missing"]), "missing")
+
+    def test_explicit_develop_bot_states_must_match_the_current_audit(self):
+        raw = register.load()
+        self.assertFalse(
+            any(item["states"]["develop"] == "from_audit" for item in raw["capabilities"]),
+            "develop bot rows are explicit; validation must not depend on from_audit",
+        )
+        self.assertEqual(register.check_develop_audit(self.inventory), [])
+        capability(self.inventory, "bots.identity")["states"]["develop"] = "missing"
+        capability(self.inventory, "space.rules")["states"]["develop"] = "missing"
+        capability(self.inventory, "sandbox.console")["states"]["develop"] = "implemented"
+        errors = register.check_develop_audit(self.inventory)
+        self.assertReports("bots.identity says missing on develop", errors)
+        self.assertReports("space.rules says missing on develop", errors)
+        self.assertReports("sandbox.console says implemented on develop", errors)
+
+    def test_offline_check_rejects_a_wrong_explicit_develop_bot_state(self):
+        raw = register.load()
+        capability(raw, "space.rules")["states"]["develop"] = "missing"
+        load = register.load
+        register.load = lambda: raw
+        try:
+            errors = register.check()
+        finally:
+            register.load = load
+        self.assertReports("space.rules says missing on develop", errors)
+
+    def test_history_checks_explicit_develop_bot_states_and_keeps_wave4(self):
+        self.assertEqual(register.check_history(self.inventory), [])
+        capability(self.inventory, "space.bot-defaults")["states"]["develop"] = "partial"
+        capability(self.inventory, "bots.identity")["states"]["wave4"] = "missing"
+        errors = register.check_history(self.inventory)
+        self.assertReports("history: space.bot-defaults says partial on develop", errors)
+        self.assertReports("history: bots.identity says missing on wave4", errors)
+        retired = capability(self.inventory, "bots.sprite-animation")
+        self.assertEqual(retired["states"]["develop"], "retired")
+        self.assertEqual(retired["states"]["wave4"], "retired")
 
     def test_a_platform_can_differ_from_the_shared_feature(self):
         states = {p: {i["id"]: s for i, s, _ in register.platform_rows(self.inventory, p)} for p in ("web", "ios")}

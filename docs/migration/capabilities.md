@@ -733,7 +733,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox state and Git links on a bot.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
-- Gap: React shows sandbox settings, not whether the machine runs.
+- Gap: Sandbox settings show a status snapshot and Git access summary. There is no continuously updated state or links.
 - Work package: [sandbox](work-packages.md#sandbox)
 - Bot settings: `sandbox.status_and_git_links`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
