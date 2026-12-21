@@ -113,6 +113,7 @@ class SizeProvider:
 
 
 _FULL = Capabilities(
+    can_lock_egress=True,
     desktop=False,
     networks=frozenset({"off", "allowlist", "open"}),
     cpu_at_create=True,
@@ -306,7 +307,16 @@ async def test_named_custom_and_default_sizes_roundtrip_and_apply_on_next_create
             assert provider.created[-1].cpu == cpu
             assert provider.created[-1].memory_mb == memory
 
-        custom = await _put(client, path, _settings(size="custom", cpu=3, memoryMb=768))
+        custom = await _put(
+            client,
+            path,
+            _settings(
+                size="custom",
+                cpu=3,
+                memoryMb=768,
+                idleTimeoutMinutes=21,
+            ),
+        )
         assert custom.status_code == 200, custom.text
         assert custom.json()["sandboxSettings"]["size"] == "custom"
         assert custom.json()["sandboxSettings"]["cpu"] == 3
@@ -323,13 +333,17 @@ async def test_named_custom_and_default_sizes_roundtrip_and_apply_on_next_create
         assert nxt.status_code == 200
         assert provider.created[-1].cpu == 3
         assert provider.created[-1].memory_mb == 768
+        assert provider.created[-1].idle_seconds == 21 * 60
 
-        cleared = await _put(client, path, _settings(size=None))
+        cleared = await _put(
+            client, path, _settings(size=None, network="allowlist", allowedHosts=["example.test"])
+        )
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["sandboxSettings"]["size"] is None
         await client.post(sandbox + "/turn-off")
         defaulted = await client.post(sandbox + "/commands", json={"command": "true"})
-        assert defaulted.status_code == 200
+        assert defaulted.status_code == 200, defaulted.text
+        assert provider.created[-1].allowed_hosts == ("example.test",)
         assert provider.created[-1].cpu is None
         assert provider.created[-1].memory_mb is None
 
@@ -348,6 +362,11 @@ async def test_hosted_offers_and_saves_only_sizes_within_the_ceiling(
         assert options.json()["maxCpu"] == 2
         assert options.json()["maxMemoryMb"] == 2048
         assert [item["name"] for item in options.json()["sizes"]] == ["small", "standard"]
+        for minutes in (0, 16):
+            _refused(
+                await _put(client, path, _settings(idleTimeoutMinutes=minutes)),
+                "Choose an idle time from 1 to 15 minutes.",
+            )
         small = await _put(client, path, _settings(size="small"))
         assert small.status_code == 200, small.text
         standard = await _put(client, path, _settings(size="standard"))

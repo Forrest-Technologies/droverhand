@@ -1322,11 +1322,6 @@ class SandboxRuntime:
             not provider.capabilities.desktop or not self._policy.enabled("AllowDesktopSandboxes")
         ):
             raise SandboxRefusal(409, "This server does not offer desktop sandboxes.")
-        idle = settings.get("idleTimeoutMinutes")
-        idle_minutes = int(idle) if type(idle) is int else 15
-        idle_minutes = max(
-            1, min(idle_minutes, _limit(self._policy.values["MaxSandboxIdleMinutes"]))
-        )
         cpu = settings.get("cpu") if provider.capabilities.cpu_at_create else None
         memory = (
             settings.get("memoryMb", settings.get("memory_mb"))
@@ -1349,7 +1344,7 @@ class SandboxRuntime:
             cpu = None
         if type(memory) is int and memory > _limit(self._policy.values["MaxSandboxMemoryMb"]):
             memory = None
-        hosts = settings.get("allowedHosts")
+        hosts = settings.get("allowedHosts", settings.get("allowed_hosts"))
         return Spec(
             self._space,
             owner,
@@ -1360,7 +1355,7 @@ class SandboxRuntime:
             desktop,
             cpu if type(cpu) is int else None,
             memory if type(memory) is int else None,
-            idle_minutes * 60,
+            self._idle_of(settings),
             # SandboxBroker.cs: a desktop sandbox's programs draw on its display.
             dict(DISPLAY) if desktop else {},
         )
@@ -1523,7 +1518,7 @@ class SandboxRuntime:
             return self._idle_of(_settings(owner))
 
     def _idle_of(self, settings: Mapping[str, object]) -> int:
-        minutes = settings.get("idleTimeoutMinutes")
+        minutes = settings.get("idleTimeoutMinutes", settings.get("idle_timeout_minutes"))
         value = int(minutes) if type(minutes) is int else 15
         return max(1, min(value, _limit(self._policy.values["MaxSandboxIdleMinutes"]))) * 60
 

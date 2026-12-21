@@ -868,6 +868,10 @@ class Bots:
                 ):
                     raise BotProblem("This server does not allow those sandbox settings.")
             if request.sandboxSettings is not None:
+                idle = request.sandboxSettings.idleTimeoutMinutes
+                maximum_idle = self.policy.limit("MaxSandboxIdleMinutes")
+                if idle is not None and not 1 <= idle <= maximum_idle:
+                    raise BotProblem(f"Choose an idle time from 1 to {maximum_idle} minutes.")
                 refused = refused_size(
                     sandbox_settings,
                     self.sandbox.capabilities if self.sandbox else None,
