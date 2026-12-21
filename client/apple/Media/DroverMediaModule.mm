@@ -1,6 +1,7 @@
 #import "DroverAudioGraph.h"
 #import "DroverAvatar.h"
 #import "DroverPcm.h"
+#import "DroverSpeechDecode.h"
 
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
@@ -145,6 +146,24 @@ RCT_REMAP_METHOD(requestMicrophone,
     [DroverAudioGraph.shared requestMicrophone:^(NSString *availability) {
         resolve(availability);
     }];
+}
+
+RCT_REMAP_METHOD(decodeSpeech,
+                 decodeSpeech:(NSString *)audioBase64
+                  contentType:(NSString *)contentType
+                     resolver:(RCTPromiseResolveBlock)resolve
+                     rejecter:(RCTPromiseRejectBlock)reject) {
+    NSString *encoded = [audioBase64 copy] ?: @"";
+    NSString *type = [contentType copy] ?: @"";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *audio = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+        NSData *pcm = DroverDecodeSpeech(audio, type);
+        if (pcm.length == 0) {
+            reject(@"speech", @"This audio could not be played.", nil);
+            return;
+        }
+        resolve([pcm base64EncodedStringWithOptions:0]);
+    });
 }
 
 RCT_REMAP_METHOD(openSpeaker,

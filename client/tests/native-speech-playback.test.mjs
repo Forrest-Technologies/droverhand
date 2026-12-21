@@ -154,6 +154,13 @@ function device(head) {
         showStill() {},
         showStalled() {},
         showLive: () => true,
+        async decodeSpeech(_audioBase64, contentType) {
+            state.decodes = (state.decodes ?? 0) + 1
+            state.lastDecodeType = contentType
+            if (state.decodeHold) await state.decodeHold.promise
+            if (state.failDecode) throw new Error('decode')
+            return Buffer.from(clip(20).audio).toString('base64')
+        },
     }
     if (head === 'apple') module.playedMs = playedMs
     const native =
@@ -376,8 +383,6 @@ test('encoded or differently shaped audio is refused before the engine is touche
     const audio = device('apple')
     const sample = { sampleRateHz: 24000, channels: 1, bitsPerSample: 16 }
     const refused = [
-        clip(10, { format: 'mp3', contentType: 'audio/mpeg' }),
-        clip(10, { format: 'wav', contentType: 'audio/wav' }),
         clip(10, { format: 'opus', contentType: 'audio/ogg; codecs=opus' }),
         clip(10, { ...sample, sampleRateHz: 48000 }),
         clip(10, { ...sample, channels: 2 }),
@@ -393,11 +398,60 @@ test('encoded or differently shaped audio is refused before the engine is touche
         )
     }
     assert.equal(audio.state.opens, 0)
+    assert.equal(audio.state.decodes ?? 0, 0)
 
     const live = audio.playback.play(ready(clip(20, sample)))
     await settle()
     audio.run(50)
     assert.equal(await live.done, 'ended')
+})
+
+for (const head of ['apple', 'android']) {
+    test(`${head}: WAV and MP3 returned for a PCM request are decoded, then played`, async () => {
+        for (const encoded of [
+            clip(10, { format: 'wav', contentType: 'audio/wav' }),
+            clip(10, { format: 'mp3', contentType: 'audio/mpeg' }),
+        ]) {
+            const audio = device(head)
+            const run = audio.playback.play(ready(encoded))
+            await settle()
+            assert.equal(audio.state.decodes, 1)
+            assert.equal(audio.state.lastDecodeType, encoded.contentType)
+            assert.equal(audio.state.opens, 1)
+            audio.run(50)
+            assert.equal(await run.done, 'ended')
+            const written = Buffer.concat(audio.state.written)
+            assert.ok(written.subarray(0, clip(20).audio.length).equals(Buffer.from(clip(20).audio)))
+            assert.equal(audio.state.requests + audio.state.microphoneOpens, 0)
+            assert.equal(audio.state.speakerOpen, false)
+        }
+    })
+
+    test(`${head}: stop during decode never opens the speaker`, async () => {
+        const audio = device(head)
+        audio.state.decodeHold = deferred()
+        const run = audio.playback.play(ready(clip(10, { format: 'wav', contentType: 'audio/wav' })))
+        await settle()
+        assert.equal(audio.state.decodes, 1)
+        assert.equal(audio.state.opens, 0)
+        run.stop()
+        assert.equal(await run.done, 'stopped')
+        audio.state.decodeHold.resolve()
+        await settle()
+        assert.equal(audio.state.opens, 0)
+        assert.equal(audio.state.speakerOpen, false)
+    })
+}
+
+test('a decode failure is reported and leaves the speaker closed', async () => {
+    const audio = device('android')
+    audio.state.failDecode = true
+    await assert.rejects(
+        audio.playback.play(ready(clip(10, { format: 'mp3', contentType: 'audio/mpeg' }))).done,
+        /could not be played/,
+    )
+    assert.equal(audio.state.opens, 0)
+    assert.equal(audio.state.speakerOpen, false)
 })
 
 test('a load or open that fails is reported and leaves the speaker closed', async () => {

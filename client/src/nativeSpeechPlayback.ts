@@ -1,6 +1,7 @@
 // Apple and Android playback for one read-aloud or live voice sample at a time, over the same
-// speaker ports a live call uses. It plays the call's format only: 16-bit little-endian mono PCM
-// at 24,000 samples a second.
+// speaker ports a live call uses. PCM is played as the call's format: 16-bit little-endian mono
+// at 24,000 samples a second. WAV and MP3, which a server may still return after a PCM request,
+// are decoded in memory by the platform and then played the same way.
 //
 // The native queues are bounded or silently refuse large pieces, so a clip is written a piece at a
 // time, never more than three seconds ahead of what has been heard. This module makes no request,
@@ -17,7 +18,7 @@ import type {
 } from './browserSpeechPlayback.ts'
 import { createAndroidSpeaker } from './call/androidPorts.ts'
 import type { AndroidVoiceNative } from './call/androidVoice.ts'
-import type { AppleMediaNative } from './call/appleMedia.ts'
+import { base64ToBytes, bytesToBase64, type AppleMediaNative } from './call/appleMedia.ts'
 import { createAppleSpeaker } from './call/appleSpeaker.ts'
 import { holdAudioForClip, queueAudioOpen } from './call/audioHold.ts'
 import { limits } from './call/frames.ts'
@@ -50,6 +51,8 @@ export type NativeSpeechPlaybackHost = {
 
 type Speaker = SpeakerPort & { readonly interrupted: boolean }
 
+type DecodeSpeech = (audio: Uint8Array, contentType: string) => Promise<Uint8Array>
+
 type AudioEngine = {
     snapshot():
         | { microphoneOpen: boolean; speakerOpen: boolean }
@@ -65,7 +68,13 @@ export function createAppleSpeechPlayback(
     media: AppleMediaNative,
     host: NativeSpeechPlaybackHost = {},
 ): SpeechPlayback {
-    return createNativeSpeechPlayback(session, media, () => createAppleSpeaker(media, true), host)
+    return createNativeSpeechPlayback(
+        session,
+        media,
+        () => createAppleSpeaker(media, true),
+        (audio, contentType) => decodeNative(media, audio, contentType, bytesToBase64, base64ToBytes),
+        host,
+    )
 }
 
 export function createAndroidSpeechPlayback(
@@ -73,13 +82,38 @@ export function createAndroidSpeechPlayback(
     voice: AndroidVoiceNative,
     host: NativeSpeechPlaybackHost = {},
 ): SpeechPlayback {
-    return createNativeSpeechPlayback(session, voice, () => createAndroidSpeaker(voice, true), host)
+    return createNativeSpeechPlayback(
+        session,
+        voice,
+        () => createAndroidSpeaker(voice, true),
+        (audio, contentType) => decodeNative(voice, audio, contentType, bytesToBase64, base64ToBytes),
+        host,
+    )
+}
+
+async function decodeNative(
+    native: {
+        decodeSpeech?(audioBase64: string, contentType: string): Promise<string>
+    },
+    audio: Uint8Array,
+    contentType: string,
+    encode: (bytes: Uint8Array) => string,
+    decode: (value: string) => Uint8Array,
+): Promise<Uint8Array> {
+    if (!native.decodeSpeech) throw new SpeechProblem(unsupported)
+    try {
+        return decode(await native.decodeSpeech(encode(audio), contentType))
+    } catch (error) {
+        if (error instanceof SpeechProblem) throw error
+        throw new SpeechProblem(unplayable)
+    }
 }
 
 function createNativeSpeechPlayback(
     session: Pick<Session, 'onReset'>,
     engine: AudioEngine,
     createSpeaker: () => Speaker,
+    decodeClip: DecodeSpeech,
     host: NativeSpeechPlaybackHost,
 ): SpeechPlayback {
     const clock = host.clock ?? {
@@ -191,7 +225,7 @@ function createNativeSpeechPlayback(
         const run = async (): Promise<SpeechPlaybackEnd> => {
             try {
                 if (typeof hold !== 'function') throw new SpeechProblem(hold === 'call' ? inCall : inUse)
-                const audio = pcmOf(await unlessStopped(load(signal)))
+                const audio = await unlessStopped(pcmOf(await unlessStopped(load(signal)), decodeClip))
                 await unlessStopped(queueAudioOpen(open))
                 // stop() can land between a step settling and this line running.
                 if (!speaker) return 'stopped'
@@ -221,10 +255,15 @@ function createNativeSpeechPlayback(
     }
 }
 
-/** Encoded audio, and PCM in another shape, is refused before the engine is touched. */
-function pcmOf(clip: SpeechClip): Uint8Array {
-    if (clip.contentType !== 'audio/pcm') throw new SpeechProblem(unsupported)
-    if (
+/** Opus, and PCM in another shape, is refused before the engine is touched. */
+async function pcmOf(clip: SpeechClip, decodeClip: DecodeSpeech): Promise<Uint8Array> {
+    let audio = clip.audio
+    if (clip.contentType === 'audio/wav' || clip.contentType === 'audio/mpeg') {
+        if (clip.audio.byteLength === 0) throw new SpeechProblem(unplayable)
+        audio = await decodeClip(clip.audio, clip.contentType)
+    } else if (clip.contentType !== 'audio/pcm') {
+        throw new SpeechProblem(unsupported)
+    } else if (
         'sampleRateHz' in clip &&
         (clip.sampleRateHz !== limits.sampleRate ||
             clip.channels !== limits.channels ||
@@ -232,10 +271,10 @@ function pcmOf(clip: SpeechClip): Uint8Array {
     ) {
         throw new SpeechProblem(unsupported)
     }
-    if (clip.audio.byteLength === 0 || clip.audio.byteLength % limits.bytesPerSample !== 0) {
+    if (audio.byteLength === 0 || audio.byteLength % limits.bytesPerSample !== 0) {
         throw new SpeechProblem(unplayable)
     }
-    return clip.audio
+    return audio
 }
 
 function quietly(work: () => void) {

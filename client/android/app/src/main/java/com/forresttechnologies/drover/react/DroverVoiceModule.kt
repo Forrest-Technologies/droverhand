@@ -28,6 +28,7 @@ class DroverVoiceModule(
 ) : ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
 
     private val controlExecutor = Executors.newSingleThreadExecutor()
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val permissionRequestRunning = AtomicBoolean(false)
     private val hardware = AndroidPlatformAudio(reactContext)
     private val engine = AndroidVoiceEngine(
@@ -62,6 +63,7 @@ class DroverVoiceModule(
         reactContext.removeLifecycleEventListener(this)
         engine.closeAll()
         controlExecutor.shutdownNow()
+        decodeExecutor.shutdownNow()
         super.invalidate()
     }
 
@@ -141,6 +143,19 @@ class DroverVoiceModule(
                 promise.resolve(null)
             } catch (_: Exception) {
                 promise.reject("VOICE_SPEAKER_FAILED", "Android playback could not be opened.")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun decodeSpeech(audioBase64: String, contentType: String, promise: Promise) {
+        decodeExecutor.execute {
+            try {
+                val audio = Base64.decode(audioBase64, Base64.DEFAULT)
+                val pcm = AndroidSpeechDecode.decode(audio, contentType)
+                promise.resolve(Base64.encodeToString(pcm, Base64.NO_WRAP))
+            } catch (_: Exception) {
+                promise.reject("SPEECH_DECODE", "This audio could not be played.")
             }
         }
     }
