@@ -70,6 +70,18 @@ int main(void) {
         expect([DroverPushApsEnvironmentFromProfile(profileData) isEqualToString:@"production"], "profile aps");
         expect(DroverPushApsEnvironmentFromProfile([@"no-plist" dataUsingEncoding:NSUTF8StringEncoding]) == nil, "bad profile");
 
+        NSMutableDictionary *info = [@{@"CFBundleIdentifier" : @"ai.droverhand.client"} mutableCopy];
+        expect(DroverPushIOSEnvironment(nil, nil, info) == nil, "no project without profile");
+        info[@"DroverExpoProjectId"] = @"invalid";
+        expect(DroverPushIOSEnvironment(nil, nil, info) == nil, "malformed release project");
+        info[@"DroverExpoProjectId"] = NSUUID.UUID.UUIDString;
+        expect([DroverPushIOSEnvironment(nil, nil, info) isEqual:@"production"], "profile-free TestFlight install");
+        expect(DroverPushIOSEnvironment(NSData.data, nil, info) == nil, "unreadable profile stays off");
+        expect(DroverPushIOSEnvironment(nil, @{}, info) == nil, "explicitly missing entitlement stays off");
+        expect([DroverPushIOSEnvironment(nil, entitlements, info) isEqual:@"development"], "development takes precedence");
+        info[@"CFBundleIdentifier"] = @"ai.droverhand.client.dev";
+        expect(DroverPushIOSEnvironment(nil, nil, info) == nil, "development bundle stays off");
+
         NSDictionary *status = [[DroverPushCenter shared] status];
         expect([status[@"available"] boolValue] == NO, "unsigned check has no push entitlement");
         expect([status[@"permission"] isEqualToString:@"undetermined"], "status does not invent a grant");

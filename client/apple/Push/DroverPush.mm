@@ -97,6 +97,21 @@ BOOL DroverPushProjectIdValid(NSString *projectId) {
     return [pattern numberOfMatchesInString:projectId options:0 range:NSMakeRange(0, projectId.length)] == 1;
 }
 
+NSString *DroverPushIOSEnvironment(NSData *_Nullable profile, NSDictionary *_Nullable entitlements,
+                                              NSDictionary *_Nullable releaseInfo) {
+    if (profile || entitlements) {
+        return DroverPushApsEnvironmentFromProfile(profile) ?: DroverPushApsEnvironmentFromEntitlements(entitlements);
+    }
+    // Release packaging pairs this UUID with production APNs. The signing
+    // job verifies both. APNs still has to issue a real device token.
+    id project = releaseInfo[@"DroverExpoProjectId"];
+    if (![releaseInfo[@"CFBundleIdentifier"] isEqual:@"ai.droverhand.client"] ||
+        ![project isKindOfClass:[NSString class]] || !DroverPushProjectIdValid(project)) {
+        return nil;
+    }
+    return @"production";
+}
+
 NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
     if (![userInfo isKindOfClass:[NSDictionary class]]) {
         return @{};
@@ -170,13 +185,12 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
     return [value isEqual:@"production"] ? @"production" : nil;
 #else
     NSString *profilePath = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
-    if (profilePath.length > 0) {
-        NSString *fromProfile = DroverPushApsEnvironmentFromProfile([NSData dataWithContentsOfFile:profilePath]);
-        if (fromProfile.length > 0) {
-            return fromProfile;
-        }
-    }
-    return DroverPushApsEnvironmentFromEntitlements(DroverPushExecutableEntitlements());
+    NSData *profile = profilePath ? ([NSData dataWithContentsOfFile:profilePath] ?: NSData.data) : nil;
+    NSDictionary *releaseInfo = nil;
+#if TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+    releaseInfo = NSBundle.mainBundle.infoDictionary;
+#endif
+    return DroverPushIOSEnvironment(profile, DroverPushExecutableEntitlements(), releaseInfo);
 #endif
 }
 
