@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, View } from 'react-native'
 import { feedback, useTheme } from './theme'
-import { Button, T, s } from './ui'
+import { Button, Problem, T, s } from './ui'
 
 export function Pending({ children, focus, slow = 'Still waiting for the server.' }: {
     children?: string
@@ -25,6 +25,18 @@ export function Pending({ children, focus, slow = 'Still waiting for the server.
         </View>
     )
     return focus && children ? <FocusTarget label={children}>{status}</FocusTarget> : status
+}
+
+export function Recovery({ text, action }: {
+    text: string
+    action?: { title: string; press: () => void }
+}) {
+    return (
+        <FocusTarget label={text}>
+            <Problem text={text} />
+            {action && <Button {...action} />}
+        </FocusTarget>
+    )
 }
 
 export function Disclosure({ title, children }: { title: string; children: React.ReactNode }) {

@@ -178,8 +178,11 @@ async function checkCards(page, origin, width, colorScheme) {
     await act(approve ? 'Approve once' : 'Deny')
     await text('Couldn’t check the result. Reload the conversation before responding again.').waitFor()
     assert.ok(await button('Approve once').isDisabled())
-    await alternate('Try again')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Couldn’t check the result'))
+    assert.equal(await button('Reload conversation').count(), 1)
+    await alternate('Reload conversation')
     await fit(approve ? 'Draft approved' : 'Draft denied')
+    await button('Reload conversation').and(page.locator(':focus')).waitFor()
     assert.deepEqual(approvals, [{ approved: approve }])
     assert.equal(await button('Approve once').count(), 0)
     const before = reads

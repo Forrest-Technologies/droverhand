@@ -214,6 +214,7 @@ async function check(page, origin, width, colorScheme) {
     await alternate('Keep editing')
     await act('Save order')
     await fit('Couldn’t confirm the save. Your draft is here. Try saving again or reload the saved order.')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Couldn’t confirm the save'))
     await alternate('Save order')
     await fit('Fallback order saved.')
     assert.deepEqual(writes, [{ fallbacks: [second, first] }, { fallbacks: [second, first] }])

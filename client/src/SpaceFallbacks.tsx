@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { ConfirmationBody, actions } from './AutomationControls'
+import { Pending, Recovery } from './Feedback'
 import { FallbackPicker, RowActions } from './FallbackEditor'
 import type { ModelFallback } from './botDefinition'
 import type { SpaceFallbackView } from './botModelFallbacksHandlers'
@@ -93,10 +94,12 @@ export default function SpaceFallbacks({ request, manage, guard }: {
             <T>Bots that follow this space’s list use these models in order after their primary model.</T>
             {!manage && <T kind="sub">{memberNote}</T>}
             {(busy || saved || error || stale) && <View accessibilityLiveRegion="polite">
-                {busy && <T>{busy === 'save' ? 'Saving order…' : 'Loading fallback models…'}</T>}
+                {busy && <Pending>{busy === 'save' ? 'Saving order…' : 'Loading fallback models…'}</Pending>}
                 {saved && <T color={c.success}>Fallback order saved.</T>}
-                {!!error && <Problem text={error} retry={view ? undefined : () => update('load')} />}
-                {stale && <Problem text="Someone changed the space list. Reload the saved order before editing again." />}
+                {!!error && <Recovery text={error} action={view ? undefined : {
+                    title: 'Try again', press: () => update('load'),
+                }} />}
+                {stale && <Recovery text="Someone changed the space list. Reload the saved order before editing again." />}
             </View>}
             {view && <>
                 <View style={[s.panel, { backgroundColor: c.panel }]} accessibilityLiveRegion="polite">

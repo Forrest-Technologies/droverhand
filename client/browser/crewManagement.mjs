@@ -185,6 +185,7 @@ async function checkCrew(page, origin, width) {
     const toggle = dialog.getByRole('switch', { name: 'Notify me' })
     await use(toggle)
     await fit('Couldn’t confirm the change')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Couldn’t confirm the change'))
     assert.equal(await toggle.count(), 0)
     await alternate('Reload setting')
     await use(toggle)

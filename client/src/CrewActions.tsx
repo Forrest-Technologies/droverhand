@@ -4,6 +4,7 @@ import { failure, type Bot, type Request } from './client'
 import type { BotNotifySetting } from './botNotifyHandlers'
 import { sizeWords } from './attachmentBounds'
 import { botFileMaxBytes, type BotExportReceipt, type BotImportPreview } from './botTransfer'
+import { Pending, Recovery } from './Feedback'
 import { useTheme } from './theme'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
 
@@ -200,15 +201,12 @@ export function BotNotifications({ bot, request, close }: { bot: Bot; request: R
             <T kind="name">{bot.name}</T>
             <View accessibilityLiveRegion="polite">
                 {error ? (
-                    <>
-                        <Problem text={error} />
-                        <Button title="Reload setting" press={() => retry(attempt + 1)} />
-                    </>
-                ) : value === undefined ? <T>Checking your preference…</T> : (
+                    <Recovery text={error} action={{ title: 'Reload setting', press: () => retry(attempt + 1) }} />
+                ) : value === undefined ? <Pending>Checking your preference…</Pending> : (
                     <View style={s.row}>
                         <View style={s.fill}>
                             <T>Notify me</T>
-                            <T kind="sub">{saving ? 'Saving…' : value ? 'Allowed' : 'Muted'}</T>
+                            {saving ? <Pending>Saving…</Pending> : <T kind="sub">{value ? 'Allowed' : 'Muted'}</T>}
                         </View>
                         <SettingSwitch accessibilityLabel="Notify me" value={value} disabled={saving} onValueChange={change} />
                     </View>

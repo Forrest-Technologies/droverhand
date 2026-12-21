@@ -1,4 +1,4 @@
-import { Pending } from './Feedback'
+import { Pending, Recovery } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
 import {
@@ -821,6 +821,13 @@ export default function Chat({
         }
     }
     const older = cursor.current.length > 1 || !!match
+    const uncertainDecision = !!error && typeof answering.current === 'number'
+    const returnToReload = useRef(false)
+    function retryConversation() {
+        returnToReload.current = uncertainDecision
+        load(cursor.current.at(-1))
+        setReconnect((v) => v + 1)
+    }
     const blocked = !!work || !!error || loading || sending || paused || botPaused || !!run || fileBusy ||
         !ready || !draftReady || speech.dictating || answering.current !== undefined
     async function answerCard(message: Message, card: AgentCard, answer: CardAnswer) {
@@ -1274,15 +1281,20 @@ export default function Chat({
             </View>
             {dial}
             {bot && <Button title="All chats" icon="☰" press={details} />}
-            <Button
+            {!uncertainDecision && <Button
+                ref={node => {
+                    if (node && returnToReload.current) {
+                        returnToReload.current = false
+                        if (Platform.OS === 'web') node.focus()
+                    }
+                }}
                 title="Reload conversation"
                 icon="↻"
                 press={() => {
                     reloadBots()
-                    load(cursor.current.at(-1))
-                    setReconnect((r) => r + 1)
+                    retryConversation()
                 }}
-            />
+            />}
         </View>
     )
     return (
@@ -1464,15 +1476,9 @@ export default function Chat({
                         />
                     )
                 )}
-                {!!error && (
-                    <Problem
-                        text={error}
-                        retry={() => {
-                            load(cursor.current.at(-1))
-                            setReconnect((v) => v + 1)
-                        }}
-                    />
-                )}
+                {uncertainDecision ? (
+                    <Recovery text={error} action={{ title: 'Reload conversation', press: retryConversation }} />
+                ) : !!error && <Problem text={error} retry={retryConversation} />}
                 {botPaused && (
                     <View
                         style={{ paddingHorizontal: 16, paddingVertical: 6 }}

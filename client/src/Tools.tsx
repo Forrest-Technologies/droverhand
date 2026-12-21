@@ -4,7 +4,7 @@ import { FlatList, Platform, ScrollView, View } from 'react-native'
 import { Button, T, Input, Problem, Row, s } from './ui'
 import { type Bot, type Request, failure } from './client'
 import { useTheme } from './theme'
-import { Disclosure, FocusTarget, Pending } from './Feedback'
+import { Disclosure, FocusTarget, Pending, Recovery } from './Feedback'
 import { Confirmation } from './AutomationControls'
 import { useEditorExit, type Guard } from './useEditorExit'
 
@@ -255,10 +255,7 @@ export default function Tools({
                         <T select>{selected.description}</T>
                     </Disclosure>}
                     {busy ? <Pending focus>{checking ? 'Checking saved access…' : 'Saving tool access…'}</Pending> :
-                        error ? <FocusTarget label={error}>
-                            <Problem text={error} />
-                            <Button title="Reload tools" press={verify} />
-                        </FocusTarget> : dirty && (
+                        error ? <Recovery text={error} action={{ title: 'Reload tools', press: verify }} /> : dirty && (
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <Button title="Reset" press={() => setGrant(selected.grant)} />
                                 <Button title="Save tool access" primary press={save} />
