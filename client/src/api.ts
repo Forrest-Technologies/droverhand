@@ -73,7 +73,9 @@ import {
     type CallStatus,
 } from './callHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
+import { createConversationDraft, matchingSend, sendDigest } from './conversationDraft.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
+import { createRunWatch } from './runWatch.ts'
 import { parseOrigin } from './origin.ts'
 import {
     createExpoPush,
@@ -100,7 +102,6 @@ import {
     activityOf,
     appearanceBody,
     applyRunEvent,
-    liveRun,
     messagePageLimit,
     projectAppearance,
     projectBots,
@@ -133,6 +134,8 @@ export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> 
 
 export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    /** Silence before a stream reconnects. Defaults to three 15-second heartbeats. */
+    idleMs?: number
     push?: PushHostOptions
     /** Browser Web Push host. Omit to use the page Push API. Never registers a worker. */
     webPush?: WebPushHost
@@ -188,6 +191,12 @@ export function createDroverClient(options: DroverClientOptions) {
         },
     })
     const local = createLocalStore(options.store)
+    const drafts = createConversationDraft({
+        read: (threadId, kind) => local.read(localScope(threadId), kind),
+        write: (threadId, kind, text) => local.write(localScope(threadId), kind, text),
+    })
+    const watches = createRunWatch()
+    const sending = new Map<string, Promise<unknown>>()
     const typing = createChatTyping(options.store)
     const filesGateway = createAttachmentGateway(session, {
         fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
@@ -212,6 +221,7 @@ export function createDroverClient(options: DroverClientOptions) {
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
         subscriptions.clear()
+        watches.clear()
         speechCall = undefined
         controls?.stop()
         controls?.call(false)
@@ -754,29 +764,14 @@ export function createDroverClient(options: DroverClientOptions) {
             return projectHistory(summary, page.value, session.person?.userId ?? '')
         },
         async sendMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
-            const check = holdSession()
-            const body: Record<string, unknown> = {}
-            const answer = 'answer' in input ? answerBody(input.answer) : undefined
-            if (answer) {
-                if (!validId(threadId) || Object.keys(input).length !== 1) throw new Error('Send a card answer by itself.')
-                body.answer = answer
+            const previous = sending.get(threadId) ?? Promise.resolve()
+            const current = previous.catch(() => {}).then(() => postMessage(threadId, input))
+            sending.set(threadId, current)
+            try {
+                return await current
+            } finally {
+                if (sending.get(threadId) === current) sending.delete(threadId)
             }
-            if (typeof input.text === 'string' && input.text) body.text = input.text
-            if (input.whenBusy === 'steer' || input.whenBusy === 'queue') body.whenBusy = input.whenBusy
-            if (input.fileIds && input.fileIds.length > 0) body.fileIds = input.fileIds
-            if (input.quoteId) body.quote = { threadId, messageId: input.quoteId }
-            const result = await session.request('POST', spacePath(`/threads/${encodeURIComponent(threadId)}/messages`), body)
-            const record = result.value
-            if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
-            const sent = record as { message?: { threadId?: unknown }; run?: { id?: unknown; threadId?: unknown } }
-            if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
-            check()
-            const message = projectMessage(sent.message, session.person?.userId ?? '')
-            if (answer && (!message.owned || message.answerTo !== answer.toolCallId ||
-                sent.message?.threadId !== threadId || !validId(sent.run.id) ||
-                (sent.run.threadId != null && sent.run.threadId !== threadId)))
-                throw new Error('Reload the conversation to check the answer.')
-            return { message, run: sent.run.id }
         },
         async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
             if (action === 'attach') {
@@ -785,9 +780,13 @@ export function createDroverClient(options: DroverClientOptions) {
                 if (isPickProblem(picked)) return picked
                 const next: Params = { ...args, handle: picked }
                 delete next.ticket
-                return attachments.handle('attach', next, onEvent)
+                const uploaded = await attachments.handle('attach', next, onEvent)
+                await rememberUpload(args, uploaded)
+                return uploaded
             }
-            return attachments.handle(action, args, onEvent)
+            const result = await attachments.handle(action, args, onEvent)
+            if (action === 'detach') await forgetUpload(args)
+            return result
         },
         async downloadAttachment(file: string): Promise<DownloadedAttachment> {
             const saved = await attachments.download({ file })
@@ -807,9 +806,13 @@ export function createDroverClient(options: DroverClientOptions) {
             await session.request('PUT', spacePath(`/threads/${encodeURIComponent(threadId)}/seen`))
         },
         readLocal(threadId: string, kind: string) {
+            if (kind === 'draft') return drafts.readDraft(threadId)
+            if (kind === 'parts') return drafts.readParts(threadId)
             return local.read(localScope(threadId), kind)
         },
         writeLocal(threadId: string, kind: string, text: string) {
+            if (kind === 'draft') return drafts.writeDraft(threadId, text)
+            if (kind === 'parts') return drafts.writeParts(threadId, text)
             return local.write(localScope(threadId), kind, text)
         },
         async cancelRun(runId: string): Promise<{ status: string }> {
@@ -821,9 +824,10 @@ export function createDroverClient(options: DroverClientOptions) {
             return { status: (record as { status: string }).status }
         },
         async watchRun(runId: string, signal: AbortSignal, onActivity: (activity: Activity) => void): Promise<WatchEnd> {
-            const live = liveRun()
-            const path = spacePath(`/runs/${encodeURIComponent(runId)}`)
             const generation = session.generation
+            const held = watches.take(runId, generation)
+            const live = held.live
+            const path = spacePath(`/runs/${encodeURIComponent(runId)}`)
             let release = () => {}
             let reported = live.status
             void runStatus.attach(runId)
@@ -833,12 +837,14 @@ export function createDroverClient(options: DroverClientOptions) {
                 reported = live.status
                 void runStatus.observe(runId, live.status)
             }
+            if (live.lastSeq > 0) emit()
             try {
                 const end = await followRun({
                     rootRunId: runId,
-                    afterSeq: 0,
+                    afterSeq: live.lastSeq,
                     signal,
                     sleep: options.sleep,
+                    idleMs: options.idleMs,
                     onConnection(reconnecting) {
                         live.reconnecting = reconnecting
                         emit()
@@ -868,7 +874,10 @@ export function createDroverClient(options: DroverClientOptions) {
                         }
                     },
                 })
-                if (session.generation === generation) await runStatus.finish(runId, end.status)
+                if (session.generation === generation) {
+                    watches.drop(runId)
+                    await runStatus.finish(runId, end.status)
+                }
                 return end
             } catch (error) {
                 if (session.generation === generation) {
@@ -891,6 +900,7 @@ export function createDroverClient(options: DroverClientOptions) {
                 await followSignals({
                     signal,
                     sleep: options.sleep,
+                    idleMs: options.idleMs,
                     onSignal,
                     async open(streamSignal) {
                         release()
@@ -986,6 +996,93 @@ export function createDroverClient(options: DroverClientOptions) {
         const space = session.spaceId
         if (!current || !person || !space) throw new Error('Choose an account and a space first.')
         return { origin: current, userId: person.userId, spaceId: space, threadId }
+    }
+
+    async function postMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
+        const check = holdSession()
+        const body: Record<string, unknown> = {}
+        const answer = 'answer' in input ? answerBody(input.answer) : undefined
+        if (answer) {
+            if (!validId(threadId) || Object.keys(input).length !== 1) throw new Error('Send a card answer by itself.')
+            body.answer = answer
+        }
+        if (typeof input.text === 'string' && input.text) body.text = input.text
+        if (input.whenBusy === 'steer' || input.whenBusy === 'queue') body.whenBusy = input.whenBusy
+        if (input.fileIds && input.fileIds.length > 0) body.fileIds = input.fileIds
+        if (input.quoteId) body.quote = { threadId, messageId: input.quoteId }
+        const text = typeof input.text === 'string' ? input.text : ''
+        const fileIds = input.fileIds ?? []
+        if (!answer) {
+            const recovered = await recoverSend(threadId, text, fileIds, input.quoteId)
+            if (recovered) {
+                check()
+                await drafts.clearAccepted(threadId, text, fileIds).catch(() => {})
+                return recovered
+            }
+            await drafts
+                .writeSend(threadId, {
+                    digest: sendDigest(text, fileIds, input.quoteId),
+                    startedAt: Date.now(),
+                    fileIds,
+                    quoteId: input.quoteId,
+                })
+                .catch(() => {})
+        }
+        const result = await session.request('POST', spacePath(`/threads/${encodeURIComponent(threadId)}/messages`), body)
+        const record = result.value
+        if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
+        const sent = record as { message?: { threadId?: unknown }; run?: { id?: unknown; threadId?: unknown } }
+        if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
+        check()
+        const message = projectMessage(sent.message, session.person?.userId ?? '')
+        if (answer && (!message.owned || message.answerTo !== answer.toolCallId ||
+            sent.message?.threadId !== threadId || !validId(sent.run.id) ||
+            (sent.run.threadId != null && sent.run.threadId !== threadId)))
+            throw new Error('Reload the conversation to check the answer.')
+        if (!answer) await drafts.clearAccepted(threadId, text, fileIds).catch(() => {})
+        return { message, run: sent.run.id }
+    }
+
+    async function recoverSend(
+        threadId: string,
+        text: string,
+        fileIds: string[],
+        quoteId?: string,
+    ): Promise<{ message: Message; run: string } | undefined> {
+        const mark = await drafts.readSend(threadId).catch(() => null)
+        if (!mark || mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
+        try {
+            const page = await readLatest(threadId)
+            const match = matchingSend(page.messages, mark, text, fileIds, quoteId)
+            if (!match) return undefined
+            const run = match.runId ?? page.summary.activeRunId
+            if (!run) return undefined
+            return { message: match, run }
+        } catch {
+            return undefined
+        }
+    }
+
+    async function readLatest(threadId: string): Promise<History> {
+        const root = spacePath(`/threads/${encodeURIComponent(threadId)}`)
+        const [thread, page] = await Promise.all([
+            session.request('GET', root),
+            session.request('GET', `${root}/messages/page?limit=${messagePageLimit}`),
+        ])
+        return projectHistory(projectThread(thread.value), page.value, session.person?.userId ?? '')
+    }
+
+    async function rememberUpload(args: Params, uploaded: unknown) {
+        if (!uploaded || typeof uploaded !== 'object' || 'problem' in uploaded) return
+        const file = uploaded as { id?: unknown; name?: unknown; size?: unknown }
+        if (typeof args.thread !== 'string' || typeof file.id !== 'string' || typeof file.name !== 'string') return
+        if (typeof file.size !== 'number') return
+        await drafts.addFile(args.thread, uploaded as { id: string; name: string; size: number }).catch(() => {})
+    }
+
+    async function forgetUpload(args: Params) {
+        if (typeof args.thread !== 'string' || typeof args.file !== 'string') return
+        await drafts.removeFile(args.thread, args.file).catch(() => {})
     }
 }
 

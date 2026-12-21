@@ -93,6 +93,9 @@ export function delay(ms: number, signal: AbortSignal): Promise<void> {
     })
 }
 
+/** Three missed 15-second heartbeats. A keep-alive comment counts as life. */
+export const streamIdleMs = 45_000
+
 export type FollowRun = {
     rootRunId: string
     afterSeq: number
@@ -102,6 +105,7 @@ export type FollowRun = {
     onEvent: (event: RunEnvelope) => void
     onConnection: (reconnecting: boolean) => void
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    idleMs?: number
 }
 
 /**
@@ -129,7 +133,7 @@ export async function followRun(options: FollowRun): Promise<{ status: string; r
         connected = true
         const done: { event?: RunEnvelope } = {}
         try {
-            await readBody(response, options.signal, (event) => {
+            await readBody(response, options.signal, options.idleMs ?? streamIdleMs, (event) => {
                 if (event.seq <= last) return false
                 last = event.seq
                 attempt = 0
@@ -164,6 +168,7 @@ export type FollowSignals = {
     open: (signal: AbortSignal) => Promise<FetchResponse>
     onSignal: (signal: LiveSignal) => void
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    idleMs?: number
 }
 
 /**
@@ -188,7 +193,7 @@ export async function followSignals(options: FollowSignals): Promise<void> {
                 continue
             }
             try {
-                await readFrames(response, options.signal, (frame) => {
+                await readFrames(response, options.signal, options.idleMs ?? streamIdleMs, (frame) => {
                     const signal = readSignal(frame)
                     if (!signal) return false
                     attempt = 0
@@ -218,9 +223,10 @@ export async function followSignals(options: FollowSignals): Promise<void> {
 async function readBody(
     response: FetchResponse,
     signal: AbortSignal,
+    idleMs: number,
     onEvent: (event: RunEnvelope) => boolean,
 ): Promise<void> {
-    await readFrames(response, signal, (frame) => {
+    await readFrames(response, signal, idleMs, (frame) => {
         const event = readEnvelope(frame)
         if (!event) return false
         return onEvent(event)
@@ -230,6 +236,7 @@ async function readBody(
 async function readFrames(
     response: FetchResponse,
     signal: AbortSignal,
+    idleMs: number,
     onFrame: (frame: SseFrame) => boolean,
 ): Promise<void> {
     if (!response.body?.getReader) throw new Error('This host cannot read a text stream.')
@@ -239,7 +246,7 @@ async function readFrames(
     let stop = false
     try {
         while (!stop) {
-            const step = await reader.read()
+            const step = await readOrIdle(reader, idleMs, signal)
             if (step.done) break
             buffer += decoder.decode(step.value, { stream: true })
             const taken = takeFrames(buffer)
@@ -253,6 +260,36 @@ async function readFrames(
         await reader.cancel().catch(() => {})
     }
     if (signal.aborted) throw abortError(signal)
+}
+
+async function readOrIdle(
+    reader: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> },
+    idleMs: number,
+    signal: AbortSignal,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+    if (!(idleMs > 0)) return reader.read()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const idle = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            const error = new Error('The event stream went silent.')
+            error.name = 'TimeoutError'
+            reject(error)
+        }, idleMs)
+    })
+    const reading = reader.read()
+    try {
+        return await Promise.race([reading, idle])
+    } catch (error) {
+        void reading.catch(() => {})
+        if (error instanceof Error && error.name === 'TimeoutError') {
+            await reader.cancel().catch(() => {})
+            throw error
+        }
+        throw error
+    } finally {
+        if (timer) clearTimeout(timer)
+        if (signal.aborted) await reader.cancel().catch(() => {})
+    }
 }
 
 function finish(event: RunEnvelope): { status: string; reason?: string } {
