@@ -110,6 +110,7 @@ class CompanionCoreTests {
         assertEquals(ScreenLimits.limitFor("com.android.systemui"), ScreenAppLimit.SYSTEM)
         assertEquals(ScreenLimits.limitFor("com.android.settings"), ScreenAppLimit.SYSTEM)
         assertEquals(ScreenLimits.limitFor("ai.droverhand.client"), ScreenAppLimit.ITSELF)
+        assertEquals(ScreenLimits.limitFor("ai.droverhand.client.companion"), ScreenAppLimit.ITSELF)
         assertEquals(ScreenLimits.limitFor("com.x8bit.bitwarden"), ScreenAppLimit.SECRETS)
         assertEquals(ScreenLimits.limitFor("com.chase.bank.mobile"), ScreenAppLimit.MONEY)
         assertEquals(ScreenLimits.limitFor("com.example.notes"), ScreenAppLimit.NONE)

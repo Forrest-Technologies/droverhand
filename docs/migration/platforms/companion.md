@@ -12,7 +12,7 @@ Kotlin Android app. Nothing published. The old APK remains.
 | --- | --- | --- | --- |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | Partial | The bridge is ported but switched off by default. It has not run on a phone with the new app. | [companion](../work-packages.md#companion) |
 | [Companion checks on a physical phone](../capabilities.md#companiondevice-proof) | Missing | The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone. | [companion](../work-packages.md#companion) |
-| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Missing | The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone. | [companion](../work-packages.md#companion) |
+| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Missing | The workflow is set to attach the signed APK and the Chromium ZIP to the fixed companion release and to keep both workflow artifacts. No run with the ai.droverhand.client.companion package or the release step has happened, so it installs beside the retired .NET companion rather than updating it; no on-device update has been recorded. | [companion](../work-packages.md#companion) |
 
 ## Everything else
 
