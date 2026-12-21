@@ -41,6 +41,7 @@ _PYTHON = (
     ("20261220110000_SharedRateLimits", True),
     ("20261220120000_BrowserConnectorJobs", True),
     ("20261221100000_MessageSendKeys", True),
+    ("20261221120000_SandboxScreenControls", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 
