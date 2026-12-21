@@ -3,40 +3,30 @@ import { Modal, SafeAreaView, ScrollView, TextInput, View } from 'react-native'
 import { accountProblem, minimumPassword, type RegistrationStatus } from './accountAccess'
 import { useBackAction } from './bridge'
 import { call, type Person, type Request } from './client'
-import { parseOrigin } from './origin'
+import { ServerChoice } from './ServerChoice'
 import { useTheme } from './theme'
 import { Button, Input, Problem, Row, SettingSwitch, T, s } from './ui'
 
 export type AccountEntry = { server: string; action: 'register' | 'resetPassword' }
 
-function originOf(address: string) {
-    try {
-        return parseOrigin(address)
-    } catch {
-        return ''
-    }
-}
-
-export function AccountOptions({ address, editing, disabled, open }: {
-    address: string
-    editing: boolean
+export function AccountOptions({ server, disabled, open }: {
+    server: string
     disabled: boolean
     open: (entry: AccountEntry) => void
 }) {
-    const server = originOf(address)
     const [available, setAvailable] = useState('')
     useEffect(() => {
-        if (editing || !server) return
+        if (!server) return
         let active = true
         call<RegistrationStatus | null>('registrationStatus', { server })
             .then(status => { if (active) setAvailable(status ? server : '') })
             .catch(() => { if (active) setAvailable('') })
         return () => { active = false }
-    }, [server, editing])
+    }, [server])
     return (
         <View style={[s.row, { justifyContent: 'center', flexWrap: 'wrap' }]}>
             <Button title="Use a reset code" disabled={!server || disabled} press={() => open({ server, action: 'resetPassword' })} />
-            {!!server && available === server && !editing && (
+            {!!server && available === server && (
                 <Button title="Create an account" disabled={disabled} press={() => open({ server, action: 'register' })} />
             )}
         </View>
@@ -44,6 +34,7 @@ export function AccountOptions({ address, editing, disabled, open }: {
 }
 
 type EntryProps = AccountEntry & {
+    changeServer?: () => void
     initialEmail: string
     enter: (person: Person, reset?: boolean) => void
     back: (resetEmail?: string) => void
@@ -66,10 +57,10 @@ export function AccountForm(props: EntryProps) {
     useBackAction(true, () => { if (!pending.current) back() })
     return (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={formStyle}>
-            <T kind="title">{action === 'register' ? 'Create an account' : 'Set a new password'}</T>
-            <T kind="mono" one>{server}</T>
+            <T kind="title" center={!!props.changeServer}>{action === 'register' ? 'Create an account' : 'Set a new password'}</T>
             {action === 'register' && !status ? (
                 <>
+                    <ServerChoice server={server} changeServer={props.changeServer} />
                     {failed ? (
                         <Problem text="Couldn’t check registration. Check your connection and try again."
                             retry={() => { setFailed(false); setAttempt(attempt + 1) }} />
@@ -206,6 +197,7 @@ function Credentials(props: FormProps) {
 
     return (
         <>
+            {!change && <ServerChoice server={props.server} changeServer={props.changeServer} disabled={busy} />}
             {reset && <T>Ask the server operator for a one-time reset code for your account.</T>}
             {register && (
                 <View style={s.group}>

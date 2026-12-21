@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { ScrollView, TextInput, View } from 'react-native'
+import { ServerChoice } from './ServerChoice'
 import { useBackAction } from './bridge'
 import { call, type Person } from './client'
 import { Button, Input, Problem, T, s } from './ui'
@@ -7,11 +8,12 @@ import { Button, Input, Problem, T, s } from './ui'
 type Props = {
     server: string
     requiresCode: boolean
+    changeServer?: () => void
     enter: (person: Person) => void
     signIn: (closed: boolean) => void
 }
 
-export default function FirstAccount({ server, requiresCode, enter, signIn }: Props) {
+export default function FirstAccount({ server, requiresCode, changeServer, enter, signIn }: Props) {
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
@@ -70,8 +72,8 @@ export default function FirstAccount({ server, requiresCode, enter, signIn }: Pr
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[s.page, { maxWidth: s.dialog.maxWidth, flexGrow: 1, justifyContent: 'center' }]}
         >
-            <T kind="title">Create your account</T>
-            <T kind="mono" one>{server}</T>
+            <T kind="title" center={!!changeServer}>Create your account</T>
+            <ServerChoice server={server} changeServer={changeServer} disabled={busy} />
             <T>You’ll own this server’s first space. Next, connect a model and create your first bot.</T>
             <View style={s.group}>
                 <T kind="name">Display name</T>

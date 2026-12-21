@@ -32,7 +32,7 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
-import { Theme, palette, useTheme, initial, type Choice } from './theme'
+import { Theme, entryMarkSize, palette, useTheme, initial, type Choice } from './theme'
 import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
 import { charactersFor } from './poses'
@@ -45,6 +45,7 @@ import Connections from './Connections'
 import Computers from './Computers'
 import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
+import { Connect, ServerChoice } from './ServerChoice'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
 import { detachProject } from './project'
@@ -63,11 +64,7 @@ import {
 
 const closedSetup: SetupStatus = { open: false, requiresCode: false }
 const alreadySetUp = 'This server is already set up. Sign in to continue.'
-
-function serverAddress(address: string) {
-    const url = address.trim().replace(/\/+$/, '')
-    return url.includes('://') ? url : 'https://' + url
-}
+const initialStep = Platform.OS === 'web' ? 'browser' : 'connect'
 
 export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
     const scheme = useColorScheme()
@@ -78,15 +75,22 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const c = useMemo(() => palette(initial, catalog, scheme === 'light'), [catalog, scheme])
     const [person, setPerson] = useState<Person>()
     const [address, setAddress] = useState('')
+    const [serverStep, setServerStep] = useState<'browser' | 'connect' | 'checked'>(initialStep)
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
     const [space, setSpace] = useState<Space>()
     const [passwordReset, setPasswordReset] = useState(false)
     const [setup, setSetup] = useState<SetupStatus>()
+    const changeServer = serverStep === 'browser' ? undefined : () => {
+        setError('')
+        setSetup(undefined)
+        setServerStep('connect')
+    }
     async function checkSetup(server: string, manual: boolean) {
         setBusy(true)
         setError('')
         setAddress(server)
+        setSetup(undefined)
         try {
             const status = await call<SetupStatus>('setupStatus', { server })
             setSetup(status)
@@ -114,7 +118,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 }
                 const previous = await call<Person | null>('resume', { address: value })
                 if (previous) enter(previous)
-                else if (Platform.OS === 'web') await checkSetup(value, false)
+                else if (serverStep === 'browser') await checkSetup(value, false)
             })
             .catch((e) => setError(failure(e)))
             .finally(() => setBusy(false))
@@ -130,6 +134,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         addresses?.write('/sign-in', true)
         setError(message)
         setSetup(closedSetup)
+        setServerStep(initialStep)
         setSpace(undefined)
         setPerson(undefined)
     }
@@ -152,10 +157,16 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                         <ActivityIndicator color={c.intent} />
                         <T>Opening DroverHand…</T>
                     </View>
+                ) : !person && serverStep === 'connect' ? (
+                    <Connect initial={address} error={error} setError={setError} connected={server => {
+                        setServerStep('checked')
+                        void checkSetup(server, false)
+                    }} />
                 ) : !person && setup?.open ? (
                     <FirstAccount
                         server={address}
                         requiresCode={setup.requiresCode}
+                        changeServer={changeServer}
                         enter={enter}
                         signIn={(closed) => {
                             setSetup(closed ? closedSetup : undefined)
@@ -164,12 +175,8 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                     />
                 ) : !person ? (
                     <Login
-                        {...{ enter, address, setAddress, error, setError }}
-                        checkSetup={
-                            Platform.OS === 'web' && setup
-                                ? undefined
-                                : () => checkSetup(serverAddress(address), true)
-                        }
+                        {...{ enter, address, error, setError, changeServer }}
+                        checkSetup={setup ? undefined : () => checkSetup(address, true)}
                     />
                 ) : (
                     <View style={s.page}>
@@ -189,14 +196,14 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
 function Login({
     checkSetup,
     address,
-    setAddress,
+    changeServer,
     enter,
     error,
     setError,
 }: {
     checkSetup?: () => void
     address: string
-    setAddress: (t: string) => void
+    changeServer?: () => void
     enter: (p: Person, reset?: boolean) => void
     error: string
     setError: (s: string) => void
@@ -206,16 +213,14 @@ function Login({
     const compact = height > 0 && height < 646
     const short = height > 0 && height <= 435
     const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
-    const emailInput = React.useRef<React.ComponentRef<typeof TextInput>>(null),
-        passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
+    const passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
     const [email, setEmail] = useState(''),
         [password, setPassword] = useState(''),
         [busy, setBusy] = useState(false)
     const [entry, setEntry] = useState<AccountEntry>()
-    const [editingServer, setEditingServer] = useState(false)
     const [notice, setNotice] = useState('')
     if (entry) return (
-        <AccountForm {...entry} initialEmail={email} enter={enter} back={(resetEmail) => {
+        <AccountForm {...entry} changeServer={changeServer} initialEmail={email} enter={enter} back={(resetEmail) => {
             if (resetEmail) {
                 setEmail(resetEmail)
                 setNotice('Password changed. Sign in with your new password.')
@@ -224,11 +229,10 @@ function Login({
         }} />
     )
     const options = (
-        <AccountOptions address={address} editing={editingServer} disabled={busy} open={next => {
+        <AccountOptions server={address} disabled={busy} open={next => {
             setPassword('')
             setError('')
             setNotice('')
-            setAddress(next.server)
             setEntry(next)
         }} />
     )
@@ -243,10 +247,8 @@ function Login({
         setError('')
         setBusy(true)
         try {
-            const origin = serverAddress(address)
-            setAddress(origin)
             const response = await call<Person & { problem?: string }>('login', {
-                address: origin,
+                address,
                 email,
                 password,
             })
@@ -288,34 +290,14 @@ function Login({
                                 },
                             ]}
                         >
-                            <Face full={!compact} size={compact ? 37 : 96} working={busy} />
-                            <T kind={compact ? 'name' : 'title'}>DroverHand</T>
+                            <Face full={!compact} size={compact ? 37 : changeServer ? entryMarkSize : 96} working={busy} />
+                            <T kind={compact ? 'name' : 'title'}>{changeServer ? 'Sign in' : 'DroverHand'}</T>
                         </View>
                     )}
-                    {Platform.OS === 'web' ? (
-                        <T kind="sub" one center>
-                            {address}
-                        </T>
+                    {changeServer ? (
+                        <ServerChoice server={address} changeServer={changeServer} disabled={busy} />
                     ) : (
-                        <View style={{ gap: 6 }}>
-                            <T kind="name">Server</T>
-                            <Input
-                                label="Server address"
-                                returnKeyType="next"
-                                submitBehavior="submit"
-                                onSubmitEditing={() => emailInput.current?.focus()}
-                                placeholder="https://"
-                                keyboardType="url"
-                                textContentType="URL"
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                value={address}
-                                onFocus={() => setEditingServer(true)}
-                                onBlur={() => setEditingServer(false)}
-                                onChangeText={setAddress}
-                                editable={!busy}
-                            />
-                        </View>
+                        <T kind="sub" one center>{address}</T>
                     )}
                     {checkSetup && (
                         <Button
@@ -330,7 +312,6 @@ function Login({
                         <T kind="name">Email</T>
                         <Input
                             label="Email address"
-                            ref={emailInput}
                             returnKeyType="next"
                             submitBehavior="submit"
                             onSubmitEditing={() => passwordInput.current?.focus()}
