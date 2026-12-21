@@ -4,7 +4,7 @@ import { failure, type Bot, type Request } from './client'
 import type { BotNotifySetting } from './botNotifyHandlers'
 import { sizeWords } from './attachmentBounds'
 import { botFileMaxBytes, type BotExportReceipt, type BotImportPreview } from './botTransfer'
-import { Pending, Recovery } from './Feedback'
+import { FocusTarget, Pending, Recovery } from './Feedback'
 import { feedback, useTheme } from './theme'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
 
@@ -207,9 +207,12 @@ export function BotNotifications({ bot, request, close }: { bot: Bot; request: R
             wait(false)
         }
     }
+    const name = <T kind="name">{bot.name}</T>
     return (
         <CrewDialog title="Bot notifications" close={close} locked={saving}>
-            <T kind="name">{bot.name}</T>
+            {attempt ? (
+                <FocusTarget key={attempt} label={'Bot notifications for ' + bot.name}>{name}</FocusTarget>
+            ) : name}
             <View accessibilityLiveRegion="polite">
                 {error ? (
                     <Recovery text={error} action={{ title: 'Reload setting', press: () => retry(attempt + 1) }} />
@@ -217,13 +220,20 @@ export function BotNotifications({ bot, request, close }: { bot: Bot; request: R
                     <View style={s.row}>
                         <View style={s.fill}>
                             <T>Notify me</T>
-                            {saving ? <Pending>Saving…</Pending> : <T kind="sub">{value ? 'Allowed' : 'Muted'}</T>}
+                            {saving ? <Pending>{value ? 'Muting…' : 'Unmuting…'}</Pending> : (
+                                <T kind="sub">{value ? 'Allowed' : 'Muted'}</T>
+                            )}
                         </View>
-                        <SettingSwitch accessibilityLabel="Notify me" value={value} disabled={saving} onValueChange={change} />
+                        <SettingSwitch accessibilityLabel={'Notify me about ' + bot.name}
+                            value={value} disabled={saving} onValueChange={change} />
                     </View>
                 )}
             </View>
-            <T kind="sub">Only affects your notifications from this bot. Device permissions stay the same.</T>
+            {value !== undefined && (
+                <T kind="sub">
+                    Muting applies to your account on all devices. Unmuting keeps your device permissions unchanged.
+                </T>
+            )}
         </CrewDialog>
     )
 }

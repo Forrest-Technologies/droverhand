@@ -24,7 +24,7 @@ type Panel = keyof typeof labels
 const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
 const writing = { minHeight: 120, textAlignVertical: 'top' } as const
 
-export default function Preferences(props: Props) {
+export default function Preferences(props: Props & { crew?: () => void }) {
     const { panel: selected, choose: open } = useSettings()
     const panel = selected && selected in labels ? selected as Panel : undefined
     return (
@@ -47,7 +47,7 @@ export default function Preferences(props: Props) {
                 detail="Dictation, read aloud, calls and avatars"
                 press={() => open('voiceOptions')}
             />
-            <Notifications request={props.request} />
+            <Notifications request={props.request} crew={props.crew} />
             {panel && <Editor {...props} panel={panel} close={() => open(undefined)} />}
         </>
     )

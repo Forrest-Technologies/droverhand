@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react'
-import { Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { AccessibilityInfo, Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { Pending } from './Feedback'
 import type { Request } from './client'
 import {
     notificationActions,
     notificationFailure,
+    notificationHost,
     notificationPreference,
     type NotificationAction,
     type NotificationPreference,
@@ -12,14 +14,14 @@ import type { NotificationState } from './pushHandlers'
 import { useTheme } from './theme'
 import { Button, Row, T, s } from './ui'
 
-const host = Platform.OS === 'web' ? 'web' : 'device'
+const host = notificationHost(Platform.OS, Platform.OS === 'ios' && Platform.isMacCatalyst)
 const progress = {
     notifications: 'Checking notifications…',
     enableNotifications: 'Turning notifications on…',
     disableNotifications: 'Turning notifications off…',
 }
 
-export default function Notifications({ request }: { request: Request }) {
+export default function Notifications({ request, crew }: { request: Request; crew?: () => void }) {
     const c = useTheme()
     const [visible, show] = useState(false)
     const [result, setResult] = useState<NotificationPreference>()
@@ -27,11 +29,17 @@ export default function Notifications({ request }: { request: Request }) {
     const busy = useRef(false)
     const dismiss = useRef<React.ComponentRef<typeof View>>(null)
 
+    useEffect(() => {
+        if (Platform.OS === 'ios' && visible && !pending && result) {
+            AccessibilityInfo.announceForAccessibility(result.title + '. ' + result.detail)
+        }
+    }, [visible, pending, result])
+
     async function run(action: NotificationAction) {
         if (busy.current) return
         busy.current = true
         // The action button leaves the tab order while the request is pending.
-        if (host === 'web') dismiss.current?.focus()
+        if (Platform.OS === 'web') dismiss.current?.focus()
         setPending(action)
         try {
             const state = await request<NotificationState>(action)
@@ -51,12 +59,16 @@ export default function Notifications({ request }: { request: Request }) {
 
     const close = () => show(false)
     const action = result?.action
-    const enable = action === 'enableNotifications'
+    const native = host !== 'web'
+    const primary = action === 'enableNotifications' || (native && action === 'notifications')
+    const check = !pending && result?.recheck && (
+        <Button title={notificationActions.notifications} primary={native} press={() => run('notifications')} />
+    )
     return (
         <>
             <Row
                 title="Notifications"
-                detail={host === 'web' ? 'Your account in this browser' : 'Your account on this device'}
+                detail={native ? 'Alerts for your account on this device' : 'Your account in this browser'}
                 press={open}
             />
             {visible && (
@@ -77,7 +89,7 @@ export default function Notifications({ request }: { request: Request }) {
                                 style={[
                                     s.panel,
                                     s.dialog,
-                                    host === 'web' && s.inset,
+                                    s.inset,
                                     { backgroundColor: c.panel, borderColor: c.line },
                                 ]}
                             >
@@ -88,25 +100,32 @@ export default function Notifications({ request }: { request: Request }) {
                                     <Button ref={dismiss} title="Close notifications" icon="×" press={close} />
                                 </View>
                                 <View accessibilityLiveRegion="polite" style={s.group}>
-                                    <T kind="name" color={!pending && result?.error ? c.error : c.ink}>
-                                        {pending ? progress[pending] : result?.title}
-                                    </T>
-                                    {!pending && <T>{result?.detail}</T>}
-                                    {!pending && result?.note && <T kind="sub">{result.note}</T>}
+                                    {pending ? (
+                                        <Pending slow="Still waiting for a response.">{progress[pending]}</Pending>
+                                    ) : result && (
+                                        <>
+                                            <T kind="name" color={result.error ? c.error : c.ink}>{result.title}</T>
+                                            <T>{result.detail}</T>
+                                            {result.note && <T kind="sub">{result.note}</T>}
+                                            {result.privacy && <T kind="sub">{result.privacy}</T>}
+                                        </>
+                                    )}
                                 </View>
+                                {native && check}
                                 {!pending && action && (
                                     <Button
-                                        primary={enable}
+                                        primary={primary}
                                         title={notificationActions[action]}
-                                        style={!enable && { backgroundColor: c.card }}
+                                        style={!primary && { backgroundColor: c.card }}
                                         press={() => run(action)}
                                     />
                                 )}
-                                {!pending && result?.recheck && (
-                                    <Button
-                                        title={notificationActions.notifications}
-                                        press={() => run('notifications')}
-                                    />
+                                {!native && check}
+                                {!pending && result?.crewHint && crew && (
+                                    <View style={s.group}>
+                                        <T kind="sub">{result.crewHint}</T>
+                                        <Button title="Open Crew" mark="Crew" press={crew} />
+                                    </View>
                                 )}
                             </View>
                         </ScrollView>

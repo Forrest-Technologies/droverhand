@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { notificationPreference, notificationFailure } from '../src/notificationPreference.ts'
+import { notificationPreference, notificationFailure, notificationHost } from '../src/notificationPreference.ts'
 
 const off = { status: 'off', available: true, permission: 'undetermined', problem: null }
 const on = { ...off, status: 'on', permission: 'granted' }
@@ -134,4 +134,69 @@ test('web errors and unconfirmed revocation recover by checking status without l
         assert.doesNotMatch(JSON.stringify(view), /Sample private|mobile|device/)
     }
     assert.equal(notificationFailure('notifications', new Error('The session changed. Try again.'), 'web').action, undefined)
+})
+
+test('only a configured native opt-in explains private status and how to review an alert', () => {
+    assert.equal(notificationHost('web', false), 'web')
+    assert.equal(notificationHost('ios', true), 'mac')
+    assert.equal(notificationHost('ios', false), 'ios')
+    assert.equal(notificationHost('android', false), 'android')
+    for (const host of ['ios', 'mac', 'android']) {
+        const consent = notificationPreference(off, 'notifications', host)
+        assert.match(consent.note, /permission.*device identifier/)
+        assert.doesNotMatch(notificationPreference({ ...off, permission: 'granted' }, 'notifications', host).note, /permission/)
+        const enabled = notificationPreference(on, 'enableNotifications', host)
+        assert.match(enabled.detail, /System settings can still silence/)
+        assert.match(enabled.note, host === 'mac' ? /^Click/ : /^Tap/)
+        assert.match(enabled.note, /review.*never approves/)
+        assert.match(enabled.crewHint, /mute.*Crew/)
+        for (const view of [enabled, consent]) {
+            assert.match(view.privacy, /leave out message text/)
+            if (host === 'mac') assert.doesNotMatch(view.privacy, /ongoing status/)
+            else assert.match(view.privacy, /Where supported.*running or waiting/)
+        }
+        for (const state of [{ status: 'unconfigured' }, { ...off, available: false }, { status: 'signed-out' }]) {
+            const view = notificationPreference(state, 'notifications', host)
+            assert.equal(view.action, undefined)
+            assert.equal(view.privacy, undefined)
+            assert.equal(view.crewHint, undefined)
+            assert.doesNotMatch(view.detail, /mobile app/)
+        }
+    }
+})
+
+test('native recovery identifies the right settings and retains revocation without promising delivery', () => {
+    for (const [host, path] of [
+        ['ios', /Settings.*Notifications.*DroverHand/],
+        ['mac', /System Settings.*Notifications/],
+        ['android', /Settings.*Apps.*DroverHand/],
+    ]) {
+        const denied = { ...off, permission: 'denied' }
+        const blocked = notificationPreference(denied, 'enableNotifications', host)
+        assert.match(blocked.detail, path)
+        assert.equal(blocked.action, 'notifications')
+        const revoked = notificationPreference(denied, 'disableNotifications', host)
+        assert.equal(revoked.title, 'Off for this account')
+        assert.equal(revoked.action, 'notifications')
+        for (const permission of ['denied', 'undetermined', undefined]) {
+            const saved = notificationPreference({ ...on, permission }, 'notifications', host)
+            assert.equal(saved.action, 'disableNotifications')
+            assert.equal(saved.recheck, true)
+            assert.equal(saved.privacy, undefined)
+            if (permission !== 'denied') assert.doesNotMatch(saved.title, /blocked/)
+        }
+    }
+})
+
+test('unconfirmed native changes require a read before another write', () => {
+    for (const [state, action] of [
+        [on, 'disableNotifications'],
+        [off, 'enableNotifications'],
+        [{ ...on, permission: 'denied', problem: 'Sample private failure' }, 'disableNotifications'],
+    ]) {
+        const view = notificationPreference(state, action, 'ios')
+        assert.equal(view.error, true)
+        assert.equal(view.action, 'notifications')
+        assert.doesNotMatch(JSON.stringify(view), /Sample private/)
+    }
 })
