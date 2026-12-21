@@ -42,6 +42,7 @@ export type ScreenFrame = {
 export type ScreenHold = { run: string; forYou: boolean; since: string | null }
 
 export type ScreenStatus = {
+    screenStream?: boolean
     available: boolean
     hasSandbox: boolean
     state: string
@@ -120,6 +121,7 @@ export function readScreenStatus(value: unknown): ScreenStatus {
         available: status.available,
         hasSandbox: status.hasSandbox,
         state: status.state,
+        screenStream: status.screenStream,
         desktop: status.desktop,
         desktopOffered: status.desktopOffered,
         botWorking: status.botWorking,

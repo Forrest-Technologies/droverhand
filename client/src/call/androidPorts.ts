@@ -1,7 +1,8 @@
 import { bytesToBase64 } from '../androidLiveEntry.ts'
+import { createAndroidAvatar, type AndroidAvatarPort } from './androidAvatar.ts'
 import { readAndroidAvailability, type AndroidVoiceNative } from './androidVoice.ts'
 import { holdAudioForCall } from './audioHold.ts'
-import type { AvatarPort, CaptureAvailability, MicrophonePort, SpeakerPort } from './ports.ts'
+import type { CaptureAvailability, MicrophonePort, SpeakerPort } from './ports.ts'
 
 export type AndroidMicrophonePort = MicrophonePort & {
     refresh(): Promise<CaptureAvailability>
@@ -11,9 +12,7 @@ export type AndroidSpeakerPort = SpeakerPort & {
     interrupted: boolean
 }
 
-export type AndroidAvatarPort = AvatarPort & {
-    readonly face: 'still'
-}
+export type { AndroidAvatarPort }
 
 export type AndroidCallPorts = {
     microphone: AndroidMicrophonePort
@@ -25,12 +24,15 @@ export type AndroidCallPorts = {
 /**
  * Builds the host ports for one Android live voice call.
  * Permission is requested only when `requestPermission` is explicitly enabled after start.
- * Android carries no live-avatar renderer, so the avatar port stays still and offers no video.
+ * Live faces stay withheld unless the caller passes `offersVideo` and `policyAllowsAvatar`
+ * and the native module can decode a JPEG.
  */
 export async function createAndroidCallPorts(
     native: AndroidVoiceNative,
     options: {
         requestPermission?: boolean
+        offersVideo?: boolean
+        policyAllowsAvatar?: boolean
     } = {},
 ): Promise<AndroidCallPorts> {
     // Ends any dictation first: this call's ports close the shared microphone as they go.
@@ -47,10 +49,18 @@ export async function createAndroidCallPorts(
     }
     const microphone = createAndroidMicrophone(native, readAndroidAvailability(snapshot.availability))
     const speaker = createAndroidSpeaker(native, snapshot.cancelsEcho === true)
-    const avatar = createStillAndroidAvatar({
+    const avatar = createAndroidAvatar(native, {
         reducedMotion: snapshot.reducedMotion === true,
         narrow: snapshot.narrow !== false,
+        offersVideo: options.offersVideo === true,
+        policyAllowsAvatar: options.policyAllowsAvatar === true,
+        playedMs: () => speaker.playedMs(),
     })
+    const flushSpeaker = speaker.flush.bind(speaker)
+    speaker.flush = () => {
+        flushSpeaker()
+        avatar.dropPending()
+    }
     let closed = false
     return {
         microphone,
@@ -62,6 +72,7 @@ export async function createAndroidCallPorts(
             closed = true
             microphone.close()
             speaker.close()
+            avatar.close()
             release()
         },
     }
@@ -165,20 +176,8 @@ export function createAndroidSpeaker(native: AndroidVoiceNative, cancelsEcho: bo
     }
 }
 
-function createStillAndroidAvatar(options: { reducedMotion: boolean; narrow: boolean }): AndroidAvatarPort {
-    return {
-        reducedMotion: options.reducedMotion === true,
-        narrow: options.narrow !== false,
-        offersVideo: false,
-        policyAllowsAvatar: false,
-        face: 'still',
-        showStill() {},
-        showLive() {},
-        showStalled() {},
-    }
-}
-
 export { bindAndroidVoiceNative, readAndroidAvailability } from './androidVoice.ts'
+export { createAndroidAvatar } from './androidAvatar.ts'
 export type {
     AndroidVoiceEmitter,
     AndroidVoiceEvent,

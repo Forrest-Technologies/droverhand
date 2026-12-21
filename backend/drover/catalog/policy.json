@@ -131,6 +131,14 @@
     "type": "Limit"
   },
   {
+    "name": "MaxSandboxTerminalsPerSandbox",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "AllowOpenSandboxNetwork",
     "isLocked": true,
     "isLimit": false,
@@ -145,6 +153,30 @@
     "selfHostedMayLoosen": false,
     "choices": [],
     "type": "Permission"
+  },
+  {
+    "name": "MaxSandboxWatchMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxScreenViewers",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxScreenUpdatesPerSecond",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
   },
   {
     "name": "AllowLocalConnectors",

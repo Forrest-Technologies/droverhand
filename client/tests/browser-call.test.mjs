@@ -384,7 +384,7 @@ test('callStatus is passive: explicit start only, no capability probe, no audio,
     }
 })
 
-test('explicit start runs same-origin capability probe and socket with cookies, web audio I/O, interruption, mute, and no avatar promise', async () => {
+test('explicit start runs same-origin capability probe and socket with cookies, web audio I/O, interruption, mute, and a live face when capabilities allow', async () => {
     const server = await serveBrowserCall({ capabilities: { videoAvailable: true } })
     const fakeAudio = fakeAudioHost({ sampleRate: 48000 })
     const sockets = fakeWebSocketFactory()
@@ -396,11 +396,9 @@ test('explicit start runs same-origin capability probe and socket with cookies, 
             clock,
         })
 
-        // Even when the caller passes video: true and server capabilities say videoAvailable: true,
-        // the browser voice host makes no avatar promise.
         const started = await request('startCall', { ...scope, video: true })
         assert.equal(started.available, true)
-        assert.equal(started.videoAvailable, false)
+        assert.equal(started.videoAvailable, true)
         assert.equal(started.view.authorization, 'upgrade')
         assert.equal(started.view.phase, 'connecting')
         assert.equal(started.view.face, 'still')
@@ -422,13 +420,13 @@ test('explicit start runs same-origin capability probe and socket with cookies, 
         assert.equal(capReq.headers['x-xsrf-token'], undefined)
         assert.equal(probeReq.headers['x-xsrf-token'], undefined)
 
-        // Same-origin WebSocket opened without avatar=1 or any credential in the URL.
+        // Same-origin WebSocket asks for a face when capabilities authorize one. No credential in the URL.
         assert.equal(sockets.instances.length, 1)
         const ws = sockets.instances[0]
         const wsUrl = new URL(ws.url)
         assert.equal(wsUrl.origin, server.origin.replace(/^http/, 'ws'))
         assert.equal(wsUrl.pathname, '/api/spaces/space-a/threads/thread-1/call')
-        assert.equal(wsUrl.search, '?vf=bin&va=1')
+        assert.equal(wsUrl.search, '?avatar=1&vf=bin&va=1')
 
         // Before `ready`: speaker context is open, microphone has NOT been prompted yet.
         assert.equal(fakeAudio.state.contexts.length, 1)
@@ -442,10 +440,14 @@ test('explicit start runs same-origin capability probe and socket with cookies, 
         assert.equal(listening.view.audio.microphone, 'open')
         assert.equal(fakeAudio.state.getUserMediaCalls, 1)
 
-        // videoCall never sends video_on or advertises videoAvailable.
-        const videoToggle = await request('videoCall', { ...scope, on: true })
-        assert.equal(videoToggle.videoAvailable, false)
-        assert.equal(ws.sent.some((item) => typeof item === 'string' && item.includes('video_on')), false)
+        const videoToggle = await request('videoCall', { ...scope, on: false })
+        assert.equal(videoToggle.videoAvailable, true)
+        assert.equal(ws.sent.some((item) => typeof item === 'string' && item.includes('video_off')), true)
+        ws.sent.length = 0
+        const videoOn = await request('videoCall', { ...scope, on: true })
+        assert.equal(videoOn.videoAvailable, true)
+        assert.equal(ws.sent.some((item) => typeof item === 'string' && item.includes('video_on')), true)
+        ws.sent.length = 0
 
         // Mic capture resamples 48 kHz -> 24 kHz mono PCM16 LE and sends binary WebSocket frame.
         const micCtx = fakeAudio.state.contexts[1]
@@ -883,6 +885,9 @@ test('browser voice host modules stay CSP-safe and free of native or pilot depen
     const root = resolve(import.meta.dirname, '..')
     for (const rel of [
         'src/call/browserAudio.ts',
+        'src/call/browserAvatar.ts',
+        'src/call/avatarSync.ts',
+        'src/call/jpeg.ts',
         'src/browserCallSocket.ts',
         'src/browserCall.ts',
         'src/browserCallRuntime.ts',

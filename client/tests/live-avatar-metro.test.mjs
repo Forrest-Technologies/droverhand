@@ -42,10 +42,13 @@ test('the Apple host Metro resolver maps LiveAvatar to LiveAvatar.apple.tsx', ()
 })
 
 for (const platform of ['ios', 'android']) {
-    test(`default Metro ${platform} resolves the fallback without the Apple native view`, async () => {
+    test(`default Metro ${platform} selects the call surface without the Apple native view`, async () => {
         const { code, map } = await bundle(platform, false)
         const sources = JSON.parse(map).sections.flatMap((section) => section.map.sources)
-        assert.ok(sources.some(source => source.endsWith('/LiveAvatar.tsx')))
+        const surface = platform === 'android' ? '/LiveAvatar.android.tsx' : '/LiveAvatar.tsx'
+        assert.ok(sources.some(source => source.endsWith(surface)))
+        assert.equal(code.includes('DroverLiveAvatar'), platform === 'android')
+        assert.doesNotMatch(code, /subscribeBrowserAvatar/)
         assert.ok(!sources.some(source => source.endsWith('/LiveAvatar.apple.tsx')))
         assert.doesNotMatch(code, /DroverAvatarView/)
     })
@@ -59,4 +62,5 @@ test('Apple host Metro resolves LiveAvatar.apple.tsx on iOS', async () => {
         true,
     )
     assert.match(code, /DroverAvatarView/)
+    assert.doesNotMatch(code, /DroverLiveAvatar|subscribeBrowserAvatar/)
 })

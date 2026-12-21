@@ -2842,6 +2842,10 @@
         { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/screen", "operationId": "GetBotSandboxScreen" },
         { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/input", "operationId": "SendBotSandboxInput" },
         { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/commands", "operationId": "RunBotSandboxCommand" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals", "operationId": "ListBotSandboxTerminals" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals", "operationId": "OpenBotSandboxTerminal" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals/{terminalId}", "operationId": "CloseBotSandboxTerminal" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals/{terminalId}/stream", "operationId": "OpenBotSandboxTerminalStream" },
         { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/secret-input/card", "operationId": "GetBotSandboxSecretInput" },
         { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/secret-input", "operationId": "SendBotSandboxSecretInput" }
       ],

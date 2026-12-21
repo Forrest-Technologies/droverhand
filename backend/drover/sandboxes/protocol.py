@@ -20,6 +20,7 @@ class Capabilities:
     cpu_at_create: bool = False
     memory_at_create: bool = False
     can_lock_egress: bool = False
+    terminal: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,30 @@ class SecretPayload:
     x: int = 0
     y: int = 0
     submit: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalSize:
+    columns: int
+    rows: int
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalRequest:
+    """A shell on a pseudo-terminal. The program is the provider's login shell."""
+
+    size: TerminalSize
+    working_directory: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalEvent:
+    """One frame of a terminal: ``started``, ``data``, or ``exit``."""
+
+    kind: str
+    terminal_id: str = ""
+    data: bytes = b""
+    exit_code: int | None = None
 
 
 class SandboxFailure(StrEnum):
@@ -229,3 +254,29 @@ class SandboxProvider(Protocol):
         ...
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None: ...
+
+
+@runtime_checkable
+class TerminalProvider(Protocol):
+    """A sandbox provider that can run a person's interactive shell on a pseudo-terminal.
+
+    Stopping a read does not stop the shell. The shell ends at ``close_terminal``, its own
+    exit, or when the sandbox pauses. A provider whose ``Capabilities.terminal`` is false
+    does not implement this protocol.
+    """
+
+    def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]: ...
+
+    def attach_terminal(self, handle: Handle, terminal_id: str) -> AsyncIterator[TerminalEvent]: ...
+
+    async def write_terminal(self, handle: Handle, terminal_id: str, data: bytes) -> None: ...
+
+    async def resize_terminal(
+        self, handle: Handle, terminal_id: str, size: TerminalSize
+    ) -> None: ...
+
+    async def close_terminal(self, handle: Handle, terminal_id: str) -> None: ...
+
+    async def list_terminals(self, handle: Handle) -> list[str]: ...

@@ -20,6 +20,7 @@ const path = root + '/bots/' + bot + '/sandbox'
 const status = {
     hasSandbox: true, available: true, desktop: false, desktopOffered: false, state: 'running',
     botWorking: false, lastUsedAt: null, startFailed: false, pausedByPersonAt: null, pauseKeepsProcesses: true,
+    terminal: false,
 }
 
 async function signedIn(role, respond) {

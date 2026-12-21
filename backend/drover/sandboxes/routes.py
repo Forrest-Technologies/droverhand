@@ -21,6 +21,7 @@ from drover.sandboxes.contracts import (
 from drover.sandboxes.holds import HOLDS
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.sandboxes.screen_routes import screen_routes
 from drover.sandboxes.sizes import can_set_size, limit_or_none, offered_sizes
 from drover.spaces import require_space
 from drover.vault import Vault
@@ -99,6 +100,7 @@ def sandbox_routes(
             "maxCpu": max_cpu,
             "maxMemoryMb": max_memory,
             "customSize": can_set_size(capabilities),
+            "terminal": bool(capabilities and capabilities.terminal),
         }
 
     @router.get("")
@@ -206,6 +208,7 @@ def sandbox_routes(
             )
         )
 
+    router.include_router(screen_routes(auth, pool, vault, provider, policy))
     return router
 
 

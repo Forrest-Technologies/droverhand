@@ -32,13 +32,15 @@ type ActiveCall = {
     thread: string
     generation: number
     call: AndroidCall
+    videoAvailable: boolean
 }
 
 /**
  * One Android live voice call for the signed-in session.
  * `status` never starts a call, never asks for microphone permission, and never fetches capabilities.
  * Explicit `start` runs the scoped capabilities check, asks for microphone permission only after start,
- * and keeps `videoAvailable: false` because Android has no live-avatar surface.
+ * Video is offered only after `start` reads a literal `videoAvailable: true`
+ * and the native `DroverLiveAvatar` decoder is present.
  */
 export function createAndroidCallHost(host: AndroidCallHost): CallHostFactory {
     return {
@@ -83,10 +85,10 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
 
     function snapshot(thread: string): CallStatus {
         if (!live()) return unavailableCallStatus
+        const current = active && active.thread === thread && active.generation === session.generation ? active : null
         return {
             available: true,
-            // Android live voice host makes no avatar claims.
-            videoAvailable: false,
+            videoAvailable: current?.videoAvailable === true,
             view: viewFor(thread),
         }
     }
@@ -95,7 +97,7 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
         return Boolean(active && active.thread === thread && active.generation === session.generation)
     }
 
-    async function start(thread: string, _video: boolean): Promise<CallStatus> {
+    async function start(thread: string, video: boolean): Promise<CallStatus> {
         if (!live()) return unavailableCallStatus
         if (!thread.trim()) throw new Error('Choose a conversation first.')
         // Never queue a second start across capabilities, permission, or an account/space change.
@@ -127,10 +129,13 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
                         : 'The session changed. Try again.',
                 )
             }
+            const videoAvailable = capabilities.videoAvailable === true && typeof host.voice.showLive === 'function'
             created = await createAndroidCall({
                 session,
                 threadId: thread,
                 voice: host.voice,
+                capabilities: { liveFace: videoAvailable, policyAllowsAvatar: videoAvailable },
+                askVideo: video === true && videoAvailable,
                 fetch: host.fetch,
                 connect: host.connect,
                 clock: host.clock,
@@ -140,7 +145,7 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
                 created.close()
                 throw new Error('The session changed. Try again.')
             }
-            active = { thread, generation, call: created }
+            active = { thread, generation, call: created, videoAvailable }
             await created.start()
             if (started !== epoch || session.generation !== generation || active?.call !== created) {
                 created.close()
@@ -167,8 +172,8 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
             if (owns(thread)) active?.call.mute(muted)
             return snapshot(thread)
         },
-        video(thread, _on) {
-            // Android live voice host makes no avatar claims and never sends video_on.
+        video(thread, on) {
+            if (owns(thread) && active?.videoAvailable) active.call.setVideo(on)
             return snapshot(thread)
         },
         end(thread) {
@@ -184,5 +189,5 @@ export function createAndroidCallRuntime(session: Session, host: AndroidCallHost
 }
 
 function screenView(view: AndroidCallView): AndroidCallView {
-    return { ...view, face: 'still', outbound: [] }
+    return { ...view, outbound: [] }
 }

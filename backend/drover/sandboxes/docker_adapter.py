@@ -45,6 +45,9 @@ from drover.sandboxes.protocol import (
     SandboxProviderError,
     SecretPayload,
     Spec,
+    TerminalEvent,
+    TerminalRequest,
+    TerminalSize,
 )
 
 _API = "/v1.47"
@@ -122,6 +125,27 @@ def _ping_problem(status: int) -> str:
 
 class DockerAdapterError(SandboxProviderError):
     """Fixed adapter failure that never includes an engine body or a credential."""
+
+
+@dataclass
+class _DockerTerminal:
+    exec_id: str
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    listeners: list[asyncio.Queue[bytes | None]]
+    exit_code: int | None = None
+
+    def __init__(
+        self,
+        exec_id: str,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        self.exec_id = exec_id
+        self.reader = reader
+        self.writer = writer
+        self.listeners = []
+        self.exit_code = None
 
 
 class DockerSandboxGoneError(DockerAdapterError, SandboxGoneError):
@@ -336,6 +360,29 @@ class EngineGateTransport:
                 except OSError:
                     pass
 
+    async def open_exec(
+        self, path: str, body: Mapping[str, object]
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode()
+        if len(encoded) > 4096:
+            raise DockerAdapterError("The sandbox command request is too large.")
+        try:
+            reader, writer = await asyncio.open_connection(self._host, self._port)
+            request = (
+                f"POST {path} HTTP/1.1\r\nHost: {self._authority}\r\n"
+                "Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(encoded)}\r\n\r\n"
+            ).encode("ascii")
+            writer.write(request + encoded)
+            await writer.drain()
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=30)
+            if len(head) > 16 * 1024 or not head.startswith(b"HTTP/1.1 101"):
+                writer.close()
+                raise DockerAdapterError("The sandbox engine refused the command stream.")
+            return reader, writer
+        except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
+            raise DockerAdapterError("The sandbox command stream ended unexpectedly.") from error
+
 
 @dataclass(frozen=True, slots=True)
 class DockerSettings:
@@ -394,6 +441,7 @@ class DockerSandboxProvider:
         self._create_lock = asyncio.Lock()
         self._recent: dict[str, str] = {}
         self._displays = desktop.Displays(clock)
+        self._terminals: dict[str, dict[str, _DockerTerminal]] = {}
 
     def _capabilities(self, networked: bool) -> Capabilities:
         return Capabilities(
@@ -405,6 +453,7 @@ class DockerSandboxProvider:
             cpu_at_create=True,
             memory_at_create=True,
             can_lock_egress=networked,
+            terminal=callable(getattr(self._engine, "open_exec", None)),
         )
 
     async def settle(self) -> bool:
@@ -803,6 +852,148 @@ class DockerSandboxProvider:
         _, _, exit_code, _ = await self._collect(handle, desktop.type_secret(payload), 64 * 1024)
         if exit_code != 0:
             raise DockerAdapterError("The secret could not be confirmed typed.")
+
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        opener = getattr(self._engine, "open_exec", None)
+        if not callable(opener):
+            raise DockerAdapterError(
+                "This server's sandbox provider has no terminals.", SandboxFailure.NOT_SUPPORTED
+            )
+        await self._verified(handle, running=True)
+        terminal_id = secrets.token_hex(16)
+        command = Command(
+            "/bin/bash",
+            ("-i", "-l"),
+            0,
+            working_directory=request.working_directory,
+            environment={"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+        )
+        exec_id = await self._create_tty_exec(handle, ("/bin/bash", "-i", "-l"), command)
+        reader, writer = await opener(
+            f"{_API}/exec/{exec_id}/start", {"Detach": False, "Tty": True}
+        )
+        live = _DockerTerminal(exec_id, reader, writer)
+        self._terminals.setdefault(handle.provider_id, {})[terminal_id] = live
+        await self.resize_terminal(handle, terminal_id, request.size)
+        yield TerminalEvent("started", terminal_id)
+        try:
+            while part := await reader.read(64 * 1024):
+                for queue in list(live.listeners):
+                    queue.put_nowait(part)
+                yield TerminalEvent("data", terminal_id, part)
+            code = await self._exit_code(exec_id)
+            live.exit_code = code
+            yield TerminalEvent("exit", terminal_id, exit_code=code)
+        finally:
+            await self._drop_terminal(handle.provider_id, terminal_id)
+
+    async def attach_terminal(
+        self, handle: Handle, terminal_id: str
+    ) -> AsyncIterator[TerminalEvent]:
+        await self._verified(handle, running=True)
+        live = self._terminals.get(handle.provider_id, {}).get(terminal_id)
+        if live is None:
+            raise DockerAdapterError(
+                "The terminal or the sandbox is gone.", SandboxFailure.NOT_FOUND
+            )
+        yield TerminalEvent("started", terminal_id)
+        queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        live.listeners.append(queue)
+        try:
+            while True:
+                part = await queue.get()
+                if part is None:
+                    break
+                yield TerminalEvent("data", terminal_id, part)
+            yield TerminalEvent("exit", terminal_id, exit_code=live.exit_code or 0)
+        finally:
+            if queue in live.listeners:
+                live.listeners.remove(queue)
+
+    async def write_terminal(self, handle: Handle, terminal_id: str, data: bytes) -> None:
+        live = await self._terminal(handle, terminal_id)
+        live.writer.write(data)
+        await live.writer.drain()
+
+    async def resize_terminal(self, handle: Handle, terminal_id: str, size: TerminalSize) -> None:
+        live = await self._terminal(handle, terminal_id)
+        reply = await self._engine.request(
+            "POST",
+            f"{_API}/exec/{_segment(live.exec_id)}/resize?h={size.rows}&w={size.columns}",
+        )
+        if reply.status not in {200, 201}:
+            raise DockerAdapterError("The sandbox terminal could not be resized.")
+
+    async def close_terminal(self, handle: Handle, terminal_id: str) -> None:
+        await self._verified(handle)
+        live = self._terminals.get(handle.provider_id, {}).get(terminal_id)
+        if live is None:
+            return
+        await self._drop_terminal(handle.provider_id, terminal_id)
+        try:
+            reply = await self._engine.request("GET", f"{_API}/exec/{_segment(live.exec_id)}/json")
+            pid = reply.json().get("Pid")
+            if type(pid) is int and pid > 1:
+                async for _output in self._exec(handle, ("/bin/kill", "-KILL", f"-{pid}")):
+                    pass
+        except DockerAdapterError:
+            return
+
+    async def list_terminals(self, handle: Handle) -> list[str]:
+        await self._verified(handle, running=True)
+        held = self._terminals.get(handle.provider_id, {})
+        living: list[str] = []
+        for terminal_id, live in list(held.items()):
+            reply = await self._engine.request("GET", f"{_API}/exec/{_segment(live.exec_id)}/json")
+            if reply.status == 200 and reply.json().get("Running") is True:
+                living.append(terminal_id)
+        return living
+
+    async def _terminal(self, handle: Handle, terminal_id: str) -> _DockerTerminal:
+        await self._verified(handle, running=True)
+        live = self._terminals.get(handle.provider_id, {}).get(terminal_id)
+        if live is None:
+            raise DockerAdapterError(
+                "The terminal or the sandbox is gone.", SandboxFailure.NOT_FOUND
+            )
+        return live
+
+    async def _drop_terminal(self, provider_id: str, terminal_id: str) -> None:
+        live = self._terminals.get(provider_id, {}).pop(terminal_id, None)
+        if live is None:
+            return
+        live.writer.close()
+        try:
+            await live.writer.wait_closed()
+        except OSError:
+            pass
+        for queue in live.listeners:
+            queue.put_nowait(None)
+
+    async def _create_tty_exec(
+        self, handle: Handle, arguments: tuple[str, ...], command: Command
+    ) -> str:
+        body: dict[str, object] = {
+            "AttachStdin": True,
+            "AttachStdout": True,
+            "AttachStderr": True,
+            "Tty": True,
+            "Privileged": False,
+            "User": self._settings.user,
+            "Cmd": list(arguments),
+            "Env": [f"{name}={value}" for name, value in command.environment.items()],
+        }
+        if command.working_directory:
+            body["WorkingDir"] = command.working_directory
+        reply = await self._engine.request(
+            "POST", f"{_API}/containers/{_segment(handle.provider_id)}/exec", body
+        )
+        identifier = reply.json().get("Id")
+        if not isinstance(identifier, str) or len(identifier) != 64:
+            raise DockerAdapterError("The sandbox engine returned an invalid command id.")
+        return identifier
 
     async def _ensure_display(self, handle: Handle) -> None:
         """EnsureDisplay: the display and desktop session are started when they are not running,

@@ -7,6 +7,8 @@ import { CrewDialog } from './CrewActions'
 import { useOptions } from './EditorChoices'
 import { GitAccessRows } from './GitAccounts'
 import type { BotGitAccess } from './gitConnections'
+import { LiveSandboxScreen } from './LiveSandboxScreen'
+import { SandboxTerminal } from './SandboxTerminal'
 import { ScreenTarget } from './ScreenTarget'
 import { ScreenControls } from './ScreenRequest'
 import type { ScreenFrame, ScreenInput } from './screenAccess'
@@ -59,7 +61,7 @@ export default function SandboxConsole(props: Props) {
     const c = useTheme()
     const [status, update] = useState<SandboxStatus>()
     const [power, confirm] = useState<Power>()
-    const [screen, view] = useState(false)
+    const [screen, view] = useState<'live' | 'snapshot' | 'terminal'>()
     const [command, write] = useState('')
     const [result, show] = useState<CommandResult>()
     const [access, inspect] = useState(!manage)
@@ -92,10 +94,10 @@ export default function SandboxConsole(props: Props) {
     }
     const powers = status && powerChoices(status)
     const usable = !!powers?.length
-    const title = screen ? 'Sandbox screen' : 'Sandbox'
+    const title = screen === 'terminal' ? 'Sandbox terminal' : screen ? 'Sandbox screen' : 'Sandbox'
     function close() {
         if (!screen) return back()
-        view(false)
+        view(undefined)
         refresh()
     }
     useBackAction(!power, close)
@@ -112,7 +114,10 @@ export default function SandboxConsole(props: Props) {
             </View>
             <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
                 automaticallyAdjustKeyboardInsets>
-                {screen ? <Desktop request={request} bot={bot.id} /> : <>
+                {screen === 'terminal' ? <SandboxTerminal request={request} bot={bot.id} working={!!status?.botWorking} fallback={close} />
+                    : screen === 'live' ? <LiveSandboxScreen request={request} bot={bot.id} name={bot.name}
+                        working={!!status?.botWorking} fallback={() => view('snapshot')} />
+                    : screen === 'snapshot' ? <Desktop request={request} bot={bot.id} /> : <>
                     {!manage && <T>Only space owners and admins can run commands, use the screen or change access.</T>}
                     {feedback}
                     {status && <View style={[s.panel, { backgroundColor: c.panel }]}>
@@ -125,7 +130,10 @@ export default function SandboxConsole(props: Props) {
                             <Button title="Sandbox settings" press={edit}><T color={c.intent} kind="name">Settings</T></Button>
                         </View>
                         {usable && <View style={[s.row, { flexWrap: 'wrap' }]}>
-                            {status.desktop && status.state === 'running' && <Button title="View screen" press={() => view(true)} />}
+                            {status.state === 'running' && status.terminal === true &&
+                                <Button title="Open terminal" press={() => view('terminal')} />}
+                            {status.desktop && status.desktopOffered && status.state === 'running' &&
+                                <Button title="View screen" press={() => view(status.screenStream === false ? 'snapshot' : 'live')} />}
                             {powers.map(item =>
                                 <Button key={item} title={powerLabels[item]} press={() => confirm(item)}>
                                     <T kind="name" color={item === 'turn-off' || item === 'rebuild' ? c.error : c.ink}>
@@ -136,7 +144,8 @@ export default function SandboxConsole(props: Props) {
                     </View>}
                     {usable && status && <>
                         <T kind="chatName">Command</T>
-                        <T kind="sub">{status.state === 'paused' && 'Running a command resumes this sandbox. '}
+                        <T kind="sub">{status.terminal === false && 'Interactive terminal unavailable. '}
+                            {status.state === 'paused' && 'Running a command resumes this sandbox. '}
                             Each command runs in a new shell. Keep secrets out of commands and output.</T>
                         <Input label="Shell command" multiline autoCorrect={false} autoCapitalize="none" spellCheck={false}
                             value={command} onChangeText={write} style={[s.mono, { minHeight: s.input.minHeight * 2 }]} />
@@ -250,7 +259,8 @@ function Desktop({ request, bot }: { request: Request; bot: string }) {
     }
     return (
         <>
-            <T>{control && frame ? 'Input enabled' : 'View only'}. Other people and bots can use this screen and see what you enter.</T>
+            <T>Live screen unavailable. Refresh for a new snapshot.</T>
+            <T>{control && frame ? 'Snapshot input enabled without exclusive control' : 'View only'}. Other people and bots can use this screen and see what you enter.</T>
             <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Button title="Refresh screen" disabled={busy} press={() => refresh()} />
                 {frame && <Button title={control ? 'Stop input' : 'Enable input'} press={() => enable(!control)} />}

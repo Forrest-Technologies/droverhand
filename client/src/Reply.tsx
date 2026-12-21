@@ -9,7 +9,8 @@ import {
     ScrollView,
     useWindowDimensions,
 } from 'react-native'
-import { useTheme } from './theme'
+import { useTheme, type TypeFace } from './theme'
+import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { s, T, Button, Icon } from './ui'
 
@@ -35,6 +36,14 @@ const styles = StyleSheet.create({
     number: { minWidth: 19, textAlign: 'right', fontWeight: '600' },
     group: { gap: 10 },
 })
+// The resolver supplies a browser font stack. Native hosts use the platform fallback
+// until those families are bundled. Code retains the platform monospace face.
+function face(value?: TypeFace) {
+    if (!value || Platform.OS === 'web') return value
+    const { fontFamily, ...metrics } = value
+    return metrics
+}
+
 function Inline({ spans }: { spans: Span[] }) {
     const c = useTheme()
     return (
@@ -47,7 +56,7 @@ function Inline({ spans }: { spans: Span[] }) {
                         style.strong && { fontWeight: '700' },
                         style.emphasis && { fontStyle: 'italic' },
                         style.struck && { textDecorationLine: 'line-through' },
-                        style.machine && styles.code,
+                        style.machine && [styles.code, face(c.type?.mono)],
                         style.machine && { backgroundColor: c.over },
                     ]}
                 >
@@ -107,7 +116,8 @@ function Grid({ rows }: { rows: Span[][][] }) {
                                             accessibilityLabel={
                                                 r && name ? name + ', ' + value : undefined
                                             }
-                                            style={[r === 0 ? s.name : s.body, { color: c.ink }]}
+                                            style={[r === 0 ? s.name : s.body,
+                                                face(r === 0 && c.type ? readingHeading(c.type.name, c.type.reading) : c.type?.reading), { color: c.ink }]}
                                         >
                                             <Inline spans={cell} />
                                         </Text>
@@ -131,7 +141,7 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
     const source = block.spans.map((v) => v.text).join('')
     const close = () => show(false)
     const text = (
-        <Text selectable testID="code-source" style={[styles.code, { color: c.ink }]}>
+        <Text selectable testID="code-source" style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
             {source}
         </Text>
     )
@@ -152,7 +162,7 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                     )}
                 </Button>
             </View>
-            <Text selectable style={[styles.code, { color: c.ink }]}>
+            <Text selectable style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
                 {block.code?.preview ?? source}
             </Text>
             {open && (
@@ -220,7 +230,7 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
             }}
         >
             {block.marker && (
-                <Text style={[s.body, styles.number, { color: c.sub }]}>{block.marker}</Text>
+                <Text style={[s.body, face(c.type?.reading), styles.number, { color: c.sub }]}>{block.marker}</Text>
             )}
             <View
                 style={[
@@ -238,6 +248,7 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                         style={[
                             s.body,
                             heading && styles.heading,
+                            face(heading && c.type ? readingHeading(c.type.heading, c.type.reading) : c.type?.reading),
                             { color: block.quoted ? c.sub : c.ink },
                         ]}
                     >
@@ -258,13 +269,15 @@ export default React.memo(function Reply({
     copy?: boolean
 }) {
     const [source, show] = React.useState(false)
-    if (!blocks?.length) return <T select>{text}</T>
+    const c = useTheme()
+    const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>{text}</Text>
+    if (!blocks?.length) return plain
     const table = blocks.some((b) => b.rows?.length)
     const raw = table && source
     return (
         <View style={styles.group}>
             {raw ? (
-                <T select>{text}</T>
+                plain
             ) : (
                 blocks.map((block, i) => <Block copy={copy} key={i} block={block} />)
             )}

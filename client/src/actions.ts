@@ -1,5 +1,6 @@
 import { sandboxManagementActions } from './sandboxManagementHandlers.ts'
 import { accountProblem, passwordChange, passwordReset, registration } from './accountAccess.ts'
+import { defaultReading, projectReading } from './appearanceSettings.ts'
 import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
@@ -30,6 +31,7 @@ import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
 import { screenAccessActions } from './screenAccessHandlers.ts'
+import { sandboxLiveScreenActions } from './sandboxLiveScreenHandlers.ts'
 import { conversationModelActions } from './conversationModelHandlers.ts'
 import { threadActions } from './threadHandlers.ts'
 import { turnActions } from './turnActionHandlers.ts'
@@ -59,6 +61,7 @@ export const implementedActions = [
     ...botEditorActions,
     ...botSandboxActions,
     ...sandboxManagementActions,
+    'sandboxTerminal',
     ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
@@ -83,6 +86,7 @@ export const implementedActions = [
     ...runDetailActions,
     ...waitingResponseActions,
     ...screenAccessActions,
+    ...sandboxLiveScreenActions,
     ...conversationModelActions,
     ...threadActions,
     ...turnActions,
@@ -223,7 +227,9 @@ async function dispatch(
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
+        ...sandboxLiveScreenActions,
         ...sandboxManagementActions,
+        'sandboxTerminal',
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...speechActions,
@@ -263,6 +269,7 @@ async function dispatch(
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (sandboxManagementActions.some(name => name === action)) return client.sandboxManagement(action, args)
     if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
+    if (action === 'sandboxTerminal') return client.sandboxTerminal(args)
     if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
@@ -297,6 +304,7 @@ async function dispatch(
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
     if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)
+    if (action === 'sandboxLiveScreen') return client.sandboxLiveScreen(args)
     if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
     if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (turnActions.some((name) => name === action)) return client.turnAction(action, args)
@@ -308,6 +316,13 @@ async function dispatch(
     if (action === 'appearance') return client.appearance()
     if (action === 'spaceThemes') return client.listSpaceThemes()
     if (action === 'deviceTheme') {
+        if (args.part === 'reading') {
+            if (args.choice === undefined) {
+                const raw = await client.readLocal('appearance', 'reading')
+                return raw ? projectReading(JSON.parse(raw)) : defaultReading
+            }
+            return client.writeLocal('appearance', 'reading', JSON.stringify(projectReading(args.choice)))
+        }
         if (args.choice === undefined) {
             const raw = await client.readLocal('appearance', 'theme')
             return raw ? projectAppearance(JSON.parse(raw)) : null

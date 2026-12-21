@@ -18,7 +18,7 @@ Approval and merge of this policy by a maintainer other than the author records 
 
 For React Native 0.88.2 and stock Hermes 260318099.0.5, accept SocketRocket 0.7.1 with its separate Facebook patent grant, the embedded LLVH ConvertUTF, regex and MD5 terms, and Apache-2.0 WITH LLVM-exception for LLVH and Dragonbox. Include the SocketRocket copyright, header and patent texts. Include the Lucent notices in each package and the accompanying [Apple README](../../client/apple/README.md#native-component-notices). The stock iOS runtime includes Boost.Context under BSL-1.0. Retain its notice.
 
-[Preview pins](../../client/apple/notices/preview-approvals.json) bind this decision to each channel, its audited slices, the upstream archives, component inventory and notices. Changes require review in the same PR as the updated pins. The protected environment still requires release approval. See [decision C](mobile-preview-license-decisions.md#apple-preview-reviews) for the risk and review reminder.
+[Preview pins](../../client/apple/notices/preview-approvals.json) bind this decision to each channel, its audited slices, the upstream archives, component inventory and notices. Changes require review in the same PR as the updated pins. Eligible previews sign automatically from the protected `develop` branch after unsigned builds pass. See [decision C](mobile-preview-license-decisions.md#apple-preview-reviews) for the risk and review reminder.
 
 ### Android Play internal
 

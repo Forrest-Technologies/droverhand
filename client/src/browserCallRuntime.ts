@@ -45,13 +45,14 @@ type ActiveCall = {
     thread: string
     generation: number
     call: BrowserCall
+    videoAvailable: boolean
 }
 
 /**
  * One browser live voice call for the signed-in session.
  * `callStatus` never prompts, never touches Web Audio, and never fetches capabilities or the probe.
  * Only explicit `startCall` reads same-origin capabilities and opens the call.
- * Live avatars stay disabled on this host (no avatar promise).
+ * Video is offered only after `start` reads a literal `videoAvailable: true`.
  */
 export function createBrowserCallHost(host: BrowserCallHost): CallHostFactory {
     const pageOrigin = parseOrigin(host.pageOrigin)
@@ -121,10 +122,10 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
 
     function snapshot(thread: string): CallStatus {
         if (!live()) return unavailableCallStatus
+        const current = active && active.thread === thread && active.generation === session.generation ? active : null
         return {
             available: true,
-            // No live avatar renderer in the browser host yet: never promise video.
-            videoAvailable: false,
+            videoAvailable: current?.videoAvailable === true,
             view: viewFor(thread),
         }
     }
@@ -133,7 +134,7 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
         return Boolean(active && active.thread === thread && active.generation === session.generation)
     }
 
-    async function start(thread: string, _video: boolean): Promise<CallStatus> {
+    async function start(thread: string, video: boolean): Promise<CallStatus> {
         if (!live()) return unavailableCallStatus
         if (!thread.trim()) throw new Error('Choose a conversation first.')
         if (opening) throw new Error('A call is already starting.')
@@ -163,11 +164,14 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
                         : 'The session changed. Try again.',
                 )
             }
+            const videoAvailable = capabilities.videoAvailable === true
             created = createBrowserCall({
                 session,
                 pageOrigin,
                 threadId: thread,
                 audio: host.audio,
+                capabilities: { liveFace: videoAvailable, policyAllowsAvatar: videoAvailable },
+                askVideo: video === true && videoAvailable,
                 fetch: fetchImpl,
                 connect,
                 webSocket: host.webSocket,
@@ -182,7 +186,7 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
                         : 'The session changed. Try again.',
                 )
             }
-            active = { thread, generation, call: created }
+            active = { thread, generation, call: created, videoAvailable }
             await created.start()
             if (started !== epoch || session.generation !== generation || active?.call !== created) {
                 created.close()
@@ -220,8 +224,8 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
             if (owns(thread)) active?.call.mute(muted)
             return snapshot(thread)
         },
-        video(thread, _on) {
-            // Voice-only browser host: never sends video_on and never promises an avatar.
+        video(thread, on) {
+            if (owns(thread) && active?.videoAvailable) active.call.setVideo(on)
             return snapshot(thread)
         },
         end(thread) {

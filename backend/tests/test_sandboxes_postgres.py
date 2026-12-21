@@ -324,6 +324,7 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
             "maxCpu": None,
             "maxMemoryMb": None,
             "customSize": True,
+            "terminal": False,
         }
 
         ran = await owner_client.post(path + "/commands", json={"command": "printf hello"})

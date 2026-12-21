@@ -16,10 +16,17 @@ export type AndroidCallClock = {
     every(milliseconds: number, tick: (elapsed: number) => void): () => void
 }
 
+export type AndroidCallCapabilities = {
+    liveFace?: boolean
+    policyAllowsAvatar?: boolean
+}
+
 export type AndroidCallOptions = {
     session: Session
     threadId: string
     voice: AndroidVoiceNative
+    capabilities?: AndroidCallCapabilities
+    askVideo?: boolean
     fetch: ProbeFetch
     connect: CallConnect
     clock?: AndroidCallClock
@@ -43,9 +50,11 @@ export type AndroidCall = {
 /**
  * One Android live voice call. Drives the shared call session with Android's
  * microphone and playback ports, authenticated probe, and scoped WebSocket.
- * Makes no live-avatar claims: the face stays still and video is never requested.
+ * Live faces stay off unless capabilities authorize them and the native decoder is present.
  */
 export async function createAndroidCall(options: AndroidCallOptions): Promise<AndroidCall> {
+    const liveFace = options.capabilities?.liveFace === true
+    const policyAllowsAvatar = options.capabilities?.policyAllowsAvatar === true
     let ports: AndroidCallPorts | null = null
     let scope: SessionCallScope | null = null
     let call: LiveCall | null = null
@@ -77,6 +86,8 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
         })
         ports = await createAndroidCallPorts(options.voice, {
             requestPermission: options.requestPermission === true,
+            offersVideo: liveFace,
+            policyAllowsAvatar,
         })
         // Reset or hangup can release the scope while the Android permission dialog is open.
         if (closed) {
@@ -89,7 +100,7 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
         }
         const live = createLiveCall({
             scope,
-            askVideo: false,
+            askVideo: options.askVideo === true && liveFace && policyAllowsAvatar,
             fetch: options.fetch,
             connect: options.connect,
             microphone: ports.microphone,
@@ -105,7 +116,10 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
             async start() {
                 if (closed) return
                 stopClock ??= clock.every(clockMs, (elapsed) => {
-                    if (!closed) live.advance(elapsed)
+                    if (!closed) {
+                        live.advance(elapsed)
+                        ports?.avatar.tick()
+                    }
                 })
                 try {
                     await live.start()
@@ -119,13 +133,14 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
                 }
             },
             view() {
-                return { ...live.view(), face: 'still' }
+                const seen = live.view()
+                return { ...seen, face: ports?.avatar.face ?? seen.face }
             },
             mute(muted: boolean) {
                 if (!closed) live.mute(muted)
             },
-            setVideo(_on: boolean) {
-                // Android voice host has no live-avatar renderer and never sends video_on.
+            setVideo(on: boolean) {
+                if (!closed) live.setVideo(on)
             },
             hangup() {
                 if (!closed) live.hangup()

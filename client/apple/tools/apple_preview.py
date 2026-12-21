@@ -58,18 +58,18 @@ def github(path: str) -> dict | None:
 
 
 def environment_gates(repository: str) -> list[str]:
-    """Without these settings the signing jobs would run with no approval."""
+    """Allow automatic signing only with an active develop-only deployment policy."""
     root = f"repos/{repository}/environments/{ENVIRONMENT}"
     environment = github(root)
     policies = github(f"{root}/deployment-branch-policies")
     if environment is None or policies is None:
         return [f"The {ENVIRONMENT} environment settings could not be read"]
     gates = []
-    rules = environment.get("protection_rules") or []
-    if not any(rule.get("type") == "required_reviewers" and rule.get("reviewers") for rule in rules):
-        gates.append(f"The {ENVIRONMENT} environment has no required reviewer")
+    policy = environment.get("deployment_branch_policy") or {}
+    if policy.get("custom_branch_policies") is not True or policy.get("protected_branches") is not False:
+        gates.append(f"The {ENVIRONMENT} environment must enforce selected deployment branches")
     allowed = sorted((item.get("type"), item.get("name")) for item in policies.get("branch_policies") or [])
-    if allowed != [("branch", "develop")]:
+    if allowed != [("branch", "develop")] or policies.get("total_count") != 1:
         named = ", ".join(f"{kind} {name}" for kind, name in allowed) or "nothing"
         gates.append(f"The {ENVIRONMENT} environment must allow only the branch develop, found {named}")
     return gates
@@ -99,9 +99,9 @@ def plan() -> None:
         [
             summary(f"iOS license gates for {IDENTITIES['ios']}", reviews["ios"]),
             summary(f"Mac license gates for {IDENTITIES['mac']}", reviews["mac"]),
-            summary("Approval settings", settings),
+            summary("Deployment restrictions", settings),
             f"Version {chosen['mac_version']}, iOS build {chosen['build']}, push {'on' if push.configured else 'off'}.",
-            "This run signs nothing." if not released else f"Waiting for approval: {', '.join(released)}.",
+            "This run signs nothing." if not released else f"Automatic signing after unsigned builds pass: {', '.join(released)}.",
         ]
     )
     print(report)

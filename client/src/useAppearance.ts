@@ -1,8 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AccessibilityInfo } from 'react-native'
 import type { Request } from './client'
+import { defaultReading, sameTheme, type Reading } from './appearanceSettings'
 import { extensionChoices } from './spaceThemes'
 import { initial, type Appearance, type Choice } from './theme'
 import type { SpaceThemeFile } from './view'
+
+export function useReducedMotion() {
+    // Stay still until the host answers. A notification supersedes an outstanding initial read.
+    const [reduced, set] = useState(true)
+    useEffect(() => {
+        let pending = true
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+            pending = false
+            set(value)
+        })
+        AccessibilityInfo.isReduceMotionEnabled().then(value => {
+            if (pending) set(value)
+        }).catch(() => {})
+        return () => {
+            pending = false
+            sub.remove()
+        }
+    }, [])
+    return reduced
+}
 
 // Owned by a single keyed workspace. A local selection never supplies colors or theme files.
 export function useAppearance(request: Request, builtins: Choice[]) {
@@ -12,7 +34,10 @@ export function useAppearance(request: Request, builtins: Choice[]) {
     const [account, setAccount] = useState<Appearance>()
     const [saved, commit] = useState<Appearance>()
     const [appearance, preview] = useState(initial)
+    const [reading, setReading] = useState(defaultReading)
+    const [savedReading, keepReading] = useState(defaultReading)
     const [attempt, retry] = useState(0)
+    const [readError, readFailed] = useState(false)
     const [appearanceError, report] = useState('')
     const [local, remember] = useState(false)
     const [saving, working] = useState(false)
@@ -37,11 +62,13 @@ export function useAppearance(request: Request, builtins: Choice[]) {
     useEffect(() => {
         let active = true
         commit(undefined)
+        setAccount(undefined)
         report('')
         const remoteChoice = request<Appearance | null>('appearance')
         const device = request<Appearance | null>('deviceTheme')
+        const text = request<Reading>('deviceTheme', { part: 'reading' })
         void refresh()
-        Promise.allSettled([remoteChoice, device]).then(([remote, here]) => {
+        Promise.allSettled([remoteChoice, device, text]).then(([remote, here, prefs]) => {
             if (!active) return
             const override = here.status === 'fulfilled' ? here.value : null
             // A server preference must never activate an extension with a matching id in another space.
@@ -49,11 +76,14 @@ export function useAppearance(request: Request, builtins: Choice[]) {
             const preference = builtins.some(item => item.id === value.themeId)
                 ? value : { ...value, themeId: initial.themeId, accent: initial.accent }
             const selected = override ?? preference
-            if (here.status === 'rejected') report('Couldn’t read the theme saved on this device.')
+            const options = prefs.status === 'fulfilled' ? prefs.value : defaultReading
+            readFailed(prefs.status === 'rejected' || here.status === 'rejected')
             if (remote.status === 'fulfilled') setAccount(preference)
             remember(!!override || here.status === 'rejected')
             preview(selected)
             commit(selected)
+            setReading(options)
+            keepReading(options)
         })
         return () => {
             active = false
@@ -63,9 +93,25 @@ export function useAppearance(request: Request, builtins: Choice[]) {
 
     const catalog = [...builtins, ...extensions.filter(item => !builtins.some(b => b.id === item.id))]
     const current = catalog.find(item => item.id === appearance.themeId)
+    const themeChanged = !!saved && !sameTheme(appearance, saved)
+    const readingChanged = reading.readingScale !== savedReading.readingScale ||
+        reading.avatarMotion !== savedReading.avatarMotion
+    const forAccount = themeChanged && current?.source === undefined
+    const canSave = !!saved && !saving && (readingChanged || themeChanged) &&
+        (!themeChanged || (!!current && (forAccount ? !!account : !loading)))
+
     function choose(value: Appearance) {
         report('')
         preview(value)
+    }
+    function changeReading(value: Reading) {
+        report('')
+        setReading(value)
+    }
+    function discard() {
+        if (!saved || saving) return
+        choose(saved)
+        setReading(savedReading)
     }
     async function resetLocal() {
         if (saving || !account) return
@@ -82,16 +128,13 @@ export function useAppearance(request: Request, builtins: Choice[]) {
         }
     }
     async function save() {
-        if (saving || !current || (!account && current.source === undefined)) return
+        if (!canSave) return
         working(true)
         report('')
         try {
-            if (current.source !== undefined) {
-                await request('deviceTheme', { choice: appearance })
-                remember(true)
-            } else {
+            if (forAccount && account) {
                 const updated = await request<Appearance>('setAppearance', {
-                    ...appearance, liveness: account?.liveness ?? appearance.liveness,
+                    ...appearance, liveness: account.liveness,
                 })
                 setAccount(updated)
                 if (local) {
@@ -104,8 +147,22 @@ export function useAppearance(request: Request, builtins: Choice[]) {
                         return
                     }
                 }
+                preview(updated)
+                commit(updated)
+            } else if (themeChanged) {
+                await request('deviceTheme', { choice: appearance })
+                remember(true)
+                commit(appearance)
             }
-            commit(appearance)
+            if (readingChanged) {
+                try {
+                    await request('deviceTheme', { part: 'reading', choice: reading })
+                    keepReading(reading)
+                } catch {
+                    report((themeChanged ? 'Theme saved. ' : '') +
+                        'Couldn’t save text and motion on this device. Try saving again.')
+                }
+            }
         } catch {
             report('Couldn’t save this theme. Your preview is still here. Try saving again.')
         } finally {
@@ -115,5 +172,6 @@ export function useAppearance(request: Request, builtins: Choice[]) {
     return {
         appearance, saved, choose, save, saving, current, catalog, appearanceError, refresh,
         loading, unavailable, local, account, resetLocal, retryAccount: () => retry(attempt + 1),
+        reading, readError, changeReading, discard, themeChanged, readingChanged, forAccount, canSave,
     }
 }

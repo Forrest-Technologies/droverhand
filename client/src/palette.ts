@@ -1,26 +1,21 @@
 import day from '../assets/daybreak.json' with { type: 'json' }
+import { themeFileOf } from './themeFile.ts'
+import { choiceFromTheme } from './themeTokens.ts'
+import type { Choice } from './themeTypes.ts'
+
+const checked = themeFileOf(day)
+if (!checked) throw new Error('Daybreak failed the theme gates.')
+const daybreak = checked
 
 type ThemeColor = Record<string, string>
 
 /** The built-in catalog the startup screen asks for before a space is chosen. */
-export function builtinThemes() {
-    const dark = day.dark.color
-    const light = day.light.color
-    return [
-        {
-            id: day.id,
-            name: day.name,
-            variants: [
-                {
-                    id: 'theme',
-                    name: 'Theme color',
-                    light: surfaces(light, true, false),
-                    dark: surfaces(dark, false, false),
-                    black: surfaces(dark, false, true),
-                },
-            ],
-        },
-    ]
+export function builtinThemes(): Choice[] {
+    return [choiceFromTheme(daybreak)]
+}
+
+export function builtinTheme() {
+    return daybreak
 }
 
 export function surfaces(source: ThemeColor, light: boolean, black: boolean) {

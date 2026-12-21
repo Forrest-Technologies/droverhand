@@ -98,6 +98,12 @@
       "enforcedBy": "BotService, when a bot is removed and its sandbox is retired"
     },
     {
+      "rule": "MaxSandboxTerminalsPerSandbox",
+      "setting": "16",
+      "isEnforced": true,
+      "enforcedBy": "Sandbox terminals, when a person opens a terminal"
+    },
+    {
       "rule": "AllowOpenSandboxNetwork",
       "setting": "true",
       "isEnforced": true,
@@ -108,6 +114,24 @@
       "setting": "true",
       "isEnforced": true,
       "enforcedBy": "SandboxBroker, on every use of a sandbox; RunExecutor, which offers no computer tool; BotService, when a bot or the space's bot defaults are saved; the bot editor's sandbox options"
+    },
+    {
+      "rule": "MaxSandboxWatchMinutes",
+      "setting": "240",
+      "isEnforced": true,
+      "enforcedBy": "The live sandbox screen, how long watching with no input keeps an idle sandbox awake"
+    },
+    {
+      "rule": "MaxSandboxScreenViewers",
+      "setting": "8",
+      "isEnforced": true,
+      "enforcedBy": "The live sandbox screen, when a viewer attaches"
+    },
+    {
+      "rule": "MaxSandboxScreenUpdatesPerSecond",
+      "setting": "15",
+      "isEnforced": true,
+      "enforcedBy": "The live sandbox screen, how often it asks the sandbox for a picture"
     },
     {
       "rule": "AllowLocalConnectors",

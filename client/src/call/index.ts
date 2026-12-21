@@ -4,6 +4,7 @@ export {
     browserAudioAvailable,
     classifyMediaError,
     createBrowserAvatar,
+    subscribeBrowserAvatar,
     createBrowserCallPorts,
     createBrowserMicrophone,
     createBrowserSpeaker,
@@ -32,6 +33,10 @@ export { callAuthHeaders, callSocketUrl, probeCall, sameCallScope } from './prob
 export type { CapturedScope, ProbeOutcome, ScopedSession } from './probe.ts'
 export { createLiveCall } from './lifecycle.ts'
 export { bindAppleMediaNative, createAppleCallPorts } from './applePorts.ts'
+export { bindAndroidVoiceNative, createAndroidAvatar, createAndroidCallPorts } from './androidPorts.ts'
+export type { AndroidAvatarPort, AndroidCallPorts, AndroidVoiceNative } from './androidPorts.ts'
+export { createAvatarSync } from './avatarSync.ts'
+export { acceptAvatarJpeg, readJpegSize } from './jpeg.ts'
 export type { AppleCallPorts, AppleMediaNative } from './applePorts.ts'
 export type { LiveCall, LiveCallOptions } from './lifecycle.ts'
 export type { AppleAvatarPort } from './appleAvatar.ts'
