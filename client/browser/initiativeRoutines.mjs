@@ -1,4 +1,5 @@
 // Opt-in, sample-only proof using the browser runner's signed-in loopback session.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -301,7 +302,7 @@ async function check(page, origin, width) {
     await alternate('Open Sample Scout routine, ' + routine.prompt)
     await fit('Edit routine')
     role = 'member'
-    await page.reload()
+    await reloadScreen(page, origin, '/crew/' + bot.id)
     await act('Settings')
     await act('Routines')
     await fit(routine.prompt)

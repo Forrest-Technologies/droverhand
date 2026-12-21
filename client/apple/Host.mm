@@ -5,11 +5,16 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 
+#ifdef DROVER_RUN_WIDGET
+#import "DroverRun-Swift.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 UITextView *DroverComposerField(UIView *root, BOOL focused);
 void DroverSendComposerReturn(NSString *text);
+BOOL DroverSendModifier(UIKeyModifierFlags flags);
 #ifdef __cplusplus
 }
 #endif
@@ -51,7 +56,8 @@ void DroverSendComposerReturn(NSString *text);
 - (NSArray<UIKeyCommand *> *)keyCommands {
   if (!DroverComposerField(self, YES)) return [super keyCommands];
   NSMutableArray *keys = [NSMutableArray array];
-  for (NSNumber *modifier in @[ @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+  for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+    if (!DroverSendModifier(modifier.unsignedIntegerValue)) continue;
     UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
                                             modifierFlags:modifier.unsignedIntegerValue
                                                    action:@selector(sendDraft:)];
@@ -64,7 +70,7 @@ void DroverSendComposerReturn(NSString *text);
 - (void)sendDraft:(UIKeyCommand *)key {
   UITextView *field = DroverComposerField(self, YES);
   if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||
-      (key.modifierFlags != UIKeyModifierCommand && key.modifierFlags != UIKeyModifierControl)) return;
+      !DroverSendModifier(key.modifierFlags)) return;
   DroverSendComposerReturn(field.text);
 }
 @end
@@ -103,6 +109,9 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
   (void)application;
   (void)launchOptions;
+#ifdef DROVER_RUN_WIDGET
+  [DroverRunController.shared clear:^{}];
+#endif
   DroverPushInstallNotificationDelegate();
   return YES;
 }

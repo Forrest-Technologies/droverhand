@@ -17,8 +17,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Create the first account on a new server](capabilities.md#accessfirst-run-setup) | Implemented | Missing | Implemented | Running server | From source, web | None | [first-run](work-packages.md#first-run) |
 | [Sign in, restore a session and sign out](capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
-| [Create an account where registration is open](capabilities.md#accessregistration) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
-| [Change a password or use a reset code](capabilities.md#accesspassword) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
+| [Create an account where registration is open](capabilities.md#accessregistration) | Missing | Missing | Missing | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
+| [Change a password or use a reset code](capabilities.md#accesspassword) | Missing | Missing | Missing | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
 | [Choose a server on a device](capabilities.md#accessserver-choice) | Implemented | Partial | Partial | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
 | [Switch between spaces](capabilities.md#accessspaces) | Missing | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Sign-ins made by the .NET server](capabilities.md#accesslegacy-sign-ins) | Implemented | Retired | Retired | Offline tests | No | None | None |
@@ -45,7 +45,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [See work handed to another bot and open it](capabilities.md#chatdelegation) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
-| [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
+| [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [settings-status](work-packages.md#settings-status) |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Partial | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 | [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Implemented | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 
@@ -57,8 +57,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Preview a file and save it to the device](capabilities.md#filespreview-save) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [files-projects](work-packages.md#files-projects) |
 | [Files exchanged with a bot](capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Paste or drop a file into the composer](capabilities.md#filespaste-drop) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
-| [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
-| [Share a file through the system sheet](capabilities.md#filesshare-out) | Implemented | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
+| [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
+| [Share a file through the system sheet](capabilities.md#filesshare-out) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
 
 ## Projects
 
@@ -78,7 +78,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Create, pause, move, duplicate and remove a bot](capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Implemented | Running server | From source, web | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Model, limits on output, reasoning, search and fallbacks](capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1846](https://github.com/Forrest-Technologies/droverhand/issues/1846) | None |
-| [Bot picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
+| [Bot character, picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Implemented | Sample in an app | From source, web | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Generated sprite animation](capabilities.md#botssprite-animation) | Implemented | Retired | Retired | Offline tests | No | None | None |
 | [Choose a live avatar for a bot](capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
@@ -157,13 +157,13 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Usage by bot and the costliest runs](capabilities.md#systemusage) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Implemented | Running server | From source, web | None | [settings-status](work-packages.md#settings-status) |
-| [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | None | No | None | [settings-status](work-packages.md#settings-status) |
+| [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | Sample in an app | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Navigation
 
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Open a screen from an address](capabilities.md#navdeep-links) | Implemented | Missing | Missing | None | No | None | [navigation](work-packages.md#navigation) |
+| [Open a screen from an address](capabilities.md#navdeep-links) | Implemented | Missing | Missing | Running server | No | None | [navigation](work-packages.md#navigation) |
 | [Tabs, side panels, back and wide layouts](capabilities.md#navshell) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 
 ## Developer tools
@@ -184,7 +184,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Offline tests, server only | No | None | [push](work-packages.md#push) |
+| [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Sample in an app | No | None | [push](work-packages.md#push) |
 | [Push on iPhone and Android through Expo](capabilities.md#pushexpo) | Not applicable | Implemented | Implemented | Offline tests | Preview | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856) | [push](work-packages.md#push) |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Missing | None | No | None | [push](work-packages.md#push) |
 | [Run status and actions outside the app](capabilities.md#pushlive-run-status) | Implemented | Missing | Missing | None | No | [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666) | [push](work-packages.md#push) |
@@ -194,7 +194,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Browser app served by the server](capabilities.md#hostweb-bundle) | Implemented | Implemented | Implemented | Running server | From source | [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |
-| [Install the browser app and update it in place](capabilities.md#hostweb-install) | Implemented | Missing | Missing | None | No | None | [web-install](work-packages.md#web-install) |
+| [Install the browser app and update it in place](capabilities.md#hostweb-install) | Implemented | Missing | Missing | Sample in an app | No | None | [web-install](work-packages.md#web-install) |
 | [Android app host](capabilities.md#hostandroid) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840) | None |
 | [iPhone and iPad app host](capabilities.md#hostios) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | None |
 | [Mac app host](capabilities.md#hostcatalyst) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |

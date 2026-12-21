@@ -47,7 +47,7 @@ function createBrowserPlatformFetch(host: {
             headers,
             body: init.body,
             redirect: 'manual',
-            credentials: 'include',
+            credentials: init.credentials === 'omit' ? 'omit' : 'include',
             signal: init.signal,
         })
         return response as AttachmentPlatformResponse & FetchResponse

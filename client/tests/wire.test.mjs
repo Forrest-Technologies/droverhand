@@ -10,6 +10,7 @@ test('an origin is the https server, or loopback http, and nothing else', () => 
     assert.equal(parseOrigin('https://example.com/'), 'https://example.com')
     assert.equal(parseOrigin('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
     assert.equal(parseOrigin('http://localhost'), 'http://localhost')
+    assert.equal(parseOrigin('http://[::1]:8080'), 'http://[::1]:8080')
     assert.throws(() => parseOrigin('http://example.com'), /HTTPS origin/)
     assert.throws(() => parseOrigin('https://user:secret@example.com'), /username or password/)
     assert.throws(() => parseOrigin('https://example.com/api'), /only the origin/)

@@ -25,6 +25,7 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY licenses/allowed.json licenses/allowed.json
+COPY assets/brandkit/03-platforms/web assets/brandkit/03-platforms/web
 COPY client client
 RUN install -d /web \
     && npm ci --prefix client --ignore-scripts --no-audit --no-fund \

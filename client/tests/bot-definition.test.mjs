@@ -651,3 +651,21 @@ function createInput() {
         requestId: ids.request,
     }
 }
+
+test('character edits use the avatar conflict check and leave other definition fields alone', () => {
+    const character = { family: 'orbit', color: 'jade', expression: 'bright', tilt: 'level' }
+    const saved = readBotDetail(detail({ avatar: { emoji: 'S', fileId: null } }))
+    const edits = editsFromAction({ symbol: '', avatar: { character } })
+    const plan = planSave(saved, saved, edits)
+    assert.equal(plan.ok, true)
+    assert.deepEqual(plan.body.avatar, { ...saved.avatar, emoji: null, character })
+    assert.equal(plan.body.modelSettings, null)
+    assert.equal(plan.body.simliFaceId, null)
+    const reloaded = readBotDetail({ ...saved, avatar: plan.body.avatar })
+    assert.deepEqual(toCrewDefinition(draftFrom(reloaded)).character, character)
+    assert.equal(updateRequest(reloaded, { instructions: 'New instructions' }).avatar, null)
+    assert.deepEqual(updateRequest(reloaded, { avatar: { emoji: 'S' } }).avatar.character, character)
+    assert.equal(updateRequest(reloaded, { avatar: { character: null } }).avatar.character, null)
+    assert.deepEqual(planSave(saved, reloaded, { avatar: { character: { ...character, tilt: 'left' } } }),
+        { ok: false, fields: ['avatar'] })
+})

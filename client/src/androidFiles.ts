@@ -43,7 +43,7 @@ function pickRequest(purpose: PickFileRequest['purpose']): PickFileRequest {
     return { mimeTypes: ['*/*'], purpose }
 }
 
-function androidHandle(native: AndroidFilesNative, picked: PickedAndroidFile): HostPickedFile {
+export function androidHandle(native: AndroidFilesNative, picked: PickedAndroidFile): HostPickedFile {
     if (!picked.id || !picked.name) throw new Error('The file could not be read.')
     let released = false
     return {
@@ -74,7 +74,7 @@ function androidHandle(native: AndroidFilesNative, picked: PickedAndroidFile): H
     }
 }
 
-function encodeBase64(bytes: Uint8Array): string {
+export function encodeBase64(bytes: Uint8Array): string {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
     let out = ''
     for (let index = 0; index < bytes.byteLength; index += 3) {

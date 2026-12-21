@@ -29,6 +29,7 @@ export type AppleMediaNative = {
     requestMicrophone(): Promise<string>
     openSpeaker(): Promise<void>
     openMicrophone(): Promise<string>
+    decodeSpeech?(audioBase64: string, contentType: string): Promise<string>
     subscribe?(listener: (event: AppleMediaEvent) => void): () => void
 }
 
@@ -86,6 +87,7 @@ type NativeModuleShape = {
     requestMicrophone?: () => Promise<string>
     openSpeaker?: () => Promise<void>
     openMicrophone?: () => Promise<string>
+    decodeSpeech?: (audioBase64: string, contentType: string) => Promise<string>
 }
 
 type EmitterShape = {
@@ -147,6 +149,10 @@ export function bindAppleMediaNative(module: NativeModuleShape | undefined, emit
         },
         async openMicrophone() {
             return (await module.openMicrophone?.()) ?? 'failed'
+        },
+        async decodeSpeech(audioBase64, contentType) {
+            if (!module.decodeSpeech) throw new Error('Apple speech decode is unavailable on this host.')
+            return await module.decodeSpeech(audioBase64, contentType)
         },
         subscribe(listener) {
             if (!emitter) return () => {}
@@ -214,6 +220,9 @@ function missingNative(): AppleMediaNative {
         },
         async openMicrophone() {
             return 'failed'
+        },
+        async decodeSpeech() {
+            throw new Error('Apple speech decode is unavailable on this host.')
         },
     }
 }

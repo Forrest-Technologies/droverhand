@@ -1011,17 +1011,18 @@ and uses the browser decoder for encoded clips. A new clip in the tab, session r
 playback.
 
 The React Apple and Android playback adapter (`client/src/nativeSpeechPlayback.ts`) plays one reply or voice
-sample through the live call's speaker ports. It accepts 24 kHz mono signed 16-bit PCM only and refuses MP3,
-WAV and Opus, so a caller asks for `pcm`. The server can still answer a `pcm` request with another format:
-Groq connections always return WAV, and long text on a host other than OpenAI returns MP3
-([15-model-providers.md](15-model-providers.md#voice)). Those replies cannot be played by this adapter. It
-writes 100 ms pieces at most three seconds ahead of the played clock, because the Android queue drops its
-oldest piece when full and the Apple clock trails by the output latency. A clip ends only after it has been
-heard, and a speaker that stops advancing for five seconds or reports an interruption fails the playback. A
-session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
-they close. Playback and dictation exclude each other even while loading audio or awaiting permission.
-Playback never opens the microphone and refuses an engine that is already open. Android plays it
-on the call's audio route and volume.
+sample through the live call's speaker ports. PCM is played as 24 kHz mono signed 16-bit audio. A caller still
+asks for `pcm`, but the server can answer with another format: Groq connections always return WAV, and long
+text on a host other than OpenAI returns MP3 ([15-model-providers.md](15-model-providers.md#voice)). Those
+clips are decoded in memory to the call format, WAV through the platform reader and MP3 through the platform
+decoder, then played on the same speaker ports. Opus is refused. Decode happens before the speaker opens, and
+a stop, session reset or replacement during decode never starts playback. It writes 100 ms pieces at most
+three seconds ahead of the played clock, because the Android queue drops its oldest piece when full and the
+Apple clock trails by the output latency. A clip ends only after it has been heard, and a speaker that stops
+advancing for five seconds or reports an interruption fails the playback. A session reset or a new clip stops
+it. A call stops it before building its ports and keeps the engine until they close. Playback and dictation
+exclude each other even while loading audio or awaiting permission. Playback never opens the microphone and
+refuses an engine that is already open. Android plays it on the call's audio route and volume.
 
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 

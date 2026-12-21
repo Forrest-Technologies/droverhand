@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react'
 import { Keyboard, Platform, ScrollView, View, useWindowDimensions } from 'react-native'
 import { Button, Icon, Input, T, s } from './ui'
-import { useTheme } from './theme'
-import { findSections, sections, type Section, type Summaries } from './editorSections'
+import { editor as e, useTheme } from './theme'
+import { findSections, groups, sections, type Section, type Summaries } from './editorSections'
 
 const marks = {
     profile: 'Pencil',
@@ -59,7 +59,7 @@ export default function BotProfile({
     const { fontScale } = useWindowDimensions()
     const [width, measure] = useState(0)
     const [query, search] = useState('')
-    const split = width / fontScale >= 576
+    const split = width / fontScale >= e.split
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
     const matches = findSections(query, summaries).filter(
@@ -77,7 +77,7 @@ export default function BotProfile({
     }
     return (
         <View
-            style={[s.fill, { width: '100%', maxWidth: 1040, alignSelf: 'center' }]}
+            style={[s.fill, { width: '100%', maxWidth: e.maxWidth, alignSelf: 'center' }]}
             onLayout={({ nativeEvent }) => measure(nativeEvent.layout.width)}
         >
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -110,45 +110,51 @@ export default function BotProfile({
                               ? {
                                     flexGrow: 0,
                                     flexShrink: 0,
-                                    width: Math.min(width * 0.43, 360),
-                                    borderRightWidth: 1,
+                                    width: Math.min(width * e.railRatio, e.navigation),
+                                    borderRightWidth: e.hairline,
                                     borderColor: c.line,
                                 }
                               : s.fill
                     }
                     contentContainerStyle={s.inset}
                 >
-                    {matches.includes('profile') && (
-                        <Button
-                            disabled={locked}
-                            ref={selected === 'profile' ? origin : undefined}
-                            title={['Edit profile', name, handle, summaries.profile.slice(0, 110)].join(
-                                ', ',
+                    {(matches.includes('profile') || matches.includes('look')) && (
+                        <View style={[s.row, { alignItems: 'stretch' }]}>
+                            {matches.includes('look') && (
+                                <Button
+                                    ref={selected === 'look' ? origin : undefined}
+                                    disabled={locked}
+                                    title={'Look, ' + summaries.look}
+                                    active={active === 'look'}
+                                    style={{
+                                        flex: matches.includes('profile') ? undefined : 1,
+                                        padding: e.gap,
+                                        backgroundColor: active === 'look' ? c.over : surface ?? c.panel,
+                                    }}
+                                    press={() => go('look')}
+                                >
+                                    {portrait}
+                                    <T kind="sub" color={c.intent}>Look</T>
+                                </Button>
                             )}
-                            active={active === 'profile'}
-                            style={[
-                                s.row,
-                                {
-                                    paddingHorizontal: 8,
-                                    paddingVertical: 8,
-                                    backgroundColor:
-                                        active === 'profile' ? c.over : (surface ?? c.panel),
-                                },
-                            ]}
-                            press={() => go('profile')}
-                        >
-                            {portrait}
-                            <View style={[s.fill, { gap: 4 }]}>
-                                <T kind="chatName" one>
-                                    {name}
-                                </T>
-                                <T kind="sub" one>
-                                    @{handle}
-                                </T>
-                                <T lines={2}>{summaries.profile}</T>
-                            </View>
-                            <Icon name={marks.profile} color={c.sub} size={18} />
-                        </Button>
+                            {matches.includes('profile') && (
+                                <Button
+                                    disabled={locked}
+                                    ref={selected === 'profile' ? origin : undefined}
+                                    title={['Edit profile', name, handle, summaries.profile.slice(0, 110)].join(', ')}
+                                    active={active === 'profile'}
+                                    style={[s.row, s.fill, { padding: e.gap }]}
+                                    press={() => go('profile')}
+                                >
+                                    <View style={[s.fill, { gap: e.small }]}>
+                                        <T kind="chatName" one>{name}</T>
+                                        <T kind="sub" one>@{handle}</T>
+                                        <T lines={2}>{summaries.profile}</T>
+                                    </View>
+                                    <Icon name={marks.profile} color={c.sub} size={e.compact} />
+                                </Button>
+                            )}
+                        </View>
                     )}
                     <Input
                         label="Find a setting"
@@ -168,37 +174,33 @@ export default function BotProfile({
                             <Button title="Clear search" press={() => search('')} />
                         </View>
                     )}
-                    <View>
-                        {matches
-                            .filter((key) => key !== 'profile')
-                            .map((key) => (
-                                <Button
-                                    disabled={locked}
-                                    ref={selected === key ? origin : undefined}
-                                    key={key}
-                                    title={sections[key][0] + ', ' + summaries[key].slice(0, 110)}
-                                    active={active === key}
-                                    press={() => go(key)}
-                                    style={[
-                                        s.item,
-                                        {
-                                            borderBottomWidth: active === key ? 0 : 1,
-                                            borderColor: c.line,
-                                            borderRadius: active === key ? s.button.borderRadius : 0,
-                                        },
-                                    ]}
-                                >
-                                    <Icon name={marks[key]} color={c.sub} size={20} />
-                                    <View style={[s.fill, { gap: 4 }]}>
-                                        <T kind="name">{sections[key][0]}</T>
-                                        <T kind="sub" one>
-                                            {summaries[key]}
-                                        </T>
-                                    </View>
-                                    <Icon name="Next" color={c.sub} size={16} />
-                                </Button>
-                            ))}
-                    </View>
+                    {groups.map(([title, keys]) => {
+                        const visible = keys.filter(key => matches.includes(key))
+                        if (!visible.length) return null
+                        return (
+                            <View key={title} style={{ gap: e.small }}>
+                                {!query.trim() && <T kind="sub">{title}</T>}
+                                {visible.map(key => (
+                                    <Button
+                                        disabled={locked}
+                                        ref={selected === key ? origin : undefined}
+                                        key={key}
+                                        title={sections[key][0] + ', ' + summaries[key].slice(0, 110)}
+                                        active={active === key}
+                                        press={() => go(key)}
+                                        style={[s.item, { padding: e.gap }]}
+                                    >
+                                        <Icon name={marks[key]} color={active === key ? c.intent : c.sub} size={e.icon} />
+                                        <View style={s.fill}>
+                                            <T kind="name">{sections[key][0]}</T>
+                                            <T kind="sub" one>{summaries[key]}</T>
+                                        </View>
+                                        {!split && <Icon name="Next" color={c.sub} size={e.compact} />}
+                                    </Button>
+                                ))}
+                            </View>
+                        )
+                    })}
                 </ScrollView>
                 {active && (
                     <ScrollView

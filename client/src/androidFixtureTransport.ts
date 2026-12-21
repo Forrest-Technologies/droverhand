@@ -1,3 +1,4 @@
+import { readServerAddress } from './serverAddress.ts'
 import day from '../assets/daybreak.json' with { type: 'json' }
 import type {
     Activity,
@@ -17,15 +18,7 @@ import type {
 } from './client'
 import type { Attachment } from './parts'
 import type { Appearance, Choice, Colors } from './theme'
-import type { ChatPreferences } from './typing'
-
-const DEFAULT_TYPING: ChatPreferences = {
-    busy: 'queue',
-    scrolling: 'PauseAtStart',
-    width: 'Standard',
-    layout: 'Theme',
-    time: 'TwelveHour',
-}
+import { defaults as DEFAULT_TYPING, type ChatPreferences } from './typing.ts'
 
 export type FixtureSecureStorage = {
     status: () => Promise<{ available: boolean; sessionOnly: boolean }>
@@ -594,6 +587,11 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
         switch (action) {
             case 'themes':
                 return themes as T
+
+            case 'checkServer': {
+                const { origin } = readServerAddress(String(args.address ?? ''))
+                return { address: normalizeOrigin(origin) } as T
+            }
 
             case 'address': {
                 const stored = await host.secureStorage.get(ADDRESS_KEY)

@@ -78,6 +78,7 @@ object AndroidFileStaging {
         maxBytes: Long,
         purpose: String,
         stream: InputStream,
+        checkCancelled: () -> Unit = {},
         idGenerator: () -> String = { "android-file-" + UUID.randomUUID().toString() },
     ): StagedFileResult {
         val safeName = sanitizeDisplayName(rawName)
@@ -106,6 +107,7 @@ object AndroidFileStaging {
         try {
             targetFile.outputStream().use { out ->
                 while (true) {
+                    checkCancelled()
                     val read = stream.read(chunk)
                     if (read <= 0) break
                     totalBytes += read
@@ -114,6 +116,7 @@ object AndroidFileStaging {
                         return problemResult("This file is larger than the ${effectiveLimit / (1024 * 1024)} MB limit.")
                     }
                     out.write(chunk, 0, read)
+                    if (purpose == "share") continue
                     if (kind == "image" && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
                         previewBuffer.write(chunk, 0, read)
                     } else if (kind == "text" && previewBuffer.size() < MAX_TEXT_PREVIEW_CHARS * 4) {
@@ -130,10 +133,10 @@ object AndroidFileStaging {
         var previewText: String? = null
         var previewCut = false
 
-        if (kind == "image" && mime in PREVIEWABLE_IMAGE_TYPES && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
+        if (purpose != "share" && kind == "image" && mime in PREVIEWABLE_IMAGE_TYPES && totalBytes <= MAX_IMAGE_PREVIEW_BYTES) {
             val encoded = Base64.getEncoder().encodeToString(previewBuffer.toByteArray())
             previewDataUri = "data:$mime;base64,$encoded"
-        } else if (kind == "text") {
+        } else if (purpose != "share" && kind == "text") {
             val decoded = String(previewBuffer.toByteArray(), StandardCharsets.UTF_8)
             if (decoded.length > MAX_TEXT_PREVIEW_CHARS || totalBytes > previewBuffer.size()) {
                 previewText = decoded.take(MAX_TEXT_PREVIEW_CHARS)

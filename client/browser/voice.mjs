@@ -9,7 +9,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildStaticWeb, html } from './build.mjs'
+import { buildStaticWeb } from './build.mjs'
+import { sampleShell } from './sampleShell.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 
 const sampleEmail = 'sample.voice.1848@example.test'
@@ -67,7 +68,7 @@ export async function runBrowserVoiceProof(owned = { work: null, server: null, b
     await new Promise((resolve) => fixture.server.listen(0, '127.0.0.1', resolve))
     const origin = `http://127.0.0.1:${fixture.server.address().port}`
     fixture.origin = origin
-    fixture.serve = { html: html(), bundle: await fs.readFile(path.join(built.out, 'app.js')) }
+    fixture.serve = await sampleShell(built.out)
 
     const { chromium } = await loadPlaywright()
     const fakeMicWav = path.join(owned.work, 'fake-mic.wav')
@@ -621,7 +622,7 @@ async function createVoiceSampleServer(password) {
         origin: '',
         state,
         server: null,
-        serve: { html: '', bundle: Buffer.alloc(0) },
+        serve: null,
         resetCounters() {
             state.capabilitiesRequests = []
             state.probeRequests = []
@@ -638,21 +639,7 @@ async function createVoiceSampleServer(password) {
         response.setHeader('Cache-Control', 'no-store')
         const url = new URL(request.url ?? '/', 'http://127.0.0.1')
         try {
-            if (url.pathname === '/' || url.pathname === '/index.html') {
-                response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-                response.end(fixture.serve.html)
-                return
-            }
-            if (url.pathname === '/app.js') {
-                response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-                response.end(fixture.serve.bundle)
-                return
-            }
-            if (url.pathname === '/favicon.ico') {
-                response.writeHead(204)
-                response.end()
-                return
-            }
+            if (fixture.serve(request, response, url.pathname)) return
             await handleApi(request, response, url, {
                 password,
                 spaceId,
@@ -715,6 +702,9 @@ async function handleApi(request, response, url, fixture) {
         json(response, 200, sessionBody(fixture))
         return
     }
+    if (url.pathname === '/api/register' && request.method === 'GET') {
+        return json(response, 200, { termsVersion: 'sample' })
+    }
     if (url.pathname === '/api/setup') {
         json(response, 404, {})
         return
@@ -746,6 +736,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/themes` && request.method === 'GET') return json(response, 200, [])
     if (url.pathname === `${space}/voice/options` && request.method === 'GET') {
         const empty = { sources: [] }
         return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })

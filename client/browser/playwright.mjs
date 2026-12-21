@@ -68,3 +68,12 @@ export async function chromiumPath() {
     }
     throw new Error('Chromium is unavailable. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE.')
 }
+
+// Exercise the sample host's page fallback at the actual bookmark.
+export async function reloadScreen(page, origin, pathname) {
+    const url = origin + pathname
+    await page.waitForURL(url)
+    const response = await page.reload()
+    assert.equal(response.status(), 200)
+    assert.equal(page.url(), url)
+}

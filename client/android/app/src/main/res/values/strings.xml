@@ -4,4 +4,10 @@
     <string name="drover_push_channel_name">Activity</string>
     <string name="drover_push_default_title">DroverHand</string>
     <string name="drover_push_default_text">You have new activity.</string>
+    <string name="run_status_channel">Active runs</string>
+    <string name="run_status_running">Bot is working</string>
+    <string name="run_status_follow">Open DroverHand to follow progress.</string>
+    <string name="run_status_waiting">Bot is waiting</string>
+    <string name="run_status_review">Open DroverHand to see what’s needed.</string>
+    <string name="run_status_public">Open DroverHand</string>
 </resources>

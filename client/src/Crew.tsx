@@ -1,5 +1,5 @@
 import SandboxConsole from './SandboxConsole'
-import Initiative from './Initiative'
+import Initiative, { InitiativePanel } from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
@@ -25,7 +25,7 @@ import { SettingSwitch, Button, Characters, Face, Input, Row, T, Problem, s, Ico
 import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
 import { characterIndex } from './poses'
-import { useTheme } from './theme'
+import { editor, useTheme } from './theme'
 import { type Bot, type Request, type Connection, failure } from './client'
 import ModelPicker from './ModelPicker'
 import {
@@ -48,12 +48,14 @@ import BotProfile from './BotProfile'
 import { Editor as PreferencesEditor } from './Preferences'
 import { sections, type Section } from './editorSections'
 import ReplyStyle from './ReplyStyle'
-import Expressions from './Expressions'
+import LookEditor, { type LookDraft } from './LookEditor'
+import { characterName, sameCharacter } from './character'
 
 type Props = {
     beforeLeave: Guard
     manage: boolean
-    configuring?: { bot: Bot; routine?: string }
+    panel?: CrewPanel
+    setPanel: (panel?: CrewPanel) => void
     space: string
     role: string
     origin: string
@@ -65,6 +67,7 @@ type Props = {
     git: () => void
     connections: () => void
 }
+export type CrewPanel = Panel | { view: 'initiative'; bot: Bot }
 type Panel =
     | { view: 'create' }
     | { view: 'console'; bot: Bot }
@@ -73,7 +76,8 @@ const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     beforeLeave,
     manage,
-    configuring,
+    panel,
+    setPanel,
     space,
     role,
     origin,
@@ -85,9 +89,6 @@ export default function Crew({
     git,
     connections,
 }: Props) {
-    const [panel, setPanel] = useState<Panel | undefined>(
-        manage && configuring ? { view: 'edit', ...configuring, behavior: !configuring.routine } : undefined,
-    )
     const c = useTheme(),
         { width } = useWindowDimensions()
     const characters = React.useContext(Characters)
@@ -98,6 +99,7 @@ export default function Crew({
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
     useBackAction(manage && panel?.view === 'tools', back)
+    if (panel?.view === 'initiative') return <InitiativePanel bot={panel.bot} request={request} close={back} />
     if (panel?.view === 'console') return (
         <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, back, git }}
             edit={() => setPanel({ view: 'edit', bot: panel.bot, sandbox: true })} />
@@ -154,7 +156,7 @@ export default function Crew({
                         <View style={{ flexDirection: 'row', gap: 16 }}>
                             {row.map(({ bot: b, depth, count }) => {
                                 const parent = bots.find((p) => p.id === b.parentBotId)
-                                const colors = c.characters?.[characters.get(b.id) ?? characterIndex(b.id)]
+                                const colors = b.character ? undefined : c.characters?.[characters.get(b.id) ?? characterIndex(b.id)]
                                 const compact = width < 390
                                 const inset = paired ? 0 : Math.min(depth, 3) * (compact ? 14 : 20)
                                 const tone = colors?.accent ?? c.live
@@ -265,7 +267,7 @@ export default function Crew({
                                                         Chat
                                                     </T>
                                                 </Button>
-                                                <Initiative bot={b} request={request} />
+                                                <Initiative bot={b} request={request} launch={() => setPanel({ view: 'initiative', bot: b })} />
                                                 <Button title={'Sandbox for ' + b.name} press={() => setPanel({ view: 'console', bot: b })}>
                                                     <T color={c.sub}>Sandbox</T>
                                                 </Button>
@@ -375,7 +377,13 @@ function Profile({
     const [providers, setProviders] = useState<Connection[]>([]),
         [key, setKey] = useState('')
     const [generating, generate] = useState(false)
-    const [picture, preview] = useState<string | null>()
+    const [draft, setDraft] = useState<LookDraft>({ symbol: '' })
+    const { picture, symbol, character } = draft
+    function changeLook(value: LookDraft) {
+        setDraft(value)
+        cannotRead(false)
+        setError('')
+    }
     const [choosing, selecting] = useState(false),
         [broken, cannotRead] = useState(false)
     async function choosePicture() {
@@ -386,9 +394,7 @@ function Profile({
             const result = await request<{ problem?: string; uri?: string } | null>('choosePortrait')
             if (result?.problem) setError(result.problem)
             if (result?.uri) {
-                preview(result.uri)
-                cannotRead(false)
-                setSymbol('')
+                changeLook({ picture: result.uri, character, symbol: '' })
             }
         } catch (e) {
             setError(failure(e))
@@ -396,13 +402,6 @@ function Profile({
             selecting(false)
         }
     }
-    function chooseSymbol(value: string) {
-        preview(null)
-        setError('')
-        cannotRead(false)
-        setSymbol(value)
-    }
-    const [symbol, setSymbol] = useState('')
     const [editedLimits, limits] = useState<LimitEdit>({})
     const [fields, setFields] = useState<Fields>({})
     const [behavior, modify] = useState<Partial<Behavior>>({})
@@ -468,9 +467,7 @@ function Profile({
                 setHandle(details.handle)
                 limits({})
                 setFields({})
-                preview(undefined)
-                cannotRead(false)
-                setSymbol(details.emoji ?? '')
+                changeLook({ symbol: details.emoji ?? '', character: details.character })
                 modify({})
                 setName(details.name)
                 setDescription(details.descriptionForBots)
@@ -572,6 +569,7 @@ function Profile({
     }
     const callProblem = calls?.voiceProblem || calls?.faceProblem
     const identity = editHandle(original?.handle ?? '', handle)
+    const characterChanged = !sameCharacter(original?.character, character)
     const change = original
         ? {
               ...identity.patch,
@@ -584,6 +582,7 @@ function Profile({
               ...patch(original, name, description, instructions, approval),
               ...botModelChange(original, connection, model),
               ...botPreferences(original, behavior, symbol),
+              ...(characterChanged && { avatar: { character: character ?? null } }),
               ...portraitEdit(original, picture, symbol),
           }
         : {}
@@ -893,27 +892,28 @@ function Profile({
     const problem = !!error && (
         <Problem text={error} retry={!key && !original ? () => retry((a) => a + 1) : undefined} />
     )
-    const portrait =
-        bot &&
+    const portraitAt = (size: number) => bot &&
         (picture && !broken ? (
             <Image
                 accessibilityLabel="Picture preview"
                 source={{ uri: picture }}
                 resizeMode="cover"
                 onError={() => cannotRead(true)}
-                style={{ width: 76, height: 76, borderRadius: 38 }}
+                style={{ width: size, height: size, borderRadius: size / 2 }}
             />
         ) : (
             <Face
                 bot={{
                     ...bot,
                     fileId: picture === undefined ? original?.fileId : undefined,
-                    emoji: symbol.trim(),
+                    emoji: picture === undefined ? original?.emoji : symbol.trim(),
+                    character,
                 }}
                 full
-                size={76}
+                size={size}
             />
         ))
+    const portrait = portraitAt(editor.profile)
     const naming = (
         <>
             <T kind="name">Name</T>
@@ -984,7 +984,8 @@ function Profile({
                 />
             )
         }
-        const surface = c.characters?.[characters.get(bot.id) ?? characterIndex(bot.id)]?.surface
+        const originalIndex = characters.get(bot.id) ?? characterIndex(bot.id)
+        const surface = character ? c.panel : c.characters?.[originalIndex]?.surface
         const current = { ...original, ...behavior }
         const look = original.sheetFileId
             ? 'Animated character'
@@ -992,7 +993,7 @@ function Profile({
               ? 'Picture'
               : symbol.trim()
                 ? 'Symbol'
-                : 'Drawn character'
+                : character ? characterName(character) : 'Original drawing'
         const manager = bots.find((b) => b.id === parent)
         const reports = manager
             ? 'Reports to ' + manager.name
@@ -1116,86 +1117,30 @@ function Profile({
                 case 'look':
                     return (
                         <>
-                            <View style={s.center}>{portrait}</View>
-                            {look === 'Drawn character' && <Expressions bot={bot} />}
-                            {original.liveFace || original.sheetFileId ? (
-                                <T>
-                                    This editor keeps the saved look for bots with live avatars or animated
-                                    characters.
-                                </T>
-                            ) : (
-                                <>
-                                    <T kind="name">Picture for this bot</T>
-                                    <T kind="sub">
-                                        Save to share this look with the space. Pictures are cropped to a
-                                        square.
-                                    </T>
-                                    <Button
-                                        title={choosing ? 'Choosing…' : 'Choose picture'}
-                                        disabled={saving || choosing}
-                                        press={choosePicture}
-                                    />
-                                    <Button title="Generate a picture" disabled={saving || choosing}
-                                        press={() => generate(true)} />
-                                    {generating && (
-                                        <GeneratePortrait bot={bot.id} {...{ request, connections }}
-                                            close={() => generate(false)}
-                                            stage={uri => {
-                                                preview(uri)
-                                                cannotRead(false)
-                                                setSymbol('')
-                                                setError('')
-                                                generate(false)
-                                            }}
-                                        />
-                                    )}
-                                    {broken && (
-                                        <T color={c.error}>
-                                            Couldn’t read that picture. Choose a different file.
-                                        </T>
-                                    )}
-                                    {picture !== undefined && (
-                                        <Button
-                                            title="Revert look"
-                                            disabled={saving}
-                                            press={() => {
-                                                preview(undefined)
-                                                cannotRead(false)
-                                                setSymbol(original?.emoji ?? '')
-                                                setError('')
-                                            }}
-                                        />
-                                    )}
-                                    <T kind="name">Bot symbol</T>
-                                    <View style={wrap}>
-                                        {['🌿', '🛠️', '🪐', '🧭', '🦊', '🔭'].map((v) => (
-                                            <Button
-                                                key={v}
-                                                title={v}
-                                                disabled={saving || choosing}
-                                                active={symbol === v}
-                                                press={() => chooseSymbol(v)}
-                                            />
-                                        ))}
-                                    </View>
-                                    <Input
-                                        label="Custom symbol"
-                                        maxLength={16}
-                                        autoCorrect={false}
-                                        autoCapitalize="none"
-                                        value={symbol}
-                                        editable={!saving && !choosing}
-                                        onChangeText={chooseSymbol}
-                                    />
-                                    <Button
-                                        title="Use drawn character"
-                                        active={
-                                            !symbol && !picture && (!original?.fileId || picture === null)
-                                        }
-                                        disabled={saving || choosing}
-                                        press={() => chooseSymbol('')}
-                                    />
-                                </>
+                            <LookEditor
+                                bot={{ ...bot, fileId: original.fileId, emoji: original.emoji, character: original.character }}
+                                draft={draft}
+                                preview={portraitAt}
+                                originalIndex={originalIndex}
+                                change={changeLook}
+                                revert={characterChanged || 'symbol' in change || 'portrait' in change
+                                    ? () => changeLook({ symbol: original.emoji ?? '', character: original.character })
+                                    : undefined}
+                                choose={choosePicture}
+                                generate={() => generate(true)}
+                                choosing={choosing}
+                                locked={saving || choosing}
+                                broken={broken}
+                                protectedLook={!!(original.liveFace || original.sheetFileId)}
+                            />
+                            {generating && (
+                                <GeneratePortrait bot={bot.id} {...{ request, connections }}
+                                    close={() => generate(false)}
+                                    stage={uri => {
+                                        changeLook({ picture: uri, symbol: '', character })
+                                        generate(false)
+                                    }}
+                                />
                             )}
                         </>
                     )

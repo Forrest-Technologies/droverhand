@@ -782,6 +782,12 @@ class Bots:
                 ):
                     raise BotProblem("The avatar picture must be a square PNG, JPEG, or WebP file.")
                 avatar.update(emoji=request.avatar.emoji, fileId=str(picture) if picture else None)
+                # Older editors never send character. Only an explicit null restores the default.
+                if "character" in request.avatar.model_fields_set:
+                    if request.avatar.character is None:
+                        avatar.pop("character", None)
+                    else:
+                        avatar["character"] = request.avatar.character.model_dump()
             if request.simliFaceId is not None:
                 face = request.simliFaceId.strip().lower()
                 if face:

@@ -41,7 +41,15 @@ class SpriteSheetBody(WireModel):
     states: dict[str, list[SpriteFrameBody]]
 
 
+class BotCharacter(WireModel):
+    family: Literal["beacon", "fox", "orbit", "sprout"]
+    color: Literal["amber", "coral", "rose", "iris", "sky", "jade"]
+    expression: Literal["bright", "curious", "happy", "wink"]
+    tilt: Literal["left", "level", "right"]
+
+
 class BotAvatarBody(WireModel):
+    character: BotCharacter | None = Field(default=None, exclude_if=lambda value: value is None)
     emoji: str | None = None
     fileId: WireUuid | None = None
     sheetFileId: WireUuid | None = None

@@ -40,6 +40,7 @@ Add every `.h` and `.mm` file in this directory to the iOS and Mac Catalyst targ
 - `DroverCapture.h` / `DroverCapture.mm`
 - `DroverAvatar.h` / `DroverAvatar.mm`
 - `DroverAudioGraph.h` / `DroverAudioGraph.mm`
+- `DroverSpeechDecode.h` / `DroverSpeechDecode.mm`
 - `DroverMediaModule.mm`
 - `DroverAvatarView.mm`
 
@@ -86,7 +87,7 @@ From `client/apple/Media`:
 ./compile.sh
 ```
 
-That builds and runs `MediaCoreTests` on macOS without opening a microphone, then compiles the core and audio graph for the iOS simulator, an iOS device, and Mac Catalyst. To compile the React Native modules as well, set `DROVER_RN_SDK` to a React Native Apple SDK root that contains `core/React.xcframework`.
+That builds and runs `MediaCoreTests` on macOS without opening a microphone, then compiles the core and audio graph for the iOS simulator, an iOS device, and Mac Catalyst. The core checks decode synthetic WAV and MP3 clips to 24 kHz mono PCM in memory. To compile the React Native modules as well, set `DROVER_RN_SDK` to a React Native Apple SDK root that contains `core/React.xcframework`.
 
 From `client/`:
 

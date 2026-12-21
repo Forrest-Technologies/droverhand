@@ -10,6 +10,7 @@ core=(
   "$root/DroverPlayback.mm"
   "$root/DroverCapture.mm"
   "$root/DroverAvatar.mm"
+  "$root/DroverSpeechDecode.mm"
 )
 graph=(
   "$root/DroverAudioGraph.mm"

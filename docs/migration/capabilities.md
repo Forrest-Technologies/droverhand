@@ -42,36 +42,42 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.registration
 
-**Create an account where registration is open.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Create an account where registration is open.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either, so this is new work, not a regression.
+- Gap: Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
 - Server operations: `GetRegistrationStatus`, `Register`
+- Client actions: `registrationStatus`, `register`
 - Related issues: [#583](https://github.com/Forrest-Technologies/droverhand/issues/583), [#517](https://github.com/Forrest-Technologies/droverhand/issues/517)
 
 ### access.password
 
-**Change a password or use a reset code.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Change a password or use a reset code.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
 - Server operations: `ChangePassword`, `ResetPassword`
+- Client actions: `changePassword`, `resetPassword`
 - Related issues: [#584](https://github.com/Forrest-Technologies/droverhand/issues/584)
 
 ### access.server-choice
 
 **Choose a server on a device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
+- Gap: Wave 49 checks the address before requesting credentials. Verify real device connections and add version compatibility reporting.
 - Work package: [accounts](work-packages.md#accounts)
 - Web: Not applicable. The page always uses the server that served it.
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
-- Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs)
-- Current source: [client/src/App.tsx](../../client/src/App.tsx)
+- Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs), [client/tests/server-choice.test.mjs](../../client/tests/server-choice.test.mjs), [client/tests/server-check.test.mjs](../../client/tests/server-check.test.mjs), [client/browser/serverChoice.mjs](../../client/browser/serverChoice.mjs)
+- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/ServerChoice.tsx](../../client/src/ServerChoice.tsx), [client/src/serverCheck.ts](../../client/src/serverCheck.ts)
 - Old source: [src/Drover.Native/Device/ConnectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Device/ConnectPage.cs)
-- Client actions: `address`
+- Client actions: `address`, `checkServer`
 - Related issues: [#513](https://github.com/Forrest-Technologies/droverhand/issues/513)
 
 ### access.spaces
@@ -298,11 +304,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.display-preferences
 
-**Conversation display preferences.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
+**Conversation display preferences.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
+- Gap: Wave 43 adds send shortcut and status preferences. Check hardware keyboards on devices.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [client/tests/chat-typing.test.mjs](../../client/tests/chat-typing.test.mjs), [client/tests/typing.test.mjs](../../client/tests/typing.test.mjs)
+- Evidence, 2026-12-20: About, bundled notices, keyboard shortcuts and conversation status in the browser sample. [client/browser/aboutPreferences.mjs](../../client/browser/aboutPreferences.mjs)
+- Tests: [client/tests/chat-typing.test.mjs](../../client/tests/chat-typing.test.mjs), [client/tests/typing.test.mjs](../../client/tests/typing.test.mjs), [client/tests/about-preferences.test.mjs](../../client/tests/about-preferences.test.mjs)
 - Current source: [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ConversationDisplaySettings.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ConversationDisplaySettings.cs), [src/Drover.Presentation/ViewModels/Chat/SendShortcut.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SendShortcut.cs)
 - Client actions: `typing`
@@ -311,7 +318,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Read a reply aloud.** .NET: implemented. Wave 4: missing. develop: partial. Tested: running server.
 
-- Gap: Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- Gap: Wave 50 adds native WAV and MP3 decoding alongside PCM. Verify provider playback and Android MP3 decoding on devices. Native Opus playback remains unavailable.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
 - Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
@@ -386,22 +393,28 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.share-in
 
-**Send content into DroverHand from another app.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
+**Send content into DroverHand from another app.** .NET: partial. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
+- Gap: Wave 44 adds Android share review and draft insertion. Verify intent delivery on a device. Other hosts remain open.
 - Work package: [sharing](work-packages.md#sharing)
 - iOS: Missing. Never existed on iOS (#617).
 - Web: Missing. Never existed in the browser (#608).
+- Evidence, 2026-12-20: Share review and outgoing confirmation using a simulated Android port. [client/browser/androidSharing.mjs](../../client/browser/androidSharing.mjs)
+- Tests: [client/tests/androidSharing.test.mjs](../../client/tests/androidSharing.test.mjs)
+- Current source: [client/src/ShareReview.tsx](../../client/src/ShareReview.tsx)
 - Old source: [src/Drover.Native/Pages/ShareToPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ShareToPage.cs), [src/Drover.Native/Platforms/Android/MainActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/MainActivity.cs), [src/Shared/Android/AndroidShares.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidShares.cs)
 - Old routes: `/share`
 - Related issues: [#608](https://github.com/Forrest-Technologies/droverhand/issues/608), [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#834](https://github.com/Forrest-Technologies/droverhand/issues/834), [#835](https://github.com/Forrest-Technologies/droverhand/issues/835)
 
 ### files.share-out
 
-**Share a file through the system sheet.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Share a file through the system sheet.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
+- Gap: Wave 44 adds Android sharing. Verify the chooser on a device. Other hosts retain file saving.
 - Work package: [sharing](work-packages.md#sharing)
+- Evidence, 2026-12-20: Share review and outgoing confirmation using a simulated Android port. [client/browser/androidSharing.mjs](../../client/browser/androidSharing.mjs)
+- Tests: [client/tests/androidSharing.test.mjs](../../client/tests/androidSharing.test.mjs)
+- Current source: [client/src/ShareFile.tsx](../../client/src/ShareFile.tsx)
 - Old source: [src/Drover.Native/Platforms/Android/ShareSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/ShareSheet.cs)
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617)
 
@@ -528,11 +541,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.look
 
-**Bot picture and emoji.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
+**Bot character, picture and emoji.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
-- Tests: [client/tests/picture-portrait.test.mjs](../../client/tests/picture-portrait.test.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
-- Current source: [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx)
+- Evidence, 2026-12-20: Wave 45 character editing, undo, saving and reload in Crew and chat at 360 and 1280 px in both themes. [client/browser/characterDesigner.mjs](../../client/browser/characterDesigner.mjs)
+- Tests: [client/tests/picture-portrait.test.mjs](../../client/tests/picture-portrait.test.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/character.test.mjs](../../client/tests/character.test.mjs), [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py)
+- Current source: [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx), [client/src/LookEditor.tsx](../../client/src/LookEditor.tsx), [client/src/CharacterArt.tsx](../../client/src/CharacterArt.tsx)
 - Server operations: `UploadBotPicture`, `RemoveBotPicture`, `RemoveUnkeptBotPicture`, `GetBotLookOptions`
 - Client actions: `picture`, `choosePortrait`
 - Bot settings: `look.picture_upload`, `look.avatar_emoji`
@@ -1076,10 +1090,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.about
 
-**About, version and licenses in the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**About, version and licenses in the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
+- Gap: Wave 43 adds build details and notices. Verify notices in installed release builds.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: About, bundled notices, keyboard shortcuts and conversation status in the browser sample. [client/browser/aboutPreferences.mjs](../../client/browser/aboutPreferences.mjs)
+- Tests: [client/tests/about-preferences.test.mjs](../../client/tests/about-preferences.test.mjs)
+- Current source: [client/src/About.tsx](../../client/src/About.tsx)
 - Old source: [src/Drover.Native/Session/AboutDrover.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Session/AboutDrover.cs), [src/Drover.Presentation/ViewModels/AboutViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/AboutViewModel.cs)
 - Related issues: [#619](https://github.com/Forrest-Technologies/droverhand/issues/619)
 
@@ -1087,11 +1104,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### nav.deep-links
 
-**Open a screen from an address.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Open a screen from an address.** .NET: implemented. Wave 4: missing. develop: missing. Tested: running server.
 
-- Gap: React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.
+- Gap: Wave 46 adds browser addresses, history and bookmark recovery. Old activity and summary links open the conversation without restoring the individual run. Native deep links remain unverified.
 - Work package: [navigation](work-packages.md#navigation)
 - Decision: [decide-web-addresses](decisions.md#decide-web-addresses)
+- Evidence, 2026-12-20: Chromium exercised browser history, signed-out return, legacy bookmarks and inaccessible conversations at phone and desktop widths. [client/browser/screenNavigation.mjs](../../client/browser/screenNavigation.mjs)
+- Evidence, 2026-12-20: Chromium reloaded a chat address against the disposable Python API and restored persisted messages without selecting the bot again. [client/browser/live.mjs](../../client/browser/live.mjs)
+- Tests: [client/tests/screenNavigation.test.mjs](../../client/tests/screenNavigation.test.mjs), [backend/tests/test_web_client.py](../../backend/tests/test_web_client.py)
+- Current source: [client/src/ScreenNavigation.tsx](../../client/src/ScreenNavigation.tsx), [client/src/screenRoutes.ts](../../client/src/screenRoutes.ts), [client/src/browserHistory.ts](../../client/src/browserHistory.ts), [client/src/App.tsx](../../client/src/App.tsx), [backend/drover/web.py](../../backend/drover/web.py)
 - Old source: [src/Drover.Native/Shell/Screens.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Shell/Screens.cs), [src/Drover.Native/Pages/NotFoundPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/NotFoundPage.cs)
 - Related issues: [#605](https://github.com/Forrest-Technologies/droverhand/issues/605)
 
@@ -1170,12 +1191,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.web
 
-**Web push in the browser.** .NET: implemented. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Web push in the browser.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
+- Gap: Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - Work package: [push](work-packages.md#push)
 - Decision: [decide-push-channels](decisions.md#decide-push-channels)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py)
+- Evidence, 2026-12-20: Chromium checked consent and recovery with simulated browser permissions. The shared browser proof opens the dialog without requesting permission. [client/browser/webNotifications.mjs](../../client/browser/webNotifications.mjs)
+- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/web-push.test.mjs](../../client/tests/web-push.test.mjs), [client/tests/web-push-actions.test.mjs](../../client/tests/web-push-actions.test.mjs), [client/tests/web-push-worker.test.mjs](../../client/tests/web-push-worker.test.mjs), [client/tests/notification-preference.test.mjs](../../client/tests/notification-preference.test.mjs)
+- Current source: [client/src/push/web.ts](../../client/src/push/web.ts), [client/src/push/webHost.ts](../../client/src/push/webHost.ts), [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/browser/pushWorker.js](../../client/browser/pushWorker.js)
 - Old source: [src/Drover.Native/Platforms/WebAssembly/BrowserPushRegistration.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/BrowserPushRegistration.cs), [src/Shared/Web/push.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/push.js), [src/Shared/Web/push-worker.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/push-worker.js), [src/Drover.Native/Session/PushControl.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Session/PushControl.cs)
 - Server operations: `GetPushKey`, `TurnOnPush`, `TurnOffPush`, `MovePushDevice`, `GetPushDeviceState`, `TestPushDevice`, `GetPushWakeText`
 - Related issues: [#599](https://github.com/Forrest-Technologies/droverhand/issues/599)
@@ -1209,8 +1232,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Run status and actions outside the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
-- Gap: The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
+- Gap: Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 - Work package: [push](work-packages.md#push)
+- Tests: [client/tests/run-status.test.mjs](../../client/tests/run-status.test.mjs), [client/apple/RunStatus/tests/RunStatusCheck.swift](../../client/apple/RunStatus/tests/RunStatusCheck.swift)
+- Current source: [client/src/runStatus.ts](../../client/src/runStatus.ts), [client/apple/RunStatus/RunStatus.swift](../../client/apple/RunStatus/RunStatus.swift), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverRunStatusModule.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverRunStatusModule.kt)
 - Old source: [src/Drover.Native/Platforms/Android/RunActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/RunActivity.cs), [src/Drover.Native/Platforms/iOS/RunActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/RunActivity.cs), [src/Drover.Native/Platforms/iOS/Activity](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/Activity), [src/Shared/Android/AndroidNotifications.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidNotifications.cs), [src/Shared/Android/AndroidNotificationContent.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidNotificationContent.cs), [src/Shared/Android/NotificationReceivers.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/NotificationReceivers.cs), [src/Drover.Native/Platforms/Desktop/DesktopNotifications.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopNotifications.cs), [src/Drover.Native/Platforms/Desktop/DesktopNotificationSink.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopNotificationSink.cs)
 - Tracking issues: [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666)
 
@@ -1230,10 +1255,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.web-install
 
-**Install the browser app and update it in place.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Install the browser app and update it in place.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.
+- Gap: Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app.
 - Work package: [web-install](work-packages.md#web-install)
+- Evidence, 2026-12-20: Chromium checked install guidance and update recovery with simulated browser events. The shared browser proof also checks shell registration and cache contents. [client/browser/webInstall.mjs](../../client/browser/webInstall.mjs)
+- Tests: [client/tests/browserInstall.test.mjs](../../client/tests/browserInstall.test.mjs), [client/tests/browserInstallHost.test.mjs](../../client/tests/browserInstallHost.test.mjs), [client/tests/browserServiceWorker.test.mjs](../../client/tests/browserServiceWorker.test.mjs), [backend/tests/test_web_client.py](../../backend/tests/test_web_client.py)
+- Current source: [client/src/AppInstall.tsx](../../client/src/AppInstall.tsx), [client/src/AppInstall.web.tsx](../../client/src/AppInstall.web.tsx), [client/src/browserInstall.ts](../../client/src/browserInstall.ts), [client/browser/boot.js](../../client/browser/boot.js), [client/browser/service-worker.js](../../client/browser/service-worker.js), [backend/drover/web.py](../../backend/drover/web.py)
 - Old source: [src/Shared/Web/service-worker.published.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/service-worker.published.js), [src/Shared/Web/boot.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Web/boot.js), [src/Drover.Native/Platforms/WebAssembly/WasmScripts/AppManifest.js](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/WasmScripts/AppManifest.js)
 - Related issues: [#605](https://github.com/Forrest-Technologies/droverhand/issues/605)
 

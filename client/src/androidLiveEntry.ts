@@ -1,3 +1,4 @@
+import { isChatPreferenceKey } from './chatTyping.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
@@ -12,8 +13,10 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     live: boolean
     fetch?: FetchLike
     attachmentFetch?: AttachmentFetch
+    sharing?: import('./fileSharing').ShareHost
     files?: HostFileOperations
     push?: PushHostOptions
+    runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
 }
@@ -70,7 +73,9 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         fetch: host.fetch,
         attachmentFetch: host.attachmentFetch,
         files: host.files,
+        sharing: host.sharing,
         push: host.push,
+        runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
     })
@@ -83,7 +88,7 @@ export function androidDeviceStore(storage: AndroidFixtureHost['secureStorage'])
         async set(key, value) {
             const status = await storage.status()
             // Native session-only storage keeps drafts in memory when Keystore is unavailable.
-            if (status.sessionOnly && key.startsWith('drover.local.v1:')) return storage.set(key, value)
+            if (status.sessionOnly && (key.startsWith('drover.local.v1:') || isChatPreferenceKey(key))) return storage.set(key, value)
             if (!status.available || status.sessionOnly) {
                 throw new Error('Secure storage is unavailable for this session.')
             }

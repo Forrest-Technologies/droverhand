@@ -1,5 +1,6 @@
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useRef, useState } from 'react'
-import { Keyboard, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
 import {
     botDefaultsSettings, BotDefaultsUnconfirmed, StaleBotDefaults,
     type BotDefaultsChange, type BotDefaultsPreview, type BotDefaultsSetting, type BotDefaultsState,
@@ -14,11 +15,11 @@ import { Button, Problem, Row, T, s } from './ui'
 type Props = { request: Request; space: string; manage: boolean }
 
 export default function BotDefaultsSettings(props: Props) {
-    const [visible, show] = useState(false)
+    const { panel, choose: selectPanel } = useSettings()
     return (
         <>
-            <Row title="Bot defaults" detail={'New bots in ' + props.space} press={() => show(true)} />
-            {visible && <Editor {...props} close={() => show(false)} />}
+            <Row title="Bot defaults" detail={'New bots in ' + props.space} press={() => selectPanel('defaults')} />
+            {panel === 'defaults' && <Editor {...props} close={() => selectPanel()} />}
         </>
     )
 }
@@ -194,7 +195,7 @@ function Editor({ request, space, manage, close }: Props & { close: () => void }
     const nested = !!(review || setting)
     const screen = working || (discard ? 'discard' : stale ? 'stale' : review ? 'review' : setting ?? 'list')
     return (
-        <Modal
+        <ScreenModal
             visible
             accessibilityLabel="Bot defaults"
             supportedOrientations={['portrait', 'landscape']}
@@ -229,7 +230,7 @@ function Editor({ request, space, manage, close }: Props & { close: () => void }
                     {content()}
                 </ScrollView>
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }
 

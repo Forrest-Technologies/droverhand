@@ -21,7 +21,7 @@ obj="$out/obj"
 rm -rf "$out"
 mkdir -p "$obj"
 
-if [[ ! -f "$apple_root/build/main.jsbundle" ]]; then
+if [[ ! -f "$apple_root/build/main.jsbundle" || ! -f "$apple_root/build/js-packages.json" ]]; then
   "$apple_root/tools/bundle.sh"
 fi
 
@@ -50,19 +50,6 @@ if [[ $rid == maccatalyst-arm64 ]]; then
     -isystem "$sysroot/System/iOSSupport/usr/include"
   )
 fi
-
-objects=()
-for source in "${sources[@]}"; do
-  object="$obj/$(basename "$source" .mm).o"
-  xcrun --sdk "$sdkname" clang++ \
-    -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
-    -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
-    -Wno-deprecated-declarations \
-    -I "$apple_root" \
-    "${includes[@]}" \
-    -c "$source" -o "$object"
-  objects+=("$object")
-done
 
 if [[ $rid == maccatalyst-arm64 ]]; then
   app="$out/DroverHand Dev.app"
@@ -93,6 +80,26 @@ else
   ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Frameworks/hermesvm.framework"
 fi
 
+objects=()
+# Keep the app bridge and extension out of device and Catalyst payloads.
+if [[ $rid == iossimulator-arm64 ]]; then
+  "$apple_root/RunStatus/build.sh" "$app" "$obj"
+  sources+=("$apple_root/RunStatus/DroverRunStatus.mm")
+  includes+=(-I "$obj" -DDROVER_RUN_WIDGET=1)
+  objects+=("$obj/DroverRun.o" "-L$sysroot/usr/lib/swift")
+fi
+for source in "${sources[@]}"; do
+  object="$obj/$(basename "$source" .mm).o"
+  xcrun --sdk "$sdkname" clang++ \
+    -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
+    -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -Wno-deprecated-declarations \
+    -I "$apple_root" \
+    "${includes[@]}" \
+    -c "$source" -o "$object"
+  objects+=("$object")
+done
+
 # Simulator entitlements belong in the simulated executable's Mach-O sections.
 # The ad-hoc host signature must not request restricted macOS entitlements.
 if [[ $rid == iossimulator-arm64 ]]; then
@@ -113,10 +120,28 @@ xcrun --sdk "$sdkname" clang++ \
   -Wl,-rpath,"$rpath" \
   -o "$binary"
 
+# Use the same notice texts as the release packagers without claiming a release identity.
+python3 - "$apple_root" "$app" "$sdk" "$abi" <<'PY'
+from pathlib import Path
+import sys
+
+root, app, sdk = map(Path, sys.argv[1:4])
+sys.path.insert(0, str(root / "tools"))
+from apple_release import NOTICE_ASSET, REQUIRED_FRAMEWORKS, load_js_packages, notice_sections
+
+mac = (app / "Contents").is_dir()
+resources = app / "Contents" / "Resources" if mac else app
+packages = load_js_packages(root / "build" / "js-packages.json")
+frameworks = [f"{name} ({sys.argv[4]})" for name in REQUIRED_FRAMEWORKS]
+text = notice_sections("mac" if mac else "ios", frameworks, packages, sdk)
+(resources / NOTICE_ASSET).write_text(text)
+PY
+
 # Simulator Keychain needs an ad-hoc signature and the development access group.
 # This uses no Apple account, certificate, or provisioning profile. Device builds
 # stay unsigned. Catalyst keeps the toolchain linker signature.
 if [[ $rid == iossimulator-arm64 ]]; then
+  codesign --force --sign - --timestamp=none "$app/PlugIns/RunWidget.appex"
   for framework in "$app/Frameworks/"*.framework; do
     codesign --force --sign - --timestamp=none "$framework"
   done

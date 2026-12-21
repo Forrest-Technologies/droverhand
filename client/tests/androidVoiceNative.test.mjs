@@ -34,6 +34,7 @@ test('DroverSocket and DroverVoice export every method and event JS binds', () =
         'snapshot',
         'requestMicrophone',
         'openSpeaker',
+        'decodeSpeech',
         'enqueue',
         'flush',
         'closeSpeaker',

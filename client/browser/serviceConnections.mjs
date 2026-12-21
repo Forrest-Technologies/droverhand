@@ -1,4 +1,5 @@
 // Run with the signed-in sample context, before sign-out.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -314,7 +315,7 @@ export async function checkServiceConnections(context, origin, checkLayouts) {
     })
     allowed = true
     installed = [entry]
-    await page.reload()
+    await reloadScreen(page, origin, '/connections')
     await button('Connections').click()
     await button('Extensions').press('Enter')
     await button(pkg.name).click()

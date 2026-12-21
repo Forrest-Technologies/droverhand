@@ -27,6 +27,7 @@ export type AndroidVoiceNative = {
     requestMicrophone(): Promise<string>
     openSpeaker(): Promise<void>
     openMicrophone(): Promise<string>
+    decodeSpeech?(audioBase64: string, contentType: string): Promise<string>
     subscribe?(listener: (event: AndroidVoiceEvent) => void): () => void
 }
 
@@ -40,6 +41,7 @@ export type AndroidVoiceNativeModule = {
     requestMicrophone?: () => Promise<string>
     openSpeaker?: () => Promise<void>
     openMicrophone?: () => Promise<string>
+    decodeSpeech?: (audioBase64: string, contentType: string) => Promise<string>
 }
 
 export type AndroidVoiceEmitter = {
@@ -114,6 +116,10 @@ export function bindAndroidVoiceNative(
         async openMicrophone() {
             return (await module.openMicrophone?.()) ?? 'failed'
         },
+        async decodeSpeech(audioBase64, contentType) {
+            if (!module.decodeSpeech) throw new Error('Android speech decode is unavailable on this host.')
+            return await module.decodeSpeech(audioBase64, contentType)
+        },
         subscribe(listener) {
             if (!emitter) return () => {}
             const capture = emitter.addListener('droverVoiceCapture', (body) => {
@@ -182,6 +188,9 @@ function missingNative(): AndroidVoiceNative {
         },
         async openMicrophone() {
             return 'failed'
+        },
+        async decodeSpeech() {
+            throw new Error('Android speech decode is unavailable on this host.')
         },
     }
 }

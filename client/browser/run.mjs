@@ -7,13 +7,15 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { buildStaticWeb, html } from './build.mjs'
+import { buildStaticWeb } from './build.mjs'
+import { sampleShell } from './sampleShell.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 import { checkFirstRun } from './firstRun.mjs'
 import { checkToolServers } from './toolServers.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
+import { checkCharacterDesigner } from './characterDesigner.mjs'
 import { checkModelManagement } from './modelManagement.mjs'
 import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
@@ -23,6 +25,11 @@ import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
 import { checkRichChat } from './richChat.mjs'
+import { checkAccountAccess } from './accountAccess.mjs'
+import { checkScreenNavigation } from './screenNavigation.mjs'
+import { checkWebInstall } from './webInstall.mjs'
+import { checkWebNotifications } from './webNotifications.mjs'
+import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
@@ -59,7 +66,7 @@ async function main() {
     owned.server = fixture.server
     await new Promise((resolve) => fixture.server.listen(0, '127.0.0.1', resolve))
     const origin = `http://127.0.0.1:${fixture.server.address().port}`
-    fixture.serve = { html: html(), bundle: await fs.readFile(path.join(built.out, 'app.js')) }
+    fixture.serve = await sampleShell(built.out)
     const { chromium } = await loadPlaywright()
     owned.browser = await chromium.launch({
         executablePath: await chromiumPath(),
@@ -92,6 +99,14 @@ async function main() {
         failures.push(text)
     })
     await page.goto(origin, { waitUntil: 'networkidle' })
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated', null, { timeout: 10000 })
+    const cached = await page.evaluate(async () => {
+        const names = (await caches.keys()).filter(name => name.startsWith('drover-shell-'))
+        const shell = await caches.open(names[0])
+        return (await shell.keys()).map(request => new URL(request.url).pathname).sort()
+    })
+    assert.deepEqual(cached, ['/', ...Object.keys(built.manifest.files)
+        .filter(name => name !== 'service-worker.js').map(name => '/' + name)].sort())
     await page.getByLabel('Email address').waitFor({ timeout: 15000 })
     assert.equal(await page.getByRole('button', { name: 'Sign in' }).count(), 1)
     assert.equal(await page.getByLabel('Password').count(), 1)
@@ -145,6 +160,7 @@ async function main() {
     await checkToolServers(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())
+    await checkCharacterDesigner(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
     await checkServiceConnections(context, origin, checkLayouts)
@@ -153,6 +169,11 @@ async function main() {
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     await checkRichChat(owned.browser, origin, await context.storageState())
+    await checkAccountAccess(owned.browser, origin)
+    await checkScreenNavigation(owned.browser, built.out)
+    await checkWebInstall(owned.browser, built.out)
+    await checkWebNotifications(owned.browser, built.out)
+    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
@@ -170,8 +191,9 @@ async function checkNotificationPreference(page) {
     const row = page.getByRole('button', { name: 'Notifications', exact: true })
     await row.press('Enter')
     const dialog = page.getByRole('dialog', { name: 'Notifications' })
-    await dialog.getByText('Unavailable in this app').waitFor({ timeout: 5000 })
-    assert.equal(await dialog.getByRole('button').count(), 1)
+    await dialog.getByText('Off in this browser').waitFor({ timeout: 5000 })
+    await dialog.getByRole('button', { name: 'Turn on notifications' }).waitFor()
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await dialog.getByRole('button', { name: 'Close notifications' }).waitFor()
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
@@ -228,28 +250,14 @@ async function sampleServer(password) {
         runs: new Map(),
     }
     const policy = await contentSecurityPolicy()
-    const fixture = { state, server: null, serve: { html: '', bundle: Buffer.alloc(0) } }
+    const fixture = { state, server: null, serve: null }
     fixture.server = http.createServer(async (request, response) => {
         response.setHeader('Content-Security-Policy', policy)
         response.setHeader('X-Content-Type-Options', 'nosniff')
         response.setHeader('Cache-Control', 'no-store')
         const url = new URL(request.url ?? '/', 'http://127.0.0.1')
         try {
-            if (url.pathname === '/' || url.pathname === '/setup' || url.pathname === '/index.html') {
-                response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-                response.end(fixture.serve.html)
-                return
-            }
-            if (url.pathname === '/app.js') {
-                response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-                response.end(fixture.serve.bundle)
-                return
-            }
-            if (url.pathname === '/favicon.ico') {
-                response.writeHead(204)
-                response.end()
-                return
-            }
+            if (fixture.serve(request, response, url.pathname)) return
             await handleApi(request, response, url, {
                 password,
                 spaceId,
@@ -285,6 +293,9 @@ async function handleApi(request, response, url, fixture) {
         json(response, 200, sessionBody(fixture))
         return
     }
+    if (url.pathname === '/api/register' && request.method === 'GET') {
+        return json(response, 200, { termsVersion: 'sample' })
+    }
     const setup = url.pathname === '/api/setup'
     if (setup && !fixture.state.setupCode) return json(response, 404, {})
     if (setup && request.method === 'GET') return json(response, 200, { requiresCode: true })
@@ -317,6 +328,9 @@ async function handleApi(request, response, url, fixture) {
     if (!fixture.state.signedIn || sessionCookie !== fixture.sessionCookie) {
         json(response, 401, { title: 'Sign in to continue.' })
         return
+    }
+    if (url.pathname === '/api/push/key') {
+        return json(response, 200, { publicKey: randomBytes(65).toString('base64url'), problem: null })
     }
     const space = `/api/spaces/${fixture.spaceId}`
     if (url.pathname === `${space}/themes`) return json(response, 200, [])

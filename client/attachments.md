@@ -45,6 +45,16 @@ client.cancelAttachment(localId) // omit localId to cancel every in-flight file 
 
 The handler refuses when `args.account` or `args.space` disagree with the session. It reads the space id only from `gateway.scope()`, never from a file name or a file id.
 
+## Android system sharing
+
+Live Android builds advertise a share target for text, one stream or multiple streams. Sample builds disable the target. Cold launches wait for session restoration. Signed-out arrivals are discarded and the person is asked to share again. A fresh share replaces the previous review. Leaving the account, server or space cancels the work.
+
+The host accepts external content URIs only. It stages at most 10 files, 10 MiB each and 32 MiB together, plus 32,768 text characters. A read failure rejects the batch. Paths and grants stay native. Review shows the text, filenames, sizes and current space. Choosing a bot and pressing Add to draft opens its main chat, waits for the existing draft and uses the normal attachment rules and upload handler. The composer appends the content. Sending remains a separate action.
+
+Share file in a conversation file preview requests the authorized download without saving it. The host writes a unique cache copy in bounded chunks and launches the system chooser with read permission for that URI. The copy expires after 15 minutes while running. On startup stale copies are swept. Cancelling preparation removes the partial copy.
+
+Run `npm run browser && node browser/androidSharing.mjs` with the local browser proof tools for the offline sample. It injects an in-memory sharing port into the test page only. Android intent delivery, provider grants and recipient behavior require a live-transport build on a device.
+
 ## Gateway
 
 ```ts

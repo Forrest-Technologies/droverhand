@@ -9,9 +9,11 @@ export default function Copy({
     code = false,
     disabled = false,
     label,
+    showOnFailure,
 }: {
     text: string
     label?: string
+    showOnFailure?: boolean
     code?: boolean
     disabled?: boolean
 }) {
@@ -50,6 +52,7 @@ export default function Copy({
                     <T kind="sub" color={c.error}>
                         Can’t copy here. Select the text to copy it manually.
                     </T>
+                    {showOnFailure && <T select kind="mono">{text}</T>}
                 </View>
             )}
         </View>

@@ -13,11 +13,19 @@ npm ci --prefix client --ignore-scripts --no-audit --no-fund
 npm run browser --prefix client
 ```
 
-That writes `client/dist/browser/index.html`, `app.js`, and `manifest.json`. Pass `--out` after `node client/browser/build.mjs` to choose another directory.
+That writes `client/dist/browser/index.html`, `app.js`, `boot.js`, `service-worker.js`, `manifest.webmanifest`, the branded icons, and `manifest.json`. Pass `--out` after `node client/browser/build.mjs` to choose another directory.
 
 The build installs the pinned scratch packages in [scratch/package-lock.json](scratch/package-lock.json): `react@19.3.0`, `react-dom@19.3.0`, and `react-native-web@0.21.2`. It checks those package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. Metro runs with one worker. The scratch packages stay out of `client/package.json`.
 
-Serve the output from the same origin as the API. The page expects `/app.js` and a `#root` element. A production host still has to send the server content security policy.
+Serve the output from the same origin as the API. The page expects `/boot.js`, `/app.js`, and a `#root` element. `/boot.js` registers `/service-worker.js` with scope `/` and never reloads the page. A waiting worker takes over only after `postMessage({ type: 'SKIP_WAITING' })`. The worker stores the static shell and never stores `/api`, `/health`, or `/preview` answers. The build appends `client/browser/pushWorker.js` to that same worker. Settings → Notifications checks server setup before offering opt-in. A production host still has to send the server content security policy.
+
+## Screen addresses
+
+The browser opens `/chats/{threadId}` in the current signed-in space. Choose **Chat settings** then **Export** to copy that address. A link cannot select a server or a space. The browser keeps the path through sign-in and discards queries and fragments. Opening a legacy main chat uses the signed-in inbox and never creates a missing conversation.
+
+The other workspace paths start with `/projects`, `/crew`, `/connections`, `/computers` and `/settings`. Serve the same entry document for screen requests, including the [legacy paths](../src/screenRoutes.ts). An old summary or activity link opens its conversation. Message anchors, individual activity runs, the retired gallery and native share intake have no browser destination of their own.
+
+After the static build, run `node client/browser/screenNavigation.mjs` from the repository root. Set `DROVER_NAV_SHOTS` to a directory to capture the sample screens. The proof intercepts document and API requests in Chromium, including denied and pending requests. It checks client navigation independently of the server's route fallback and worker.
 
 ## Rendering proof
 
@@ -44,7 +52,7 @@ What the live Chromium smoke checks:
 1. The Python API serves `/` (`index.html`) and `/app.js` with `backend/drover/http.py`'s content security policy (`frame-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cache-Control: no-cache, no-store`, with zero CSP or page errors.
 2. Cold `/api/session` returns 401 and renders the login form; a rejected sign-in shows an alert without leaking the password; valid browser sign-in sets `HttpOnly`+`Secure` `__Host-Drover.Session`, `__Host-Drover.Known`, and `__Host-Drover.Antiforgery` cookies hidden from `document.cookie`, rotates `XSRF-TOKEN`, never calls `/api/native/session`, and stores no password or session cookie in web storage.
 3. Sending a chat message streams the reply over SSE through the disposable Python API, single worker, and loopback sample model.
-4. Reloading the page restores the signed-in session from the `HttpOnly` cookie and reloads persisted messages from PostgreSQL.
+4. Reloading the chat address restores the signed-in session from the `HttpOnly` cookie and loads persisted messages from PostgreSQL without selecting the bot again.
 5. Exporting the conversation as Markdown downloads a real `.md` file in Chromium containing both the sent message and the streamed reply.
 6. Creating a project, uploading a labeled sample file through Chromium’s filechooser over HTTP/1.1 (`POST /api/spaces/{spaceId}/projects/{projectId}/files`), confirming stored bytes, and reloading to confirm project and file persistence.
 7. Signing out clears `__Host-Drover.Session`, returns to the login screen, and keeps the browser signed out across reload.
@@ -114,11 +122,10 @@ The adapter harness simulates the session reset notification. The shared speech 
 
 ## Gaps this work does not cover
 
-- A production browser host, service worker, or web install flow
 - Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
 - End-to-end browser audio with a live transcription or speech service and audible output
 - Non-Chromium browsers (Safari/WebKit, Firefox)
-- Live avatars and web push
+- Live avatars, delivery by a real push service and installation on a physical device
 - Cancelled system file picker dialog in a real browser page
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency

@@ -1,0 +1,43 @@
+package com.forresttechnologies.drover.react
+
+internal enum class RunPhase { RUNNING, WAITING }
+
+/** One mounted conversation owns the notice. Only the phase crosses into Android's UI. */
+internal class RunStatus(
+    private val post: (RunPhase) -> Boolean,
+    private val cancel: () -> Unit,
+) {
+    private var owner: String? = null
+    private var phase: RunPhase? = null
+
+    @Synchronized
+    fun show(runId: String, state: String) {
+        require(runId.isNotBlank())
+        val next = when (state) {
+            "running" -> RunPhase.RUNNING
+            "waiting" -> RunPhase.WAITING
+            else -> throw IllegalArgumentException("Unknown run state.")
+        }
+        // Repeated renders must not renew the timeout or revive a dismissed notice.
+        if (owner == runId && phase == next) return
+        if (post(next)) {
+            owner = runId
+            phase = next
+        } else if (owner != null) {
+            clear()
+        }
+    }
+
+    @Synchronized
+    fun end(runId: String) {
+        if (owner == runId) clear()
+    }
+
+    @Synchronized
+    fun clear() {
+        // Also remove a notice left by a previous process, where the owner was lost.
+        cancel()
+        owner = null
+        phase = null
+    }
+}

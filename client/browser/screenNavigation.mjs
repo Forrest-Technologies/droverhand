@@ -1,0 +1,238 @@
+// Run after npm run browser, or pass the shared proof's build directory.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { shellFiles } from './build.mjs'
+import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
+
+export async function checkScreenNavigation(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url))) {
+    const policy = await contentSecurityPolicy()
+    for (const width of [360, 1280]) for (const colorScheme of ['dark', 'light']) {
+        const context = await browser.newContext({
+            colorScheme, viewport: { width, height: 800 }, hasTouch: width === 360, reducedMotion: 'reduce',
+        })
+        try {
+            await exercise(await context.newPage(), width, colorScheme, out, policy)
+        } finally {
+            await context.close()
+        }
+    }
+}
+
+async function exercise(page, width, theme, out, policy) {
+    page.setDefaultTimeout(5500)
+    const origin = 'https://sample.example.test'
+    const errors = []
+    const writes = []
+    const reads = []
+    const space = { id: randomUUID(), role: 'owner', kind: 'team', name: 'Sample team', slug: 'sample' }
+    const user = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample owner', spaces: [space] }
+    const bot = { id: randomUUID(), name: 'Sample scout', handle: 'sample-scout', status: 'active', model: 'sample' }
+    const project = { id: randomUUID(), name: 'Sample survey ' + 'field notes '.repeat(10), instructions: '' }
+    const main = { id: randomUUID(), botId: bot.id, isMain: true, title: bot.name, lastActivityAt: '2026-12-18T12:00:00Z' }
+    const side = { ...main, id: randomUUID(), projectId: project.id, isMain: false, title: 'Sample route review' }
+    const password = randomUUID()
+    const unavailable = randomUUID()
+    const pending = randomUUID()
+    const release = Promise.withResolvers()
+    const base = '/api/spaces/' + space.id
+    let signed = false
+    let empty = false
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', async route => {
+        const request = route.request()
+        const url = new URL(request.url())
+        const name = url.pathname
+        if (url.origin !== origin) {
+            errors.push('Unexpected origin')
+            return route.abort()
+        }
+        if (request.isNavigationRequest() || shellFiles.includes(name.slice(1))) return route.fulfill({
+            path: path.join(out, request.isNavigationRequest() ? 'index.html' : name.slice(1)),
+            headers: { 'Content-Security-Policy': policy },
+        })
+        const reply = (json, status = 200) => route.fulfill({ json, status })
+        if (name === '/api/antiforgery') return route.fulfill({
+            status: 204, headers: { 'Set-Cookie': 'XSRF-TOKEN=' + randomUUID() + '; Path=/; SameSite=Strict' },
+        })
+        if (name === '/api/session') return signed ? reply(user) : reply({}, 401)
+        if (name === '/api/setup') return reply({}, 404)
+        if (name === '/api/register') return reply({ termsVersion: 'sample' })
+        if (name === '/api/sign-in') {
+            signed = request.postDataJSON().password === password
+            return signed ? reply(user) : reply({}, 401)
+        }
+        if (name === '/api/account/appearance') return reply({
+            themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker',
+        })
+        if (name === '/api/status') return reply({}, 503)
+        if (!signed || !name.startsWith(base + '/')) {
+            errors.push('Unexpected request ' + name)
+            return reply({}, 403)
+        }
+        const endpoint = name.slice(base.length)
+        if (request.method() !== 'GET') writes.push(endpoint)
+        reads.push(endpoint)
+        if (endpoint === '/bots') return reply([bot])
+        if (endpoint === '/threads') return reply([main, side])
+        if (endpoint === '/threads/' + unavailable) return reply({}, 403)
+        if (endpoint === '/threads/' + pending) {
+            await release.promise
+            return reply({ ...side, id: pending })
+        }
+        for (const chat of [main, side]) {
+            const root = '/threads/' + chat.id
+            if (endpoint === root) return reply(chat)
+            if (endpoint === root + '/messages/page') return reply({ hasEarlier: false, messages: [{
+                id: randomUUID(), role: 'assistant', createdAt: chat.lastActivityAt, position: 1,
+                parts: [{ kind: 'text', text: chat.isMain ? 'Sample main reply' : 'Sample private reply' }],
+            }] })
+        }
+        if (endpoint === '/projects') return reply(empty ? [] : [project])
+        if (endpoint === '/projects/' + project.id) return reply(project)
+        if (endpoint === '/stream') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': sample\n\n' })
+        if (endpoint === '/voice/options') return reply({ listen: { sources: [] }, speak: { sources: [] }, live: { sources: [] }, limits: {} })
+        return reply([])
+    })
+    const button = name => page.getByRole('button', { name, exact: typeof name === 'string' })
+    const act = name => width === 360 ? button(name).tap() : button(name).click()
+    const key = name => button(name).press('Enter')
+    const at = async path => {
+        await page.waitForURL(origin + path)
+        assert.equal(page.url(), origin + path)
+        assert.deepEqual(Object.keys(await page.evaluate(() => history.state)), ['step'])
+    }
+    const capture = async state => {
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+            [...document.querySelectorAll('[role=button]')].every(node => {
+                const box = node.getBoundingClientRect()
+                return !box.width || (box.left >= -1 && box.right <= innerWidth + 1 && box.height >= 44)
+            })), state + ' at ' + width)
+        if (process.env.DROVER_NAV_SHOTS) await page.screenshot({
+            path: path.join(process.env.DROVER_NAV_SHOTS, width + '-' + theme + '-' + state + '.png'),
+        })
+    }
+    const chat = '/chats/' + side.id
+    const detail = '/projects/' + project.id
+    try {
+        await page.goto(origin + '/threads/' + side.id + '?return=https://example.invalid/#sample')
+        await page.getByLabel('Email address').fill(user.email)
+        await at('/threads/' + side.id)
+        assert.deepEqual(reads, [])
+        await page.getByLabel('Password').fill(password)
+        await key('Sign in')
+        await page.getByText('Sample private reply').waitFor()
+        await at(chat)
+        await page.reload()
+        await page.getByText('Sample private reply').waitFor()
+        await capture('chat')
+        await key(/^Chat settings/)
+        await act('Export')
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+            configurable: true, value: { writeText: async text => { window.sampleLink = text } },
+        }))
+        await key('Copy link to this chat')
+        await page.getByText('Copied', { exact: true }).waitFor()
+        assert.equal(await page.evaluate(() => window.sampleLink), origin + chat)
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+        await act('Copy link to this chat')
+        await page.getByText(origin + chat, { exact: true }).waitFor()
+        await capture('copy-denied')
+        await key('Close')
+        if (width === 360) await act('Back to chats')
+        await act('Projects')
+        await key(/^Sample survey/)
+        await button('All projects').waitFor()
+        await at(detail)
+        await capture('project')
+        await page.goBack()
+        await at('/projects')
+        await page.goForward()
+        await at(detail)
+        await key('Details')
+        await act('Edit project')
+        await page.getByLabel('Project name').fill('Sample unsaved change')
+        await page.goBack()
+        await button('Keep editing').waitFor()
+        await at(detail)
+        await key('Keep editing')
+        assert.equal(await page.getByLabel('Project name').inputValue(), 'Sample unsaved change')
+        await page.goBack()
+        await act('Discard changes')
+        await at('/projects')
+        await key('Crew')
+        await button('New bot').waitFor()
+        await at('/crew')
+        await act('Connections')
+        await key('Tools')
+        await at('/connections/tools')
+        await page.reload()
+        await button('Add tool server').waitFor()
+        await act('Settings')
+        await at('/settings')
+        await key('Status')
+        await at('/settings/status')
+        await button('Close status').waitFor()
+        await page.goBack()
+        await button('Close status').waitFor({ state: 'hidden' })
+        await at('/settings')
+        await page.goForward()
+        await button('Close status').waitFor()
+        await page.keyboard.press('Escape')
+        await at('/settings')
+        await page.goto(origin + '/projects/' + project.id + '/chat/' + bot.id + '/' + side.id)
+        await page.getByText('Sample private reply').waitFor()
+        await at(chat)
+        await page.goto(origin + '/talk/' + bot.id)
+        await page.getByText('Sample main reply').waitFor()
+        await at('/chats/' + main.id)
+        await page.goto(origin + '/chats/' + pending)
+        await page.getByLabel('Loading', { exact: true }).first().waitFor()
+        await capture('loading')
+        await act('Crew')
+        release.resolve()
+        await button('New bot').waitFor()
+        await at('/crew')
+        await page.goto(origin + '/chats/' + unavailable)
+        await button('Open chats').waitFor()
+        if (width === 1280) await button(/^Sample scout,/).waitFor()
+        await capture('denied')
+        assert.ok(!reads.includes('/threads/' + unavailable + '/messages/page'))
+        await key('Open chats')
+        await page.goto(origin + '/chats/invalid')
+        await button('Open chats').waitFor()
+        await at('/not-found')
+        await act('Open chats')
+        await page.goto(origin + '/tools')
+        await button('Add tool server').waitFor()
+        await at('/connections/tools')
+        space.role = 'member'
+        await page.goto(origin + '/bots/' + bot.id)
+        await button('Open crew').waitFor()
+        assert.ok(!reads.includes('/bots/' + bot.id + '/definition'))
+        await key('Open crew')
+        empty = true
+        await act('Projects')
+        await page.getByText('Create a project to group related chats.').waitFor()
+        await capture('empty')
+        assert.deepEqual(errors, [])
+        assert.ok(writes.every(name => name.endsWith('/seen')))
+    } catch (error) {
+        console.error(width, theme, new URL(page.url()).pathname, errors, (await page.locator('body').innerText()).slice(0, 500))
+        throw error
+    } finally {
+        release.resolve()
+    }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+    const { chromium } = await loadPlaywright()
+    const browser = await chromium.launch({ executablePath: await chromiumPath(), headless: true })
+    try {
+        await checkScreenNavigation(browser)
+        console.log('Screen navigation passed at 360 and 1280 px, dark and light.')
+    } finally {
+        await browser.close()
+    }
+}

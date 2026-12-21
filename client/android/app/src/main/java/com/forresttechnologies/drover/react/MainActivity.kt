@@ -66,7 +66,9 @@ class MainActivity : ReactActivity() {
         }
         super.onCreate(savedInstanceState)
         // A recreated activity gets its original intent again; only a fresh launch is a tap.
-        if (savedInstanceState == null) recordPushTap(intent)
+        if (savedInstanceState == null) {
+            if (ShareInbox.offer(intent)) setIntent(Intent(Intent.ACTION_MAIN)) else recordPushTap(intent)
+        }
         attachWindowInsetHandling()
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         updateSystemBarContrast(night != Configuration.UI_MODE_NIGHT_YES)
@@ -74,7 +76,7 @@ class MainActivity : ReactActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        recordPushTap(intent)
+        if (!ShareInbox.offer(intent)) recordPushTap(intent)
     }
 
     /**

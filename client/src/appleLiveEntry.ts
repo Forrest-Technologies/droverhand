@@ -1,3 +1,4 @@
+import { isChatPreferenceKey } from './chatTyping.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
@@ -26,6 +27,7 @@ export type AppleEntryHost = {
     attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
     push?: PushHostOptions
+    runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
 }
@@ -48,6 +50,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         attachmentFetch: host.attachmentFetch,
         files: host.files,
         push: host.push,
+        runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
     })
@@ -70,7 +73,7 @@ export function appleDeviceStore(storage: AppleSecureStorage): SecretStore {
         async set(key, value) {
             const status = await storage.status()
             // The native store keeps local drafts in memory when Keychain is unavailable.
-            if (status.sessionOnly && draftKey(key)) return storage.set(key, value)
+            if (status.sessionOnly && (draftKey(key) || isChatPreferenceKey(key))) return storage.set(key, value)
             refuseSecret(status)
             await storage.set(key, value)
             if (draftKey(key)) return

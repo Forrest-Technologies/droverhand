@@ -238,6 +238,13 @@ client has no remote ActivityKit update channel. Simulator builds include the wi
 require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute path in
 the MSBuild property `DroverWidgetProfile`. Without it, device builds omit the extension.
 
+The shared React Native client drives that surface through the optional `DroverRunStatus` module
+(`client/src/runStatus.ts`). A watched authorized run may call `show(runId, state)` with `running` or
+`waiting`, `end(runId)` when the run finishes, and `clear()` on sign-out, space change, or when
+notifications are turned off. The module receives only the run UUID and that enum. The client never
+prompts for permission and never starts this surface unless the account has already turned notifications
+on. A missing module is a no-op. Native Android and iOS presentation is separate.
+
 ### Android client
 
 The Android client receives encrypted wake-ups through a UnifiedPush distributor: one the person installed, or the one embedded in the app over the phone's platform push service (path 2 below). It never relies on a connection of its own surviving in the background: the live streams close when the app leaves the screen (`StreamPresence` in `Drover.Client`), because the server sends no push while the person has a live stream open (`PushNotifier`), and open again, from where they were, when it comes back. Every wake-up is sent with high urgency, because a phone in deep idle holds a normal one until its next maintenance window. It uses the signed-in account for wake text and inline replies, and only offers replies to finished runs. The test action sends a wake-up to the current account’s registered endpoint through the same outbound policy as a run notification. The app opens Android settings for troubleshooting and leaves the battery setting to the user.
@@ -340,3 +347,5 @@ The shared TypeScript transport can register, restore-sync, rotate, and treat a 
 ### Client registration
 
 `IPushRegistration` in `Drover.Presentation` has a web implementation (`BrowserPushRegistration` in the native browser build, over `src/Shared/Web/push.js`: the service worker and the Push API) and the Android one above. Both report a platform failure as `DeviceCallFailedException`. It asks for permission only after the user turns notifications on, never at first launch, and explains what the notification will and will not contain. The control is "Notifications" in the account menu. On an iPhone or iPad outside the Home Screen web app, it says the web app must be added to the Home Screen first.
+
+The shared React browser client uses the same v1 routes through `createWebPush` in `client/src/push/web.ts`. The existing notification actions are the UI port; see `client/src/push/WEB.md`. Permission is requested only from `enableNotifications`. The adapter reads an existing service worker registration and never registers one. Wave 47 registers `/service-worker.js` and includes the classic fragment `client/browser/pushWorker.js`, which handles `push` and `notificationclick`. A tap opens only an authorized same-origin `/chats/{threadId}` route. Native Expo registration is unchanged.

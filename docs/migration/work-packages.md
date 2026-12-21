@@ -79,9 +79,9 @@ Tracking: None. Related: [#514](https://github.com/Forrest-Technologies/droverha
 
 **Accounts and server choice.** A person can register where allowed, change or reset a password, and learn that an address is wrong before typing a password.
 
-- [Create an account where registration is open](capabilities.md#accessregistration): missing. Server operations only. The old client had no screen either, so this is new work, not a regression.
-- [Change a password or use a reset code](capabilities.md#accesspassword): missing. Server operations only. The old client had no screen either.
-- [Choose a server on a device](capabilities.md#accessserver-choice): partial. The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
+- [Create an account where registration is open](capabilities.md#accessregistration): missing. Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
+- [Change a password or use a reset code](capabilities.md#accesspassword): missing. Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
+- [Choose a server on a device](capabilities.md#accessserver-choice): partial. Wave 49 checks the address before requesting credentials. Verify real device connections and add version compatibility reporting.
 
 Check before closing:
 
@@ -252,8 +252,8 @@ Tracking: None. Related: [#617](https://github.com/Forrest-Technologies/droverha
 **Paste, drop and share.** Content reaches a conversation by paste, drop or a system share, and a file can leave by the share sheet.
 
 - [Paste or drop a file into the composer](capabilities.md#filespaste-drop): missing. Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.
-- [Send content into DroverHand from another app](capabilities.md#filesshare-in): missing. The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
-- [Share a file through the system sheet](capabilities.md#filesshare-out): missing. No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
+- [Send content into DroverHand from another app](capabilities.md#filesshare-in): missing. Wave 44 adds Android share review and draft insertion. Verify intent delivery on a device. Other hosts remain open.
+- [Share a file through the system sheet](capabilities.md#filesshare-out): missing. Wave 44 adds Android sharing. Verify the chooser on a device. Other hosts retain file saving.
 
 Check before closing:
 
@@ -270,7 +270,7 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): partial. Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- [Read a reply aloud](capabilities.md#chatread-aloud): partial. Wave 50 adds native WAV and MP3 decoding alongside PCM. Verify provider playback and Android MP3 decoding on devices. Native Opus playback remains unavailable.
 - [Dictate a message](capabilities.md#chatdictation): implemented. Verify draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 
 Check before closing:
@@ -308,10 +308,10 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
 - [Choose when a bot notifies you](capabilities.md#botsnotify): implemented. A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
-- [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
+- [Web push in the browser](capabilities.md#pushweb): missing. Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
-- [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
+- [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 
 Decide first: [Which push channels do the new apps support?](decisions.md#decide-push-channels)
 
@@ -331,7 +331,7 @@ Tracking: [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666
 
 **Addresses and links.** An address opens its screen on the web, and an old link reaches the right place.
 
-- [Open a screen from an address](capabilities.md#navdeep-links): missing. React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.
+- [Open a screen from an address](capabilities.md#navdeep-links): missing. Wave 46 adds browser addresses, history and bookmark recovery. Old activity and summary links open the conversation without restoring the individual run. Native deep links remain unverified.
 
 Decide first: [Do screens have addresses again?](decisions.md#decide-web-addresses)
 
@@ -350,10 +350,10 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
-- [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
+- [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Wave 43 adds send shortcut and status preferences. Check hardware keyboards on devices.
 - [Themes added by an extension](capabilities.md#accountextension-themes): partial. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart.
 - [Server status and health checks](capabilities.md#systemstatus): implemented. Check the rendered policy and health reports against a running server and on native devices.
-- [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
+- [About, version and licenses in the app](capabilities.md#systemabout): missing. Wave 43 adds build details and notices. Verify notices in installed release builds.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)
 
@@ -365,7 +365,7 @@ Tracking: None. Related: [#460](https://github.com/Forrest-Technologies/droverha
 
 **Installable web app.** The browser app installs, updates safely and replaces the old service worker.
 
-- [Install the browser app and update it in place](capabilities.md#hostweb-install): missing. No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.
+- [Install the browser app and update it in place](capabilities.md#hostweb-install): missing. Wave 47 adds a manifest, a root worker and install and update controls in About. Verify a real installation and an upgrade from the previous browser app.
 
 Check before closing:
 

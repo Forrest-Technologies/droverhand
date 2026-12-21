@@ -1,4 +1,5 @@
 // Labeled, offline Settings fixture. Run sequentially in the browser proof's sample session.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -167,7 +168,7 @@ export async function checkSpaceRules(context, origin, checkLayouts) {
     await entry.waitFor()
     assert.ok(await entry.evaluate((node) => node === document.activeElement))
     role = 'admin'
-    await page.reload()
+    await reloadScreen(page, origin, '/settings')
     await button('Settings').press('Enter')
     await entry.click()
     await button('Add rule').press('Space')
@@ -179,7 +180,7 @@ export async function checkSpaceRules(context, origin, checkLayouts) {
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
     const count = reads
     role = 'member'
-    await page.reload()
+    await reloadScreen(page, origin, '/settings')
     await button('Settings').click()
     await button('Shared instructions').waitFor()
     assert.equal(await entry.count(), 0)

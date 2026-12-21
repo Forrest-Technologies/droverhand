@@ -47,6 +47,7 @@ export type Definition = Behavior &
         handleChosen: boolean
         followsName: boolean
         liveFace?: boolean
+        character?: import('./character.ts').Character
         emoji?: string
         fileId?: string
         sheetFileId?: string
@@ -103,7 +104,7 @@ export function botPreferences(
     for (const key of Object.keys(next) as (keyof Behavior)[]) {
         if (next[key] != null && next[key] !== before[key]) result[key] = next[key]
     }
-    if (!before.fileId && !before.sheetFileId && (before.emoji ?? '') !== symbol.trim())
+    if (!before.fileId && !before.sheetFileId && (before.emoji ?? '').trim() !== symbol.trim())
         result.symbol = symbol.trim()
     return result
 }

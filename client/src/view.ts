@@ -1,5 +1,6 @@
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
 import { readCard, validId } from './agentCards.ts'
+import { readCharacter } from './character.ts'
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
 import {
     readOutreachCard,
@@ -312,6 +313,8 @@ function projectBot(value: unknown): Bot {
         model: required(record, 'model', 'bot'),
     }
     if (typeof record.parentBotId === 'string') bot.parentBotId = record.parentBotId
+    const character = readCharacter(avatar.character)
+    if (character) bot.character = character
     if (typeof avatar.emoji === 'string') bot.emoji = avatar.emoji
     if (typeof avatar.fileId === 'string') bot.fileId = avatar.fileId
     if (typeof avatar.sheetFileId === 'string') bot.sheetFileId = avatar.sheetFileId

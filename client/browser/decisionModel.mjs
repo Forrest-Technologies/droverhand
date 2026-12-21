@@ -1,4 +1,5 @@
 // Run with the browser proof's signed-in sample context before it closes.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -180,7 +181,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         session.spaces.push({ ...session.spaces[0], id: 'other-space', name: 'Other sample space', slug: 'other' })
         await route.fulfill({ json: session })
     })
-    await page.reload()
+    await reloadScreen(page, origin, '/connections/decision-model')
     await button('Connections').press('Enter')
     await button('Decision model').click()
     await text('Ready').waitFor()

@@ -1,9 +1,11 @@
 import { answerBody, validId } from './agentCards.ts'
 import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
+import type { Registration, PasswordReset, PasswordChange } from './accountAccess.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
 import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
 import { handleBotVoice } from './botVoiceHandlers.ts'
+import { createFileSharing, type ShareHost } from './fileSharing.ts'
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
 import { createAttachmentGateway } from './sessionGateway.ts'
 import {
@@ -73,10 +75,19 @@ import {
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
-import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push/index.ts'
+import {
+    createExpoPush,
+    createWebPush,
+    type ExpoPushOptions,
+    type ExpoPushState,
+    type WebPushHost,
+    type WebPushState,
+} from './push/index.ts'
 import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
-import { ApiError } from './http.ts'
+import { ApiError, isAbort } from './http.ts'
+import { createRunStatus, usableRunStatusNative, type RunStatusNative } from './runStatus.ts'
+import { readRunStatusNative } from './runStatusHost.ts'
 import { createSession, type ClientOptions, type WireSession } from './session.ts'
 import { followRun, followSignals, type RunEnvelope } from './sse.ts'
 import {
@@ -117,10 +128,15 @@ export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> 
 export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
     push?: PushHostOptions
+    /** Browser Web Push host. Omit to use the page Push API. Never registers a worker. */
+    webPush?: WebPushHost
     files?: HostFileOperations
+    sharing?: ShareHost
     attachmentFetch?: AttachmentFetch
     speech?: SpeechHost
     call?: CallHostFactory
+    /** Optional native active-run surface. Omit to read `DroverRunStatus` when the host provides it. */
+    runStatus?: RunStatusNative | null
 }
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
@@ -128,9 +144,24 @@ const pushPermissionNeeded = 'Allow notifications before registering this device
 
 export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
-    const push = options.store && options.mode === 'device'
+    const webPush = options.mode === 'browser' ? createWebPush({ session, host: options.webPush }) : undefined
+    const expoPush = options.store && options.mode === 'device'
         ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
         : undefined
+    const push = webPush ?? expoPush
+    const runStatus = createRunStatus({
+        session,
+        native: () =>
+            options.runStatus === undefined ? readRunStatusNative() : usableRunStatusNative(options.runStatus),
+        async consented() {
+            if (!push) return false
+            try {
+                return (await push.state()).status === 'on'
+            } catch {
+                return false
+            }
+        },
+    })
     const local = createLocalStore(options.store)
     const typing = createChatTyping(options.store)
     const filesGateway = createAttachmentGateway(session, {
@@ -202,6 +233,7 @@ export function createDroverClient(options: DroverClientOptions) {
     return {
         push,
         controls,
+        sharing: options.sharing && createFileSharing(options.sharing, filesGateway, attachments),
         async bindForAuth(address: string, email?: string) {
             const next = parseOrigin(address)
             const prior = session.person
@@ -508,6 +540,15 @@ export function createDroverClient(options: DroverClientOptions) {
             return result
         },
         origin: () => session.address(),
+        registrationStatus: (address: string) => session.registrationStatus(address),
+        register: (address: string, body: Registration) => enter(() => session.register(address, body)),
+        async resetPassword(address: string, body: PasswordReset) {
+            const signed = await session.resetPassword(address, body)
+            if (signed && push) await push.sync().catch(() => {})
+            return signed ? projectPerson(signed) : null
+        },
+        changePassword: (body: PasswordChange) => session.changePassword(body),
+        checkServer: (address: string) => session.checkServer(address),
         setupStatus: (address: string) => session.setupStatus(address),
         signIn: (email: string, password: string) => enter(() => session.signIn(email, password)),
         createFirstAccount: (email: string, displayName: string, password: string, setupCode: string | null) =>
@@ -528,6 +569,11 @@ export function createDroverClient(options: DroverClientOptions) {
             const current = await push.state()
             if (session.generation !== generation) throw new Error('The session changed. Try again.')
             if (current.status === 'unconfigured' || current.status === 'signed-out') return withNative(current)
+            if (webPush) {
+                const enabled = await withNative(webPush.enable())
+                await runStatus.consentChanged()
+                return enabled
+            }
             if (!options.push?.requestPermission) {
                 return withNative({ status: current.status === 'on' ? 'on' : 'off', problem: pushPermissionNeeded })
             }
@@ -539,11 +585,15 @@ export function createDroverClient(options: DroverClientOptions) {
                 return withNative({ ...current, problem })
             }
             if (session.generation !== generation) throw new Error('The session changed. Try again.')
-            return withNative(push.enable())
+            const enabled = await withNative(push.enable())
+            await runStatus.consentChanged()
+            return enabled
         },
         async disableNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
-            return withNative(push.disable())
+            const disabled = await withNative(push.disable())
+            await runStatus.consentChanged()
+            return disabled
         },
         async syncNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
@@ -558,6 +608,7 @@ export function createDroverClient(options: DroverClientOptions) {
             const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
             if (!push) return { refreshInbox: false }
             const signedIn = Boolean(session.person)
+            if (webPush) return openWebNotification(payload, signedIn)
             const decision = push.readWake(payload)
             if (!signedIn) return { refreshInbox: false }
             if (!decision.refreshInbox) {
@@ -733,10 +784,18 @@ export function createDroverClient(options: DroverClientOptions) {
         async watchRun(runId: string, signal: AbortSignal, onActivity: (activity: Activity) => void): Promise<WatchEnd> {
             const live = liveRun()
             const path = spacePath(`/runs/${encodeURIComponent(runId)}`)
+            const generation = session.generation
             let release = () => {}
+            let reported = live.status
+            void runStatus.attach(runId)
             const emit = () => onActivity(activityOf(live))
+            const report = () => {
+                if (session.generation !== generation || live.status === reported) return
+                reported = live.status
+                void runStatus.observe(runId, live.status)
+            }
             try {
-                return await followRun({
+                const end = await followRun({
                     rootRunId: runId,
                     afterSeq: 0,
                     signal,
@@ -746,7 +805,10 @@ export function createDroverClient(options: DroverClientOptions) {
                         emit()
                     },
                     onEvent(event: RunEnvelope) {
-                        if (applyRunEvent(live, event, runId) === 'view') emit()
+                        if (applyRunEvent(live, event, runId) === 'view') {
+                            emit()
+                            report()
+                        }
                     },
                     async open(lastSeq, streamSignal) {
                         release()
@@ -767,8 +829,17 @@ export function createDroverClient(options: DroverClientOptions) {
                         }
                     },
                 })
+                if (session.generation === generation) await runStatus.finish(runId, end.status)
+                return end
+            } catch (error) {
+                if (session.generation === generation) {
+                    if (signal.aborted || isAbort(error)) await runStatus.abort(runId)
+                    else await runStatus.fail(runId)
+                }
+                throw error
             } finally {
                 release()
+                await runStatus.idle()
             }
         },
         async watchSignals(signal: AbortSignal, onSignal: (signal: Signal) => void): Promise<void> {
@@ -797,13 +868,33 @@ export function createDroverClient(options: DroverClientOptions) {
         },
     }
 
-    async function withNative(result: ExpoPushState | Promise<ExpoPushState>): Promise<NotificationState> {
+    async function withNative(
+        result: ExpoPushState | WebPushState | Promise<ExpoPushState | WebPushState>,
+    ): Promise<NotificationState> {
         const generation = session.generation
         const state = await result
         if (session.generation !== generation) throw new Error('The session changed. Try again.')
         const native = await options.push?.readNativeStatus?.().catch(() => undefined)
         if (session.generation !== generation) throw new Error('The session changed. Try again.')
         return native ? { ...state, available: native.available, permission: native.permission } : state
+    }
+
+    async function openWebNotification(payload: unknown, signedIn: boolean): Promise<NotificationOpen> {
+        if (!webPush || !signedIn) return { refreshInbox: false }
+        const opened = await webPush.open(payload)
+        if (!opened.refreshInbox) return { refreshInbox: false }
+        if (!session.spaceId) return opened.path ? { refreshInbox: true, path: opened.path } : { refreshInbox: true }
+        if (inboxListeners.size) {
+            for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
+            return opened.path ? { refreshInbox: true, path: opened.path } : { refreshInbox: true }
+        }
+        const origin = session.origin
+        const userId = session.person?.userId
+        const threads = await thisListThreads()
+        if (session.origin !== origin || session.person?.userId !== userId) {
+            throw new Error('The session changed. Try again.')
+        }
+        return opened.path ? { refreshInbox: true, threads, path: opened.path } : { refreshInbox: true, threads }
     }
 
     async function thisListThreads() {

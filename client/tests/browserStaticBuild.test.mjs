@@ -39,6 +39,8 @@ test('the static web build pins scratch packages, caps Metro at one worker, and 
     assert.match(build, /metroWorkers = 1/)
     assert.match(build, /config.maxWorkers = metroWorkers/)
     assert.match(build, /index\.browser\.js/)
+    assert.match(build, /service-worker\.js/)
+    assert.match(build, /manifest\.webmanifest/)
     assert.match(build, /licenses\/allowed\.json/)
     assert.doesNotMatch(build, /playwright/i)
     assert.doesNotMatch(build, /chromium/i)

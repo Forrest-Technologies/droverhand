@@ -1,5 +1,6 @@
+import { ScreenModal } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { AppState, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { AppState, SafeAreaView, ScrollView, View } from 'react-native'
 import type { Request } from './client'
 import { useOptions } from './EditorChoices'
 import { SpeechButton, useSpeech } from './SpeechBar'
@@ -97,7 +98,7 @@ export default function SpaceVoice({ request, manage, space, close, connections 
     const empty =
         options && voiceSlotNames.every((key) => !options[key].selected && !options[key].sources.length)
     return (
-        <Modal
+        <ScreenModal
             visible
             presentationStyle="pageSheet"
             supportedOrientations={['portrait', 'landscape']}
@@ -291,7 +292,7 @@ export default function SpaceVoice({ request, manage, space, close, connections 
                     )}
                 </ScrollView>
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }
 

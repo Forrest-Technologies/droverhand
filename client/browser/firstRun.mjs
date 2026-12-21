@@ -1,4 +1,5 @@
 // Exercise the shared setup screens against the loopback sample server, without a provider.
+import { reloadScreen } from './playwright.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -191,7 +192,7 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
         session.spaces[0].role = 'member'
         await route.fulfill({ json: session })
     })
-    await page.reload()
+    await reloadScreen(page, origin, '/chats')
     await page.getByText('No bots in this space.').waitFor()
     assert.equal(await button('Set up your first bot').count(), 0)
     assert.equal(await button('Connect a model').count(), 0)

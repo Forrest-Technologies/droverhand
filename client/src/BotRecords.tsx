@@ -13,6 +13,7 @@ import {
 import { bytes } from './project'
 import { useTheme } from './theme'
 import { Button, Input, Row, Problem, T, s } from './ui'
+import ShareFile from './ShareFile'
 import FilePreview from './FilePreview'
 
 type Props = {
@@ -119,7 +120,14 @@ export default function BotRecords({ configure, mode, bot, request, show }: Prop
         write(note?.text ?? '')
         edit(note)
     }
-    if (preview) return <FilePreview file={preview} request={request} close={() => view(undefined)} />
+    if (preview) return (
+        <FilePreview
+            file={preview}
+            request={request}
+            close={() => view(undefined)}
+            actions={<ShareFile key={preview.id} file={preview} />}
+        />
+    )
     const problem = error && (
         <Problem text={error} retry={!memory && !files ? () => reload(revision + 1) : undefined} />
     )

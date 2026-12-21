@@ -28,6 +28,7 @@ import {
 import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
 import { useTheme } from './theme'
 import { ordered, recover } from './outbox'
+import ShareFile from './ShareFile'
 import FilePreview from './FilePreview'
 import type { StoredFile } from './client'
 import AgentCardView from './AgentCard'
@@ -65,6 +66,7 @@ import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts 
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
 type Props = {
+    delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
     prefs: ChatPreferences
     change: { history: boolean; reactions: string[] }
@@ -81,6 +83,7 @@ type Props = {
     updated: (t: Thread) => void
 }
 export default function Chat({
+    delivery,
     reloadBots,
     prefs,
     change,
@@ -203,6 +206,7 @@ export default function Chat({
         if (options || actionId || preview || work) controls?.stop()
     }, [controls, options, actionId, preview, work])
     useEffect(() => {
+        if (!prefs.statusBar) return
         let active = true
         request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
             'models',
@@ -217,12 +221,12 @@ export default function Chat({
                     )
             })
             .catch(() => {
-                if (active) setModel('Chat settings')
+                if (active) setModel('')
             })
         return () => {
             active = false
         }
-    }, [id])
+    }, [id, prefs.statusBar])
     const bodyHeight = useRef(0),
         listHeight = useRef(0)
     const stream = useRef<{ id: string; height: number } | undefined>(undefined),
@@ -652,6 +656,22 @@ export default function Chat({
             setSavingFailed(true),
         )
     }
+    useEffect(() => {
+        if (!delivery || delivery.thread !== id || !draftReady || fileBusy || sending) return
+        if (savingFailed || speech.dictating) {
+            delivery.fail('Check your current draft, then share again.')
+            return
+        }
+        delivery.add(parts.files.length, (text, files) => {
+            if (!live.current) throw new Error('The chat was closed.')
+            setPreview(undefined)
+            setOptions(false)
+            setActionId(undefined)
+            expandCall(false)
+            if (text) edit(recover(input.current, text))
+            if (files.length) saveParts({ ...parts, files: [...parts.files, ...files] })
+        })
+    }, [delivery, id, draftReady, fileBusy, sending])
     const transfer = React.useEffectEvent((ticket?: number, problem?: string) => {
         if (problem) {
             fileProblem(problem)
@@ -1030,6 +1050,7 @@ export default function Chat({
     const onHardwareReturn = React.useEffectEvent((text: string) => {
         if (
             composer.current?.isFocused() &&
+            prefs.shortcut !== 'Button' &&
             text === input.current &&
             text === draft &&
             enable &&
@@ -1161,13 +1182,20 @@ export default function Chat({
     const { short, inline, maxHeight } = typingLayout(
         viewport.width, viewport.height, !!run || speech.dictating || !!voices?.listen.selected, fontScale,
     )
+    const showModel = prefs.statusBar && !!model && !short && !speech.dictating && !run
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview || !!selected, () => {
         if (preview) setPreview(undefined)
         else if (selected) setActionId(undefined)
     })
-    if (preview)
-        return <FilePreview file={preview} request={request} close={() => setPreview(undefined)} />
+    if (preview) return (
+        <FilePreview
+            file={preview}
+            request={request}
+            close={() => setPreview(undefined)}
+            actions={<ShareFile key={preview.id} file={preview} />}
+        />
+    )
     if (selected)
         return (
             <MessagePanel
@@ -1574,7 +1602,7 @@ export default function Chat({
                                     saveParts({ ...parts, quote: undefined })
                                     return
                                 }
-                                if (!sendGesture(press)) return
+                                if (!sendGesture(press, prefs.shortcut)) return
                                 event.preventDefault()
                                 if (!press.repeat && enable) send(run ? preferred : undefined)
                             }}
@@ -1626,25 +1654,11 @@ export default function Chat({
                                             <Icon name="Attach" color={c.ink} />
                                         )}
                                     </Button>
-                                    <Button
-                                        title="Chat settings"
-                                        press={() => setOptions(true)}
-                                        style={{
-                                            flexDirection: 'row',
-                                            gap: 7,
-                                            maxWidth: inline ? 48 : '56%',
-                                            flexShrink: inline ? 0 : 1,
-                                        }}
-                                    >
-                                        <Icon name="Controls" size={20} color={c.sub} />
-                                        {!inline && (
-                                            <View style={{ flexShrink: 1 }}>
-                                                <T one kind="sub">
-                                                    {model || bot?.model || 'Chat settings'}
-                                                </T>
-                                            </View>
-                                        )}
-                                    </Button>
+                                    {!showModel && (
+                                        <Button title="Chat settings" press={() => setOptions(true)}>
+                                            <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
+                                        </Button>
+                                    )}
                                     {!inline && <View style={s.fill} />}
                                     {voices?.listen.selected && (
                                         <SpeechButton
@@ -1672,6 +1686,18 @@ export default function Chat({
                         </View>
                     </View>
                 </View>
+                {showModel && (
+                    <Button
+                        title={'Chat settings, model ' + model}
+                        press={() => setOptions(true)}
+                        style={[s.row, { alignSelf: 'flex-start', maxWidth: '100%' }]}
+                    >
+                        <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
+                        <View style={{ flexShrink: 1 }}>
+                            <T one kind="sub">{model}</T>
+                        </View>
+                    </Button>
+                )}
             </View>
         </View>
     )

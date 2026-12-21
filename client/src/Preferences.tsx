@@ -1,5 +1,6 @@
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { ActivityIndicator, Alert, Keyboard, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { ActivityIndicator, Alert, Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request } from './client'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
@@ -23,7 +24,8 @@ const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
 const writing = { minHeight: 120, textAlignVertical: 'top' } as const
 
 export default function Preferences(props: Props) {
-    const [panel, open] = useState<Panel>()
+    const { panel: selected, choose: open } = useSettings()
+    const panel = selected && selected in labels ? selected as Panel : undefined
     return (
         <>
             <Row
@@ -150,7 +152,7 @@ function SettingsEditor({
     }
     const waiting = !personal && !original && !policy
     return (
-        <Modal
+        <ScreenModal
             visible
             supportedOrientations={['portrait', 'landscape']}
             presentationStyle="pageSheet"
@@ -364,6 +366,6 @@ function SettingsEditor({
                     )}
                 </ScrollView>
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }

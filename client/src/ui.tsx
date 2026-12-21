@@ -14,6 +14,7 @@ import {
     type ViewStyle,
     type StyleProp,
 } from 'react-native'
+import CharacterArt from './CharacterArt'
 import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'
 import glyphs from '../assets/icons.json'
@@ -318,6 +319,8 @@ export function Face({
             >
                 {bot.emoji}
             </Text>
+        ) : bot?.character ? (
+            <CharacterArt look={bot.character} size={size} full={full} pose={state} />
         ) : (
             <Image
                 accessible={false}

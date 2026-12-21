@@ -18,6 +18,35 @@ RCT_EXPORT_MODULE(Drover)
 - (void)startObserving { module = self; }
 - (void)stopObserving { module = nil; }
 
+RCT_REMAP_METHOD(appBuild, appBuildWithResolver:(RCTPromiseResolveBlock)resolve
+                 rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+  resolve(@{ @"version": info[@"CFBundleShortVersionString"] ?: @"",
+             @"build": info[@"CFBundleVersion"] ?: @"" });
+}
+
+RCT_REMAP_METHOD(thirdPartyNotices, thirdPartyNoticesWithResolver:(RCTPromiseResolveBlock)resolve
+                 rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSURL *file = [NSBundle.mainBundle URLForResource:@"THIRD-PARTY-NOTICES" withExtension:@"txt"];
+  NSString *text = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] : nil;
+  if (text.length) resolve(text);
+  else reject(@"notices", @"Couldn’t read the bundled notices.", nil);
+}
+
+#if TARGET_OS_MACCATALYST
+static NSString *sendShortcut = @"Button";
+
+RCT_EXPORT_METHOD(setSendShortcut:(NSString *)shortcut)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    sendShortcut = [shortcut copy];
+    [UIMenuSystem.mainSystem setNeedsRebuild];
+  });
+}
+#endif
+
 RCT_REMAP_METHOD(copyText, copyText:(NSString *)text
                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 {
@@ -140,4 +169,12 @@ extern "C" void DroverSendComposerReturn(NSString *text) {
 
 extern "C" UITextView *DroverComposerField(UIView *root, BOOL focused) {
   return ComposerField(root, focused);
+}
+
+extern "C" BOOL DroverSendModifier(UIKeyModifierFlags flags) {
+#if TARGET_OS_MACCATALYST
+  if ([sendShortcut isEqualToString:@"Button"]) return NO;
+  if (!flags) return [sendShortcut isEqualToString:@"Enter"];
+#endif
+  return flags == UIKeyModifierCommand || flags == UIKeyModifierControl;
 }

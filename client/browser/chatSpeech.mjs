@@ -1,4 +1,5 @@
 // Opt in with node browser/run.mjs --speech. Only the loopback sample and Chromium's fake input.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
@@ -177,7 +178,7 @@ export async function checkChatSpeech(page, origin) {
         await button('Settings').click()
         await button('Voice').press('Enter')
     }
-    await page.reload()
+    await reloadScreen(page, origin, '/chats')
     await record.waitFor()
     assert.equal(await page.evaluate(() => window.opens), 0)
     assert.equal(await record.getAttribute('title'), 'Record a message')
@@ -341,7 +342,7 @@ export async function checkChatSpeech(page, origin) {
     await page.getByText(/Recording is unavailable/).waitFor()
     await inspect('unsupported')
     options.limits = { ...limits, maxRecordingBytes: 12 }
-    await page.reload()
+    await reloadScreen(page, origin, '/chats')
     await record.click()
     await stop.waitFor()
     await page.waitForTimeout(300)
@@ -352,14 +353,16 @@ export async function checkChatSpeech(page, origin) {
     options.limits = limits
     const before = avatarReads
     member = true
-    await page.reload()
+    await reloadScreen(page, origin, '/chats')
     await record.waitFor()
     await voice()
     await play.first().waitFor()
     assert.equal(await button('Change read aloud model').count(), 0)
     assert.equal(avatarReads, before)
     options = { listen: empty, speak: empty, live: empty, limits }
-    await page.reload()
+    await button('Close').click()
+    await button('Chats').click()
+    await reloadScreen(page, origin, '/chats')
     await composer.waitFor()
     await voice()
     await text('Voice needs a speech model.').waitFor()

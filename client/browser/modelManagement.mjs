@@ -1,4 +1,5 @@
 // Run in the signed-in sample context of the browser rendering proof.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -192,7 +193,7 @@ export async function checkModelManagement(context, origin, checkLayouts) {
         session.spaces[0].role = 'member'
         await route.fulfill({ json: session })
     })
-    await page.reload()
+    await reloadScreen(page, origin, '/connections')
     await button('Connections').press('Enter')
     await button(connection.name).click()
     await unstar.waitFor()
@@ -208,7 +209,8 @@ export async function checkModelManagement(context, origin, checkLayouts) {
     for (const path of ['bots', 'threads']) {
         await page.route('**/spaces/*/' + path, route => route.fulfill({ json: [] }))
     }
-    await page.reload()
+    await reloadScreen(page, origin, '/connections')
+    await button('Chats').click()
     await button('Set up your first bot').click()
     await button(connection.name).click()
     await button('Use this connection').click()

@@ -15,6 +15,7 @@ import {
 } from 'react-native'
 import { changes } from './signals'
 import {
+    fileSharing,
     nextSubscription,
     type Signal,
     call,
@@ -31,36 +32,39 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
-import { Theme, palette, useTheme, initial, type Choice } from './theme'
+import { Theme, entryMarkSize, palette, useTheme, initial, type Choice } from './theme'
 import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
-import Crew from './Crew'
+import Crew, { type CrewPanel } from './Crew'
 import { charactersFor } from './poses'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
+import About from './About'
 import Connections from './Connections'
 import Computers from './Computers'
+import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
+import { Connect, ServerChoice } from './ServerChoice'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
 import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
+import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
-
-const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'] as const
-type Tab = (typeof choices)[number]
+import { addresses } from './browserHistory'
+import { ScreenNavigation } from './ScreenNavigation'
+import {
+    chatPath, connections, crewPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
+} from './screenRoutes'
 
 const closedSetup: SetupStatus = { open: false, requiresCode: false }
 const alreadySetUp = 'This server is already set up. Sign in to continue.'
-
-function serverAddress(address: string) {
-    const url = address.trim().replace(/\/+$/, '')
-    return url.includes('://') ? url : 'https://' + url
-}
+const initialStep = Platform.OS === 'web' ? 'browser' : 'connect'
 
 export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
     const scheme = useColorScheme()
@@ -71,14 +75,22 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const c = useMemo(() => palette(initial, catalog, scheme === 'light'), [catalog, scheme])
     const [person, setPerson] = useState<Person>()
     const [address, setAddress] = useState('')
+    const [serverStep, setServerStep] = useState<'browser' | 'connect' | 'checked'>(initialStep)
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
     const [space, setSpace] = useState<Space>()
+    const [passwordReset, setPasswordReset] = useState(false)
     const [setup, setSetup] = useState<SetupStatus>()
+    const changeServer = serverStep === 'browser' ? undefined : () => {
+        setError('')
+        setSetup(undefined)
+        setServerStep('connect')
+    }
     async function checkSetup(server: string, manual: boolean) {
         setBusy(true)
         setError('')
         setAddress(server)
+        setSetup(undefined)
         try {
             const status = await call<SetupStatus>('setupStatus', { server })
             setSetup(status)
@@ -89,7 +101,8 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
             setBusy(false)
         }
     }
-    function enter(account: Person) {
+    function enter(account: Person, reset = false) {
+        setPasswordReset(reset)
         setPerson(account)
         setSpace(account.spaces[0])
         setError('')
@@ -105,14 +118,23 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 }
                 const previous = await call<Person | null>('resume', { address: value })
                 if (previous) enter(previous)
-                else if (Platform.OS === 'web') await checkSetup(value, false)
+                else if (serverStep === 'browser') await checkSetup(value, false)
             })
             .catch((e) => setError(failure(e)))
             .finally(() => setBusy(false))
     }, [])
-    async function logout() {
+    useEffect(() => {
+        if (busy || (person && space)) return
+        return fileSharing()?.watch(false, review => {
+            if (review && 'problem' in review) setError(review.problem)
+        })
+    }, [busy, person, space])
+    async function logout(message = '') {
         await call('logout')
+        addresses?.write('/sign-in', true)
+        setError(message)
         setSetup(closedSetup)
+        setServerStep(initialStep)
         setSpace(undefined)
         setPerson(undefined)
     }
@@ -123,7 +145,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         <ThemedWorkspace
             key={JSON.stringify([address, person.account, space.id])}
             firstRun={!!setup?.open && space === person.spaces[0]}
-            {...{ space, person, setSpace, logout, address, catalog, scheme }}
+            {...{ space, person, setSpace, logout, address, catalog, scheme, passwordReset, setPasswordReset }}
         />
     )
     return (
@@ -135,10 +157,16 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                         <ActivityIndicator color={c.intent} />
                         <T>Opening DroverHand…</T>
                     </View>
+                ) : !person && serverStep === 'connect' ? (
+                    <Connect initial={address} error={error} setError={setError} connected={server => {
+                        setServerStep('checked')
+                        void checkSetup(server, false)
+                    }} />
                 ) : !person && setup?.open ? (
                     <FirstAccount
                         server={address}
                         requiresCode={setup.requiresCode}
+                        changeServer={changeServer}
                         enter={enter}
                         signIn={(closed) => {
                             setSetup(closed ? closedSetup : undefined)
@@ -147,12 +175,8 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                     />
                 ) : !person ? (
                     <Login
-                        {...{ enter, address, setAddress, error, setError }}
-                        checkSetup={
-                            Platform.OS === 'web' && setup
-                                ? undefined
-                                : () => checkSetup(serverAddress(address), true)
-                        }
+                        {...{ enter, address, error, setError, changeServer }}
+                        checkSetup={setup ? undefined : () => checkSetup(address, true)}
                     />
                 ) : (
                     <View style={s.page}>
@@ -172,15 +196,15 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
 function Login({
     checkSetup,
     address,
-    setAddress,
+    changeServer,
     enter,
     error,
     setError,
 }: {
     checkSetup?: () => void
     address: string
-    setAddress: (t: string) => void
-    enter: (p: Person) => void
+    changeServer?: () => void
+    enter: (p: Person, reset?: boolean) => void
     error: string
     setError: (s: string) => void
 }) {
@@ -189,25 +213,42 @@ function Login({
     const compact = height > 0 && height < 646
     const short = height > 0 && height <= 435
     const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
-    const emailInput = React.useRef<React.ComponentRef<typeof TextInput>>(null),
-        passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
+    const passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
     const [email, setEmail] = useState(''),
         [password, setPassword] = useState(''),
         [busy, setBusy] = useState(false)
+    const [entry, setEntry] = useState<AccountEntry>()
+    const [notice, setNotice] = useState('')
+    if (entry) return (
+        <AccountForm {...entry} changeServer={changeServer} initialEmail={email} enter={enter} back={(resetEmail) => {
+            if (resetEmail) {
+                setEmail(resetEmail)
+                setNotice('Password changed. Sign in with your new password.')
+            }
+            setEntry(undefined)
+        }} />
+    )
+    const options = (
+        <AccountOptions server={address} disabled={busy} open={next => {
+            setPassword('')
+            setError('')
+            setNotice('')
+            setEntry(next)
+        }} />
+    )
     const ok = !!address.trim() && !!email.trim() && !!password && !busy
-    // Focus can precede the keyboard resizing the safe area, or follow it via Next.
+    // The keyboard can resize the viewport before the account options move or wrap.
     function revealSubmit() {
         if (passwordInput.current?.isFocused()) form.current?.scrollToEnd({ animated: false })
     }
     async function login() {
         if (!ok) return
+        setNotice('')
         setError('')
         setBusy(true)
         try {
-            const origin = serverAddress(address)
-            setAddress(origin)
             const response = await call<Person & { problem?: string }>('login', {
-                address: origin,
+                address,
                 email,
                 password,
             })
@@ -225,6 +266,7 @@ function Login({
             <ScrollView
                 ref={form}
                 onLayout={revealSubmit}
+                onContentSizeChange={revealSubmit}
                 contentContainerStyle={{
                     flexGrow: 1,
                     justifyContent: 'center',
@@ -248,32 +290,14 @@ function Login({
                                 },
                             ]}
                         >
-                            <Face full={!compact} size={compact ? 37 : 96} working={busy} />
-                            <T kind={compact ? 'name' : 'title'}>DroverHand</T>
+                            <Face full={!compact} size={compact ? 37 : changeServer ? entryMarkSize : 96} working={busy} />
+                            <T kind={compact ? 'name' : 'title'}>{changeServer ? 'Sign in' : 'DroverHand'}</T>
                         </View>
                     )}
-                    {Platform.OS === 'web' ? (
-                        <T kind="sub" one center>
-                            {address}
-                        </T>
+                    {changeServer ? (
+                        <ServerChoice server={address} changeServer={changeServer} disabled={busy} />
                     ) : (
-                        <View style={{ gap: 6 }}>
-                            <T kind="name">Server</T>
-                            <Input
-                                label="Server address"
-                                returnKeyType="next"
-                                submitBehavior="submit"
-                                onSubmitEditing={() => emailInput.current?.focus()}
-                                placeholder="https://"
-                                keyboardType="url"
-                                textContentType="URL"
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                value={address}
-                                onChangeText={setAddress}
-                                editable={!busy}
-                            />
-                        </View>
+                        <T kind="sub" one center>{address}</T>
                     )}
                     {checkSetup && (
                         <Button
@@ -282,11 +306,12 @@ function Login({
                             press={checkSetup}
                         />
                     )}
+                    {short && options}
+                    {!!notice && <View accessibilityLiveRegion="polite"><T color={c.success}>{notice}</T></View>}
                     <View style={{ gap: 6 }}>
                         <T kind="name">Email</T>
                         <Input
                             label="Email address"
-                            ref={emailInput}
                             returnKeyType="next"
                             submitBehavior="submit"
                             onSubmitEditing={() => passwordInput.current?.focus()}
@@ -321,6 +346,7 @@ function Login({
                         disabled={!ok}
                         press={login}
                     />
+                    {!short && options}
                     <T kind="sub" center color={c.sub}>
                         Only sign in to a server you trust.
                     </T>
@@ -335,7 +361,9 @@ type WorkspaceProps = {
     person: Person
     space: Space
     setSpace: (v: Space) => void
-    logout: () => Promise<void>
+    logout: (message?: string) => Promise<void>
+    passwordReset: boolean
+    setPasswordReset: (value: boolean) => void
     address: string
 }
 function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
@@ -369,7 +397,7 @@ function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
     )
 }
 
-function Workspace({ firstRun, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
+function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
     request: Request
     styles: ReturnType<typeof useAppearance>
 }) {
@@ -410,11 +438,44 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
-    const [configuring, configure] = useState<{ bot: Bot; routine?: string }>()
+    const [crewPanel, setCrewPanel] = useState<CrewPanel>()
+    const [panel, setPanel] = useState<Setting>()
+    const [section, setSection] = useState<ConnectionTab>('Models')
+    const [records, setRecords] = useState<RecordsTab>('Chats')
+    const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
+    const [unavailable, setUnavailable] = useState('')
+    const dismiss = React.useRef<(() => void) | null>(null)
+    const closing = React.useRef<(() => void) | null>(null)
+
+    function visit(path: string, replace = false) {
+        if (addresses) setDestination({ path, replace })
+    }
+    React.useLayoutEffect(() => {
+        if (destination) addresses?.write(destination.path, destination.replace)
+    }, [destination])
+
+    function settings(next?: Setting) {
+        if (!next && closing.current) return closing.current()
+        setPanel(next)
+        visit(settingsPath(next))
+    }
+    function connection(next: ConnectionTab) {
+        setSection(next)
+        visit(connections[next])
+    }
+    function configure(next?: CrewPanel, replace = false) {
+        if (!next && closing.current) return closing.current()
+        setCrewPanel(next)
+        if (!next || next.view === 'move') visit('/crew', replace)
+        else if (next.view === 'create') visit('/crew/new', replace)
+        else visit(crewPath(next.bot.id, next.view), replace)
+    }
     const [revision, setRevision] = useState(0)
     const [picker, setPicker] = useState<Bot>()
     const serial = React.useRef(0)
-    function work<T>(task: () => Promise<T>, accept: (result: T) => void) {
+    const [change, setChange] = useState(() => changes([]))
+    const readNumber = React.useRef(0)
+    function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false) {
         const mine = ++serial.current
         setError('')
         setLoading(true)
@@ -423,17 +484,21 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                 if (serial.current === mine) accept(value)
             })
             .catch((e) => {
-                if (serial.current === mine) setError(failure(e))
+                if (serial.current !== mine) return
+                if (linked) setUnavailable('Couldn’t open this link in the current space.')
+                else setError(failure(e))
             })
             .finally(() => {
                 if (serial.current === mine) setLoading(false)
             })
     }
-    const [openGit, startGit] = useState(false)
-    function load(next: Tab, git = false) {
-        startGit(git)
+    function load(next: Tab, incoming?: Screen, path?: string) {
+        const replace = !!path
+        setUnavailable('')
+        setCrewPanel(undefined)
+        setPanel(undefined)
+        setSection('Models')
         setRemovedProject('')
-        configure(undefined)
         setTab(next)
         setError('')
         setThread(undefined)
@@ -444,31 +509,112 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
         setFocus(undefined)
         ++serial.current
         setLoading(false)
-        if (next === 'Crew') work<Bot[]>(() => request('bots'), setBots)
-        if (next === 'Chats')
-            work(
-                () => Promise.all([request<Bot[]>('bots'), request<Thread[]>('inbox')]),
-                ([crew, list]) => {
-                    setBots(crew)
-                    setRecent(list)
-                    if (wide && list.length) {
-                        const latest = list.reduce((prev, v) =>
-                            Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
-                        )
-                        show(latest)
-                    }
-                },
-            )
-        if (next === 'Projects') work<Project[]>(() => request('projects'), setProjects)
+        visit(path ?? '/' + next.toLowerCase(), replace)
+        if (incoming?.tab === 'Settings') {
+            if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
+            else setPanel(incoming.panel)
+            visit(settingsPath(incoming.panel), true)
+        }
+        if (incoming?.tab === 'Connections') {
+            const target = incoming.section ?? 'Models'
+            setSection(target)
+            visit(connections[target], true)
+        }
+        if (next === 'Crew') {
+            const target = incoming?.tab === 'Crew' ? incoming : undefined
+            work<Bot[]>(() => request('bots'), crew => {
+                setBots(crew)
+                if (!target?.view) return
+                const view = target.view
+                const bot = crew.find(b => b.id === target.bot)
+                if (!canManage && view !== 'console' && view !== 'initiative')
+                    setUnavailable('These bot settings aren’t available in this space.')
+                else if (view === 'create') configure({ view }, true)
+                else if (bot) configure({ bot, view }, true)
+                else setUnavailable('This bot isn’t available in this space.')
+            }, !!target?.view)
+        }
+        if (next === 'Chats') {
+            const target: Screen = incoming?.tab === 'Chats' ? incoming : { tab: 'Chats' }
+            work(() => linkedChat(target, request), result => {
+                setBots(result.crew)
+                setRecent(result.list)
+                if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
+                const { list, thread, bot } = result
+                if (target.records && bot) {
+                    side(bot, target.records, true)
+                    if (target.create && bot.status !== 'paused') setCreating(true)
+                } else if (thread) show(thread, undefined, true)
+                else if (wide && list.length) {
+                    const latest = list.reduce((prev, v) =>
+                        Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
+                    )
+                    show(latest, undefined, true)
+                } else visit('/chats', true)
+            }, !!(target.bot || target.thread))
+        }
+        if (next === 'Projects') work<Project[]>(() => request('projects'), rows => {
+            setProjects(rows)
+            if (incoming?.tab !== 'Projects' || !incoming.project) return
+            const found = rows.find(p => p.id === incoming.project)
+            if (found) setProject(found)
+            else setUnavailable('This project isn’t available in this space.')
+        }, incoming?.tab === 'Projects' && !!incoming.project)
     }
+
+    function arrive(path: string) {
+        const screen = readScreen(path)
+        setGuide(false)
+        if (!screen) {
+            ++serial.current
+            setLoading(false)
+            setTab('Chats')
+            setThread(undefined)
+            setPicker(undefined)
+            setCreating(false)
+            setError('')
+            setUnavailable('This address doesn’t open a screen.')
+            visit('/not-found', true)
+            return
+        }
+        load(screen.tab, screen, path)
+    }
+    const onArrival = React.useEffectEvent(arrive)
+    const guard = React.useEffectEvent((accept: () => void) => {
+        if (!dismiss.current) return navigate(accept)
+        closing.current = accept
+        try {
+            dismiss.current()
+        } finally {
+            closing.current = null
+        }
+    })
     useEffect(() => {
-        if (!guide) load('Chats')
+        let mounted = true
+        if (!guide) {
+            if (addresses) {
+                const path = addresses.current()
+                const initial = readScreen(path)?.tab
+                // A bookmark can enter the workspace without ever visiting Chats.
+                if (initial && initial !== 'Chats') {
+                    if (initial !== 'Crew') request<Bot[]>('bots').then(rows => {
+                        if (mounted && serial.current === revision) setBots(rows)
+                    }).catch(() => {})
+                    if (wide) request<Thread[]>('inbox').then(rows => {
+                        if (mounted && serial.current === revision && readNumber.current === 0) setRecent(rows)
+                    }).catch(() => {})
+                }
+                arrive(path)
+            } else load('Chats')
+        }
+        const revision = serial.current
+        const stop = addresses?.listen(guard, onArrival)
         return () => {
+            mounted = false
+            stop?.()
             ++serial.current
         }
     }, [])
-    const [change, setChange] = useState(() => changes([]))
-    const readNumber = React.useRef(0)
     const receive = React.useEffectEvent((batch: Signal[]) => {
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
@@ -531,7 +677,11 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
         }
     }, [request, watching])
     const bot = bots.find((b) => b.id === thread?.botId)
-    function show(t: Thread, focus?: string) {
+    function show(t: Thread, focus?: string, replace = false) {
+        ++serial.current
+        setLoading(false)
+        setUnavailable('')
+        visit(chatPath(t.id), replace)
         setCreating(false)
         setName('')
         setFocus(focus)
@@ -556,7 +706,10 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
         }
         work<Thread>(() => request('open', { bot: b.id }), show)
     }
-    function side(b: Bot) {
+    function side(b: Bot, mode: RecordsTab = 'Chats', replace = false) {
+        visit(recordsPath(b.id, mode), replace)
+        setRecords(mode)
+        setUnavailable('')
         setThread(undefined)
         setPicker(b)
         setName('')
@@ -568,6 +721,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
         setRevision((v) => v + 1)
     }
     function explore(p: Project) {
+        visit('/projects/' + p.id)
         setProject(p)
         setCreating(false)
         setName('')
@@ -610,22 +764,34 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
         else if (picker) load(tab)
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
+    const shared = useShareReview(request, space.name, (target, recipients) => {
+        if (beforeLeave.current || creating) return false
+        ++serial.current
+        setLoading(false)
+        setGuide(false)
+        setBots(recipients)
+        show(target)
+        return true
+    })
     if (guide)
         return (
-            <FirstBot
-                request={request}
-                space={space.name}
-                later={() => {
-                    setGuide(false)
-                    load('Chats')
-                }}
-                started={(crew, thread) => {
-                    setGuide(false)
-                    setBots(crew)
-                    show(thread)
-                    updated(thread)
-                }}
-            />
+            <>
+                {shared.dialog}
+                <FirstBot
+                    request={request}
+                    space={space.name}
+                    later={() => {
+                        setGuide(false)
+                        load('Chats')
+                    }}
+                    started={(crew, thread) => {
+                        setGuide(false)
+                        setBots(crew)
+                        show(thread)
+                        updated(thread)
+                    }}
+                />
+            </>
         )
     const rows = (
         <Inbox
@@ -729,12 +895,17 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
     )
     const detail = picker ? (
         <SideChats
+            tab={records}
+            setTab={mode => {
+                setRecords(mode)
+                visit(recordsPath(picker.id, mode))
+            }}
             hasMain={recent.some((t) => t.botId === picker.id && t.isMain)}
             configure={
                 canManage
                     ? () => {
                           load('Crew')
-                          configure({ bot: picker })
+                          configure({ view: 'edit', bot: picker, behavior: true })
                       }
                     : undefined
             }
@@ -775,11 +946,15 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
             manage={canManage}
             role={space.role}
             origin={address}
-            configuring={configuring}
+            panel={crewPanel}
+            setPanel={configure}
             space={space.name}
             {...{ bots, request, open, loading }}
-            reload={() => load('Crew')}
-            git={() => navigate(() => load('Connections', true))}
+            reload={() => work<Bot[]>(() => request('bots'), setBots)}
+            git={() => navigate(() => {
+                load('Connections')
+                connection('Git')
+            })}
             connections={() => navigate(() => load('Connections'))}
         />
     ) : tab === 'Settings' ? (
@@ -788,6 +963,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
             <T one kind="mono">
                 {address}
             </T>
+            <ChangePassword request={request} account={person.account} logout={logout} />
             <T kind="name">Current space</T>
             {person.spaces.map((v) => (
                 <Row
@@ -795,7 +971,10 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                     title={v.name}
                     detail={v.role}
                     active={space.id === v.id}
-                    press={() => setSpace(v)}
+                    press={() => {
+                        if (v.id !== space.id) addresses?.write('/chats', true)
+                        setSpace(v)
+                    }}
                 />
             ))}
             {person.sessionOnly && (
@@ -813,7 +992,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                 bots={bots}
                 open={(bot, routine) => {
                     load('Crew')
-                    if (bot) configure({ bot, routine })
+                    if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
                 }}
             />
             <Preferences
@@ -824,6 +1003,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
             />
             <ChatDisplay {...display} />
             <AppearancePanel {...styles} />
+            <About />
             <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
@@ -843,6 +1023,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
     return (
         <Characters.Provider value={characters}>
             <Pictures.Provider value={pictures}>
+                {shared.dialog}
                 <View
                     onLayout={(e) => setShort(e.nativeEvent.layout.height < 460)}
                     style={[s.fill, wide && { flexDirection: 'row' }]}
@@ -861,6 +1042,12 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                     <View style={s.fill}>
                         {loading && <ActivityIndicator accessibilityLabel="Loading" color={c.intent} />}
                         {!!error && <Problem text={error} />}
+                        {passwordReset && (
+                            <View style={s.row} accessibilityLiveRegion="polite">
+                                <View style={s.fill}><T center color={c.success}>Password changed.</T></View>
+                                <Button title="Dismiss password confirmation" icon="×" press={() => setPasswordReset(false)} />
+                            </View>
+                        )}
                         {warn && !creating && (
                             <View
                                 style={[
@@ -881,56 +1068,65 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                                 <Button title="Dismiss" icon="×" press={() => setWarn(false)} />
                             </View>
                         )}
-                        {creating ? (
-                            form
-                        ) : tab === 'Computers' ? (
-                            <Computers request={request} space={space.name} origin={address} />
-                        ) : tab === 'Connections' ? (
-                            <Connections openGit={openGit} request={request} space={space.name} manage={canManage} />
-                        ) : project && tab === 'Projects' ? (
-                            <ProjectView
-                                key={project.id + space.role}
-                                removed={(name) => {
-                                    setProjects((rows) => rows.filter((p) => p.id !== project.id))
-                                    setRecent((rows) => detachProject(rows, project.id))
-                                    load('Projects')
-                                    setRemovedProject(name)
-                                }}
-                                short={short}
-                                beforeLeave={beforeLeave}
-                                crewPage={() => load('Crew')}
-                                project={project}
-                                manage={canManage}
-                                request={request}
-                                back={() => load('Projects')}
-                                show={(thread, crew) => {
-                                    setBots(crew)
-                                    show(thread)
-                                    updated(thread)
-                                }}
-                            />
-                        ) : thread && tab === 'Chats' ? (
-                            <Chat
-                                reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
-                                prefs={display.value}
-                                change={change}
-                                forked={(made) => {
-                                    show(made)
-                                    updated(made)
-                                }}
-                                places={places}
-                                scope={person.account + space.id}
-                                key={thread.id + (focus || '')}
-                                {...{ thread, bot, bots, request, focus, updated }}
-                                back={() => load('Chats')}
-                                details={() => bot && side(bot)}
-                            />
-                        ) : (
-                            <>
-                                {tab !== 'Crew' && head}
-                                {detail}
-                            </>
-                        )}
+                        <ScreenNavigation.Provider value={{ panel, choose: settings, dismiss }}>
+                            {unavailable ? (
+                                <View style={[s.fill, s.center, s.inset]}>
+                                    <Problem text={unavailable} retry={destination && destination.path !== '/not-found'
+                                        ? () => arrive(destination.path) : undefined} />
+                                    <Button title={'Open ' + tab.toLowerCase()} press={() => load(tab)} />
+                                </View>
+                            ) : creating ? (
+                                form
+                            ) : tab === 'Computers' ? (
+                                <Computers request={request} space={space.name} origin={address} />
+                            ) : tab === 'Connections' ? (
+                                <Connections key={section} section={section} choose={connection} request={request} space={space.name} manage={canManage} />
+                            ) : project && tab === 'Projects' ? (
+                                <ProjectView
+                                    key={project.id + space.role}
+                                    removed={(name) => {
+                                        setProjects((rows) => rows.filter((p) => p.id !== project.id))
+                                        setRecent((rows) => detachProject(rows, project.id))
+                                        load('Projects')
+                                        setRemovedProject(name)
+                                    }}
+                                    short={short}
+                                    beforeLeave={beforeLeave}
+                                    crewPage={() => load('Crew')}
+                                    project={project}
+                                    manage={canManage}
+                                    request={request}
+                                    back={() => load('Projects')}
+                                    show={(thread, crew) => {
+                                        setBots(crew)
+                                        show(thread)
+                                        updated(thread)
+                                    }}
+                                />
+                            ) : thread && tab === 'Chats' ? (
+                                <Chat
+                                    delivery={shared.delivery}
+                                    reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
+                                    prefs={display.value}
+                                    change={change}
+                                    forked={(made) => {
+                                        show(made)
+                                        updated(made)
+                                    }}
+                                    places={places}
+                                    scope={person.account + space.id}
+                                    key={thread.id + (focus || '')}
+                                    {...{ thread, bot, bots, request, focus, updated }}
+                                    back={() => load('Chats')}
+                                    details={() => bot && side(bot)}
+                                />
+                            ) : (
+                                <>
+                                    {tab !== 'Crew' && head}
+                                    {detail}
+                                </>
+                            )}
+                        </ScreenNavigation.Provider>
                     </View>
                     {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
                         <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>

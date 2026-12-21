@@ -1,5 +1,5 @@
 // A device session belongs to one HTTPS origin. Loopback HTTP exists so a local server and the tests can sign in.
-const loopback = new Set(['localhost', '127.0.0.1', '::1'])
+const loopback = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
 export function parseOrigin(input: string): string {
     const trimmed = input.trim().replace(/\/+$/, '')

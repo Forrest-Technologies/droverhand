@@ -13,12 +13,33 @@ import { fileURLToPath } from 'node:url'
 export const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const repository = path.resolve(client, '..')
 export const scratchSource = path.join(client, 'browser/scratch')
+export const brandWeb = path.join(repository, 'assets/brandkit/03-platforms/web')
 export const scratchPackages = {
     react: '19.3.0',
     'react-dom': '19.3.0',
     'react-native-web': '0.21.2',
 }
 export const metroWorkers = 1
+export const brandedFiles = [
+    'favicon.ico',
+    'favicon.svg',
+    'favicon-16.png',
+    'favicon-32.png',
+    'favicon-48.png',
+    'apple-touch-icon.png',
+    'icon-192.png',
+    'icon-512.png',
+    'maskable-192.png',
+    'maskable-512.png',
+]
+export const shellFiles = [
+    'index.html',
+    'app.js',
+    'boot.js',
+    'manifest.webmanifest',
+    ...brandedFiles,
+    'THIRD-PARTY-NOTICES.txt',
+]
 
 const require = createRequire(path.join(client, 'package.json'))
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -59,10 +80,14 @@ export async function buildStaticWeb({ out, scratch } = {}) {
         await bundleBrowser(scratchDir, bundle)
         const page = html()
         await fs.writeFile(path.join(target, 'index.html'), page)
+        await fs.copyFile(path.join(client, 'browser/boot.js'), path.join(target, 'boot.js'))
+        await copyBrandedFiles(target)
+        await fs.writeFile(path.join(target, 'manifest.webmanifest'), webManifest())
         const notices = spawnSync('python3', [path.join(client, 'audit/npm_notices.py')])
         if (notices.error) throw notices.error
         assert.equal(notices.status, 0, notices.stderr.toString())
         await fs.writeFile(path.join(target, 'THIRD-PARTY-NOTICES.txt'), notices.stdout)
+        await writeServiceWorker(target)
         const manifest = await writeManifest(target)
         return { out: target, manifest }
     } finally {
@@ -117,15 +142,65 @@ export function html() {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/">
 <title>DroverHand</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0B1022">
 <style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}#root>div{flex:1;min-height:100%}</style>
 </head>
 <body>
 <div id="root"></div>
+<script src="/boot.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
 `
+}
+
+export function webManifest() {
+    return `${JSON.stringify(
+        {
+            id: '/',
+            name: 'DroverHand',
+            short_name: 'DroverHand',
+            start_url: '/',
+            scope: '/',
+            display: 'standalone',
+            theme_color: '#0B1022',
+            background_color: '#0B1022',
+            icons: [
+                { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+                { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+                { src: '/maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+                { src: '/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+            ],
+        },
+        null,
+        2,
+    )}\n`
+}
+
+async function copyBrandedFiles(target) {
+    for (const name of brandedFiles) {
+        await fs.copyFile(path.join(brandWeb, name), path.join(target, name))
+    }
+}
+
+async function writeServiceWorker(target) {
+    const version = createHash('sha256')
+    for (const name of shellFiles) {
+        version.update(name)
+        version.update(await fs.readFile(path.join(target, name)))
+    }
+    let worker = await fs.readFile(path.join(client, 'browser/service-worker.js'), 'utf8')
+    worker = worker.replaceAll('__DROVER_SHELL_VERSION__', version.digest('hex'))
+    const push = path.join(client, 'browser/pushWorker.js')
+    worker += `\n${await fs.readFile(push, 'utf8')}`
+    assert.equal(worker.includes('__DROVER_SHELL_VERSION__'), false)
+    await fs.writeFile(path.join(target, 'service-worker.js'), worker)
 }
 
 export async function bundleBrowser(scratch, out) {
@@ -172,7 +247,7 @@ export async function bundleBrowser(scratch, out) {
 
 async function writeManifest(target) {
     const files = {}
-    for (const name of ['index.html', 'app.js', 'THIRD-PARTY-NOTICES.txt']) {
+    for (const name of [...shellFiles, 'service-worker.js']) {
         const bytes = await fs.readFile(path.join(target, name))
         files[name] = createHash('sha256').update(bytes).digest('hex')
     }
