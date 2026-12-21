@@ -81,6 +81,16 @@ test('status never asks for permission', async () => {
     bindExpoNative(undefined)
 })
 
+test('a granted prompt wins over a stale undetermined status', async () => {
+    const native = host()
+    native.status = async () => ({ ...native.state, permission: 'undetermined' })
+    native.requestPermission = async () => ({ permission: 'granted', granted: true })
+    bindExpoNative(native, { projectId })
+    const granted = await requestExpoNativePermission()
+    assert.equal(granted.permission, 'granted')
+    bindExpoNative(undefined)
+})
+
 test('permission is requested only through the explicit hook', async () => {
     const native = host()
     bindExpoNative(native, { projectId })

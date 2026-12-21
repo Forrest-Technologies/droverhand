@@ -59,6 +59,8 @@ export async function requestExpoNativePermission(
     if (result.permission === 'denied' || next.permission === 'denied') {
         return { ...next, permission: 'denied', reason: expoNativeDenied }
     }
+    // A later status read can still say undetermined after iOS has already allowed notifications.
+    if (result.permission === 'granted') return { ...next, permission: 'granted', reason: '' }
     return next
 }
 

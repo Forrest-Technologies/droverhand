@@ -58,6 +58,25 @@ test('failed changes recover through a status check without exposing host errors
     assert.equal(JSON.stringify(view).includes(reason), false)
 })
 
+test('a failed Apple registration says so and can be tried again', () => {
+    for (const message of [
+        'This device could not register for notifications.',
+        'Notifications could not be turned on for this device.',
+    ]) {
+        const view = notificationFailure('enableNotifications', new Error(message))
+        assert.match(view.detail, /Apple/)
+        assert.equal(view.action, 'enableNotifications')
+        assert.equal(view.error, true)
+        assert.equal(JSON.stringify(view).includes(message), false)
+    }
+    const offline = notificationFailure('enableNotifications', new Error('Couldn’t connect. Try again.'))
+    assert.match(offline.detail, /connection/)
+    assert.equal(offline.action, 'enableNotifications')
+    const denied = notificationFailure('enableNotifications', new Error('Notifications are off for DroverHand.'), 'ios')
+    assert.match(denied.detail, /Settings/)
+    assert.equal(denied.action, 'notifications')
+})
+
 test('server setup and expired sessions have distinct recovery instructions', () => {
     const setup = notificationFailure('enableNotifications', new Error('This app cannot turn notifications on yet.'))
     assert.match(setup.detail, /server operator/)

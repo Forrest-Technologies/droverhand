@@ -1,4 +1,9 @@
+import {
+    expoNativeDenied,
+    expoNativeRegisterFailed,
+} from './expoNative.ts'
 import type { NotificationState } from './pushHandlers.ts'
+import { pushRegistrationRefused, pushUnreachable } from './push/lifecycle.ts'
 
 export const notificationActions = {
     notifications: 'Check again',
@@ -106,7 +111,9 @@ export function notificationPreference(
             recheck: true,
         }
     }
-    if (state.problem || (!web && action === 'enableNotifications' && !on)) return failed()
+    if (state.problem || (!web && action === 'enableNotifications' && !on)) {
+        return notificationFailure(action, state.problem ? new Error(state.problem) : undefined, host)
+    }
     if (web) {
         return {
             title: on ? 'On in this browser' : 'Off in this browser',
@@ -168,6 +175,32 @@ export function notificationFailure(
             title: 'Unavailable on this server',
             detail: 'Ask the server operator to enable notifications before you try again.',
             action: 'notifications',
+        }
+    }
+    if (message === expoNativeDenied) {
+        return {
+            title: 'Blocked by this ' + (host === 'web' ? 'browser' : 'device'),
+            detail: host === 'web'
+                ? 'Allow notifications in your browser’s site settings, then check again.'
+                : permissionHelp[host],
+            action: 'notifications',
+            error: true,
+        }
+    }
+    if (message === expoNativeRegisterFailed || message === pushRegistrationRefused) {
+        return {
+            title: 'Couldn’t turn notifications on',
+            detail: 'This device could not register with Apple. Check the connection, then try again.',
+            action: 'enableNotifications',
+            error: true,
+        }
+    }
+    if (message === pushUnreachable || message === 'Couldn’t connect. Try again.') {
+        return {
+            title: 'Couldn’t turn notifications on',
+            detail: 'Check your connection, then try again.',
+            action: 'enableNotifications',
+            error: true,
         }
     }
     return {
