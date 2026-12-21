@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { sandboxTerminal } from '../src/sandboxTerminal.ts'
+import { sandboxTerminal } from '../src/sandboxTerminalTransport.ts'
 
 const space = randomUUID()
 const bot = randomUUID()
