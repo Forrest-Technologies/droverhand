@@ -12,6 +12,8 @@
     <!-- Declared, never requested at launch. Only DroverPush.requestPermission asks, after the person
          turns notifications on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Non-runtime permission for Android 16 to promote an ongoing run when allowed. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Declared, never requested at launch. Only DroverVoice.requestMicrophone asks, after an explicit
          call start. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
