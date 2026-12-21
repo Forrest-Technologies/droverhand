@@ -29,6 +29,8 @@ class DroverMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val kind = PushWake.kindOf(message.data) ?: return
+        // A wake means the watched thread has an outcome. Drop the ongoing run notice.
+        getSystemService(NotificationManager::class.java)?.cancel(DroverRunStatusModule.NOTIFICATION_ID)
         showWake(message, kind)
         PushWakeHub.shared.received(kind)
     }

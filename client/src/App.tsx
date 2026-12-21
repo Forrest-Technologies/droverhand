@@ -1001,6 +1001,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 }}
             />
             <Preferences
+                crew={bots.length ? () => load('Crew') : undefined}
                 request={request}
                 manage={canManage}
                 space={space.name}

@@ -6,12 +6,28 @@ export const notificationActions = {
     disableNotifications: 'Turn off notifications',
 }
 export type NotificationAction = keyof typeof notificationActions
-type Host = 'device' | 'web'
+type Host = 'device' | 'web' | 'ios' | 'mac' | 'android'
+
+export function notificationHost(os: string, catalyst: boolean): Host {
+    if (os === 'ios') return catalyst ? 'mac' : 'ios'
+    if (os === 'web' || os === 'android') return os
+    return 'device'
+}
+
+const permissionHelp = {
+    web: 'Allow notifications in your browser’s site settings, then check again.',
+    ios: 'In Settings, open Notifications, choose DroverHand and turn on Allow Notifications. Then check again.',
+    mac: 'In System Settings, open Notifications, choose DroverHand and allow notifications. Then check again.',
+    android: 'In Settings, open Apps, choose DroverHand and turn on notifications. Then check again.',
+    device: 'Allow notifications for DroverHand in your device settings, then check again.',
+}
 
 export type NotificationPreference = {
     title: string
     detail: string
     note?: string
+    privacy?: string
+    crewHint?: string
     action?: NotificationAction
     recheck?: boolean
     error?: boolean
@@ -36,45 +52,50 @@ export function notificationPreference(
         if (web) return webUnavailable
         return {
             title: 'Unavailable in this app',
-            detail: 'Use a version of the mobile app that supports push notifications.',
+            detail: host === 'device'
+                ? 'Use a version of the mobile app that supports push notifications.'
+                : 'This version of DroverHand isn’t set up for notifications. Check Chats for updates.',
         }
     }
 
     const failed = () => notificationFailure(action, undefined, host)
     if (state.status !== 'on' && state.status !== 'off') return failed()
     const on = state.status === 'on'
-    if (web && action === 'disableNotifications') {
+    if (action === 'disableNotifications') {
         if (on || state.problem) return failed()
         if (state.permission === 'denied') {
             return {
-                title: 'Off in this browser',
-                detail: 'To turn alerts back on, allow notifications in your browser’s site settings, then check again.',
+                title: web ? 'Off in this browser' : 'Off for this account',
+                detail: web
+                    ? 'To turn alerts back on, allow notifications in your browser’s site settings, then check again.'
+                    : permissionHelp[host],
                 action: 'notifications',
             }
         }
     }
-    if (state.permission === 'denied' || (on && state.permission === 'undetermined')) {
+    const unavailable = state.available === false || state.permission === 'unavailable'
+    const blocked = state.permission === 'denied' || (web && on && state.permission === 'undetermined')
+    if (blocked && (web || !unavailable)) {
         return {
             title: (on ? 'On, but blocked by this ' : 'Blocked by this ') + (web ? 'browser' : 'device'),
-            detail: web
-                ? 'Allow notifications in your browser’s site settings, then check again.'
-                : 'Allow notifications for DroverHand in your device settings, then check again.',
+            detail: permissionHelp[host],
             action: on ? 'disableNotifications' : 'notifications',
             recheck: on,
         }
     }
-    if (state.available === false || state.permission === 'unavailable') {
+    if (unavailable) {
         return {
             title: web ? 'Not supported in this browser' : 'Unavailable on this device',
             detail: on
                 ? 'You can still turn off notifications for this account.'
                 : web
                   ? 'Open this site over HTTPS in a browser that supports web notifications.'
-                  : 'Use a device that supports push notifications.',
+                  : 'Check Chats for updates on this device.',
             action: on ? 'disableNotifications' : undefined,
         }
     }
-    if (state.available !== true || (state.permission !== 'granted' && state.permission !== 'undetermined')) {
+    const canAsk = !on && state.permission === 'undetermined'
+    if (state.available !== true || (state.permission !== 'granted' && !canAsk)) {
         if (!on) return notificationFailure('notifications', undefined, host)
         return {
             title: 'On for this account',
@@ -85,7 +106,7 @@ export function notificationPreference(
             recheck: true,
         }
     }
-    if (state.problem) return failed()
+    if (state.problem || (!web && action === 'enableNotifications' && !on)) return failed()
     if (web) {
         return {
             title: on ? 'On in this browser' : 'Off in this browser',
@@ -99,17 +120,25 @@ export function notificationPreference(
             action: on ? 'disableNotifications' : 'enableNotifications',
         }
     }
+    const privacy = host === 'mac'
+        ? 'Alerts leave out message text.'
+        : 'Alerts leave out message text. Where supported, ongoing status shows only whether work is running or waiting.'
     if (on) {
         return {
             title: 'On for this account',
-            detail: 'This device can receive alerts from all your spaces on this server. Alerts don’t include message text.',
+            detail: 'Applies to all your spaces on this server. System settings can still silence alerts.',
+            note: (host === 'mac' ? 'Click' : 'Tap') +
+                ' an alert to review updates. Opening it never approves a request.',
+            privacy,
+            crewHint: 'To mute one bot, choose Notifications on its card in Crew.',
             action: 'disableNotifications',
         }
     }
     return {
         title: 'Off for this account',
-        detail: 'Get alerts on this device when a bot finishes or needs your input in any space on this server.',
-        note: 'The push service receives a device identifier and an alert without message text.',
+        detail: 'Get alerts when a bot finishes, fails or needs your input in any space on this server.',
+        note: (canAsk ? 'You may be asked for permission. ' : '') + 'The push service receives a device identifier.',
+        privacy,
         action: 'enableNotifications',
     }
 }
@@ -137,7 +166,7 @@ export function notificationFailure(
         if (host === 'web') return webUnavailable
         return {
             title: 'Unavailable on this server',
-            detail: 'Ask the server operator to enable mobile notifications before you try again.',
+            detail: 'Ask the server operator to enable notifications before you try again.',
             action: 'notifications',
         }
     }

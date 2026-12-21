@@ -61,12 +61,15 @@ class DroverRunStatusModule(
             return false
         }
 
-        // Separate from the push tap. No wake, route, or identifier to replay across sessions.
+        // A tap carries only a wake kind. MainActivity drops every other extra, and
+        // JavaScript opens the inbox through the signed-in openNotification path.
         val open = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN),
-            PendingIntent.FLAG_IMMUTABLE,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(PushWake.KIND, "wake"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         fun builder() = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.droverhand_monochrome)
@@ -100,8 +103,8 @@ class DroverRunStatusModule(
 
     companion object {
         const val NAME = "DroverRunStatus"
+        const val NOTIFICATION_ID = 0x44_52
         private const val CHANNEL_ID = "drover_run_status"
-        private const val NOTIFICATION_ID = 0x44_52
         private const val TIMEOUT_MS = 120_000L
     }
 }

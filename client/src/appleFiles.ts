@@ -38,7 +38,7 @@ export function createAppleFileOperations(native: AppleFilesNative | null | unde
     }
 }
 
-function appleHandle(native: AppleFilesNative, picked: ApplePickedFile): HostPickedFile {
+export function appleHandle(native: AppleFilesNative, picked: ApplePickedFile): HostPickedFile {
     if (!picked.localId || !picked.name) throw new Error('The file could not be read.')
     let released = false
     return {
@@ -69,7 +69,7 @@ function appleHandle(native: AppleFilesNative, picked: ApplePickedFile): HostPic
     }
 }
 
-function encodeBase64(bytes: Uint8Array): string {
+export function encodeBase64(bytes: Uint8Array): string {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
     let out = ''
     for (let index = 0; index < bytes.byteLength; index += 3) {

@@ -14,6 +14,7 @@ from drover.policy import Policy
 from drover.spaces import require_space
 from drover.threads.cards import Answer
 from drover.threads.deletion import delete_side_chat
+from drover.threads.idempotency import read_request_key, send_payload_hash
 from drover.threads.outreach import Dismiss, Feedback, respond
 from drover.threads.parts import Quote, Reference
 from drover.threads.search import Search, SearchLimiter, search
@@ -142,16 +143,25 @@ def thread_routes(
         threads = await service(request, space_id)
         if body.whenBusy not in {None, "steer", "queue"}:
             raise Problem(400, "whenBusy is 'steer' or 'queue'.")
+        key = read_request_key(request)
+        text = body.text or ""
+        steer = body.whenBusy != "queue"
+        files = body.fileIds or []
+        refs = body.references or []
         run, view = await threads.send(
             thread_id,
-            body.text or "",
-            body.whenBusy != "queue",
+            text,
+            steer,
             policy=policy,
             settings=settings,
-            files=body.fileIds or [],
+            files=files,
             quote=body.quote,
             answer=body.answer,
-            refs=body.references or [],
+            refs=refs,
+            request_key=key,
+            payload_hash=None
+            if key is None
+            else send_payload_hash(text, steer, files, body.quote, body.answer, refs),
         )
         response.headers["location"] = f"/api/spaces/{space_id}/runs/{run}"
         return view

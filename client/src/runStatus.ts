@@ -25,11 +25,21 @@ export type RunStatusOptions = {
     native(): RunStatusNative | undefined
     /** Account notification consent. Never prompts and never registers a device. */
     consented(): Promise<boolean>
+    /** Authorized bot that owns the watched run. Missing means do not show. */
+    botOf?(runId: string): Promise<string | undefined>
+    /** Per-bot mute. Missing lookup fails closed when `botOf` is set. */
+    notifies?(botId: string): Promise<boolean>
+    /** Test seam. Defaults to two minutes, matching native expiry. */
+    lifetimeMs?: number
+    schedule?(task: () => void, ms: number): () => void
 }
 
-type Held = { runId: string; status: string }
+type Held = { runId: string; status: string; botId?: string }
 
 const terminal = new Set(['completed', 'failed', 'cancelled'])
+
+/** Native Android and iOS expire a stale ongoing surface after this long without a phase change. */
+export const RUN_STATUS_LIFETIME_MS = 120_000
 
 export function runStatusPhase(status: string): RunStatusPhase | null {
     if (status === 'running' || status === 'waiting') return status
@@ -71,17 +81,34 @@ export function readSharedRunStatusNative(): RunStatusNative | undefined {
     }
 }
 
+function defaultSchedule(task: () => void, ms: number): () => void {
+    const timer = setTimeout(task, ms)
+    const held = timer as unknown as { unref?: () => void }
+    held.unref?.()
+    return () => clearTimeout(timer)
+}
+
 export function createRunStatus(options: RunStatusOptions) {
     let chain = Promise.resolve()
     let work = 0
     let held: Held | null = null
     let shown: { runId: string; state: RunStatusPhase } | null = null
     let ended: string | null = null
+    let expired: { runId: string; state: RunStatusPhase } | null = null
+    let cancelExpiry: (() => void) | null = null
+    const bots = new Map<string, string>()
+    const mutes = new Map<string, boolean>()
+    const lifetime = options.lifetimeMs ?? RUN_STATUS_LIFETIME_MS
+    const schedule = options.schedule ?? defaultSchedule
 
     options.session.onReset(() => {
         held = null
         shown = null
         ended = null
+        expired = null
+        bots.clear()
+        mutes.clear()
+        stopExpiry()
         work += 1
         void enqueue(() => clearNative())
     })
@@ -127,6 +154,32 @@ export function createRunStatus(options: RunStatusOptions) {
         await quietly(() => host.end(runId))
     }
 
+    function stopExpiry(): void {
+        cancelExpiry?.()
+        cancelExpiry = null
+    }
+
+    function armExpiry(runId: string, state: RunStatusPhase, stamp: number, generation: number): void {
+        stopExpiry()
+        cancelExpiry = schedule(() => {
+            void enqueue(() => expire(runId, state, stamp, generation))
+        }, lifetime)
+    }
+
+    async function expire(
+        runId: string,
+        state: RunStatusPhase,
+        stamp: number,
+        generation: number,
+    ): Promise<void> {
+        if (stamp !== work || options.session.generation !== generation) return
+        if (shown?.runId !== runId || shown.state !== state) return
+        shown = null
+        expired = { runId, state }
+        stopExpiry()
+        await endNative(runId)
+    }
+
     async function allowed(stamp: number, generation: number): Promise<boolean> {
         if (stamp !== work || options.session.generation !== generation || !authorized()) return false
         let consented = false
@@ -138,10 +191,62 @@ export function createRunStatus(options: RunStatusOptions) {
         return consented && stamp === work && options.session.generation === generation && authorized()
     }
 
+    async function botFor(runId: string, stamp: number, generation: number): Promise<string | undefined> {
+        if (!options.botOf) return undefined
+        const cached = bots.get(runId)
+        if (cached) return cached
+        let botId: string | undefined
+        try {
+            botId = await options.botOf(runId)
+        } catch {
+            botId = undefined
+        }
+        if (stamp !== work || options.session.generation !== generation) return undefined
+        if (!botId || !isUuid(botId)) return undefined
+        bots.set(runId, botId)
+        return botId
+    }
+
+    async function botAllows(botId: string, stamp: number, generation: number): Promise<boolean> {
+        if (!options.notifies) return false
+        const cached = mutes.get(botId)
+        if (cached !== undefined) return cached
+        let notifies = false
+        try {
+            notifies = await options.notifies(botId)
+        } catch {
+            return false
+        }
+        if (stamp !== work || options.session.generation !== generation) return false
+        mutes.set(botId, notifies === true)
+        return notifies === true
+    }
+
+    async function hideShown(): Promise<void> {
+        if (!shown) return
+        shown = null
+        stopExpiry()
+        await clearNative()
+    }
+
+    async function permitted(
+        runId: string,
+        stamp: number,
+        generation: number,
+    ): Promise<{ botId?: string } | null> {
+        if (!(await allowed(stamp, generation))) return null
+        if (!options.botOf && !options.notifies) return {}
+        const botId = held?.botId ?? (await botFor(runId, stamp, generation))
+        if (!botId) return null
+        if (held?.runId === runId) held = { ...held, botId }
+        if (!(await botAllows(botId, stamp, generation))) return null
+        return { botId }
+    }
+
     async function apply(runId: string, status: string, generation: number): Promise<void> {
         if (!isUuid(runId) || generation !== options.session.generation) return
         if (ended === runId && !isTerminalRunStatus(status)) return
-        held = { runId, status }
+        held = { runId, status, botId: held?.runId === runId ? held.botId : bots.get(runId) }
         const stamp = work
         if (isTerminalRunStatus(status)) {
             if (ended === runId && shown?.runId !== runId) {
@@ -149,31 +254,33 @@ export function createRunStatus(options: RunStatusOptions) {
                 return
             }
             ended = runId
+            expired = null
             const visible = shown?.runId === runId
             if (visible) shown = null
             if (held?.runId === runId) held = null
+            stopExpiry()
             if (visible) await endNative(runId)
             return
         }
         const phase = runStatusPhase(status)
         if (!phase) return
-        if (!(await allowed(stamp, generation))) {
-            if (stamp === work && shown) {
-                shown = null
-                await clearNative()
-            }
+        if (expired?.runId === runId && expired.state === phase) return
+        if (expired?.runId === runId && expired.state !== phase) expired = null
+        const host = await native()
+        if (!host) return
+        if (!(await permitted(runId, stamp, generation))) {
+            if (stamp === work && shown) await hideShown()
             return
         }
         if (shown?.runId === runId && shown.state === phase) return
         if (shown && shown.runId !== runId) {
             const previous = shown.runId
             shown = null
+            stopExpiry()
             await endNative(previous)
             if (stamp !== work || options.session.generation !== generation) return
         }
-        const host = await native()
-        if (!host) return
-        if (!(await allowed(stamp, generation))) return
+        if (!(await permitted(runId, stamp, generation))) return
         try {
             await host.show(runId, phase)
         } catch {
@@ -181,11 +288,13 @@ export function createRunStatus(options: RunStatusOptions) {
         }
         if (stamp !== work || options.session.generation !== generation || !authorized()) {
             shown = null
+            stopExpiry()
             await clearNative()
             return
         }
         shown = { runId, state: phase }
         ended = null
+        armExpiry(runId, phase, stamp, generation)
     }
 
     return {
@@ -193,6 +302,7 @@ export function createRunStatus(options: RunStatusOptions) {
         attach(runId: string): Promise<void> {
             return enqueue(async () => {
                 if (ended === runId) ended = null
+                if (expired?.runId === runId) expired = null
             })
         },
         observe(runId: string, status: string): Promise<void> {
@@ -212,6 +322,8 @@ export function createRunStatus(options: RunStatusOptions) {
                 if (held?.runId === runId) held = null
                 if (visible) shown = null
                 ended = runId
+                expired = null
+                stopExpiry()
                 if (visible) await endNative(runId)
             })
         },
@@ -227,11 +339,40 @@ export function createRunStatus(options: RunStatusOptions) {
                 const current = held
                 if (!current) {
                     if (!shown) return
-                    shown = null
-                    await clearNative()
+                    await hideShown()
                     return
                 }
                 await apply(current.runId, current.status, options.session.generation)
+            })
+        },
+        /** A per-bot mute change hides or restores the held run without a new watch. */
+        botNotifyChanged(botId: string, notifies: boolean): Promise<void> {
+            return enqueue(async () => {
+                if (!isUuid(botId)) return
+                mutes.set(botId, notifies)
+                const current = held
+                if (!current) {
+                    if (!shown) return
+                    if (!notifies) await hideShown()
+                    return
+                }
+                const heldBot = current.botId ?? bots.get(current.runId)
+                if (heldBot && heldBot !== botId) return
+                await apply(current.runId, current.status, options.session.generation)
+            })
+        },
+        /** A wake means the person is being notified of an outcome. Drop the ongoing surface. */
+        pushArrived(): Promise<void> {
+            return enqueue(async () => {
+                const runId = shown?.runId ?? held?.runId
+                if (!runId) return
+                const visible = shown?.runId === runId
+                if (held?.runId === runId) held = null
+                if (visible) shown = null
+                ended = runId
+                expired = null
+                stopExpiry()
+                if (visible) await endNative(runId)
             })
         },
         idle(): Promise<void> {

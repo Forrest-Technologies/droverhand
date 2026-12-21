@@ -26,8 +26,8 @@ os.symlink(dep, os.path.join(out, "inc/RCTDeprecation/RCTDeprecation.h"))
 PY
 
 xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation -framework UserNotifications \
-  "$here/DroverPush.mm" "$here/tests/DroverPushCheck.mm" \
-  -I "$here" -o "$out/DroverPushCheck"
+  "$here/DroverPush.mm" "$here/../RunStatus/DroverRunStatusNotice.mm" "$here/tests/DroverPushCheck.mm" \
+  -I "$here" -I "$here/.." -o "$out/DroverPushCheck"
 "$out/DroverPushCheck"
 
 compile() {
@@ -36,7 +36,7 @@ compile() {
   local sysroot
   sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
   xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$sysroot" "$@" \
-    -std=c++20 -fobjc-arc -fmodules -c "$here/DroverPush.mm" -I "$here" -o "$out/DroverPush-$target.o"
+    -std=c++20 -fobjc-arc -fmodules -c "$here/DroverPush.mm" -I "$here" -I "$here/.." -o "$out/DroverPush-$target.o"
   xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$sysroot" "$@" \
     -std=c++20 -fobjc-arc -fmodules -c "$here/DroverPushModule.mm" -I "$here" -I "$out/inc" -o "$out/DroverPushModule-$target.o"
 }

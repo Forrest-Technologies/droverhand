@@ -15,7 +15,7 @@ Settings → Notifications already calls these actions. Opening the dialog and *
 | `disableNotifications` | Turn notifications off | `POST /api/push/device/off`, then unsubscribes, while the session can still authenticate |
 | `syncNotifications` | After restore, refresh a registration this account already opted into | No-op without consent. Never prompts |
 | `rotateNotifications` | The browser issued a new subscription | `POST /api/push/device/move` when the endpoint changed. Ignored unless this origin and user already opted in |
-| `openNotification` | A notification was tapped | `{ refreshInbox: true, path? }`. `path` is `/chats/{threadId}` only after the signed-in person can read that thread. Payload URLs are ignored |
+| `openNotification` | A notification was tapped | `{ refreshInbox: true, path? }`. `path` is `/chats/{threadId}` only after the signed-in person can read that thread. Payload URLs are ignored. Dismiss does nothing. Reply, approve, deny, and react only open the signed-in app |
 
 `resume` and `login` already call restore sync. Sign-out and an account or server change call `leave()` before credentials change.
 

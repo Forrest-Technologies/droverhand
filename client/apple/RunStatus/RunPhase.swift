@@ -9,7 +9,7 @@ struct RunAttributes: Codable {
     }
 }
 
-#if os(iOS)
+#if os(iOS) && !targetEnvironment(macCatalyst)
 import ActivityKit
 extension RunAttributes: ActivityAttributes {}
 #endif

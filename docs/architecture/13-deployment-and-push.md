@@ -234,16 +234,22 @@ Android 16 and later request promotion of an ongoing notification. The system de
 The notice expires after two minutes without a phase change, or ends when the conversation closes, work stops
 or the thread receives a push. The iOS 16.2+ widget displays a local Live Activity on the Lock Screen and
 Dynamic Island where available. It marks the state stale after two minutes without updates. A suspended
-client has no remote ActivityKit update channel. Simulator builds include the widget. Signed device builds
-require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute path in
-the MSBuild property `DroverWidgetProfile`. Without it, device builds omit the extension.
+client has no remote ActivityKit update channel. Simulator builds include the widget. Signed iOS device
+builds require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute
+path in `DROVER_APPLE_RUN_WIDGET_PROFILE`. Without it, device and TestFlight builds omit the extension.
+Mac Catalyst has no Live Activity surface. It posts one local notice through the existing notification
+center, with the same two-minute expiry, and a tap opens the app without a wake payload.
 
 The shared React Native client drives that surface through the optional `DroverRunStatus` module
 (`client/src/runStatus.ts`). A watched authorized run may call `show(runId, state)` with `running` or
-`waiting`, `end(runId)` when the run finishes, and `clear()` on sign-out, space change, or when
-notifications are turned off. The module receives only the run UUID and that enum. The client never
-prompts for permission and never starts this surface unless the account has already turned notifications
-on. A missing module is a no-op. Native Android and iOS presentation is separate.
+`waiting`, `end(runId)` when the run finishes, expires, or a wake arrives, and `clear()` on sign-out,
+space change, or when notifications are turned off. The module receives only the run UUID and that
+enum. The client never prompts for permission and never starts this surface unless the account has
+already turned notifications on and the watched run's bot still notifies that person. A mute, a
+session change, a finish, a two-minute expiry without a phase change, or a wake ends the surface.
+A missing module is a no-op. Native Android and iOS presentation is separate. A tap on the Android
+ongoing notice carries only `{ kind: "wake" }` and opens through the signed-in `openNotification`
+path. Reply, approve, deny, and react never send or grant from the notification.
 
 ### Android client
 

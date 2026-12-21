@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// The host check substitutes only the ActivityKit boundary. Each operation
+// The host check substitutes only the presentation boundary. Each operation
 // yields so an overlapping bridge call could otherwise overtake it.
 @MainActor
 final class RunActivity {
@@ -15,7 +15,7 @@ final class RunActivity {
         self.deadline = deadline
     }
 
-    static func start(_ phase: RunPhase, until deadline: Date) -> RunActivity? {
+    static func start(_ phase: RunPhase, until deadline: Date) async -> RunActivity? {
         guard enabled else { return nil }
         let activity = RunActivity(phase, deadline)
         activities.append(activity)
@@ -31,6 +31,10 @@ final class RunActivity {
     func dismiss() async {
         await Task.yield()
         Self.activities.removeAll { $0 === self }
+    }
+
+    static func clearSurviving() async {
+        activities.removeAll()
     }
 }
 
@@ -119,7 +123,7 @@ struct RunStatusCheck {
         await flush()
         precondition(RunActivity.activities.isEmpty)
 
-        _ = RunActivity.start(.waiting, until: deadline)
+        _ = await RunActivity.start(.waiting, until: deadline)
         status.show(id, state: "running") {}
         status.clear {}
         await flush()

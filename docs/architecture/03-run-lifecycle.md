@@ -41,6 +41,8 @@ One transaction, opened by the API endpoint in the caller's tenant scope:
 
 The endpoint returns the run id immediately. The client opens the event stream.
 
+A client may send an optional `Idempotency-Key` UUID with that POST. The browser transport attaches one identity per deliberate send, before the network, so a transparent replay of the same request repeats the same key. Inside the send transaction, after the thread lock, the server looks up that key for this person and thread. The same payload returns the original authorized message and run when that message is still readable. The same key with a different payload, or a replay whose message is gone, deleted, or shelved, is refused and creates no second message or run. A client that sends no key keeps the earlier behavior, and a fresh key with the same text is a new send.
+
 A thread runs one root run at a time. Posting takes a lock on the thread row first, so two posts to one thread take turns, and "is a run active" has one answer.
 
 Workers that place a run's starting messages, and workers that append a repaired tool result, take the run lock first
