@@ -19,6 +19,7 @@ import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 
+from drover.agents.governance import ToolDefinition, build_tools
 from drover.agents.runtime import InferenceOptions
 from drover.providers import (
     AnthropicClient,
@@ -1261,3 +1262,95 @@ async def test_plan_retries_a_refused_level_with_a_distinct_default_once(
     assert retry == later
     assert retry.pop("reasoning", None) == expected
     assert retry == first
+
+
+@pytest.mark.parametrize("plan", ["code", "browser"])
+@pytest.mark.parametrize("hint", [True, False])
+async def test_plan_recovers_when_default_and_omission_are_both_invalid(
+    plan: Plan, hint: bool
+) -> None:
+    error = {"param": "reasoning_effort", "type": "invalid_request_error"}
+    if hint:
+        error["message"] = f"{_PRIVATE}. Supported values are: 'medium' and 'high'."
+    refusal = _Answer(400, {"error": error})
+    success = _Answer(
+        events=[
+            {"type": "response.output_text.delta", "delta": "ok"},
+            {"type": "response.completed", "response": {}},
+        ]
+    )
+    script = _Script([refusal] * (1 if hint else 2) + [success])
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            plan=plan,
+            default_effort="low",
+        ) as client,
+    ):
+        tools = build_tools(
+            [
+                ToolDefinition(
+                    "local.browser",
+                    "local_browser",
+                    "Use the browser",
+                    {"type": "object", "properties": {}},
+                )
+            ]
+        )
+        for _ in range(2):
+            response = await client.get_response(
+                [Message(role="user", contents=[Content.from_text("Try now")])],
+                options=InferenceOptions(tools=tools),
+            )
+            assert response.text == "ok"
+    first, *intermediate, recovered, later = script.bodies
+    assert first.pop("reasoning") == {"summary": "auto", "effort": "low"}
+    assert first["tools"]
+    assert intermediate == ([] if hint else [first])
+    assert recovered == later == {**first, "reasoning": {"effort": "medium"}}
+
+
+async def test_effort_exhaustion_reports_only_safe_attempts() -> None:
+    error = {"param": "reasoning_effort", "type": "invalid_request_error", "message": _PRIVATE}
+    script = _Script([_Answer(400, {"error": error})])
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            plan="code",
+            default_effort="low",
+        ) as client,
+    ):
+        with pytest.raises(ProviderFailure) as raised:
+            await _ask(client, stream=True)
+    assert len(script.bodies) == 3
+    assert "low, omitted, medium" in str(raised.value)
+    assert "device" in str(raised.value)
+    _clean(raised.value, _KEY, _PRIVATE)
+
+
+@pytest.mark.parametrize("hints", [[], ["medium", "high", _PRIVATE]])
+async def test_effort_recovery_never_overrides_effective_catalog(hints: list[str]) -> None:
+    error = {"param": "reasoning_effort", "supported_values": hints}
+    script = _Script([_Answer(400, {"error": error})])
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            plan="code",
+            default_effort="low",
+            allowed_efforts=frozenset({"low"}),
+        ) as client,
+    ):
+        with pytest.raises(ProviderFailure) as raised:
+            await _ask(client, stream=True)
+    assert len(script.bodies) == 2
+    assert "reasoning" not in script.bodies[-1]
+    _clean(raised.value, _PRIVATE)

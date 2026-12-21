@@ -1,6 +1,7 @@
 """Fixed-origin OpenAI, Venice, Anthropic, and Gemini clients."""
 
 import json
+import re
 import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
@@ -196,17 +197,22 @@ _PLAN_DEFAULTS = {
 
 def plan_default_effort(model: str, capabilities: Mapping[str, object]) -> str | None:
     """An omitted effort can itself be rejected. Honor the effective catalog, including overrides."""
-    if capabilities.get("reasoning") is False:
-        return None
-    levels = capabilities.get("reasoning_efforts")
+    levels = plan_efforts(capabilities)
     default = capabilities.get("default_reasoning_effort") or _PLAN_DEFAULTS.get(model)
     if not isinstance(default, str) or default not in _PLAN_LEVELS:
         return None
-    if isinstance(levels, list) and not any(
-        isinstance(level, str) and level.lower() == default for level in levels
-    ):
+    if levels is not None and default not in levels:
         return None
     return default
+
+
+def plan_efforts(capabilities: Mapping[str, object]) -> frozenset[str] | None:
+    if capabilities.get("reasoning") is False:
+        return frozenset()
+    levels = capabilities.get("reasoning_efforts")
+    if not isinstance(levels, list):
+        return None
+    return frozenset(level.lower() for level in levels if isinstance(level, str))
 
 
 class OpenAIResponsesClient(FixedProviderClient):
@@ -227,6 +233,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         breaker: CircuitBreaker | None = None,
         plan: Plan | None = None,
         default_effort: str | None = None,
+        allowed_efforts: frozenset[str] | None = None,
     ) -> None:
         if breaker is None and not retry_rate_limits:
             breaker = breaker_for("openai-plan", transport.url("/"), time.monotonic)
@@ -237,6 +244,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         self._retry_rate_limits = retry_rate_limits
         # ResponsesRules: None is a key's whole wire; a plan streams every call and is shaped as it requires.
         self._plan = plan
+        self._allowed_efforts = allowed_efforts
         self._default_effort = default_effort
         self._summary_refused = False
         self._effort_refused = False
@@ -249,7 +257,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         if status == 400 and failure.kind == "rejected":
             field = _refused_reasoning(body)
             if field:
-                return _ReasoningRefused(failure, field)
+                return _ReasoningRefused(failure, field, _supported_efforts(body))
         return failure
 
     def _rule(self) -> Rule:
@@ -271,29 +279,80 @@ class OpenAIResponsesClient(FixedProviderClient):
     async def _send(
         self, method: str, path: str, body: object | None
     ) -> AsyncIterator[aiohttp.ClientResponse]:
-        # Only retry a rejected HTTP handshake. Never replay a stream once it has opened.
+        # Only the HTTP handshake may be retried. Never replay a stream after it opens.
+        if method != "POST" or path != self._responses_path or not isinstance(body, dict):
+            async with super()._send(method, path, body) as response:
+                yield response
+            return
+        request = body
+        attempts: list[str] = []
         async with AsyncExitStack() as stack:
-            try:
-                response = await stack.enter_async_context(super()._send(method, path, body))
-            except _ReasoningRefused as refused:
-                request = _object(body)
+            while True:
                 reasoning = _object(request.get("reasoning"))
-                if not reasoning or (refused.field == "summary" and "summary" not in reasoning):
-                    raise refused.failure from None
-                # A summary alone can trigger the provider's implicit effort validation.
-                self._summary_refused = True
-                self._effort_refused |= refused.field == "effort"
-                retry = request.copy()
-                retry.pop("reasoning")
-                if refused.field == "effort":
-                    if self._default_effort == reasoning.get("effort"):
-                        self._default_effort = None
-                    if self._default_effort:
-                        retry["reasoning"] = {"effort": self._default_effort}
-                elif "effort" in reasoning:
-                    retry["reasoning"] = {"effort": reasoning["effort"]}
-                response = await stack.enter_async_context(super()._send(method, path, retry))
+                level = reasoning.get("effort")
+                attempts.append(
+                    level
+                    if isinstance(level, str) and level in _PLAN_LEVELS
+                    else "omitted"
+                    if level is None
+                    else "custom"
+                )
+                try:
+                    response = await stack.enter_async_context(super()._send(method, path, request))
+                    break
+                except _ReasoningRefused as refused:
+                    if refused.field == "summary":
+                        if "summary" not in reasoning or len(attempts) > 1:
+                            raise refused.failure from None
+                        next_level = level
+                    else:
+                        next_level = self._next_effort(attempts, refused.supported)
+                        if len(attempts) >= 3 or (not next_level and not reasoning):
+                            raise self._effort_failure(refused, attempts) from None
+                        self._effort_refused = True
+                        self._default_effort = next_level
+                    self._summary_refused = True
+                    request = request.copy()
+                    request.pop("reasoning", None)
+                    if next_level:
+                        request["reasoning"] = {"effort": next_level}
             yield response
+
+    def _next_effort(self, attempts: list[str], supported: tuple[str, ...]) -> str | None:
+        allowed = self._allowed_efforts
+        for effort in supported:
+            if effort not in attempts and (allowed is None or effort in allowed):
+                return effort
+        if supported:
+            return None
+        if self._default_effort and self._default_effort not in attempts:
+            return self._default_effort
+        # An endpoint may reject both the plan default and an absent effort. Only try
+        # medium for plans whose published or effective catalog actually supports it.
+        if (
+            self._plan
+            and len(attempts) > 1
+            and "omitted" in attempts
+            and "medium" not in attempts
+            and ("medium" in allowed if allowed is not None else self.model in _PLAN_DEFAULTS)
+        ):
+            return "medium"
+        return None
+
+    def _effort_failure(self, refused: "_ReasoningRefused", attempts: list[str]) -> ProviderFailure:
+        route = {"code": "device sign-in", "browser": "browser sign-in"}.get(
+            self._plan or "", "Responses"
+        )
+        detail = f"Reasoning effort tried via {route}: {', '.join(attempts)}."
+        if refused.supported:
+            detail += f" Supported levels: {', '.join(refused.supported)}."
+        failure = refused.failure
+        return ProviderFailure(
+            failure.kind,
+            f"{failure.message}. {detail}",
+            status=failure.status,
+            reason=f"{failure.reason or 'reasoning_effort'}. {detail}",
+        )
 
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
@@ -933,7 +992,8 @@ def _plan_models(body: object) -> Sequence[ModelInfo]:
 
 
 class _ReasoningRefused(ProviderFailure):
-    def __init__(self, failure: ProviderFailure, field: str) -> None:
+    def __init__(self, failure: ProviderFailure, field: str, supported: tuple[str, ...]) -> None:
+        self.supported = supported
         self.field = field
         super().__init__(
             failure.kind,
@@ -943,6 +1003,30 @@ class _ReasoningRefused(ProviderFailure):
             reason=failure.reason,
         )
         self.failure = failure
+
+
+def _supported_efforts(body: object) -> tuple[str, ...]:
+    """Keep only known levels from a provider enumeration, never the error text."""
+    error = _object(_object(body).get("error"))
+    values = error.get("supported_values")
+    if not isinstance(values, list):
+        message = error.get("message")
+        if not isinstance(message, str):
+            return ()
+        match = re.search(
+            r"\bsupported (?:values|levels|reasoning efforts)(?: are)?[ :]+([^.;\n]+)",
+            message.lower(),
+        )
+        if not match:
+            return ()
+        words = set(re.findall(r"[a-z_]+", match.group(1)))
+        if words - _PLAN_LEVELS - {"and", "or", "none", "persistent"}:
+            return ()
+        values = list(words)
+    words = {value.lower() for value in values if isinstance(value, str)}
+    return tuple(
+        level for level in ("minimal", "low", "medium", "high", "xhigh", "max") if level in words
+    )
 
 
 def _refused_reasoning(body: object) -> str | None:
