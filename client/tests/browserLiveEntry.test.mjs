@@ -81,9 +81,19 @@ test('browser fetch stays on the page origin and sends cookies without a bearer'
         credentials: 'omit',
         signal: new AbortController().signal,
     })
-    assert.equal(seen[0].credentials, 'include')
+    assert.equal(seen[0].credentials, 'omit')
     assert.equal(seen[0].cookie, null)
     assert.equal(seen[0].authorization, null)
+    await fetch('https://app.example/api/session', {
+        method: 'GET',
+        headers: new Headers({ Cookie: 'secret=1', Authorization: 'Bearer stolen' }),
+        redirect: 'manual',
+        credentials: 'include',
+        signal: new AbortController().signal,
+    })
+    assert.equal(seen[1].credentials, 'include')
+    assert.equal(seen[1].cookie, null)
+    assert.equal(seen[1].authorization, null)
     await assert.rejects(
         () =>
             fetch('https://other.example/api/session', {

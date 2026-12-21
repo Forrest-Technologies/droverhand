@@ -489,7 +489,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'saveAttachment', 'openHtmlPreview',
-        'setupStatus', 'createFirstAccount', 'registrationStatus', 'register', 'resetPassword', 'changePassword',
+        'checkServer', 'setupStatus', 'createFirstAccount', 'registrationStatus', 'register', 'resetPassword', 'changePassword',
         ...toolConnectionWrites,
         ...modelConnectionActions,
         ...decisionModelActions,

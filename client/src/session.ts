@@ -3,6 +3,7 @@ import type { SetupStatus } from './client.ts'
 import { cookieJar, type CookieJar } from './cookies.ts'
 import { ApiError, openHttp, sendHttp, type FetchLike, type HttpResult } from './http.ts'
 import { parseOrigin } from './origin.ts'
+import { checkServerAddress, preflightTimeoutMs } from './serverCheck.ts'
 import {
     assertHold,
     captureHold,
@@ -480,6 +481,15 @@ export function createSession(options: ClientOptions) {
             return jar.header(current)
         },
         authorize,
+        /** Confirms a typed address is a DroverHand server. Reading this binds and remembers nothing. */
+        async checkServer(address: string): Promise<{ address: string }> {
+            return checkServerAddress({
+                address,
+                fetch: fetchImpl,
+                timeoutMs: Math.min(timeoutMs, preflightTimeoutMs),
+                lockedOrigin: options.mode === 'browser' ? (lockedOrigin ?? origin) : null,
+            })
+        },
         /** Asks whether a server has its first account. Reading this binds and remembers nothing. */
         async setupStatus(address: string): Promise<SetupStatus> {
             const target = allowedOrigin(address)

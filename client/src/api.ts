@@ -531,6 +531,7 @@ export function createDroverClient(options: DroverClientOptions) {
             return signed ? projectPerson(signed) : null
         },
         changePassword: (body: PasswordChange) => session.changePassword(body),
+        checkServer: (address: string) => session.checkServer(address),
         setupStatus: (address: string) => session.setupStatus(address),
         signIn: (email: string, password: string) => enter(() => session.signIn(email, password)),
         createFirstAccount: (email: string, displayName: string, password: string, setupCode: string | null) =>

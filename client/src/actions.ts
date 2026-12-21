@@ -131,6 +131,7 @@ export const implementedActions = [
     'seen',
     'send',
     'setAppearance',
+    'checkServer',
     'setupStatus',
     'signals',
     'spaceThemes',
@@ -179,6 +180,10 @@ async function dispatch(
             : action === 'register' ? client.register(server, registration(args))
             : client.resetPassword(server, passwordReset(args))
         return result.catch(error => { throw accountProblem(action, error) })
+    }
+    if (action === 'checkServer') {
+        const address = typeof args.address === 'string' ? args.address : ''
+        return client.checkServer(address)
     }
     if (action === 'setupStatus') return client.setupStatus(text(args, 'server', 'Choose a server first.'))
     if (action === 'createFirstAccount') {
