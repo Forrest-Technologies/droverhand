@@ -19,6 +19,18 @@ The totals and machine-readable rows below retain the merged Wave 38 baseline. T
 
 These checks use offline Chromium samples. Native devices and live providers remain unverified.
 
+### Waves 55–57 branch verification
+
+The totals and machine-readable rows below retain the merged Wave 38 baseline. This pass reads the Waves 55–57 screens on this branch. It does not change the Wave 38 statuses, and it does not claim a published build.
+
+| Inventory row | Branch behavior |
+| --- | --- |
+| `secondary.bot_sandbox_console` | Wave 57 adds an interactive terminal and a live screen with confirmed takeover and handback. Unsupported providers keep the command form and snapshot path. The screens call `sandboxTerminal` and `sandboxLiveScreen`. Those actions are not registered on `createApiTransport` yet, so a live host still fails closed for the streams. The [sandbox live sample](browser/sandboxLive.mjs) used simulated streams. |
+
+Look rows for live avatar identity are unchanged. Wave 55 adds call renderers, which sit outside this editor audit. Appearance is not a bot-editor inventory row.
+
+These checks use offline tests and Chromium samples. Real sandbox providers, live avatar providers, physical devices and live screen transport remain unverified. Terminal client dispatch is still integrating.
+
 ## 1. Totals
 
 | Status | Count | Meaning |
@@ -198,6 +210,10 @@ The [initiative and routines sample](browser/initiativeRoutines.mjs) checks plan
 ### Wave 38 Settings and waiting-run controls
 
 At Wave 38 develop `e499b2c`, Settings mounts [Bot defaults](src/BotDefaultsSettings.tsx) and, for owners and admins, [Rules for all bots](src/SpaceRules.tsx). The [bot defaults sample](browser/botDefaults.mjs) and [space rules sample](browser/spaceRules.mjs) exercise those screens with simulated responses. Waiting [Runs](src/Runs.tsx) can open a [screen takeover](src/ScreenRequest.tsx) or a [secret card](src/SecretRequest.tsx). The [waiting sample](browser/waiting.mjs) covers those cards. None of these screens is a standalone sandbox console: there is no terminal, and pause, rebuild and turn-off stay off that path. This reconciliation reads the merged screens and registered actions. It does not add device checks, and it does not credit later waves.
+
+### Waves 55–57 sandbox console
+
+On this branch, Crew opens [SandboxConsole](src/SandboxConsole.tsx) with [SandboxTerminal](src/SandboxTerminal.tsx) and [LiveSandboxScreen](src/LiveSandboxScreen.tsx). Waiting runs can open the same live screen and fall back to the snapshot. The Wave 38 machine-readable row stays `partial` because `sandboxTerminal` and `sandboxLiveScreen` are still unregistered, live transport is still integrating, and no real provider or device check is on record.
 
 ## 6. Verification limits
 
