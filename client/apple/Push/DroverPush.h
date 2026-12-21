@@ -20,6 +20,10 @@ NSString *_Nullable DroverPushApsEnvironmentFromProfile(NSData *_Nullable profil
 /// Reads `aps-environment` from an entitlements dictionary.
 NSString *_Nullable DroverPushApsEnvironmentFromEntitlements(NSDictionary *_Nullable entitlements);
 
+/// Distribution can remove the provisioning profile after signing.
+NSString *_Nullable DroverPushIOSEnvironment(NSData *_Nullable profile, NSDictionary *_Nullable entitlements,
+                                              NSDictionary *_Nullable releaseInfo);
+
 /// UUID project identifiers only. Empty or malformed values are unconfigured.
 BOOL DroverPushProjectIdValid(NSString *_Nullable projectId);
 

@@ -24,7 +24,7 @@ The direct token exchange depends on the SDK wire format. Recheck it on SDK upgr
 
 `DroverPushModule.mm` self-registers as `DroverPush`. The host compiles every `Push/*.mm` file and forwards APNs callbacks from `Host.mm`. Launch installs the notification-center delegate so a tap can be recorded, but it does not prompt and does not call `registerForRemoteNotifications`. A tap keeps only `{ kind }` from the payload. JavaScript then refreshes the inbox through the signed-in session. A Mac Catalyst run-status notice uses the identifier `drover.run-status`. That tap opens the app and is not recorded as a wake.
 
-`status` reports whether the process has an `aps-environment` entitlement. The current development builds do not:
+On iOS, `status` checks the profile and executable entitlements. When both are absent on a physical device, the production bundle identifier and valid packaged Expo project UUID indicate a push-enabled distribution build. Signing verifies production APNs before upload. Actual registration still requires user permission and an APNs token. Development builds stay disabled:
 
 - Simulator entitlements stay the Keychain group only. Adding `aps-environment` would change signing.
 - Device builds stay unsigned and carry no provisioning profile.
