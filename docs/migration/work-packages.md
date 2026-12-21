@@ -175,7 +175,7 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 - [Give a bot a secret on a card](capabilities.md#chatsecret-input): implemented. Runs can answer a masked secret card. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations.
-- [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
+- [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.
 - [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): implemented. Verify feedback, dismissal and draft decisions with a running worker and on native devices.
 - [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): implemented. Verify suggestion visibility across member accounts and real streamed runs on native devices.
 

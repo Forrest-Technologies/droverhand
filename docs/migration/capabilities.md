@@ -265,11 +265,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **See work handed to another bot and open it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
+- Gap: Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.
 - Work package: [chat-cards](work-packages.md#chat-cards)
 - Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
-- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx)
+- Evidence, 2026-12-21: Wave 59 Chromium samples cover automatic history refresh, backgrounding, recovery, access loss, final outcomes, read-only cards and preserving the reader’s place. [client/browser/delegatedWork.mjs](../../client/browser/delegatedWork.mjs)
+- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [backend/tests/test_delegated_history_watch.py](../../backend/tests/test_delegated_history_watch.py), [client/tests/delegated-progress.test.mjs](../../client/tests/delegated-progress.test.mjs), [client/tests/delegated-watch.test.mjs](../../client/tests/delegated-watch.test.mjs), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx), [client/src/delegatedProgress.ts](../../client/src/delegatedProgress.ts), [client/src/delegatedWatch.ts](../../client/src/delegatedWatch.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs)
 - Old routes: `/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}`
 - Related issues: [#363](https://github.com/Forrest-Technologies/droverhand/issues/363)

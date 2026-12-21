@@ -480,6 +480,12 @@
       "source": "client/browser/routineDeliveries.mjs",
       "date": "2026-12-21"
     },
+    "delegated-work-refresh": {
+      "level": "sample",
+      "shows": "Wave 59 Chromium samples cover automatic history refresh, backgrounding, recovery, access loss, final outcomes, read-only cards and preserving the reader’s place.",
+      "source": "client/browser/delegatedWork.mjs",
+      "date": "2026-12-21"
+    },
     "react-rich-chat": {
       "level": "sample",
       "shows": "Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work.",
@@ -1924,10 +1930,15 @@
       ],
       "sources": [
         "client/src/Runs.tsx",
-        "client/src/Delegation.tsx"
+        "client/src/Delegation.tsx",
+        "client/src/delegatedProgress.ts",
+        "client/src/delegatedWatch.ts"
       ],
       "tests": [
         "backend/tests/test_delegation.py",
+        "backend/tests/test_delegated_history_watch.py",
+        "client/tests/delegated-progress.test.mjs",
+        "client/tests/delegated-watch.test.mjs",
         "client/tests/rich-chat.test.mjs"
       ],
       "issues": [
@@ -1936,10 +1947,11 @@
           "role": "related"
         }
       ],
-      "gap": "Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.",
+      "gap": "Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.",
       "package": "chat-cards",
       "evidence": [
-        "react-rich-chat"
+        "react-rich-chat",
+        "delegated-work-refresh"
       ]
     },
     {

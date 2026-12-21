@@ -25,6 +25,7 @@ import { checkProjectRemoval } from './projectRemoval.mjs'
 import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
+import { checkDelegatedWork } from './delegatedWork.mjs'
 import { checkRichChat } from './richChat.mjs'
 import { checkAccountAccess } from './accountAccess.mjs'
 import { checkScreenNavigation } from './screenNavigation.mjs'
@@ -183,6 +184,7 @@ async function main() {
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     await checkRichChat(owned.browser, origin, await context.storageState())
+    await checkDelegatedWork(owned.browser, built.out)
     await checkAccountAccess(owned.browser, origin)
     await checkScreenNavigation(owned.browser, built.out)
     await checkWebInstall(owned.browser, built.out)

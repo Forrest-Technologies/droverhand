@@ -9,9 +9,17 @@ import { delegatedWatchRefreshMs } from '../src/delegatedWatch.ts'
 
 const origin = 'https://sample.test'
 const policy = await contentSecurityPolicy()
-const { chromium } = await loadPlaywright()
-const browser = await chromium.launch({ executablePath: await chromiumPath() })
-try {
+if (import.meta.main) {
+    const { chromium } = await loadPlaywright()
+    const browser = await chromium.launch({ executablePath: await chromiumPath() })
+    try {
+        await checkDelegatedWork(browser, join(client, 'dist/browser'), process.argv[2])
+    } finally {
+        await browser.close()
+    }
+}
+
+export async function checkDelegatedWork(browser, out, screenshots) {
     for (const width of [360, 1280]) {
         for (const colorScheme of ['dark', 'light']) {
             const page = await browser.newPage({
@@ -19,7 +27,7 @@ try {
                 reducedMotion: colorScheme === 'light' ? 'reduce' : 'no-preference',
             })
             try {
-                await exercise(page, width, colorScheme)
+                await exercise(page, width, colorScheme, out, screenshots)
                 console.log('Delegated work passed', width, colorScheme)
             } catch (error) {
                 console.error(width, colorScheme, await page.locator('body').innerText())
@@ -29,11 +37,9 @@ try {
             }
         }
     }
-} finally {
-    await browser.close()
 }
 
-async function exercise(page, width, mode) {
+async function exercise(page, width, mode, out, screenshots) {
     page.setDefaultTimeout(6000)
     const errors = []
     page.on('pageerror', error => errors.push(error))
@@ -84,7 +90,7 @@ async function exercise(page, width, mode) {
         if (!path.startsWith('/api/')) {
             const file = path === '/' ? 'index.html' : path.slice(1)
             assert.ok(shellFiles.includes(file))
-            return route.fulfill({ path: join(client, 'dist/browser', file), headers: { 'Content-Security-Policy': policy } })
+            return route.fulfill({ path: join(out, file), headers: { 'Content-Security-Policy': policy } })
         }
         if (path === '/api/session') return reply({
             userId: user, email: 'sample@example.test', displayName: 'Sample', sessionOnly: false,
@@ -136,7 +142,7 @@ async function exercise(page, width, mode) {
             return box.x >= -1 && box.right <= innerWidth + 1 && box.height >= 44
         })), label)
         assert.ok(await history.evaluate(node => node.scrollWidth <= node.clientWidth + 1), label)
-        if (process.argv[2]) await page.screenshot({ path: join(process.argv[2], width + '-' + mode + '-' + label + '.png') })
+        if (screenshots) await page.screenshot({ path: join(screenshots, width + '-' + mode + '-' + label + '.png') })
     }
     async function quiet() {
         const count = reads
