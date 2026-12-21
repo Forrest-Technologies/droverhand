@@ -220,9 +220,10 @@ export function draftProblem(draft: RoutineDraft, options?: RoutineOptions | nul
             if (!Number.isInteger(draft.fields.maxCallsPerDay) || draft.fields.maxCallsPerDay <= 0) {
                 return "Set a positive number of calls a day or use the space's limit."
             }
-            const cap = options?.callsADayCap ?? draft.saved?.callsADayCap
-            if (cap != null && draft.fields.maxCallsPerDay > cap) {
-                return `This space allows at most ${cap} calls a day.`
+            const cap = options?.callsADayCap
+            const changed = draft.fields.maxCallsPerDay !== draft.saved?.maxCallsPerDay
+            if (changed && cap != null && draft.fields.maxCallsPerDay > cap) {
+                return `This server allows at most ${cap} calls a day.`
             }
         }
         return null

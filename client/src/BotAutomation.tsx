@@ -18,6 +18,7 @@ import {
     replaceWords,
     type SecretHold,
 } from './routineDraft'
+import RoutineCalls from './RoutineCalls'
 import RoutineEditor from './RoutineEditor'
 import { sentence } from './ruleDraft'
 import { localTime, replies, scheduleWords } from './routineSchedule'
@@ -341,6 +342,16 @@ export default function BotAutomation({
                                 )}
                                 {mine.notice}
                                 {settings.notice}
+                                {call && row?.gate.canChange && (
+                                    <RoutineCalls
+                                        key={routine.id}
+                                        routine={routine}
+                                        request={request}
+                                        review={review}
+                                        creator={row.gate.canRewrite}
+                                        disabled={busy || dirty || !settings.data?.allowCalls}
+                                    />
+                                )}
                                 {!!row?.address && <CallAddress key={row.address} address={row.address} />}
                                 {mine.data && !owner && (
                                     <T kind="sub">

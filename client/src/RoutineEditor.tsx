@@ -27,6 +27,7 @@ import {
     startsLabel,
     type RoutineActor,
 } from './routineDraft'
+import { callLimit } from './routineCallDetails'
 import { Button, Problem, T, s } from './ui'
 
 function useScheduleCheck(
@@ -121,16 +122,30 @@ export default function RoutineEditor(
     const cron = cronFor(schedule)
     const timeZone = zone.trim()
     const check = useScheduleCheck(request, bot, item, call ? '' : cron, timeZone)
-    const current = call ? draft : changeDraft(draft, { cron, timeZone })
+    const [limit, changeLimit] = useState(String(item?.maxCallsPerDay ?? ''))
+    const maximum = callLimit(limit)
+    const current = call
+        ? changeDraft(draft, {
+              maxCallsPerDay: maximum,
+              clearMaxCallsPerDay: maximum === null && item?.maxCallsPerDay != null ? true : undefined,
+          })
+        : changeDraft(draft, { cron, timeZone })
     const changed =
-        draftDirty(draft) ||
+        draftDirty(call ? current : draft) ||
         (!call &&
             (zone !== draft.baseline.timeZone ||
                 JSON.stringify(schedule) !== JSON.stringify(readSchedule(item?.cron))))
-    const problem = draftProblem(current, settings.data)
+    const problem =
+        call && maximum === undefined
+            ? 'Enter a positive whole number or leave the field empty.'
+            : draftProblem(current, settings.data)
     const exit = useDraftExit(props, changed)
     const { frequency } = schedule
-    const when = call ? 'Incoming call' : scheduleWords(cron, timeZone)
+    const when = call
+        ? maximum == null
+            ? 'Incoming calls use the space limit.'
+            : `Incoming calls are limited to ${maximum} a day or the space limit, whichever is lower.`
+        : scheduleWords(cron, timeZone)
     const enabled = item?.enabled ?? false
     function save() {
         review({
@@ -188,8 +203,17 @@ export default function RoutineEditor(
             {call ? (
                 <>
                     <T>
-                        {item ? 'Incoming calls keep their current address, filters and limits.' : calledHint}
+                        {item ? 'Incoming calls keep their current address and filters.' : calledHint}
                     </T>
+                    <Field
+                        label="Calls a day"
+                        value={limit}
+                        keyboardType="number-pad"
+                        placeholder="Use space limit"
+                        onChangeText={changeLimit}
+                    />
+                    <T kind="sub">Leave empty to use the space limit. A lower space limit still applies.</T>
+                    {!!problem && !!prompt.trim() && <Problem text={problem} />}
                     {settings.data?.callsADayCap != null && (
                         <T kind="sub">Server limit — {settings.data.callsADayCap} calls a day</T>
                     )}
