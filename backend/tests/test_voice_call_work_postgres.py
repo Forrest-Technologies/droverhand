@@ -12,10 +12,12 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import cast
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from cryptography.fernet import Fernet
@@ -36,13 +38,15 @@ from drover.policy import DEFAULT
 from drover.vault import Vault
 from drover.voice import calls
 from drover.voice.call_work import (
-    CARD_CALL_GUIDANCE,
     CARD_SHOWN,
+    HANDOVER_CALL_GUIDANCE,
+    HANDOVER_TOOL,
     NO_REPLY,
     NOTHING_ASKED,
     PROGRESS_AFTER,
     PROGRESS_EVERY,
     STILL_WORKING,
+    WORK_STARTED,
     CallWork,
 )
 from drover.voice.live_wire import WORK_HANDED_OVER
@@ -75,6 +79,7 @@ class HandingWire:
         self.events: asyncio.Queue[Mapping[str, object] | None] = asyncio.Queue()
         self.reports: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
         self.sent: list[Mapping[str, object]] = []
+        self.sent_changed = asyncio.Event()
 
     def does(self, *said: tuple[str, str]) -> None:
         for kind, text in said:
@@ -98,6 +103,18 @@ class HandingWire:
 
     async def send(self, value: Mapping[str, object]) -> None:
         self.sent.append(value)
+        self.sent_changed.set()
+
+    async def wait_sent(
+        self, matches: Callable[[Mapping[str, object]], bool]
+    ) -> Mapping[str, object]:
+        async with asyncio.timeout(PATIENCE):
+            while True:
+                found = next((value for value in self.sent if matches(value)), None)
+                if found is not None:
+                    return found
+                await self.sent_changed.wait()
+                self.sent_changed.clear()
 
     async def receive(self) -> Mapping[str, object] | None:
         return await self.events.get()
@@ -107,6 +124,15 @@ class HandingWire:
 
     async def close(self) -> None:
         pass
+
+
+def _tool_output(frame: Mapping[str, object], call_id: str) -> dict[str, object] | None:
+    item = frame.get("item")
+    if isinstance(item, dict):
+        record = cast(dict[str, object], item)
+        if record.get("type") == "function_call_output" and record.get("call_id") == call_id:
+            return record
+    return None
 
 
 class _Resolver(RealtimeResolver):
@@ -609,40 +635,91 @@ async def test_discovery_marks_speech_models_by_name_and_keeps_what_the_catalog_
     assert chat["toolCalling"] and not chat["realtimeVoice"] and not chat["speechToText"]
 
 
-async def test_a_gemini_call_offers_the_card_tool_and_shows_the_card_it_asks_for(
-    database: asyncpg.Connection, app_pool: DatabasePool
+@pytest.mark.parametrize("live", ["gpt-realtime", "grok-voice", "gemini-live"])
+async def test_any_live_model_hands_work_to_the_bot_through_the_tool(
+    database: asyncpg.Connection, app_pool: DatabasePool, live: str
 ) -> None:
-    card = {"kind": "replies", "title": "Continue?", "replies": ["Yes", "No"]}
-    async with _call(database, app_pool, tools=("conversation.show",), live="gemini-live") as call:
-        call.wire.does(("person", "Can we go on?"))
+    async with _call(database, app_pool, live=live) as call:
+        plan = call.wire.plan
+        assert plan.hands_over and plan.handover_tool == HANDOVER_TOOL
+        assert [tool.name for tool in plan.tools] == [HANDOVER_TOOL]
+        assert HANDOVER_CALL_GUIDANCE in plan.instructions
+        assert "Answer briefly." not in plan.instructions
+        call.wire.does(("person", "What time is it?"))
         call.wire.events.put_nowait(
             {
                 "type": "response.function_call_arguments.done",
-                "call_id": "fc_1",
-                "name": "conversation_show",
-                "arguments": json.dumps(card),
+                "call_id": "call_1",
+                "name": HANDOVER_TOOL,
+                "arguments": json.dumps({"request": "What time is it?"}),
             }
         )
-        # The card is written and its result sent back before the next event is read.
-        call.wire.does(("bot", "Here it is."))
-        while (await call.text_frame()).get("type") != "bot_said":
+        ack = await call.wire.wait_sent(lambda frame: _tool_output(frame, "call_1") is not None)
+        item = _tool_output(ack, "call_1")
+        assert item is not None
+        assert json.loads(str(item["output"])) == {
+            "status": "started",
+            "message": WORK_STARTED,
+        }
+        assert call.wire.sent[-1] == {"type": "response.create"}
+        call.run_next(_answers(TextDelta("It is noon.", None), RunFinished("completed")))
+        report = await call.wire.next_report()
+        await call.hang_up()
+        messages = await call.messages()
+
+    assert report == ("call_1", "It is noon.")
+    assert messages == [
+        ("user", "What time is it?", False),
+        ("assistant", "It is noon.", True),
+    ]
+
+
+async def test_handover_tool_uses_the_request_argument_and_ignores_its_late_transcript(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _call(database, app_pool, live="gpt-realtime") as call:
+        call.wire.events.put_nowait(
+            {
+                "type": "response.function_call_arguments.done",
+                "call_id": "call_2",
+                "name": HANDOVER_TOOL,
+                "arguments": json.dumps({"request": "Check the mail."}),
+            }
+        )
+        call.run_next(_answers(TextDelta("Three messages.", None), RunFinished("completed")))
+        report = await call.wire.next_report()
+        call.wire.does(("person", "Check the mail."), ("bot", "Three messages, no more."))
+        while await call.text_frame() != {"type": "bot_said", "text": "Three messages, no more."}:
             pass
         await call.hang_up()
-        stored = await database.fetch(
-            "SELECT role,parts::text FROM messages WHERE thread_id=$1 ORDER BY position",
-            call.thread,
-        )
+        messages = await call.messages()
 
-    plan = call.wire.plan
-    assert not plan.hands_over
-    assert [tool.name for tool in plan.tools] == ["conversation_show"]
-    assert CARD_CALL_GUIDANCE in plan.instructions
-    output = call.wire.sent[0]
-    assert output["type"] == "conversation.item.create"
-    item = output["item"]
-    assert isinstance(item, dict) and item["type"] == "function_call_output"
-    assert json.loads(item["output"])["title"] == "Continue?"
-    # The person's words, the card asked for and shown, then what the voice said with it.
-    assert [row["role"] for row in stored] == ["user", "assistant", "tool", "assistant"]
-    assert "Here it is." in stored[3]["parts"]
-    assert "Continue?" in stored[2]["parts"]
+    assert report == ("call_2", "Three messages.")
+    assert messages == [
+        ("user", "Check the mail.", False),
+        ("assistant", "Three messages.", True),
+    ]
+
+
+async def test_direct_live_call_does_not_stream_progress_notes_into_the_conversation(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    paused = _Paused()
+    async with _call(database, app_pool, live="gemini-live") as call:
+        call.wire.does(("person", "Go through last month's numbers."))
+        call.wire.events.put_nowait(
+            {
+                "type": "response.function_call_arguments.done",
+                "call_id": "call_3",
+                "name": HANDOVER_TOOL,
+                "arguments": json.dumps({"request": "Go through last month's numbers."}),
+            }
+        )
+        call.run_next(paused.script())
+        await asyncio.wait_for(paused.started.wait(), PATIENCE)
+        call.clock.now += PROGRESS_AFTER
+        await asyncio.sleep(0.2)
+        assert call.wire.reports.qsize() == 0
+        paused.go_on.set()
+        assert await call.wire.next_report() == ("call_3", "Done.")
+        await call.hang_up()

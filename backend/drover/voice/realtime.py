@@ -20,7 +20,6 @@ from uuid import UUID
 import aiohttp
 import asyncpg
 
-from drover.catalog import sync_builtins_once
 from drover.connectors.auth import ConnectorIdentity
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.models.discovery import provider_config
@@ -29,10 +28,11 @@ from drover.providers import ProviderConfig, ProviderError
 from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.vault import Vault
 from drover.voice.call_work import (
-    CARD_CALL_GUIDANCE,
-    CARD_MODEL_NAME,
-    CARD_RUN_GUIDANCE,
-    CARD_TOOL,
+    HANDOVER_CALL_GUIDANCE,
+    HANDOVER_DESCRIPTION,
+    HANDOVER_SCHEMA,
+    HANDOVER_TOOL,
+    WORK_UPDATE_PREFIX,
     CallScope,
     CallWords,
     CallWork,
@@ -186,11 +186,11 @@ def call_instructions(
     *,
     live_face: bool = False,
     hands_over: bool = False,
-    offers_card: bool = False,
+    handover_tool: str | None = None,
 ) -> str:
     """VoiceService.CallInstructions: who the voice speaks for, what the bot is for, the bot's own
-    instructions, the card guidance when the call offers the card tool, whether the person can see
-    its face, then how a spoken reply is given.
+    instructions, how it hands substantive work to the bot, whether the person can see its face,
+    then how a spoken reply is given.
 
     A model that hands its work over is not given the bot's instructions: they stay with its runs.
     """
@@ -206,8 +206,8 @@ def call_instructions(
         parts.append(f"Bot description (use this to explain your role):\n{description.strip()}")
     if instructions and instructions.strip() and not hands_over:
         parts.append(f"Bot instructions:\n{instructions.strip()}")
-    if offers_card:
-        parts.append(f"{CARD_RUN_GUIDANCE}\n{CARD_CALL_GUIDANCE}")
+    if handover_tool:
+        parts.append(HANDOVER_CALL_GUIDANCE)
     if live_face:
         parts.append(_LIVE_FACE_INSTRUCTIONS)
     parts.append(SPOKEN_REPLY_INSTRUCTION)
@@ -262,13 +262,17 @@ class RealtimePlan:
     defer_opening: bool = False
     # A voice sample speaks this once and listens to silence (RealtimeVoiceOptions.SampleText).
     sample_text: str | None = None
-    # The model holds the conversation and hands the substance to the bot's runs (live protocol).
+    # The model holds the conversation and hands the substance to the bot's runs (live protocol
+    # delegation or the handover tool).
     hands_over: bool = False
+    # The tool a model that answers on the realtime protocol calls to hand work over; None when
+    # the live protocol delegates natively.
+    handover_tool: str | None = None
 
     @property
     def records_words(self) -> bool:
-        """The call loop, not the socket route, writes this call's words: it hands work over or
-        may show a card, and either has to keep its place among the words."""
+        """The call loop, not the socket route, writes this call's words: it hands work over and so
+        has to keep its place among the words."""
         return self.authorization is not None and (self.hands_over or bool(self.tools))
 
 
@@ -334,8 +338,6 @@ class RealtimeResolver:
 
     async def call(self, space: UUID, user: UUID, thread: UUID) -> RealtimePlan:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
-            # The card tool is read from the catalog, so its row is this server's definition.
-            await sync_builtins_once(work, space)
             row = await work.connection.fetchrow(
                 """SELECT t.origin,t.bot_id,b.status,b.instructions,b.voice::text bot_voice,
                           b.name bot_name,b.description_for_bots,
@@ -343,18 +345,12 @@ class RealtimeResolver:
                                  AND r.status IN ('queued','running','waiting')) active_run,
                           s.settings::text space_settings,
                           COALESCE(b.avatar->>'talking_avatar_id',b.avatar->>'simli_face_id')
-                            IS NOT NULL AS live_face,
-                          (SELECT row(o.description,o.input_schema::text) FROM tools o
-                             JOIN effective_grants(t.bot_id) g
-                               ON g.tool_id=o.id AND g.effect='allow'
-                            WHERE o.name=$2 AND o.source_kind='builtin' AND o.state='available'
-                            LIMIT 1) card
+                            IS NOT NULL AS live_face
                      FROM threads t
                      JOIN bots b ON b.id=t.bot_id
                      JOIN spaces s ON s.id=t.space_id
                     WHERE t.id=$1 AND t.archived_at IS NULL""",
                 thread,
-                CARD_TOOL,
             )
             if row is None or row["origin"] == "delegation":
                 raise RealtimeUnavailable("This conversation cannot take a live call.")
@@ -382,12 +378,13 @@ class RealtimeResolver:
             listening = _choice(row["space_settings"], "voice", "listen")
             transcription = _same_connection_model(listening, connection["id"])
             live_face = row["live_face"] and self._policy.enabled("AllowLiveAvatars")
-            hands_over = config.kind in {"openai", "openai_compatible"} and is_live(model)
-            # A model that hands its work over shows cards through the run it hands the work to.
+            native_handover = config.kind in {"openai", "openai_compatible"} and is_live(model)
+            hands_over = True
+            handover_tool = None if native_handover else HANDOVER_TOOL
             tools = (
-                (RealtimeTool(CARD_MODEL_NAME, row["card"][0], json.loads(row["card"][1] or "{}")),)
-                if row["card"] is not None and not hands_over
-                else ()
+                ()
+                if handover_tool is None
+                else (RealtimeTool(HANDOVER_TOOL, HANDOVER_DESCRIPTION, HANDOVER_SCHEMA),)
             )
             instructions = call_instructions(
                 row["bot_name"],
@@ -395,7 +392,7 @@ class RealtimeResolver:
                 row["instructions"],
                 live_face=live_face,
                 hands_over=hands_over,
-                offers_card=bool(tools),
+                handover_tool=handover_tool,
             )
         max_minutes = _nullable_limit(self._policy.values["MaxCallMinutes"])
         return RealtimePlan(
@@ -419,6 +416,7 @@ class RealtimeResolver:
             ),
             tools=tools,
             hands_over=hands_over,
+            handover_tool=handover_tool,
         )
 
     def call_work(self) -> CallWork:
@@ -783,6 +781,7 @@ class RealtimeCallProvider:
             ),
             check,
             plan.hands_over,
+            progress_notes=plan.handover_tool is None,
         )
 
 
@@ -1253,6 +1252,21 @@ class OpenAIRealtimeWire:
             raise OSError("The realtime provider connection failed.") from error
         return {}
 
+    async def report(self, work_id: str, text: str) -> None:
+        """Tell the model what handed-over work has come to, so it says it to the person."""
+        del work_id
+        await self.send(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": WORK_UPDATE_PREFIX + text}],
+                },
+            }
+        )
+        await self.send({"type": "response.create"})
+
     async def close(self) -> None:
         with suppress(TimeoutError, aiohttp.ClientError):
             async with asyncio.timeout(2):
@@ -1439,6 +1453,21 @@ class GeminiRealtimeWire:
                 return None
             self._pending.extend(self._translate_native(value))
         return self._pending.popleft()
+
+    async def report(self, work_id: str, text: str) -> None:
+        """Tell the model what handed-over work has come to, so it says it to the person."""
+        del work_id
+        await self.send(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": WORK_UPDATE_PREFIX + text}],
+                },
+            }
+        )
+        await self.send({"type": "response.create"})
 
     async def close(self) -> None:
         with suppress(TimeoutError, aiohttp.ClientError):
@@ -2038,7 +2067,9 @@ def _voice(choice: Mapping[str, object] | None) -> str | None:
 
 
 def _same_connection_model(choice: Mapping[str, object] | None, connection: object) -> str | None:
-    if choice is None or str(choice.get("connectionId")) != str(connection):
+    if choice is None or str(choice.get("connectionId") or choice.get("connection_id")) != str(
+        connection
+    ):
         return None
     model = choice.get("model")
     return model.strip() if isinstance(model, str) and model.strip() else None
