@@ -1,5 +1,6 @@
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { actions, ConfirmationBody } from './AutomationControls'
 import type { BotRuleBody, BotRuleOptions } from './botRules'
 import { guardBrowserExit } from './bridge'
@@ -17,11 +18,11 @@ type Draft = { reviewed?: SpaceRule; rule: BotRuleBody }
 type Review = { remove: SpaceRule } | { save: Draft } | { discard: true }
 
 export default function SpaceRules(props: Props) {
-    const [open, show] = useState(false)
+    const { panel, choose: selectPanel } = useSettings()
     return (
         <>
-            <Row title={title} detail={props.space} press={() => show(true)} />
-            {open && <Panel {...props} close={() => show(false)} />}
+            <Row title={title} detail={props.space} press={() => selectPanel('rules')} />
+            {panel === 'rules' && <Panel {...props} close={() => selectPanel()} />}
         </>
     )
 }
@@ -231,7 +232,7 @@ function Panel({ space, request, close }: Props & { close: () => void }) {
     const editing = !!draft || adding
     const prompt = review && confirmation(review)
     return (
-        <Modal
+        <ScreenModal
             visible
             accessibilityLabel={prompt?.title ?? title}
             supportedOrientations={['portrait', 'landscape']}
@@ -271,7 +272,7 @@ function Panel({ space, request, close }: Props & { close: () => void }) {
                     </>
                 )}
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }
 

@@ -1,5 +1,5 @@
 import SandboxConsole from './SandboxConsole'
-import Initiative from './Initiative'
+import Initiative, { InitiativePanel } from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
@@ -54,7 +54,8 @@ import { characterName, sameCharacter } from './character'
 type Props = {
     beforeLeave: Guard
     manage: boolean
-    configuring?: { bot: Bot; routine?: string }
+    panel?: CrewPanel
+    setPanel: (panel?: CrewPanel) => void
     space: string
     role: string
     origin: string
@@ -66,6 +67,7 @@ type Props = {
     git: () => void
     connections: () => void
 }
+export type CrewPanel = Panel | { view: 'initiative'; bot: Bot }
 type Panel =
     | { view: 'create' }
     | { view: 'console'; bot: Bot }
@@ -74,7 +76,8 @@ const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     beforeLeave,
     manage,
-    configuring,
+    panel,
+    setPanel,
     space,
     role,
     origin,
@@ -86,9 +89,6 @@ export default function Crew({
     git,
     connections,
 }: Props) {
-    const [panel, setPanel] = useState<Panel | undefined>(
-        manage && configuring ? { view: 'edit', ...configuring, behavior: !configuring.routine } : undefined,
-    )
     const c = useTheme(),
         { width } = useWindowDimensions()
     const characters = React.useContext(Characters)
@@ -99,6 +99,7 @@ export default function Crew({
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
     useBackAction(manage && panel?.view === 'tools', back)
+    if (panel?.view === 'initiative') return <InitiativePanel bot={panel.bot} request={request} close={back} />
     if (panel?.view === 'console') return (
         <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, back, git }}
             edit={() => setPanel({ view: 'edit', bot: panel.bot, sandbox: true })} />
@@ -266,7 +267,7 @@ export default function Crew({
                                                         Chat
                                                     </T>
                                                 </Button>
-                                                <Initiative bot={b} request={request} />
+                                                <Initiative bot={b} request={request} launch={() => setPanel({ view: 'initiative', bot: b })} />
                                                 <Button title={'Sandbox for ' + b.name} press={() => setPanel({ view: 'console', bot: b })}>
                                                     <T color={c.sub}>Sandbox</T>
                                                 </Button>

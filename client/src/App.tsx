@@ -34,7 +34,7 @@ import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, palette, useTheme, initial, type Choice } from './theme'
 import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
-import Crew from './Crew'
+import Crew, { type CrewPanel } from './Crew'
 import { charactersFor } from './poses'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
@@ -54,9 +54,12 @@ import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
-
-const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'] as const
-type Tab = (typeof choices)[number]
+import { addresses } from './browserHistory'
+import { ScreenNavigation } from './ScreenNavigation'
+import {
+    chatPath, connections, crewPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
+} from './screenRoutes'
 
 const closedSetup: SetupStatus = { open: false, requiresCode: false }
 const alreadySetUp = 'This server is already set up. Sign in to continue.'
@@ -124,6 +127,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     }, [busy, person, space])
     async function logout(message = '') {
         await call('logout')
+        addresses?.write('/sign-in', true)
         setError(message)
         setSetup(closedSetup)
         setSpace(undefined)
@@ -453,11 +457,44 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
-    const [configuring, configure] = useState<{ bot: Bot; routine?: string }>()
+    const [crewPanel, setCrewPanel] = useState<CrewPanel>()
+    const [panel, setPanel] = useState<Setting>()
+    const [section, setSection] = useState<ConnectionTab>('Models')
+    const [records, setRecords] = useState<RecordsTab>('Chats')
+    const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
+    const [unavailable, setUnavailable] = useState('')
+    const dismiss = React.useRef<(() => void) | null>(null)
+    const closing = React.useRef<(() => void) | null>(null)
+
+    function visit(path: string, replace = false) {
+        if (addresses) setDestination({ path, replace })
+    }
+    React.useLayoutEffect(() => {
+        if (destination) addresses?.write(destination.path, destination.replace)
+    }, [destination])
+
+    function settings(next?: Setting) {
+        if (!next && closing.current) return closing.current()
+        setPanel(next)
+        visit(settingsPath(next))
+    }
+    function connection(next: ConnectionTab) {
+        setSection(next)
+        visit(connections[next])
+    }
+    function configure(next?: CrewPanel, replace = false) {
+        if (!next && closing.current) return closing.current()
+        setCrewPanel(next)
+        if (!next || next.view === 'move') visit('/crew', replace)
+        else if (next.view === 'create') visit('/crew/new', replace)
+        else visit(crewPath(next.bot.id, next.view), replace)
+    }
     const [revision, setRevision] = useState(0)
     const [picker, setPicker] = useState<Bot>()
     const serial = React.useRef(0)
-    function work<T>(task: () => Promise<T>, accept: (result: T) => void) {
+    const [change, setChange] = useState(() => changes([]))
+    const readNumber = React.useRef(0)
+    function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false) {
         const mine = ++serial.current
         setError('')
         setLoading(true)
@@ -466,17 +503,21 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 if (serial.current === mine) accept(value)
             })
             .catch((e) => {
-                if (serial.current === mine) setError(failure(e))
+                if (serial.current !== mine) return
+                if (linked) setUnavailable('Couldn’t open this link in the current space.')
+                else setError(failure(e))
             })
             .finally(() => {
                 if (serial.current === mine) setLoading(false)
             })
     }
-    const [openGit, startGit] = useState(false)
-    function load(next: Tab, git = false) {
-        startGit(git)
+    function load(next: Tab, incoming?: Screen, path?: string) {
+        const replace = !!path
+        setUnavailable('')
+        setCrewPanel(undefined)
+        setPanel(undefined)
+        setSection('Models')
         setRemovedProject('')
-        configure(undefined)
         setTab(next)
         setError('')
         setThread(undefined)
@@ -487,31 +528,112 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setFocus(undefined)
         ++serial.current
         setLoading(false)
-        if (next === 'Crew') work<Bot[]>(() => request('bots'), setBots)
-        if (next === 'Chats')
-            work(
-                () => Promise.all([request<Bot[]>('bots'), request<Thread[]>('inbox')]),
-                ([crew, list]) => {
-                    setBots(crew)
-                    setRecent(list)
-                    if (wide && list.length) {
-                        const latest = list.reduce((prev, v) =>
-                            Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
-                        )
-                        show(latest)
-                    }
-                },
-            )
-        if (next === 'Projects') work<Project[]>(() => request('projects'), setProjects)
+        visit(path ?? '/' + next.toLowerCase(), replace)
+        if (incoming?.tab === 'Settings') {
+            if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
+            else setPanel(incoming.panel)
+            visit(settingsPath(incoming.panel), true)
+        }
+        if (incoming?.tab === 'Connections') {
+            const target = incoming.section ?? 'Models'
+            setSection(target)
+            visit(connections[target], true)
+        }
+        if (next === 'Crew') {
+            const target = incoming?.tab === 'Crew' ? incoming : undefined
+            work<Bot[]>(() => request('bots'), crew => {
+                setBots(crew)
+                if (!target?.view) return
+                const view = target.view
+                const bot = crew.find(b => b.id === target.bot)
+                if (!canManage && view !== 'console' && view !== 'initiative')
+                    setUnavailable('These bot settings aren’t available in this space.')
+                else if (view === 'create') configure({ view }, true)
+                else if (bot) configure({ bot, view }, true)
+                else setUnavailable('This bot isn’t available in this space.')
+            }, !!target?.view)
+        }
+        if (next === 'Chats') {
+            const target: Screen = incoming?.tab === 'Chats' ? incoming : { tab: 'Chats' }
+            work(() => linkedChat(target, request), result => {
+                setBots(result.crew)
+                setRecent(result.list)
+                if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
+                const { list, thread, bot } = result
+                if (target.records && bot) {
+                    side(bot, target.records, true)
+                    if (target.create && bot.status !== 'paused') setCreating(true)
+                } else if (thread) show(thread, undefined, true)
+                else if (wide && list.length) {
+                    const latest = list.reduce((prev, v) =>
+                        Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
+                    )
+                    show(latest, undefined, true)
+                } else visit('/chats', true)
+            }, !!(target.bot || target.thread))
+        }
+        if (next === 'Projects') work<Project[]>(() => request('projects'), rows => {
+            setProjects(rows)
+            if (incoming?.tab !== 'Projects' || !incoming.project) return
+            const found = rows.find(p => p.id === incoming.project)
+            if (found) setProject(found)
+            else setUnavailable('This project isn’t available in this space.')
+        }, incoming?.tab === 'Projects' && !!incoming.project)
     }
+
+    function arrive(path: string) {
+        const screen = readScreen(path)
+        setGuide(false)
+        if (!screen) {
+            ++serial.current
+            setLoading(false)
+            setTab('Chats')
+            setThread(undefined)
+            setPicker(undefined)
+            setCreating(false)
+            setError('')
+            setUnavailable('This address doesn’t open a screen.')
+            visit('/not-found', true)
+            return
+        }
+        load(screen.tab, screen, path)
+    }
+    const onArrival = React.useEffectEvent(arrive)
+    const guard = React.useEffectEvent((accept: () => void) => {
+        if (!dismiss.current) return navigate(accept)
+        closing.current = accept
+        try {
+            dismiss.current()
+        } finally {
+            closing.current = null
+        }
+    })
     useEffect(() => {
-        if (!guide) load('Chats')
+        let mounted = true
+        if (!guide) {
+            if (addresses) {
+                const path = addresses.current()
+                const initial = readScreen(path)?.tab
+                // A bookmark can enter the workspace without ever visiting Chats.
+                if (initial && initial !== 'Chats') {
+                    if (initial !== 'Crew') request<Bot[]>('bots').then(rows => {
+                        if (mounted && serial.current === revision) setBots(rows)
+                    }).catch(() => {})
+                    if (wide) request<Thread[]>('inbox').then(rows => {
+                        if (mounted && serial.current === revision && readNumber.current === 0) setRecent(rows)
+                    }).catch(() => {})
+                }
+                arrive(path)
+            } else load('Chats')
+        }
+        const revision = serial.current
+        const stop = addresses?.listen(guard, onArrival)
         return () => {
+            mounted = false
+            stop?.()
             ++serial.current
         }
     }, [])
-    const [change, setChange] = useState(() => changes([]))
-    const readNumber = React.useRef(0)
     const receive = React.useEffectEvent((batch: Signal[]) => {
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
@@ -574,7 +696,11 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
     }, [request, watching])
     const bot = bots.find((b) => b.id === thread?.botId)
-    function show(t: Thread, focus?: string) {
+    function show(t: Thread, focus?: string, replace = false) {
+        ++serial.current
+        setLoading(false)
+        setUnavailable('')
+        visit(chatPath(t.id), replace)
         setCreating(false)
         setName('')
         setFocus(focus)
@@ -599,7 +725,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         work<Thread>(() => request('open', { bot: b.id }), show)
     }
-    function side(b: Bot) {
+    function side(b: Bot, mode: RecordsTab = 'Chats', replace = false) {
+        visit(recordsPath(b.id, mode), replace)
+        setRecords(mode)
+        setUnavailable('')
         setThread(undefined)
         setPicker(b)
         setName('')
@@ -611,6 +740,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setRevision((v) => v + 1)
     }
     function explore(p: Project) {
+        visit('/projects/' + p.id)
         setProject(p)
         setCreating(false)
         setName('')
@@ -784,12 +914,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     )
     const detail = picker ? (
         <SideChats
+            tab={records}
+            setTab={mode => {
+                setRecords(mode)
+                visit(recordsPath(picker.id, mode))
+            }}
             hasMain={recent.some((t) => t.botId === picker.id && t.isMain)}
             configure={
                 canManage
                     ? () => {
                           load('Crew')
-                          configure({ bot: picker })
+                          configure({ view: 'edit', bot: picker, behavior: true })
                       }
                     : undefined
             }
@@ -830,11 +965,15 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             manage={canManage}
             role={space.role}
             origin={address}
-            configuring={configuring}
+            panel={crewPanel}
+            setPanel={configure}
             space={space.name}
             {...{ bots, request, open, loading }}
-            reload={() => load('Crew')}
-            git={() => navigate(() => load('Connections', true))}
+            reload={() => work<Bot[]>(() => request('bots'), setBots)}
+            git={() => navigate(() => {
+                load('Connections')
+                connection('Git')
+            })}
             connections={() => navigate(() => load('Connections'))}
         />
     ) : tab === 'Settings' ? (
@@ -851,7 +990,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     title={v.name}
                     detail={v.role}
                     active={space.id === v.id}
-                    press={() => setSpace(v)}
+                    press={() => {
+                        if (v.id !== space.id) addresses?.write('/chats', true)
+                        setSpace(v)
+                    }}
                 />
             ))}
             {person.sessionOnly && (
@@ -869,7 +1011,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 bots={bots}
                 open={(bot, routine) => {
                     load('Crew')
-                    if (bot) configure({ bot, routine })
+                    if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
                 }}
             />
             <Preferences
@@ -945,57 +1087,65 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Button title="Dismiss" icon="×" press={() => setWarn(false)} />
                             </View>
                         )}
-                        {creating ? (
-                            form
-                        ) : tab === 'Computers' ? (
-                            <Computers request={request} space={space.name} origin={address} />
-                        ) : tab === 'Connections' ? (
-                            <Connections openGit={openGit} request={request} space={space.name} manage={canManage} />
-                        ) : project && tab === 'Projects' ? (
-                            <ProjectView
-                                key={project.id + space.role}
-                                removed={(name) => {
-                                    setProjects((rows) => rows.filter((p) => p.id !== project.id))
-                                    setRecent((rows) => detachProject(rows, project.id))
-                                    load('Projects')
-                                    setRemovedProject(name)
-                                }}
-                                short={short}
-                                beforeLeave={beforeLeave}
-                                crewPage={() => load('Crew')}
-                                project={project}
-                                manage={canManage}
-                                request={request}
-                                back={() => load('Projects')}
-                                show={(thread, crew) => {
-                                    setBots(crew)
-                                    show(thread)
-                                    updated(thread)
-                                }}
-                            />
-                        ) : thread && tab === 'Chats' ? (
-                            <Chat
-                                delivery={shared.delivery}
-                                reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
-                                prefs={display.value}
-                                change={change}
-                                forked={(made) => {
-                                    show(made)
-                                    updated(made)
-                                }}
-                                places={places}
-                                scope={person.account + space.id}
-                                key={thread.id + (focus || '')}
-                                {...{ thread, bot, bots, request, focus, updated }}
-                                back={() => load('Chats')}
-                                details={() => bot && side(bot)}
-                            />
-                        ) : (
-                            <>
-                                {tab !== 'Crew' && head}
-                                {detail}
-                            </>
-                        )}
+                        <ScreenNavigation.Provider value={{ panel, choose: settings, dismiss }}>
+                            {unavailable ? (
+                                <View style={[s.fill, s.center, s.inset]}>
+                                    <Problem text={unavailable} retry={destination && destination.path !== '/not-found'
+                                        ? () => arrive(destination.path) : undefined} />
+                                    <Button title={'Open ' + tab.toLowerCase()} press={() => load(tab)} />
+                                </View>
+                            ) : creating ? (
+                                form
+                            ) : tab === 'Computers' ? (
+                                <Computers request={request} space={space.name} origin={address} />
+                            ) : tab === 'Connections' ? (
+                                <Connections key={section} section={section} choose={connection} request={request} space={space.name} manage={canManage} />
+                            ) : project && tab === 'Projects' ? (
+                                <ProjectView
+                                    key={project.id + space.role}
+                                    removed={(name) => {
+                                        setProjects((rows) => rows.filter((p) => p.id !== project.id))
+                                        setRecent((rows) => detachProject(rows, project.id))
+                                        load('Projects')
+                                        setRemovedProject(name)
+                                    }}
+                                    short={short}
+                                    beforeLeave={beforeLeave}
+                                    crewPage={() => load('Crew')}
+                                    project={project}
+                                    manage={canManage}
+                                    request={request}
+                                    back={() => load('Projects')}
+                                    show={(thread, crew) => {
+                                        setBots(crew)
+                                        show(thread)
+                                        updated(thread)
+                                    }}
+                                />
+                            ) : thread && tab === 'Chats' ? (
+                                <Chat
+                                    delivery={shared.delivery}
+                                    reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
+                                    prefs={display.value}
+                                    change={change}
+                                    forked={(made) => {
+                                        show(made)
+                                        updated(made)
+                                    }}
+                                    places={places}
+                                    scope={person.account + space.id}
+                                    key={thread.id + (focus || '')}
+                                    {...{ thread, bot, bots, request, focus, updated }}
+                                    back={() => load('Chats')}
+                                    details={() => bot && side(bot)}
+                                />
+                            ) : (
+                                <>
+                                    {tab !== 'Crew' && head}
+                                    {detail}
+                                </>
+                            )}
+                        </ScreenNavigation.Provider>
                     </View>
                     {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
                         <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>

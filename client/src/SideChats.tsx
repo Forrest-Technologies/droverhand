@@ -1,3 +1,4 @@
+import type { RecordsTab } from './screenRoutes'
 import Initiative from './Initiative'
 import React, { useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, View } from 'react-native'
@@ -9,6 +10,8 @@ import { Button, Face, Row, Problem, T, s, Icon } from './ui'
 
 import BotRecords from './BotRecords'
 type Props = {
+    tab: RecordsTab
+    setTab: (tab: RecordsTab) => void
     hasMain: boolean
     configure?: () => void
     create: () => void
@@ -21,7 +24,7 @@ type Props = {
 }
 type Before = SidePage['older']
 export default function SideChats({
-    hasMain,
+    tab, setTab, hasMain,
     configure,
     create,
     bot,
@@ -33,7 +36,6 @@ export default function SideChats({
 }: Props) {
     const c = useTheme()
     const paused = bot.status === 'paused'
-    const [tab, setTab] = useState<'Chats' | 'Files' | 'Memory'>('Chats')
     const [history, setHistory] = useState<Before[]>([undefined])
     const [page, setPage] = useState<SidePage>()
     const [busy, setBusy] = useState(false),

@@ -1,4 +1,5 @@
 // Browser proof for the shared app. The API round trip against PostgreSQL lives in test_bots_postgres.py.
+import { reloadScreen } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -161,8 +162,9 @@ async function exercise(page, origin, width, scheme) {
     assert.equal(writes[1].modelSettings, null)
     await avatar.first().waitFor()
     await capture('crew')
-    await page.reload()
+    await reloadScreen(page, origin, '/crew')
     await avatar.first().waitFor()
+    await act('Chats')
     if (phone) await act(/^Sample Scout,/)
     await page.getByLabel('Message ' + bot.name).waitFor()
     await avatar.nth(1).waitFor()

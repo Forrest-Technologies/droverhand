@@ -19,6 +19,14 @@ The build installs the pinned scratch packages in [scratch/package-lock.json](sc
 
 Serve the output from the same origin as the API. The page expects `/boot.js`, `/app.js`, and a `#root` element. `/boot.js` registers `/service-worker.js` with scope `/` and never reloads the page. A waiting worker takes over only after `postMessage({ type: 'SKIP_WAITING' })`. The worker stores the static shell and never stores `/api`, `/health`, or `/preview` answers. The build appends `client/browser/pushWorker.js` to that same worker. Settings → Notifications checks server setup before offering opt-in. A production host still has to send the server content security policy.
 
+## Screen addresses
+
+The browser opens `/chats/{threadId}` in the current signed-in space. Choose **Chat settings** then **Export** to copy that address. A link cannot select a server or a space. The browser keeps the path through sign-in and discards queries and fragments. Opening a legacy main chat uses the signed-in inbox and never creates a missing conversation.
+
+The other workspace paths start with `/projects`, `/crew`, `/connections`, `/computers` and `/settings`. Serve the same entry document for screen requests, including the [legacy paths](../src/screenRoutes.ts). An old summary or activity link opens its conversation. Message anchors, individual activity runs, the retired gallery and native share intake have no browser destination of their own.
+
+After the static build, run `node client/browser/screenNavigation.mjs` from the repository root. Set `DROVER_NAV_SHOTS` to a directory to capture the sample screens. The proof intercepts document and API requests in Chromium, including denied and pending requests. It checks client navigation independently of the server's route fallback and worker.
+
 ## Rendering proof
 
 The Chromium rendering proof is a separate local check. It consumes this static build, serves it under the server content security policy, and drives a labeled sample sign-in and chat:

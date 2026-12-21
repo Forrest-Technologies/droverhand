@@ -1,5 +1,6 @@
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { ActivityIndicator, FlatList, Modal, SafeAreaView, View } from 'react-native'
+import { ActivityIndicator, FlatList, SafeAreaView, View } from 'react-native'
 import { type Bot, type Thread, type Request, failure } from './client'
 import { Button, Face, Row, T, s, Problem, Icon } from './ui'
 import { useTheme } from './theme'
@@ -52,12 +53,12 @@ function Figure({ amount, title }: { amount: Amount; title?: string }) {
 }
 
 export default function Usage(props: Props) {
-    const [open, setOpen] = useState(false)
+    const { panel, choose: selectPanel } = useSettings()
     const scope = props.manage ? 'Everyone in this space' : 'Your runs in this space'
     return (
         <>
-            <Row title="Usage" detail={scope} press={() => setOpen(true)} />
-            {open && <Report {...props} scope={scope} close={() => setOpen(false)} />}
+            <Row title="Usage" detail={scope} press={() => selectPanel('usage')} />
+            {panel === 'usage' && <Report {...props} scope={scope} close={() => selectPanel()} />}
         </>
     )
 }
@@ -107,7 +108,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
         }
     }
     return (
-        <Modal
+        <ScreenModal
             onRequestClose={() => {
                 if (!opening) back()
             }}
@@ -226,6 +227,6 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                     />
                 </View>
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }

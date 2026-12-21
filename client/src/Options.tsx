@@ -1,3 +1,6 @@
+import { addresses } from './browserHistory'
+import { ScreenModal } from './ScreenNavigation'
+import Copy from './Copy'
 import { acceptsBot } from './project'
 import React, { useEffect, useState } from 'react'
 import {
@@ -5,7 +8,6 @@ import {
     FlatList,
     ScrollView,
     Keyboard,
-    Modal,
     SafeAreaView,
     View,
 } from 'react-native'
@@ -105,6 +107,7 @@ export default function Options({ locked, thread, request, close, updated, chang
             setBusy(false)
         }
     }
+    const link = addresses?.link(thread.id)
     const cleared = thread.contextFromPosition != null
     function changeContext() {
         if (locked) return
@@ -182,7 +185,7 @@ export default function Options({ locked, thread, request, close, updated, chang
         (o.name + ' ' + (o.info || '')).toLowerCase().includes(query.trim().toLowerCase()),
     )
     return (
-        <Modal
+        <ScreenModal
             visible
             onRequestClose={() => {
                 if (!busy) close()
@@ -231,6 +234,7 @@ export default function Options({ locked, thread, request, close, updated, chang
                             </View>
                             {tab === 'Export' ? (
                                 <ScrollView contentContainerStyle={s.group}>
+                                    {link && <Copy text={link} label="Copy link to this chat" showOnFailure />}
                                     <T kind="name">Save a copy of this chat</T>
                                     <T>
                                         Includes the full conversation and file names. Attachments and
@@ -386,6 +390,6 @@ export default function Options({ locked, thread, request, close, updated, chang
                     )}
                 </View>
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }

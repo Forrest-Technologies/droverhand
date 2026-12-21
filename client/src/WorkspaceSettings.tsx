@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { ScreenModal, useSettings } from './ScreenNavigation'
+import React, { useRef } from 'react'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import type { Request } from './client'
 import { useTheme } from './theme'
 import { Button, Row, T, s } from './ui'
@@ -13,7 +14,8 @@ export default function WorkspaceSettings({ request, manage, space }: {
     space: string
 }) {
     const c = useTheme()
-    const [panel, show] = useState<'Status' | 'Fallback models'>()
+    const { panel: selected, choose: show } = useSettings()
+    const panel = selected === 'Status' || selected === 'Fallback models' ? selected : undefined
     const guard: Guard = useRef(null)
     const close = () => show(undefined)
     function leave() {
@@ -27,7 +29,7 @@ export default function WorkspaceSettings({ request, manage, space }: {
             <Row title="Fallback models" detail={'Default order for ' + space}
                 press={() => show('Fallback models')} />
             {panel && (
-                <Modal visible accessibilityLabel={panel} onRequestClose={leave}>
+                <ScreenModal visible accessibilityLabel={panel} onRequestClose={leave}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>
                             <Button title={'Close ' + panel.toLowerCase()} icon="×" press={leave} />
@@ -42,7 +44,7 @@ export default function WorkspaceSettings({ request, manage, space }: {
                             </ScrollView>
                         ) : <SpaceFallbacks {...{ request, manage, guard }} />}
                     </SafeAreaView>
-                </Modal>
+                </ScreenModal>
             )}
         </>
     )

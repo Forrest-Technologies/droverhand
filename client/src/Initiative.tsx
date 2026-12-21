@@ -1,5 +1,6 @@
+import { ScreenModal } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { actions, ConfirmationBody } from './AutomationControls'
 import { botPlanLists, initiativeBodyOf, type BotInitiative, type BotPlanEntry } from './botInitiative'
 import { guardBrowserExit } from './bridge'
@@ -23,20 +24,20 @@ type Props = { bot: Bot; request: Request }
 type Draft = { settings: SettingsDraft } | { entry: EntryDraft; original?: BotPlanEntry }
 type Prompt = { title: string; summary: string; action: string; confirm: () => void }
 
-export default function Initiative(props: Props) {
+export default function Initiative(props: Props & { launch?: () => void }) {
     const c = useTheme()
     const [open, show] = useState(false)
     return (
         <>
-            <Button title={'Initiative for ' + props.bot.name} press={() => show(true)}>
+            <Button title={'Initiative for ' + props.bot.name} press={props.launch ?? (() => show(true))}>
                 <T color={c.sub}>Initiative</T>
             </Button>
-            {open && <Panel key={props.bot.id} {...props} close={() => show(false)} />}
+            {open && <InitiativePanel key={props.bot.id} {...props} close={() => show(false)} />}
         </>
     )
 }
 
-function Panel({ bot, request, close }: Props & { close: () => void }) {
+export function InitiativePanel({ bot, request, close }: Props & { close: () => void }) {
     const c = useTheme()
     const [zone] = useState(deviceZone)
     const [saved, set] = useState<BotInitiative>()
@@ -356,7 +357,7 @@ function Panel({ bot, request, close }: Props & { close: () => void }) {
         )
     }
     return (
-        <Modal
+        <ScreenModal
             visible
             accessibilityLabel={prompt?.title ?? title}
             onRequestClose={back}
@@ -435,6 +436,6 @@ function Panel({ bot, request, close }: Props & { close: () => void }) {
                     </>
                 )}
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }

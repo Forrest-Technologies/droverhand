@@ -1,3 +1,4 @@
+import { connections, type ConnectionTab } from './screenRoutes'
 import React, { useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
@@ -23,16 +24,15 @@ type Props = {
     request: Request
     space: string
     manage: boolean
-    openGit?: boolean
+    section?: ConnectionTab
+    choose?: (tab: ConnectionTab) => void
     /** Setup shows only models and lets the person continue with a ready connection. */
     onReady?: (connection: Connection) => void
 }
 
-export default function Connections({ request, space, manage, openGit, onReady }: Props) {
+export default function Connections({ request, space, manage, section = 'Models', choose, onReady }: Props) {
     const c = useTheme()
-    const [section, choose] = useState(openGit ? 'Git' : 'Models')
     const modelsOpen = section === 'Models'
-    const [decision, showDecision] = useState(false)
     const [source, select] = useState<Connection>()
     const [entry, show] = useState<ModelInfo>()
     const [editing, edit] = useState(false)
@@ -123,8 +123,8 @@ export default function Connections({ request, space, manage, openGit, onReady }
         }
     }
 
-    if (decision && !onReady) {
-        return <DecisionModelSettings request={request} manage={manage} space={space} back={() => showDecision(false)} />
+    if (section === 'Decision model' && !onReady) {
+        return <DecisionModelSettings request={request} manage={manage} space={space} back={() => choose?.('Models')} />
     }
 
     function signedIn(connection: Connection) {
@@ -160,10 +160,10 @@ export default function Connections({ request, space, manage, openGit, onReady }
 
     const tabs = (
         <View style={[s.row, { flexWrap: 'wrap', padding: s.bar.paddingHorizontal }]}>
-            {['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Extensions'].map((name) => (
+            {(Object.keys(connections) as ConnectionTab[]).map((name) => (
                 <Button key={name} title={name} active={section === name}
                     style={{ flexGrow: 1 }}
-                    press={() => name === 'Decision model' ? showDecision(true) : choose(name)} />
+                    press={() => choose?.(name)} />
             ))}
         </View>
     )

@@ -1,5 +1,6 @@
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { actions, ConfirmationBody } from './AutomationControls'
 import type { BotRoutine, RoutinePage } from './botRoutines'
 import type { Bot, Request } from './client'
@@ -18,14 +19,14 @@ type Props = {
 }
 
 export default function SpaceRoutines(props: Props) {
-    const [visible, show] = useState(false)
+    const { panel, choose: selectPanel } = useSettings()
     const [mine, choose] = useState(!props.manage)
     const own = mine || !props.manage
     return (
         <>
-            <Row title="Routines" detail={props.space} press={() => show(true)} />
-            {visible && (
-                <Panel key={String(own)} {...props} mine={own} choose={choose} close={() => show(false)} />
+            <Row title="Routines" detail={props.space} press={() => selectPanel('routines')} />
+            {panel === 'routines' && (
+                <Panel key={String(own)} {...props} mine={own} choose={choose} close={() => selectPanel()} />
             )}
         </>
     )
@@ -188,7 +189,7 @@ function Panel({
         )
     }
     return (
-        <Modal
+        <ScreenModal
             visible
             accessibilityLabel={review ? heading : 'Routines'}
             onRequestClose={back}
@@ -289,6 +290,6 @@ function Panel({
                     </>
                 )}
             </SafeAreaView>
-        </Modal>
+        </ScreenModal>
     )
 }
