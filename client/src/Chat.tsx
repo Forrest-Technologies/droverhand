@@ -34,8 +34,9 @@ import FilePreview from './FilePreview'
 import type { StoredFile } from './client'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
-import { DelegatedWork, Delegation } from './Delegation'
-import { answerState, type Work } from './richHistory'
+import { DelegatedWork, Delegation, type WorkSelection } from './Delegation'
+import { answerState } from './richHistory'
+import { workOutcome } from './delegatedProgress'
 import Reply from './Reply'
 import ReplyLinks from './ReplyLinks'
 import MessagePanel from './MessagePanel'
@@ -155,7 +156,19 @@ export default function Chat({
     const [reconnect, setReconnect] = useState(0)
     const [expandedCall, expandCall] = useState(false)
     const [preview, setPreview] = useState<StoredFile>()
-    const [work, openWork] = useState<Work>()
+    const [work, openWork] = useState<WorkSelection>()
+    const outcome = work && workOutcome(work, run, activity, messages)
+    useEffect(() => {
+        // Keep the child's exact result when the parent's live tools give way to stored messages.
+        if (work && outcome && outcome !== 'unknown' && outcome !== work.outcome)
+            openWork({ ...work, outcome })
+    }, [work, outcome])
+    function closeWork() {
+        openWork(undefined)
+        requestAnimationFrame(() => {
+            focusControl(work?.trigger.current ?? list.current?.getNativeScrollRef() ?? null)
+        })
+    }
     const [refusals, setRefusals] = useState(new Map<string, string>())
     const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
     const [actionId, setActionId] = useState<string>()
@@ -1134,7 +1147,7 @@ export default function Chat({
                         const liveWork = source && source.run === run && item.outcome === 'running'
                             ? activity?.tools.find(tool => tool.toolCallId === source.call)?.handoff : undefined
                         return <Delegation key={source?.call ?? item.target?.run}
-                            item={liveWork ?? item} {...delegation} />
+                            item={liveWork ? { ...liveWork, source } : item} {...delegation} />
                     })}
                     {!!m.links?.length && <ReplyLinks links={m.links} />}
                     {!!m.reactions?.length && (
@@ -1250,7 +1263,8 @@ export default function Chat({
                         if (tool.card && !messages.some(m => m.cards?.some(card => card.toolCallId === tool.toolCallId)))
                             return <AgentCardView key={tool.toolCallId} card={tool.card} locked="Waiting for the reply to finish" />
                         if (tool.handoff && !messages.some(m => m.handoffs?.some(h => h.source?.call === tool.toolCallId)))
-                            return <Delegation key={tool.toolCallId} item={tool.handoff} {...delegation} />
+                            return <Delegation key={tool.toolCallId} {...delegation}
+                                item={{ ...tool.handoff, source: { run, call: tool.toolCallId } }} />
                         return null
                     })}
                     {approval && (
@@ -1395,8 +1409,9 @@ export default function Chat({
                 )
             }}
         >
-            {work && <DelegatedWork target={work} request={request} bot={bots.find(item => item.id === work.bot)}
-                close={() => openWork(undefined)} />}
+            {work && <DelegatedWork key={work.target.thread} target={work.target} request={request}
+                bot={bots.find(item => item.id === work.target.bot)} close={closeWork}
+                outcome={outcome ?? work.outcome} reconnecting={reconnecting} />}
             {options && (
                 <Options
                     locked={!!run || messages.some((m) => m.pending) || !ready}

@@ -1,18 +1,25 @@
-import React, { useEffect, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { AppState, Modal, Platform, SafeAreaView, ScrollView, View } from 'react-native'
 import type { Bot, History, Request } from './client'
 import { checkWork, isHandoff, type Handoff, type Work } from './richHistory'
 import type { ActivityToolView } from './runDetail'
-import { useTheme } from './theme'
-import { Button, Icon, s, T } from './ui'
+import { workLabel, type OpenWork } from './delegatedProgress'
+import { delegatedWatchFailed, delegatedWatchUnavailable, watchDelegatedWork } from './delegatedWatch'
+import { focusControl, Pending } from './Feedback'
+import { isRetryable } from './http'
+import { isNearEnd } from './reading'
+import { cardLayout, useTheme } from './theme'
+import { Button, Face, Icon, s, T } from './ui'
 import AgentCardView from './AgentCard'
+
+export type WorkSelection = OpenWork & { trigger: React.RefObject<React.ComponentRef<typeof View> | null> }
 
 export function Delegation({ item, bots, request, thread, open }: {
     item: Handoff
     bots: Bot[]
     request: Request
     thread: string
-    open: (target: Work) => void
+    open: (work: WorkSelection) => void
 }) {
     const c = useTheme()
     const [expanded, expand] = useState(false)
@@ -23,9 +30,7 @@ export function Delegation({ item, bots, request, thread, open }: {
     const bot = bots.find(b => b.id === (target?.bot ?? item.bot))
     const title = item.from ? item.from + ' asked' : bot ? 'Asked ' + bot.name : 'Delegated work'
     const failed = item.outcome === 'failed'
-    const state = failed ? 'Failed' : item.outcome === 'done' ? 'Replied' :
-        item.outcome === 'stopped' ? 'Stopped' : item.outcome === 'waiting' ? 'Waiting' :
-        item.outcome === 'running' ? 'Working' : 'Outcome unknown'
+    const trigger = useRef<React.ComponentRef<typeof View>>(null)
     async function findWork() {
         if (checking || !item.source || target) return
         check(true)
@@ -47,14 +52,14 @@ export function Delegation({ item, bots, request, thread, open }: {
     }
     return (
         <View style={[s.panel, { backgroundColor: c.panel }]}>
-            <Button title={(expanded ? 'Hide details for ' : 'Show details for ') + title}
+            <Button expanded={expanded} title={(expanded ? 'Hide details for ' : 'Show details for ') + title}
                 style={{ alignItems: 'stretch', paddingHorizontal: 0 }} press={() => {
                     if (!expanded) void findWork()
                     expand(!expanded)
                 }}>
                 <View style={s.row}>
                     <View style={s.fill}><T kind="name">{title}</T></View>
-                    <T kind="sub" color={failed ? c.error : c.delegation}>{state}</T>
+                    <T kind="sub" color={workColor(c, item.outcome)}>{workLabel(item.outcome)}</T>
                     <Icon name={expanded ? 'Shrink' : 'Expand'} color={c.sub} />
                 </View>
                 {!expanded && <T lines={2}>{item.answer || item.task}</T>}
@@ -71,7 +76,8 @@ export function Delegation({ item, bots, request, thread, open }: {
                     {checking && <T kind="sub">Checking delegated work…</T>}
                     {!!error && <View accessibilityRole="alert"><T color={c.error}>{error}</T></View>}
                     {!!error && <Button title="Check again" press={findWork} />}
-                    {target && <Button title="Open delegated work" press={() => open(target)}
+                    {target && <Button ref={trigger} title="Open delegated work"
+                        press={() => open({ target, outcome: item.outcome, source: item.source, trigger })}
                         style={[s.row, { backgroundColor: c.card }]}>
                         <T kind="name" color={c.intent}>Open delegated work</T>
                         <Icon name="Next" color={c.intent} />
@@ -82,8 +88,15 @@ export function Delegation({ item, bots, request, thread, open }: {
     )
 }
 
-export function DelegatedWork({ request, target, close, bot }: {
-    request: Request; target: Work; close: () => void; bot?: Bot
+function workColor(c: ReturnType<typeof useTheme>, outcome: string) {
+    if (outcome === 'failed') return c.error
+    if (outcome === 'done') return c.success
+    if (outcome === 'waiting') return c.warning
+    return outcome === 'running' ? c.delegation : c.sub
+}
+
+export function DelegatedWork({ request, target, close, bot, outcome, reconnecting }: {
+    request: Request; target: Work; close: () => void; bot?: Bot; outcome: string; reconnecting: boolean
 }) {
     const c = useTheme()
     const [history, show] = useState<History>()
@@ -91,62 +104,143 @@ export function DelegatedWork({ request, target, close, bot }: {
     const [revision, refresh] = useState(0)
     const [before, page] = useState<string>()
     const [loading, wait] = useState(true)
+    const [active, foreground] = useState(AppState.currentState === 'active')
+    const [away, setAway] = useState(false)
+    const follow = useRef(true)
+    const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+    const back = useRef<React.ComponentRef<typeof View>>(null)
+    const reading = useRef(false)
+    const watching = !before && outcome === 'running'
     useEffect(() => {
+        const listener = AppState.addEventListener('change', state => foreground(state === 'active'))
+        return () => listener.remove()
+    }, [])
+    useEffect(() => {
+        if (!active) return
         let current = true
+        let stop: (() => void) | undefined
         wait(true)
         report('')
-        request<History>('history', { thread: target.thread, delegated: true, before })
-            .then(result => {
-                if (current) show(checkWork(target, result))
-            })
-            .catch(reason => {
-                if (!current) return
+        const onError = (message: string, recoverable: boolean) => {
+            if (!current) return
+            if (!recoverable) {
                 show(undefined)
-                report(reason?.status === 403 || reason?.status === 404
-                    ? 'This work is unavailable. Return to the conversation.'
-                    : 'Couldn’t open the work. Try again.')
-            })
-            .finally(() => { if (current) wait(false) })
-        return () => { current = false }
-    }, [request, target, before, revision])
+                follow.current = !before
+                setAway(false)
+            }
+            report(message)
+            wait(false)
+        }
+        const onHistory = (result: History) => {
+            if (!current) return
+            try {
+                show(checkWork(target, result))
+                report('')
+                wait(false)
+            } catch {
+                stop?.()
+                onError(delegatedWatchUnavailable, false)
+            }
+        }
+        if (watching) {
+            // A manual reload during an automatic read can use the response already on its way.
+            const read: Request = async <T,>(action: string, args?: Parameters<Request>[1]) => {
+                reading.current = true
+                try {
+                    return await request<T>(action, args)
+                } finally {
+                    if (current) reading.current = false
+                }
+            }
+            stop = watchDelegatedWork({ request: read, thread: target.thread, onHistory, onError })
+        } else {
+            request<History>('history', { thread: target.thread, delegated: true, before })
+                .then(onHistory)
+                .catch(reason => onError([401, 403, 404].includes(reason?.status)
+                    ? delegatedWatchUnavailable : delegatedWatchFailed, isRetryable(reason)))
+        }
+        return () => {
+            current = false
+            reading.current = false
+            stop?.()
+        }
+    }, [request, target, before, revision, watching, active])
+
+    function reload() {
+        wait(true)
+        if (!reading.current) refresh(n => n + 1)
+    }
+    function navigate(cursor?: string) {
+        focusControl(back.current)
+        follow.current = !cursor
+        setAway(false)
+        show(undefined)
+        page(cursor)
+    }
+    function latest() {
+        if (before) return navigate()
+        focusControl(scroll.current)
+        follow.current = true
+        setAway(false)
+        scroll.current?.scrollToEnd({ animated: false })
+    }
     const messages = history?.messages.filter(m => !m.withheld &&
         (m.text || m.tools.length || m.files.length || m.cards?.length || m.handoffs?.length))
+    const reconnect = outcome === 'running' && reconnecting
+    const live = watching && active && !!history && !loading && !error && !reconnect
     return (
-        <Modal visible onRequestClose={close} presentationStyle="pageSheet">
+        <Modal visible onRequestClose={close} presentationStyle="pageSheet"
+            onShow={() => focusControl(back.current)}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <View style={[s.bar, { borderColor: c.line }]}>
-                    <Button title="Close delegated work" icon="×" press={close} />
+                    <Button ref={back} title="Close delegated work" icon="‹" press={close} />
+                    {bot && <Face bot={bot} working={live} size={c.density?.control.pointer} />}
                     <View style={s.fill}>
                         <T kind="name" lines={2}>{bot?.name ?? 'Delegated work'}</T>
-                        <T kind="sub">Read only</T>
+                        <View accessibilityLiveRegion="polite" style={[s.row, { flexWrap: 'wrap', gap: cardLayout.space }]}>
+                            <T kind="sub" color={reconnect ? c.warning : workColor(c, outcome)}>
+                                {reconnect ? 'Reconnecting…' : workLabel(outcome)}
+                            </T>
+                            <T kind="sub">{loading && history ? 'Refreshing…' : 'Read only'}</T>
+                        </View>
                     </View>
-                    <Button title="Reload delegated work" icon="↻" disabled={loading}
-                        press={() => refresh(n => n + 1)} />
+                    <Button title="Reload delegated work" icon="↻" disabled={loading || !active} press={reload} />
                 </View>
-                <ScrollView key={before} contentContainerStyle={s.page}>
-                    {loading ? <T>Loading delegated work…</T> : error ?
-                        <View accessibilityRole="alert"><T color={c.error}>{error}</T></View> : <>
-                        {history?.hasEarlier && <Button title="Earlier work" press={() => page(history.messages[0]?.id)} />}
-                        {!messages?.length && <T>No messages yet. Reload the work to check again.</T>}
-                        {messages?.map(message => (
-                            <View key={message.id} style={s.group}>
-                                <T kind="sub">{message.role === 'user' ? 'Task' : bot?.name ?? 'Bot'}</T>
-                                {!!message.text && <T select>{message.text}</T>}
-                                {message.files.map(file => <T key={file.id} select>{file.name}</T>)}
-                                {message.tools.map((tool, i) => <T key={i} kind="mono" select>{tool}</T>)}
-                                {message.cards?.map(card => <AgentCardView key={card.toolCallId} card={card} />)}
-                                {message.handoffs?.map((work, i) => (
-                                    <View key={i} style={s.group}>
-                                        <T kind="sub">Delegated task</T>
-                                        <T select>{work.task}</T>
-                                        {!!work.answer && <T select>{work.answer}</T>}
-                                    </View>
-                                ))}
-                            </View>
-                        ))}
-                        {!!before && <Button title="Latest work" press={() => page(undefined)} />}
-                    </>}
+                {!!error && <View style={s.page} accessibilityRole="alert"><T color={c.error}>{error}</T></View>}
+                <ScrollView key={before} ref={scroll} contentContainerStyle={s.page}
+                    accessibilityLabel="Delegated work history"
+                    {...(Platform.OS === 'web' ? { tabIndex: 0 as const } : {})}
+                    onScroll={({ nativeEvent: { contentSize, layoutMeasurement, contentOffset } }) => {
+                        if (before) return
+                        follow.current = isNearEnd(contentSize.height, layoutMeasurement.height, contentOffset.y)
+                        setAway(!follow.current)
+                    }}
+                    onContentSizeChange={() => {
+                        if (follow.current && history) scroll.current?.scrollToEnd({ animated: false })
+                    }}>
+                    {loading && !history && <Pending>Loading delegated work…</Pending>}
+                    {history?.hasEarlier && history.messages.length > 0 &&
+                        <Button title="Earlier work" press={() => navigate(history.messages[0].id)} />}
+                    {history && !messages?.length && <T>{watching
+                        ? 'Waiting for the first message.' : 'No messages yet. Reload the work to check again.'}</T>}
+                    {messages?.map(message => (
+                        <View key={message.id} style={s.group}>
+                            <T kind="sub">{message.role === 'user' ? 'Task' : bot?.name ?? 'Bot'}</T>
+                            {!!message.text && <T select>{message.text}</T>}
+                            {message.files.map(file => <T key={file.id} select>{file.name}</T>)}
+                            {message.tools.map((tool, i) => <T key={i} kind="mono" one select>{tool}</T>)}
+                            {message.cards?.map(card => <AgentCardView key={card.toolCallId} card={card} />)}
+                            {message.handoffs?.map((work, i) => (
+                                <View key={i} style={s.group}>
+                                    <T kind="sub">Delegated task</T>
+                                    <T select>{work.task}</T>
+                                    {!!work.answer && <T select>{work.answer}</T>}
+                                </View>
+                            ))}
+                        </View>
+                    ))}
                 </ScrollView>
+                {(before || away) && <Button title="Latest work" press={latest} />}
             </SafeAreaView>
         </Modal>
     )
