@@ -38,7 +38,8 @@ from drover.sandboxes.protocol import (
     TerminalRequest,
     TerminalSize,
 )
-from drover.sandboxes.terminals import TokenScrubber, reset_terminals
+from drover.sandboxes.runtime import SandboxRefusal
+from drover.sandboxes.terminals import SandboxTerminals, TokenScrubber, reset_terminals
 from drover.vault import Vault
 
 _STATUS_TERMINAL = "terminal"
@@ -139,13 +140,20 @@ class TerminalProvider:
         terminal_id = secrets.token_hex(16)
         shell = _Shell(handle.provider_id, request.size, self.token)
         self.shells[terminal_id] = shell
-        yield TerminalEvent("started", terminal_id)
-        while True:
-            piece = await shell.output.get()
-            if piece is None:
-                yield TerminalEvent("exit", terminal_id, exit_code=shell.exit_code)
-                return
-            yield TerminalEvent("data", terminal_id, piece)
+        handed = False
+        try:
+            yield TerminalEvent("started", terminal_id)
+            handed = True
+            while True:
+                piece = await shell.output.get()
+                if piece is None:
+                    self.shells.pop(terminal_id, None)
+                    yield TerminalEvent("exit", terminal_id, exit_code=shell.exit_code)
+                    return
+                yield TerminalEvent("data", terminal_id, piece)
+        finally:
+            if not handed:
+                self.shells.pop(terminal_id, None)
 
     async def attach_terminal(
         self, handle: Handle, terminal_id: str
@@ -232,6 +240,10 @@ class _Shell:
             return
         if line == "stty size":
             await self.output.put(f"{self.size.rows} {self.size.columns}\n".encode() + b"$ ")
+            return
+        if line == "exit":
+            self.exit_code = 0
+            await self.output.put(None)
             return
         if line == "print-token":
             token = self.token.encode()
@@ -425,6 +437,249 @@ async def test_the_seventeenth_terminal_is_refused_and_a_raised_limit_opens(
     async with _client(app, tickets, owner) as client:
         opened = await client.post(path, json={})
         assert opened.status_code == 201, opened.text
+
+
+class HoldingTerminalProvider(TerminalProvider):
+    """Holds every open until the test releases it, so concurrent starts overlap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = asyncio.Event()
+        self.hold.set()
+        self.entered = 0
+        self.changed = asyncio.Event()
+
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        self.entered += 1
+        self.changed.set()
+        await self.hold.wait()
+        async for event in super().open_terminal(handle, request):
+            yield event
+
+
+class HoldBeforeStartedProvider(TerminalProvider):
+    """Creates the shell, then waits before the started event."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = asyncio.Event()
+        self.created = asyncio.Event()
+        self.abandoned = asyncio.Event()
+
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        self._check(handle)
+        terminal_id = secrets.token_hex(16)
+        shell = _Shell(handle.provider_id, request.size, self.token)
+        self.shells[terminal_id] = shell
+        self.created.set()
+        handed = False
+        try:
+            await self.hold.wait()
+            yield TerminalEvent("started", terminal_id)
+            handed = True
+            while True:
+                piece = await shell.output.get()
+                if piece is None:
+                    self.shells.pop(terminal_id, None)
+                    yield TerminalEvent("exit", terminal_id, exit_code=shell.exit_code)
+                    return
+                yield TerminalEvent("data", terminal_id, piece)
+        finally:
+            if not handed:
+                self.shells.pop(terminal_id, None)
+                self.abandoned.set()
+
+
+class FailingOpenProvider(TerminalProvider):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_open = True
+
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        if self.fail_open:
+            raise SandboxProviderError("unavailable", SandboxFailure.UNAVAILABLE)
+        async for event in super().open_terminal(handle, request):
+            yield event
+
+
+class BadStartProvider(TerminalProvider):
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        self._check(handle)
+        terminal_id = secrets.token_hex(16)
+        shell = _Shell(handle.provider_id, request.size, self.token)
+        self.shells[terminal_id] = shell
+        yield TerminalEvent("data", terminal_id, b"nope")
+        while True:
+            piece = await shell.output.get()
+            if piece is None:
+                self.shells.pop(terminal_id, None)
+                yield TerminalEvent("exit", terminal_id, exit_code=shell.exit_code)
+                return
+            yield TerminalEvent("data", terminal_id, piece)
+
+
+def _limit(value: str) -> Policy:
+    return Policy.resolve("self_hosted", {"MaxSandboxTerminalsPerSandbox": value})
+
+
+def _service(
+    pool: DatabasePool,
+    vault: Vault,
+    provider: TerminalProvider,
+    policy: Policy,
+    space: UUID,
+    user_id: UUID,
+) -> SandboxTerminals:
+    return SandboxTerminals(pool, vault, provider, policy, space, user_id)
+
+
+async def _held_opens(provider: HoldingTerminalProvider, count: int) -> None:
+    async with asyncio.timeout(5):
+        while provider.entered < count:
+            provider.changed.clear()
+            if provider.entered >= count:
+                return
+            await provider.changed.wait()
+
+
+async def test_concurrent_opens_cannot_pass_the_sandbox_limit(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    provider = HoldingTerminalProvider()
+    policy = _limit("2")
+    app = _app(app_pool, tickets, vault, provider, policy)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        created = await client.post(path, json={})
+        assert created.status_code == 201, created.text
+        closed = await client.delete(path + "/" + created.json()["terminalId"])
+        assert closed.status_code == 204
+        provider.entered = 0
+        provider.hold.clear()
+        first = asyncio.create_task(client.post(path, json={}))
+        second = asyncio.create_task(client.post(path, json={}))
+        third = asyncio.create_task(client.post(path, json={}))
+        await _held_opens(provider, 2)
+        finished, pending = await asyncio.wait(
+            {first, second, third}, timeout=2, return_when=asyncio.FIRST_COMPLETED
+        )
+        assert finished, "a third concurrent open must be refused while two starts are pending"
+        refused = finished.pop().result()
+        assert refused.status_code == 409
+        assert refused.json()["title"] == (
+            "This sandbox has 2 terminals open. Close one to open another."
+        )
+        assert provider.entered == 2
+        provider.hold.set()
+        opened = await asyncio.gather(*pending)
+        assert [response.status_code for response in opened] == [201, 201]
+        listed = await client.get(path)
+        assert listed.status_code == 200
+        assert len(listed.json()) == 2
+        assert len(provider.shells) == 2
+
+
+async def test_a_cancelled_open_releases_its_slot_and_closes_the_shell(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    provider = HoldBeforeStartedProvider()
+    policy = _limit("1")
+    service = _service(app_pool, vault, provider, policy, space, owner.user_id)
+    opening = asyncio.create_task(service.open(bot, 80, 24))
+    async with asyncio.timeout(5):
+        await provider.created.wait()
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    async with asyncio.timeout(1):
+        await provider.abandoned.wait()
+    assert provider.shells == {}
+    provider.hold.set()
+    opened = await service.open(bot, 80, 24)
+    assert opened["terminalId"] in provider.shells
+    listed = await service.listed(bot)
+    assert [row["terminalId"] for row in listed] == [opened["terminalId"]]
+
+
+async def test_a_provider_failure_releases_the_pending_slot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    failing = FailingOpenProvider()
+    policy = _limit("1")
+    service = _service(app_pool, vault, failing, policy, space, owner.user_id)
+    with pytest.raises(SandboxRefusal) as refused:
+        await service.open(bot, 80, 24)
+    assert refused.value.status == 409
+    failing.fail_open = False
+    opened = await service.open(bot, 80, 24)
+    assert opened["terminalId"] in failing.shells
+
+
+async def test_a_bad_start_closes_the_shell_and_releases_the_slot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    provider = BadStartProvider()
+    policy = _limit("1")
+    service = _service(app_pool, vault, provider, policy, space, owner.user_id)
+    with pytest.raises(SandboxRefusal) as refused:
+        await service.open(bot, 80, 24)
+    assert refused.value.status == 409
+    assert str(refused.value) == "The sandbox did not start a terminal."
+    assert provider.shells == {}
+    working = TerminalProvider()
+    working.token = provider.token
+    recovered = _service(app_pool, vault, working, policy, space, owner.user_id)
+    opened = await recovered.open(bot, 80, 24)
+    assert opened["terminalId"] in working.shells
+
+
+async def test_an_exited_terminal_frees_the_slot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    provider = TerminalProvider()
+    policy = _limit("1")
+    service = _service(app_pool, vault, provider, policy, space, owner.user_id)
+    first = await service.open(bot, 80, 24)
+    _row, _handle, live = await service.attach(bot, first["terminalId"])
+    assert live is not None
+    exited = asyncio.Event()
+
+    async def wait_for_exit() -> None:
+        async for event in service.subscribe(live):
+            if event.kind == "exit":
+                exited.set()
+                return
+
+    waiting = asyncio.create_task(wait_for_exit())
+    await service.write(live, b"exit\n")
+    async with asyncio.timeout(5):
+        await exited.wait()
+    await waiting
+    assert live.closed
+    assert first["terminalId"] not in provider.shells
+    second = await service.open(bot, 80, 24)
+    assert second["terminalId"] != first["terminalId"]
+    listed = await service.listed(bot)
+    assert [row["terminalId"] for row in listed] == [second["terminalId"]]
 
 
 async def test_cross_origin_cookie_upgrade_is_refused(
