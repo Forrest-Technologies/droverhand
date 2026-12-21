@@ -1,4 +1,5 @@
 import { createAppleFileOperations } from './src/appleFiles'
+import { createAppleSharing } from './src/appleSharing'
 import { AppRegistry, NativeEventEmitter, NativeModules } from 'react-native'
 import { createAppleRecorder } from './src/nativeRecorder'
 import { createAppleSpeechPlayback } from './src/nativeSpeechPlayback'
@@ -29,6 +30,13 @@ const request = createAppleEntryTransport({
     fetch: appleFetch,
     attachmentFetch: appleAttachmentFetch,
     files: createAppleFileOperations(NativeModules.DroverFiles),
+    sharing: NativeModules.DroverSharing?.takeShare
+        ? createAppleSharing(
+            NativeModules.DroverSharing,
+            NativeModules.DroverSharing,
+            new NativeEventEmitter(NativeModules.DroverSharing),
+        )
+        : undefined,
     runStatus: NativeModules.DroverRunStatus ?? null,
     push: applePushOptions(NativeModules.DroverPush),
     call: createAppleCallHost({

@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from apple_push_config import inspect_packaged_push, load_push_config, packaged_entitlements_path
+from run_widget import inspect_widget, profile_path_from_env
 from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
@@ -101,6 +102,7 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool, 
             fail(f"Managed or signing payload is present: {banned}")
     if any(name.endswith(".dll") for name in names):
         fail("A .NET assembly is present in the Apple staging app")
+    inspect_widget(app, info, host=RELEASE_IDENTITY, required=False)
     if f"Application: {RELEASE_IDENTITY}\nVersion: {version} ({build})\n" not in notices.read_text(encoding="utf-8"):
         fail("Packaged notices must name the production identity and this version")
     verify_packaged_notices(notices, "ios")
@@ -140,6 +142,12 @@ def main(argv: list[str] | None = None) -> int:
         build=args.build,
         require_unsigned=args.require_unsigned,
     )
+    if args.require_unsigned:
+        info = load_plist(args.app / "Info.plist")
+        opted_in = profile_path_from_env() is not None
+        packaged = inspect_widget(args.app, info, host=RELEASE_IDENTITY, required=opted_in)
+        if packaged and not opted_in:
+            fail("Default TestFlight packaging must omit RunWidget until a separate profile is supplied")
     print(f"{args.app.name}: {report['identity']} {report['version']} ({report['build']}), unsigned staging payload")
     for key in ("executableSha256", "bundleSha256", "noticesSha256", "privacySha256", "assetsSha256"):
         print(f"{key}={report[key]}")

@@ -66,6 +66,23 @@ import { composerReturn, composerTransfers, revealComposerCaret, useBackAction }
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+type UnconfirmedSend = {
+    text: string
+    parts: Parts
+    previous: Set<string>
+    match?: boolean
+}
+
+// History has no client request id. A new matching row warrants a review, never automatic deletion.
+function appearedInHistory(sent: UnconfirmedSend, rows: Message[]) {
+    return rows.some(row =>
+        row.role === 'user' && row.owned && !sent.previous.has(row.id) &&
+        row.text === sent.text && row.quote?.id === sent.parts.quote?.id &&
+        row.files.length === sent.parts.files.length &&
+        row.files.every((file, index) => file.id === sent.parts.files[index].id),
+    )
+}
+
 type Props = {
     delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
@@ -116,9 +133,12 @@ export default function Chat({
     const [draft, setDraft] = useState(''),
         [sending, setSending] = useState(false),
         [ready, setReady] = useState(false)
+    const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSend>()
+    const [outgoing, setOutgoing] = useState<string>()
     const [error, setError] = useState(''),
         [notice, setNotice] = useState(''),
-        [savingFailed, setSavingFailed] = useState(false)
+        [savingFailed, setSavingFailed] = useState(false),
+        [partsFailed, setPartsFailed] = useState(false)
     const [nextPage, setNextPage] = useState<string>()
     const [pageSize, setPageSize] = useState(0)
     const [earlier, setEarlier] = useState(false),
@@ -173,12 +193,14 @@ export default function Chat({
         dragWidth.current = listWidth.current
         dragging.current = true
     }
+    function endGesture() {
+        dragging.current = false
+        if (follow.current) settleStream()
+    }
     function webScroll() {
         beginGesture()
         clearTimeout(gesture.current)
-        gesture.current = setTimeout(() => {
-            dragging.current = false
-        }, 260)
+        gesture.current = setTimeout(endGesture, 260)
     }
     const scrolling =
         Platform.OS === 'web'
@@ -275,7 +297,24 @@ export default function Chat({
             scrollToNewest()
         })
     }
+    function jump() {
+        if (loading) return
+        focusControl(list.current?.getNativeScrollRef() ?? null)
+        pastStart.current = run
+        if (older || unconfirmed) {
+            load(undefined, 'latest')
+            return
+        }
+        latest()
+        if (thread.attention?.hasNew && !seen.current) {
+            seen.current = true
+            request('seen', { thread: id }).catch(() => {
+                seen.current = false
+            })
+        }
+    }
     function latest() {
+        offset.current = 0
         anchor.current = undefined
         follow.current = true
         dragging.current = false
@@ -332,7 +371,7 @@ export default function Chat({
     )
     function restoreLayout() {
         if (!ready) return
-        if (!older && follow.current) scrollToNewest()
+        if (!older && follow.current) settleStream()
         else if (!match && !dragging.current && offset.current > 0) {
             const saved = anchor.current
             const box = saved && positions.current.get(saved.id)
@@ -422,7 +461,18 @@ export default function Chat({
                   : mode === 'latest' || before
                     ? undefined
                     : match
-            const page = await request<History>('history', { thread: id, before, around })
+            // While reading, a sliding newest page can evict the row that holds our place.
+            const from = !before && !around && !follow.current && (mode === 'refresh' || mode === 'signal')
+                ? messages.find(row => !row.pending)?.id ?? bookmark.current?.first
+                : undefined
+            let page: History
+            try {
+                page = await request<History>('history', { thread: id, before, around, from })
+            } catch (e) {
+                if (!from || (e as { status?: number })?.status !== 404) throw e
+                if (!live.current || revision !== counter.current) return
+                page = await request<History>('history', { thread: id })
+            }
             if (!live.current || revision !== counter.current) return
             if (typeof answering.current === 'number' && revision > answering.current) {
                 answering.current = undefined
@@ -465,20 +515,27 @@ export default function Chat({
             if (mode === 'next' || link) {
                 cursor.current = [undefined]
                 setMatch(around)
-                follow.current = false
-                dragging.current = false
-                offset.current = 0
             }
             if (mode === 'older') cursor.current.push(before)
             if (mode === 'newer') cursor.current.pop()
             if (mode === 'latest') {
                 cursor.current = [undefined]
                 setMatch(undefined)
+                if (unconfirmed) {
+                    if (appearedInHistory(unconfirmed, page.messages))
+                        setUnconfirmed({ ...unconfirmed, match: true })
+                    else {
+                        setUnconfirmed(undefined)
+                        setNotice('Check the latest messages before sending your draft again.')
+                    }
+                }
+                latest()
             }
             seen.current = false
             updated(page.summary)
             setMessages(page.messages)
             setResponse(current => current?.busy ? current : undefined)
+            if (!page.summary.activeRunId || page.summary.activeRunId !== run) setActivity(undefined)
             setRun(page.summary.activeRunId ?? undefined)
             setEarlier(page.hasEarlier)
             setNextPage(page.next)
@@ -503,17 +560,22 @@ export default function Chat({
                     seek(saved.offset)
                 } else if (before) seek(0)
                 else latest()
-            } else if (around && mode !== 'signal') {
+            } else if (around && (!ready || link || mode === 'next')) {
                 const index = page.messages.filter(shown).findIndex((m) => m.id === around)
                 if (index >= 0)
                     requestAnimationFrame(() =>
                         list.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false }),
                     )
                 else setNotice('This message is no longer visible.')
-            } else if (!before && follow.current && page.messages.length) latest()
+            } else if (!before && !around && follow.current && mode !== 'latest') settleStream()
             else if (mode === 'newer' || mode === 'older') {
                 setAway(!before)
-                seek(0)
+                if (mode === 'older') {
+                    // The adjacent messages are at the foot of the previous page.
+                    requestAnimationFrame(() => {
+                        if (!dragging.current) list.current?.scrollToEnd({ animated: false })
+                    })
+                } else seek(0)
             }
             // A refresh or the end of a run must leave readers at their current offset.
         } catch (e) {
@@ -537,18 +599,21 @@ export default function Chat({
     useEffect(() => {
         live.current = true
         ordered(key, () =>
-            Promise.all([
+            Promise.allSettled([
                 request<string | null>('draft', { thread: id }),
                 request<string | null>('parts', { thread: id }),
             ]),
         )
             .then(([v, raw]) => {
                 if (!live.current) return
-                input.current = v || ''
-                setDraft(input.current)
-                setParts(decode(raw))
+                if (v.status === 'fulfilled') {
+                    input.current = v.value || ''
+                    setDraft(input.current)
+                } else setSavingFailed(true)
+                if (raw.status === 'fulfilled') setParts(decode(raw.value))
+                else setPartsFailed(true)
             })
-            .catch(() => setSavingFailed(true))
+            .catch(() => setPartsFailed(true))
             .finally(() => {
                 if (live.current) {
                     setDraftReady(true)
@@ -612,24 +677,27 @@ export default function Chat({
         })
         return () => observation.remove()
     }, [])
+    // Navigation and scrolling can change while a subscription is open.
+    const refreshAfterRun = React.useEffectEvent(() => load(cursor.current.at(-1)))
     useEffect(() => {
-        if (paused) return
-        if (!run) {
-            setActivity(undefined)
-            return
-        }
+        if (paused || !run) return
         let watching = true
         const subscription = nextSubscription()
         request<{ status: string; reason?: string }>(
             'watch',
             { thread: id, run, subscription },
             (next) => {
-                if (watching && !('kind' in next)) setActivity(next)
+                if (!watching || 'kind' in next) return
+                // A fresh watch can replay the same reply from the beginning after foregrounding.
+                setActivity(previous => previous && previous.text.length > next.text.length &&
+                    (!next.message || next.message === previous.message) && previous.text.startsWith(next.text)
+                    ? { ...next, message: previous.message, text: previous.text }
+                    : next)
             },
         )
             .then((end) => {
                 if (!watching) return
-                setActivity(undefined)
+                // Retain the text until history replaces it, but stop offering actions on the ended run.
                 setRun(undefined)
                 setNotice(
                     end.status === 'failed'
@@ -638,7 +706,7 @@ export default function Chat({
                           ? 'Stopped.'
                           : '',
                 )
-                load(cursor.current.at(-1))
+                refreshAfterRun()
             })
             .catch((e) => {
                 if (watching) setError(failure(e))
@@ -658,13 +726,13 @@ export default function Chat({
     }
     function saveParts(next: Parts) {
         setParts(next)
-        ordered(key, () => request('saveParts', { thread: id, text: encode(next) })).catch(() =>
-            setSavingFailed(true),
-        )
+        ordered(key, () => request('saveParts', { thread: id, text: encode(next) }))
+            .then(() => setPartsFailed(false))
+            .catch(() => setPartsFailed(true))
     }
     useEffect(() => {
         if (!delivery || delivery.thread !== id || !draftReady || fileBusy || sending) return
-        if (savingFailed || speech.dictating) {
+        if (savingFailed || partsFailed || speech.dictating) {
             delivery.fail('Check your current draft, then share again.')
             return
         }
@@ -724,13 +792,14 @@ export default function Chat({
         }
     }
     async function send(busy?: 'queue' | 'steer') {
-        if (work || speech.dictating || botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
+        if (!enable || pending.current || attaching.current || input.current !== draft)
             return
         pending.current = true
         setSending(true)
         setError('')
         fileProblem('')
         setNotice('')
+        setOutgoing(draft)
         submitting.current = true
         input.current = ''
         setDraft('')
@@ -752,6 +821,7 @@ export default function Chat({
                     submitting.current = false
                     if (!accepted) input.current = recover(draft, input.current)
                     if (live.current) {
+                        setOutgoing(undefined)
                         setDraft(input.current)
                         if (accepted) setParts(empty)
                     }
@@ -759,7 +829,10 @@ export default function Chat({
                     const writes = [request('saveDraft', { thread: id, text: input.current })]
                     if (accepted) writes.push(request('saveParts', { thread: id, text: '' }))
                     const saves = await Promise.allSettled(writes)
-                    if (live.current) setSavingFailed(saves.some((v) => v.status === 'rejected'))
+                    if (live.current) {
+                        setSavingFailed(saves[0].status === 'rejected')
+                        if (accepted) setPartsFailed(saves[1].status === 'rejected')
+                    }
                 }
             })
             if (!live.current) return
@@ -774,7 +847,13 @@ export default function Chat({
             setRun(result.run)
             latest()
         } catch (e) {
-            setError(failure(e) + ' Check history before resending.')
+            const status = (e as { status?: number })?.status
+            if (status && status >= 400 && status < 500 && status !== 408) {
+                setError(failure(e))
+            } else {
+                setUnconfirmed({ text: draft, parts, previous: new Set(messages.map(row => row.id)) })
+                setError('Couldn’t confirm delivery. Check the latest messages before sending again.')
+            }
         } finally {
             pending.current = false
             setSending(false)
@@ -825,7 +904,8 @@ export default function Chat({
     const returnToReload = useRef(false)
     function retryConversation() {
         returnToReload.current = uncertainDecision
-        load(cursor.current.at(-1))
+        if (unconfirmed) jump()
+        else load(cursor.current.at(-1))
         setReconnect((v) => v + 1)
     }
     const blocked = !!work || !!error || loading || sending || paused || botPaused || !!run || fileBusy ||
@@ -1100,23 +1180,27 @@ export default function Chat({
         !work &&
         !speech.dictating &&
         !botPaused &&
+        !paused &&
+        !unconfirmed &&
+        !(error && (run || activity)) &&
+        !loading &&
         !reconnecting &&
         canSend(draft, parts) &&
         !sending &&
         !fileBusy &&
         ready &&
         draftReady
-    const approval = reconnecting
+    const approval = !run || reconnecting
         ? undefined
         : activity?.tools.find((tool) => tool.state === 'awaiting_approval')
-    const working = activity?.tools.find((tool) => tool.state === 'running')
+    const working = run ? activity?.tools.find((tool) => tool.state === 'running') : undefined
     const pose = reconnecting
         ? 'Waiting'
         : approval
           ? 'Waiting'
           : working
             ? 'Tool'
-            : activity?.text
+            : run && activity?.text
               ? 'Writing'
               : run
                 ? 'Thinking'
@@ -1207,6 +1291,8 @@ export default function Chat({
                         </View>
                     )}
                 </View>
+            ) : activity?.text && !visible.some(m => m.id === activity.message) ? (
+                <View testID="live-reply"><T select>{activity.text}</T></View>
             ) : undefined}
             {!!notice && <T kind="sub">{notice}</T>}
         </>
@@ -1327,7 +1413,11 @@ export default function Chat({
                     { width: '100%', maxWidth, alignSelf: 'center' },
                 ]}
             >
-                {loading && <Pending>{ready ? 'Updating conversation…' : 'Loading conversation…'}</Pending>}
+                {!ready && (
+                    <View style={[s.fill, s.inset]}>
+                        {loading && <Pending>Loading conversation…</Pending>}
+                    </View>
+                )}
                 {ready && (
                     <FlatList
                         {...scrolling}
@@ -1362,12 +1452,10 @@ export default function Chat({
                         onMomentumScrollBegin={() => {
                             dragging.current = true
                         }}
-                        onMomentumScrollEnd={() => {
-                            dragging.current = false
-                        }}
+                        onMomentumScrollEnd={endGesture}
                         onScroll={(e) => {
                             const { contentSize, layoutMeasurement, contentOffset } = e.nativeEvent
-                            if (!ready || !messages.length || !layoutMeasurement.height) return
+                            if (!ready || !layoutMeasurement.height) return
                             // A resize can clamp the old offset to the new bottom before React sees the
                             // new window dimensions. It is not a new scroll choice by the reader.
                             if (
@@ -1378,8 +1466,12 @@ export default function Chat({
                                 dragging.current = false
                                 return
                             }
-                            offset.current = Math.max(0, contentOffset.y)
+                            // Automatic scrolling can reach the new bottom before the first reply
+                            // measurement arrives. Only the reader can choose to pass its first line.
+                            if (dragging.current || !follow.current)
+                                offset.current = Math.max(0, contentOffset.y)
                             if (dragging.current) {
+                                if (Platform.OS === 'web') webScroll()
                                 if (run) pastStart.current = run
                                 const near =
                                     !older &&
@@ -1399,7 +1491,7 @@ export default function Chat({
                                 anchor.current = near
                                     ? undefined
                                     : anchorAt(positions.current, offset.current)
-                                if (!match)
+                                if (!match && messages.length)
                                     remember(
                                         places,
                                         id,
@@ -1417,7 +1509,7 @@ export default function Chat({
                         }}
                         scrollEventThrottle={32}
                         onScrollEndDrag={(e) => {
-                            if (!e.nativeEvent.velocity?.y) dragging.current = false
+                            if (!e.nativeEvent.velocity?.y) endGesture()
                         }}
                         onContentSizeChange={(_, height) => {
                             bodyHeight.current = height
@@ -1448,16 +1540,13 @@ export default function Chat({
                         ListFooterComponent={transcript}
                     />
                 )}
-                {away && !older && (
-                    <Button
-                        title="Jump to latest"
-                        press={() => {
-                            pastStart.current = run
-                            latest()
-                            if (thread.attention?.hasNew && !seen.current)
-                                request('seen', { thread: id }).catch(() => {})
-                        }}
-                    />
+                {loading && ready && (
+                    <View style={s.center}><Pending>Updating conversation…</Pending></View>
+                )}
+                {reconnecting && (away || older) && (
+                    <View accessibilityLiveRegion="polite">
+                        <T kind="sub" center>Reconnecting… You can keep drafting.</T>
+                    </View>
                 )}
                 {replyId ? (
                     <Button
@@ -1465,18 +1554,46 @@ export default function Chat({
                         disabled={loading}
                         press={() => load(undefined, 'quote', { target: replyId })}
                     />
-                ) : (
-                    older && (
-                        <Button
-                            title="Return to latest"
-                            press={() => {
-                                follow.current = true
-                                load(undefined, 'latest')
-                            }}
-                        />
-                    )
+                ) : (away || older) && !unconfirmed && (
+                    <Button
+                        title="Jump to latest"
+                        disabled={loading}
+                        press={jump}
+                        style={{ alignSelf: 'center', backgroundColor: c.panel, marginVertical: s.bar.gap }}
+                    >
+                        <View style={s.row}>
+                            <View style={{ transform: [{ rotate: '90deg' }] }}>
+                                <Icon name="Next" color={c.intent} />
+                            </View>
+                            <T kind="name" color={c.intent}>Jump to latest</T>
+                        </View>
+                    </Button>
                 )}
-                {uncertainDecision ? (
+                {unconfirmed?.match && !error ? (
+                    <View accessibilityRole="alert">
+                        <T kind="sub" center>A matching message appeared in the chat.</T>
+                        <View style={[s.row, s.center, { flexWrap: 'wrap' }]}>
+                            <Button title="Keep draft" press={() => {
+                                setUnconfirmed(undefined)
+                                composer.current?.focus()
+                            }} />
+                            {draft === unconfirmed.text && parts === unconfirmed.parts && (
+                                <Button title="Clear draft" destructive disabled={fileBusy} press={() => {
+                                    if (input.current !== unconfirmed.text || attaching.current) return
+                                    setUnconfirmed(undefined)
+                                    edit('')
+                                    saveParts(empty)
+                                    composer.current?.focus()
+                                }} />
+                            )}
+                        </View>
+                    </View>
+                ) : unconfirmed && !loading ? (
+                    <View accessibilityRole="alert">
+                        <T kind="sub" center color={c.error}>{error || 'Delivery is still unconfirmed.'}</T>
+                        <Button title="Check latest messages" press={jump} />
+                    </View>
+                ) : uncertainDecision ? (
                     <Recovery text={error} action={{ title: 'Reload conversation', press: retryConversation }} />
                 ) : !!error && <Problem text={error} retry={retryConversation} />}
                 {botPaused && (
@@ -1528,10 +1645,17 @@ export default function Chat({
                         {percent >= 100 ? 'Processing file…' : 'Uploading ' + percent + '%'}
                     </T>
                 )}
-                {savingFailed && (
-                    <T kind="sub" color={c.error}>
-                        This draft couldn’t be saved on this device.
-                    </T>
+                {(savingFailed || partsFailed) && (
+                    <View accessibilityRole="alert">
+                        <T kind="sub" color={c.error} center>
+                            Check your draft and files. Changes may be lost if you leave.
+                        </T>
+                    </View>
+                )}
+                {outgoing !== undefined && (
+                    <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: s.bar.paddingHorizontal }}>
+                        <T kind="sub" one center>{outgoing ? 'Sending… ' + outgoing : 'Sending files…'}</T>
+                    </View>
                 )}
                 <View
                     style={{
@@ -1642,7 +1766,7 @@ export default function Chat({
                                 short && { paddingVertical: 5 },
                                 inline && { flex: 1 },
                             ]}
-                            editable={ready && draftReady}
+                            editable={draftReady}
                             value={draft}
                             onChangeText={edit}
                         />

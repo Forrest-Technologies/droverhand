@@ -53,23 +53,20 @@ def simulator_entitlements(app: Path) -> dict:
     return plistlib.loads(b"".join(bytes.fromhex(word)[::-1] for word in words))
 
 
-def verify_run_widget(root: Path, info: dict) -> None:
-    widget = root / "PlugIns" / "RunWidget.appex"
-    if "iPhoneSimulator" not in info.get("CFBundleSupportedPlatforms", []):
-        if widget.exists() or "NSSupportsLiveActivities" in info:
-            fail("Only the simulator can package RunWidget")
+def verify_run_widget(app: Path, root: Path, info: dict) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from run_widget import inspect_widget
+
+    platforms = info.get("CFBundleSupportedPlatforms") or []
+    if "iPhoneSimulator" in platforms:
+        inspect_widget(app, info, host=IDENTITY, required=True)
         return
-    if info.get("NSSupportsLiveActivities") is not True or not (widget / "RunWidget").is_file():
-        fail("Simulator host must include RunWidget and enable Live Activities")
-    extension = plistlib.loads((widget / "Info.plist").read_bytes())
-    if extension.get("CFBundleIdentifier") != IDENTITY + ".RunWidget":
-        fail("RunWidget must use the development host identifier")
-    point = extension.get("NSExtension", {}).get("NSExtensionPointIdentifier")
-    if point != "com.apple.widgetkit-extension":
-        fail("RunWidget must be a WidgetKit extension")
-    for key in ("CFBundleVersion", "CFBundleShortVersionString", "CFBundleSupportedPlatforms"):
-        if extension.get(key) != info[key]:
-            fail(f"RunWidget must match the host's {key}")
+    if "MacOSX" in platforms or (app / "Contents").is_dir():
+        widget = root / "PlugIns" / "RunWidget.appex"
+        if widget.exists() or "NSSupportsLiveActivities" in info:
+            fail("Mac Catalyst must not package RunWidget")
+        return
+    inspect_widget(app, info, host=IDENTITY, required=False)
 
 
 def verify_simulator_signature(app: Path) -> None:
@@ -149,7 +146,7 @@ def main() -> None:
             fail(f"Managed or signing payload is present: {banned}")
     if any(name.endswith(".dll") for name in names):
         fail("A .NET assembly is present in the Apple host")
-    verify_run_widget(root, info)
+    verify_run_widget(app, root, info)
     platforms = info.get("CFBundleSupportedPlatforms") or []
     if "iPhoneSimulator" in platforms:
         verify_simulator_signature(app)

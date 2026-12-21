@@ -118,6 +118,8 @@ def inspect_app(
         fail("A .NET assembly is present in the Catalyst candidate")
     if "Drover.Native" in names or "libhostfxr.dylib" in names:
         fail("The Catalyst candidate must not carry the current .NET Mac payload")
+    if (app / "Contents" / "PlugIns").exists() or "NSSupportsLiveActivities" in info:
+        fail("Mac Catalyst must not package RunWidget")
     heading = f"Application: {MAC_IDENTITY}\nVersion: {parsed['shortVersion']} ({parsed['bundleVersion']})\n"
     if heading not in paths["notices"].read_text(encoding="utf-8"):
         fail("Packaged notices must name the current Mac identity and this version")

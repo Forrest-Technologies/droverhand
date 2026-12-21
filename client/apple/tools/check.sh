@@ -6,6 +6,7 @@ client_root=$(cd "$apple_root/.." && pwd)
 "$apple_root/tools/check-keychain.sh"
 "$apple_root/tools/check-upgrade-session.sh"
 "$apple_root/Push/check.sh"
+"$apple_root/RunStatus/check.sh"
 "$apple_root/tools/bundle.sh"
 for rid in iossimulator-arm64 ios-arm64 maccatalyst-arm64; do
   "$apple_root/tools/build.sh" "$rid"

@@ -4,7 +4,7 @@ import UIKit
 typealias RunActivity = Activity<RunAttributes>
 
 extension Activity where Attributes == RunAttributes {
-    @MainActor static func start(_ phase: RunPhase, until deadline: Date) -> RunActivity? {
+    @MainActor static func start(_ phase: RunPhase, until deadline: Date) async -> RunActivity? {
         guard UIApplication.shared.applicationState == .active,
               ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
         return try? request(
@@ -20,5 +20,9 @@ extension Activity where Attributes == RunAttributes {
 
     func dismiss() async {
         await end(nil, dismissalPolicy: .immediate)
+    }
+
+    static func clearSurviving() async {
+        for activity in activities { await activity.dismiss() }
     }
 }

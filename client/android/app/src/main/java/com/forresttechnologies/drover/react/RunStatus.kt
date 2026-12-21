@@ -12,7 +12,7 @@ internal class RunStatus(
 
     @Synchronized
     fun show(runId: String, state: String) {
-        require(runId.isNotBlank())
+        require(isRunId(runId))
         val next = when (state) {
             "running" -> RunPhase.RUNNING
             "waiting" -> RunPhase.WAITING
@@ -30,6 +30,7 @@ internal class RunStatus(
 
     @Synchronized
     fun end(runId: String) {
+        if (!isRunId(runId)) return
         if (owner == runId) clear()
     }
 
@@ -39,5 +40,13 @@ internal class RunStatus(
         cancel()
         owner = null
         phase = null
+    }
+
+    companion object {
+        private val uuid =
+            Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        private const val EMPTY = "00000000-0000-0000-0000-000000000000"
+
+        fun isRunId(runId: String): Boolean = uuid.matches(runId) && runId != EMPTY
     }
 }

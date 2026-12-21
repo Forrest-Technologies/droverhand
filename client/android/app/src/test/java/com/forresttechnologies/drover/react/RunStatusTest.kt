@@ -4,11 +4,15 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.module.annotations.ReactModule
 import org.testng.Assert.assertEquals
+import org.testng.Assert.assertFalse
 import org.testng.Assert.assertTrue
 import org.testng.Assert.expectThrows
 import org.testng.annotations.Test
 
 class RunStatusTest {
+    private val first = "11111111-1111-4111-8111-111111111111"
+    private val second = "22222222-2222-4222-8222-222222222222"
+
     @Test
     fun bridgeExposesOnlyTheThreePromiseMethods() {
         val module = DroverRunStatusModule::class.java
@@ -30,11 +34,11 @@ class RunStatusTest {
     fun onlyPhaseChangesRenewTheNotice() {
         val phases = mutableListOf<RunPhase>()
         val status = RunStatus(phases::add) { error("Phase changes update in place.") }
-        status.show("first", "running")
-        status.show("first", "running")
-        status.show("first", "waiting")
-        status.show("first", "waiting")
-        status.show("first", "running")
+        status.show(first, "running")
+        status.show(first, "running")
+        status.show(first, "waiting")
+        status.show(first, "waiting")
+        status.show(first, "running")
         assertEquals(phases, listOf(RunPhase.RUNNING, RunPhase.WAITING, RunPhase.RUNNING))
     }
 
@@ -43,13 +47,13 @@ class RunStatusTest {
         var cancellations = 0
         val phases = mutableListOf<RunPhase>()
         val status = RunStatus(phases::add) { cancellations++ }
-        status.show("first", "running")
-        status.show("second", "running")
-        status.end("first")
+        status.show(first, "running")
+        status.show(second, "running")
+        status.end(first)
         assertEquals(cancellations, 0)
         assertEquals(phases.size, 2)
-        status.end("second")
-        status.end("second")
+        status.end(second)
+        status.end(second)
         assertEquals(cancellations, 1)
     }
 
@@ -59,10 +63,10 @@ class RunStatusTest {
         val phases = mutableListOf<RunPhase>()
         val status = RunStatus(phases::add) { cancellations++ }
         status.clear()
-        status.show("first", "waiting")
+        status.show(first, "waiting")
         status.clear()
-        status.end("first")
-        status.show("first", "waiting")
+        status.end(first)
+        status.show(first, "waiting")
         assertEquals(cancellations, 2)
         assertEquals(phases.size, 2)
     }
@@ -72,14 +76,14 @@ class RunStatusTest {
         var enabled = true
         var cancellations = 0
         val status = RunStatus({ enabled }) { cancellations++ }
-        status.show("first", "running")
+        status.show(first, "running")
         enabled = false
-        status.show("second", "waiting")
-        status.end("second")
+        status.show(second, "waiting")
+        status.end(second)
         assertEquals(cancellations, 1)
         enabled = true
-        status.show("second", "waiting")
-        status.end("second")
+        status.show(second, "waiting")
+        status.end(second)
         assertEquals(cancellations, 2)
     }
 
@@ -88,7 +92,20 @@ class RunStatusTest {
         val phases = mutableListOf<RunPhase>()
         val status = RunStatus(phases::add) { error("Invalid input cannot dismiss a run.") }
         expectThrows(IllegalArgumentException::class.java) { status.show(" ", "running") }
-        expectThrows(IllegalArgumentException::class.java) { status.show("first", "other text") }
+        expectThrows(IllegalArgumentException::class.java) { status.show("first", "running") }
+        expectThrows(IllegalArgumentException::class.java) { status.show(first, "other text") }
+        expectThrows(IllegalArgumentException::class.java) {
+            status.show("00000000-0000-0000-0000-000000000000", "running")
+        }
+        status.end("first")
         assertTrue(phases.isEmpty())
+        assertFalse(RunStatus.isRunId("first"))
+        assertTrue(RunStatus.isRunId(first))
+    }
+
+    @Test
+    fun aRunStatusTapCarriesOnlyTheWakeKind() {
+        assertEquals(PushWake.kindOf(mapOf(PushWake.KIND to "wake", "runId" to first, "url" to "https://example.invalid")), "wake")
+        assertEquals(DroverRunStatusModule.NOTIFICATION_ID, 0x44_52)
     }
 }

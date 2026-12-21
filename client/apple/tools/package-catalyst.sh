@@ -59,9 +59,13 @@ hermesc=$(drover_hermesc "$sdk")
   --packages-out "$work/js-packages.json")
 "$hermesc" -O -w -emit-binary -out "$apple_root/build/main.jsbundle" "$apple_root/build/main.js"
 
-sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm")
+if [[ -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
+  echo "Mac Catalyst does not package RunWidget." >&2
+  exit 1
+fi
+sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm" "$apple_root/RunStatus/DroverRunStatusNotice.mm")
 shopt -s nullglob
-for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm; do
+for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm "$apple_root"/Sharing/*.mm; do
   sources+=("$extra")
 done
 shopt -u nullglob
@@ -80,7 +84,17 @@ catalyst=(
   -isystem "$sysroot/System/iOSSupport/usr/include"
 )
 
+app="$output_dir/DroverHand.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+binary="$app/Contents/MacOS/DroverHand"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from catalyst_release import write_info_plist; write_info_plist(Path(sys.argv[2]), sys.argv[3])' \
+  "$apple_root/tools" "$app/Contents/Info.plist" "$version"
+
 objects=()
+"$apple_root/RunStatus/build.sh" "$app" "$obj" "$sdkname" "$target"
+sources+=("$apple_root/RunStatus/DroverRunStatus.mm")
+includes+=(-I "$obj" -DDROVER_RUN_STATUS=1)
+objects+=("$obj/DroverRun.o" "-L$sysroot/usr/lib/swift")
 for source in "${sources[@]}"; do
   object="$obj/$(basename "$source" .mm).o"
   xcrun --sdk "$sdkname" clang++ \
@@ -92,12 +106,6 @@ for source in "${sources[@]}"; do
     -c "$source" -o "$object"
   objects+=("$object")
 done
-
-app="$output_dir/DroverHand.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
-binary="$app/Contents/MacOS/DroverHand"
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from catalyst_release import write_info_plist; write_info_plist(Path(sys.argv[2]), sys.argv[3])' \
-  "$apple_root/tools" "$app/Contents/Info.plist" "$version"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 ditto "$apple_root/build/main.jsbundle" "$app/Contents/Resources/main.jsbundle"
 ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Contents/Frameworks/React.framework"

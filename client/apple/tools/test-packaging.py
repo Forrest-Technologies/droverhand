@@ -84,6 +84,9 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertIn("maccatalyst-arm64", BUILD)
         self.assertNotIn("Info.production.plist", BUILD)
         self.assertNotIn("package-testflight", BUILD)
+        self.assertIn("iossimulator-arm64", BUILD)
+        self.assertIn("DROVER_APPLE_RUN_WIDGET_PROFILE", BUILD)
+        self.assertIn("Mac Catalyst does not package RunWidget", BUILD)
         self.assertIn("must stay unsigned", VERIFY_DEV)
 
     def test_production_plist_uses_the_release_identity(self):
@@ -102,6 +105,8 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertNotIn("codesign --force", PACKAGE)
         self.assertNotIn("IOS_CERTIFICATE", PACKAGE)
         self.assertNotIn("embedded.mobileprovision", PACKAGE)
+        self.assertIn("DROVER_APPLE_RUN_WIDGET_PROFILE", PACKAGE)
+        self.assertIn("run_widget.py", PACKAGE)
         self.assertIn("sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework", PACKAGE)
         self.assertNotIn("ditto \"$sdk\"", PACKAGE)
 

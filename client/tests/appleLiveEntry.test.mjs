@@ -134,6 +134,37 @@ test('Apple live entry keeps push unconfigured until the host supplies a project
     assert.equal(enabled.status, 'unconfigured')
 })
 
+test('Apple live entry keeps sharing off until the host supplies a share port', async () => {
+    const closed = createAppleEntryTransport({
+        secureStorage: memoryStorage(),
+        fetch: async () => {
+            throw new Error('sharing does not use JSON fetch')
+        },
+        attachmentFetch: async () => {
+            throw new Error('sharing does not upload until review')
+        },
+    })
+    assert.equal(closed.sharing, undefined)
+    const open = createAppleEntryTransport({
+        secureStorage: memoryStorage(),
+        fetch: async () => {
+            throw new Error('sharing does not use JSON fetch')
+        },
+        attachmentFetch: async () => {
+            throw new Error('sharing does not upload until review')
+        },
+        sharing: {
+            listen: () => () => {},
+            take: async () => null,
+            cancelRead() {},
+            reset() {},
+            send: async () => {},
+        },
+    })
+    assert.equal(typeof open.sharing?.watch, 'function')
+    assert.equal(typeof open.sharing?.share, 'function')
+})
+
 test('Apple origin restore keys stay refused while storage is session-only', async () => {
     const storage = memoryStorage(true)
     const store = appleDeviceStore(storage)

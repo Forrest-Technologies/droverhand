@@ -625,6 +625,8 @@ class Threads:
         answer: Answer | None = None,
         refs: list[Reference] | None = None,
         summary: bool = True,
+        request_key: UUID | None = None,
+        payload_hash: bytes | None = None,
     ) -> tuple[UUID, dict[str, object]]:
         """``summary=False`` leaves out the run's view, which takes a second transaction to read,
         and gives the run's ``lastEventSeq`` as it stood in this one (a live call's hand-over)."""
@@ -638,6 +640,9 @@ class Threads:
             text.encode("utf-16-le")
         ) > 200000:
             raise Problem(400, "Write a message of up to 100000 characters.")
+        if request_key is not None and payload_hash is None:
+            raise RuntimeError("A request identity needs its payload hash")
+        replayed: tuple[asyncpg.Record, UUID, bool, bool, int] | None = None
         async with self.scope.begin() as work:
             db = work.connection
             row = await db.fetchrow("SELECT * FROM threads WHERE id=$1 FOR UPDATE", thread)
@@ -645,103 +650,239 @@ class Threads:
                 raise Problem(404)
             if row["origin"] in {"delegation", "initiative"}:
                 raise Problem(409, HANDOFF_READ_ONLY)
-            active = await db.fetchrow(
-                """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs WHERE thread_id=$1
-                   AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
-                thread,
-            )
-            last = None
-            if not active:
-                if not await db.fetchval(
-                    "SELECT status='active' FROM bots WHERE id=$1", row["bot_id"]
-                ):
-                    raise Problem(400, "This bot is paused or removed, so it cannot answer.")
-                last = await db.fetchrow(
-                    """SELECT id,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
-                       AND shelved_at IS NULL ORDER BY position DESC LIMIT 1""",
+            # A waiter that locked the thread after another send committed must read the
+            # key in a new statement: READ COMMITTED rechecks the locked thread row, but
+            # a join in that same command can miss the other transaction's insert.
+            prior = None
+            if request_key is None:
+                active = await db.fetchrow(
+                    """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs WHERE thread_id=$1
+                       AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                     thread,
                 )
-            author_can_steer = bool(
-                active
-                and active["principal_user_id"] == self.user
-                and not active["cancel_requested_at"]
-            )
-            if answer:
-                text = await answer_text(work, thread, self.user, answer)
-                if not text.strip() or len(text.encode("utf-16-le")) > 200000:
-                    raise Problem(400, "Write a message of up to 100000 characters.")
-            parts = await assemble(work, row, self.user, text, refs or [], quote, files or [])
-            if answer:
-                parts.append(
-                    {
-                        "type": "answer",
-                        "tool_call_id": str(answer.toolCallId),
-                        "choices": answer.choices,
-                        "text": answer.text,
-                        "values": answer.values,
-                        "other_fields": answer.otherFields,
-                    }
-                )
-            message = uuid7()
-            stored = await db.fetchrow(
-                """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
-                   author_user_id,parts,steers,parent_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,$8,$9)
-                   RETURNING *""",
-                message,
-                self.space,
-                row["audience_user_id"],
-                thread,
-                None if active else (last["position"] + 1 if last else 1),
-                self.user,
-                json.dumps(parts),
-                steer and author_can_steer,
-                last["id"] if last else None,
-            )
-            if stored is None:
-                raise RuntimeError("Missing persisted message")
-            if files:
-                if not settings:
-                    raise Problem(400)
-                try:
-                    await attach_message_files(work, settings, thread, message, self.user, files)
-                except FileAttachmentError as exc:
-                    raise Problem(
-                        400, "The bot cannot open this attachment in this conversation."
-                    ) from exc
-            run = active["id"] if active else await self.queue(work, row, message)
-            if (
-                not active
-                and row["audience_user_id"] == self.user
-                and policy.enabled("AllowInitiative")
-            ):
-                # A first private turn enrolls this person once. Never reset a pause or opt-out.
-                await db.execute(
-                    """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
-                       SELECT space_id,id,$2,now()+make_interval(mins=>$3)
-                       FROM bots WHERE id=$1 AND initiative_allowed
-                       ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING""",
-                    row["bot_id"],
+            else:
+                state = await db.fetchrow(
+                    """SELECT active.id, active.principal_user_id, active.cancel_requested_at,
+                              active.last_event_seq, prior.payload_hash AS send_payload_hash,
+                              prior.message_id AS send_message_id, prior.run_id AS send_run_id
+                       FROM (SELECT $1::uuid AS thread_id) t
+                       LEFT JOIN LATERAL (
+                           SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs
+                           WHERE thread_id=t.thread_id AND parent_run_id IS NULL
+                             AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1
+                       ) active ON true
+                       LEFT JOIN message_send_keys prior
+                         ON prior.space_id=$2 AND prior.audience_user_id=$3
+                        AND prior.thread_id=t.thread_id AND prior.request_key=$4""",
+                    thread,
+                    self.space,
                     self.user,
-                    policy.limit("InitiativeCheckMinutes"),
+                    request_key,
                 )
-            await db.execute(
-                """UPDATE threads SET last_activity_at=clock_timestamp(),
-                title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
-                thread,
-                bool(active),
-                text.strip()[:80],
+                if state is None:
+                    raise RuntimeError("Missing send state")
+                active = state if state["id"] is not None else None
+                if state["send_message_id"] is not None:
+                    prior = state
+            if prior is not None:
+                replayed = await self._replay_send(work, thread, prior, payload_hash, active)
+            if replayed is None:
+                last = None
+                if not active:
+                    if not await db.fetchval(
+                        "SELECT status='active' FROM bots WHERE id=$1", row["bot_id"]
+                    ):
+                        raise Problem(400, "This bot is paused or removed, so it cannot answer.")
+                    last = await db.fetchrow(
+                        """SELECT id,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
+                           AND shelved_at IS NULL ORDER BY position DESC LIMIT 1""",
+                        thread,
+                    )
+                author_can_steer = bool(
+                    active
+                    and active["principal_user_id"] == self.user
+                    and not active["cancel_requested_at"]
+                )
+                if answer:
+                    text = await answer_text(work, thread, self.user, answer)
+                    if not text.strip() or len(text.encode("utf-16-le")) > 200000:
+                        raise Problem(400, "Write a message of up to 100000 characters.")
+                parts = await assemble(work, row, self.user, text, refs or [], quote, files or [])
+                if answer:
+                    parts.append(
+                        {
+                            "type": "answer",
+                            "tool_call_id": str(answer.toolCallId),
+                            "choices": answer.choices,
+                            "text": answer.text,
+                            "values": answer.values,
+                            "other_fields": answer.otherFields,
+                        }
+                    )
+                message = uuid7()
+                stored = await db.fetchrow(
+                    """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                       author_user_id,parts,steers,parent_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,$8,$9)
+                       RETURNING *""",
+                    message,
+                    self.space,
+                    row["audience_user_id"],
+                    thread,
+                    None if active else (last["position"] + 1 if last else 1),
+                    self.user,
+                    json.dumps(parts),
+                    steer and author_can_steer,
+                    last["id"] if last else None,
+                )
+                if stored is None:
+                    raise RuntimeError("Missing persisted message")
+                if files:
+                    if not settings:
+                        raise Problem(400)
+                    try:
+                        await attach_message_files(
+                            work, settings, thread, message, self.user, files
+                        )
+                    except FileAttachmentError as exc:
+                        raise Problem(
+                            400, "The bot cannot open this attachment in this conversation."
+                        ) from exc
+                run = active["id"] if active else await self.queue(work, row, message)
+                if (
+                    not active
+                    and row["audience_user_id"] == self.user
+                    and policy.enabled("AllowInitiative")
+                ):
+                    # A first private turn enrolls this person once. Never reset a pause or opt-out.
+                    await db.execute(
+                        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
+                           SELECT space_id,id,$2,now()+make_interval(mins=>$3)
+                           FROM bots WHERE id=$1 AND initiative_allowed
+                           ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING""",
+                        row["bot_id"],
+                        self.user,
+                        policy.limit("InitiativeCheckMinutes"),
+                    )
+                if request_key is None:
+                    await db.execute(
+                        """UPDATE threads SET last_activity_at=clock_timestamp(),
+                        title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
+                        thread,
+                        bool(active),
+                        text.strip()[:80],
+                    )
+                else:
+                    await db.execute(
+                        """WITH touched AS (
+                               UPDATE threads SET last_activity_at=clock_timestamp(),
+                               title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END
+                               WHERE id=$1 RETURNING id)
+                           INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
+                           payload_hash,message_id,run_id)
+                           SELECT $4,$5,$1,$6,$7,$8,$9 FROM touched""",
+                        thread,
+                        bool(active),
+                        text.strip()[:80],
+                        self.space,
+                        self.user,
+                        request_key,
+                        payload_hash,
+                        message,
+                        run,
+                    )
+                await work.commit()
+        if replayed is not None:
+            replay_stored, replay_run, replay_steer, replay_can_steer, last_event_seq = replayed
+            found = (
+                await Runs(self.pool).get(self.space, self.user, replay_run) if summary else None
             )
-            await work.commit()
+            if summary and found is None:
+                raise Problem(409, "This send can no longer be returned.")
+            return await self._send_result(
+                replay_stored,
+                replay_run,
+                steer=replay_steer,
+                author_can_steer=replay_can_steer,
+                summary=summary,
+                last_event_seq=last_event_seq,
+                run_view=found,
+            )
         await publish_user_signal(
             self.pool,
             self.space,
             self.user,
             UserSignal(kind="thread.changed", threadId=thread, runId=run),
         )
+        persisted = stored
+        if persisted is None:
+            raise RuntimeError("Missing persisted message")
+        return await self._send_result(
+            persisted,
+            run,
+            steer=steer,
+            author_can_steer=author_can_steer,
+            summary=summary,
+            last_event_seq=active["last_event_seq"] if active else 1,
+        )
+
+    async def _replay_send(
+        self,
+        work: TenantWork,
+        thread: UUID,
+        row: asyncpg.Record,
+        payload_hash: bytes | None,
+        active: asyncpg.Record | None,
+    ) -> tuple[asyncpg.Record, UUID, bool, bool, int]:
+        db = work.connection
+        if payload_hash is None or row["send_payload_hash"] != payload_hash:
+            raise Problem(409, "This request identity was already used for a different message.")
+        stored = await db.fetchrow(
+            "SELECT * FROM messages WHERE id=$1 AND thread_id=$2",
+            row["send_message_id"],
+            thread,
+        )
+        if stored is None:
+            raise Problem(409, "This send can no longer be returned.")
+        if (
+            stored["deleted_at"] is not None
+            or stored["shelved_at"] is not None
+            or stored["author_user_id"] != self.user
+        ):
+            raise Problem(409, "This send can no longer be returned.")
+        await work.commit()
+        author_can_steer = bool(
+            active
+            and active["principal_user_id"] == self.user
+            and not active["cancel_requested_at"]
+        )
+        return (
+            stored,
+            row["send_run_id"],
+            bool(stored["steers"]),
+            author_can_steer,
+            active["last_event_seq"] if active else 1,
+        )
+
+    async def _send_result(
+        self,
+        stored: asyncpg.Record,
+        run: UUID,
+        *,
+        steer: bool,
+        author_can_steer: bool,
+        summary: bool,
+        last_event_seq: int,
+        run_view: object | None = None,
+    ) -> tuple[UUID, dict[str, object]]:
         view = message_view(stored)
         if author_can_steer and not steer:
             view["steerableRunId"] = run
         if not summary:
             # A top-level run is its own root; a new one has written run.queued, seq 1.
-            return run, {"message": view, "lastEventSeq": active["last_event_seq"] if active else 1}
-        return run, {"message": view, "run": await Runs(self.pool).get(self.space, self.user, run)}
+            return run, {"message": view, "lastEventSeq": last_event_seq}
+        found = (
+            run_view
+            if run_view is not None
+            else await Runs(self.pool).get(self.space, self.user, run)
+        )
+        return run, {"message": view, "run": found}
