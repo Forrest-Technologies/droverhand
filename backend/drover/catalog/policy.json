@@ -147,6 +147,30 @@
     "type": "Permission"
   },
   {
+    "name": "MaxSandboxWatchMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxScreenViewers",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxScreenUpdatesPerSecond",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "AllowLocalConnectors",
     "isLocked": true,
     "isLimit": false,

@@ -1,0 +1,244 @@
+"""Authenticated live sandbox screen WebSocket: watch without waking, exclusive control."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool
+from drover.http import Problem
+from drover.policy import Policy
+from drover.sandboxes.protocol import SandboxProvider
+from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.sandboxes.screen_control import NOT_HELD, holds, release, renew, take
+from drover.sandboxes.screen_hub import HUBS, ScreenHub, Viewer
+from drover.sandboxes.screen_wire import ScreenWireError, decode_text, encode_text, input_of
+from drover.spaces import require_space
+from drover.vault import Vault
+
+_LOG = logging.getLogger(__name__)
+_CHECK_SECONDS = 15.0
+_MAX_INPUT_PER_SECOND = 500
+
+
+def screen_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    vault: Vault,
+    provider: SandboxProvider | None,
+    policy: Policy,
+) -> APIRouter:
+    router = APIRouter()
+
+    @router.websocket("/screen/stream")
+    async def stream(websocket: WebSocket, space_id: UUID, bot_id: UUID) -> None:
+        try:
+            if any(
+                len(websocket.headers.getlist(key)) > 1
+                for key in ("origin", "host", "authorization", "cookie")
+            ):
+                raise Problem(403)
+            _origin(websocket.headers.get("origin"), websocket.url.scheme, websocket.url.netloc)
+            identity = await auth.require(websocket)  # type: ignore[arg-type]
+            if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+                raise Problem(403)
+        except Problem:
+            await websocket.close(code=1008)
+            return
+        if provider is None:
+            await websocket.close(code=1013)
+            return
+
+        runtime = SandboxRuntime(pool, vault, provider, policy, space_id, identity.user_id)
+        try:
+            sandbox, handle = await runtime.watch_open(bot_id)
+        except SandboxRefusal as error:
+            await websocket.close(code=1008, reason=str(error)[:120])
+            return
+
+        await websocket.accept()
+        writes = asyncio.Lock()
+        viewer_id = uuid4()
+        controlling = False
+        inputs = 0
+        window = time.monotonic()
+
+        async def send(value: bytes | dict[str, object]) -> None:
+            async with writes, asyncio.timeout(5):
+                if isinstance(value, bytes):
+                    await websocket.send_bytes(value)
+                else:
+                    await websocket.send_text(encode_text(value))
+
+        async def close_viewer(problem: str) -> None:
+            try:
+                await send({"type": "notice", "text": problem})
+            except Exception:  # noqa: BLE001 - a closed socket cannot take the notice.
+                _LOG.info("A live sandbox screen notice was not sent.")
+            await websocket.close(code=1000)
+
+        async def capture() -> object:
+            return await runtime.watch_capture(handle)
+
+        async def keep() -> None:
+            await runtime.watch_keep(sandbox, handle)
+
+        hub = HUBS.put(
+            space_id,
+            sandbox,
+            ScreenHub(
+                capture,  # type: ignore[arg-type]
+                keep,
+                updates_per_second=policy.limit("MaxSandboxScreenUpdatesPerSecond"),
+                watch_seconds=policy.limit("MaxSandboxWatchMinutes") * 60,
+                viewers_limit=policy.limit("MaxSandboxScreenViewers"),
+            ),
+        )
+        viewer = Viewer(viewer_id, send, close_viewer)
+        try:
+            await hub.attach(viewer)
+        except OverflowError as error:
+            await send({"type": "notice", "text": str(error)})
+            await websocket.close(code=1008)
+            return
+
+        await send({"type": "ready", "control": False})
+        last_check = time.monotonic()
+        try:
+            while True:
+                try:
+                    message = await asyncio.wait_for(websocket.receive(), timeout=_CHECK_SECONDS)
+                except TimeoutError:
+                    message = None
+                now = time.monotonic()
+                if now - last_check >= _CHECK_SECONDS:
+                    last_check = now
+                    if not await auth.accounts.current(identity):
+                        raise Problem(401)
+                    if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+                        raise Problem(403)
+                    await runtime.watch_open(bot_id)
+                    if controlling and not await renew(
+                        pool, space_id, identity.user_id, sandbox, identity.session_id
+                    ):
+                        controlling = False
+                        await send({"type": "control", "on": False})
+                if message is None:
+                    if controlling:
+                        await renew(pool, space_id, identity.user_id, sandbox, identity.session_id)
+                    continue
+                if message["type"] == "websocket.disconnect":
+                    break
+                raw = message.get("text")
+                if not isinstance(raw, str):
+                    await send({"type": "error", "text": "That screen message could not be read."})
+                    continue
+                try:
+                    body = decode_text(raw)
+                    kind = body["type"]
+                    if kind == "stay":
+                        hub.touch(viewer_id)
+                        continue
+                    if kind == "control":
+                        want = body.get("on") is True
+                        if want:
+                            await runtime.watch_may_control(bot_id)
+                            await take(
+                                pool,
+                                space_id,
+                                identity.user_id,
+                                sandbox,
+                                identity.session_id,
+                            )
+                            controlling = True
+                            viewer.control = True
+                            hub.touch(viewer_id)
+                            await runtime.note_stream_control(sandbox)
+                            await send({"type": "control", "on": True})
+                        else:
+                            if controlling:
+                                await release(
+                                    pool,
+                                    space_id,
+                                    identity.user_id,
+                                    sandbox,
+                                    identity.session_id,
+                                )
+                            controlling = False
+                            viewer.control = False
+                            await send({"type": "control", "on": False})
+                        continue
+                    if kind == "input":
+                        if now - window >= 1:
+                            window = now
+                            inputs = 0
+                        inputs += 1
+                        if inputs > _MAX_INPUT_PER_SECOND:
+                            raise ScreenWireError("Too much input was sent. Wait a moment.")
+                        if not controlling or not await holds(
+                            pool, space_id, identity.user_id, sandbox, identity.session_id
+                        ):
+                            raise SandboxRefusal(409, NOT_HELD)
+                        action = input_of(body)
+                        await runtime.input(
+                            bot_id,
+                            action,
+                            operator=True,
+                            session=identity.session_id,
+                        )
+                        hub.touch(viewer_id)
+                        await renew(pool, space_id, identity.user_id, sandbox, identity.session_id)
+                        await send({"type": "ok"})
+                        continue
+                    raise ScreenWireError("That screen message could not be read.")
+                except ScreenWireError as error:
+                    await send({"type": "error", "text": str(error)})
+                except SandboxRefusal as error:
+                    await send({"type": "error", "text": str(error)})
+        except (Problem, WebSocketDisconnect):
+            pass
+        except Exception:  # noqa: BLE001 - the socket ends without leaking provider detail.
+            _LOG.info("A live sandbox screen socket ended.")
+        finally:
+            if controlling:
+                await release(pool, space_id, identity.user_id, sandbox, identity.session_id)
+            await hub.detach(viewer_id)
+            await HUBS.drop_if_empty(space_id, sandbox)
+
+    return router
+
+
+def _origin(origin: str | None, scheme: str, authority: str) -> None:
+    if not origin:
+        return
+    expected = "https" if scheme in {"https", "wss"} else "http"
+
+    def address(value: str) -> tuple[str, str | None, int]:
+        parsed = urlsplit(value)
+        if (
+            parsed.username is not None
+            or parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+        ):
+            raise ValueError
+        return (
+            parsed.scheme,
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+        )
+
+    try:
+        actual = address(origin)
+        public = os.getenv("DROVER_PUBLIC_URL", "")
+        if actual == address(f"{expected}://{authority}") or public and actual == address(public):
+            return
+    except ValueError:
+        pass
+    raise Problem(403, "A live sandbox screen can only be opened from DroverHand itself.")

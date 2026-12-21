@@ -464,6 +464,69 @@ class SandboxRuntime:
             await self._used_by(row["id"], picture.let_go if self._of_a_run else ())
         return picture
 
+    async def watch_open(self, bot_id: UUID) -> tuple[UUID, Handle]:
+        """A running sandbox screen for watching. Never makes, resumes, or wakes one."""
+        if not self._provider_required().capabilities.desktop:
+            raise SandboxRefusal(409, "This server's sandbox provider does not offer a screen.")
+        if not self._policy.enabled("AllowDesktopSandboxes"):
+            raise SandboxRefusal(409, "This server does not offer desktop sandboxes.")
+        async with self._scope().begin() as work:
+            role = await work.connection.fetchval(
+                "SELECT role FROM memberships WHERE user_id=$1 AND space_id=$2",
+                self._user,
+                self._space,
+            )
+            if role is None:
+                raise SandboxRefusal(404, "This bot is not here.")
+            if role not in {"owner", "admin"}:
+                raise SandboxRefusal(
+                    403, "Owners and admins of this space use its bots' sandboxes."
+                )
+            _, owner = await _bot_and_owner(work, bot_id)
+            if not _settings(owner).get("desktop"):
+                raise SandboxRefusal(409, "The desktop is off for this sandbox.")
+            live = await _live(work, owner["id"])
+            if live is None:
+                raise SandboxRefusal(409, "This bot has no sandbox yet.")
+            if live["state"] == "paused" or (
+                live["expires_at"] is not None and live["expires_at"] <= datetime.now(UTC)
+            ):
+                raise SandboxRefusal(409, "The sandbox is paused.")
+            if live["state"] != "running":
+                raise SandboxRefusal(409, "This bot has no running sandbox screen.")
+            handle = await self._handle(work, live)
+            self._idles[live["id"]] = self._idle_of(_settings(owner))
+            return live["id"], handle
+
+    async def watch_may_control(self, bot_id: UUID) -> None:
+        sandbox, _ = await self.watch_open(bot_id)
+        async with self._scope().begin() as work:
+            _, owner = await _bot_and_owner(work, bot_id)
+            live = await _live(work, owner["id"])
+            if live is None or live["id"] != sandbox:
+                raise SandboxRefusal(409, "The sandbox is paused.")
+            if live["hold_run"] and live["hold_user"] != self._user:
+                raise SandboxRefusal(409, "The sandbox screen is held for another task.")
+
+    async def watch_capture(self, handle: Handle) -> Picture:
+        picture = await self._call(self._provider_required().screen(handle))
+        _validate_picture(picture, maximum=min(_MAX_PICTURE, sandbox_file_bytes(self._policy)))
+        return picture
+
+    async def watch_keep(self, sandbox: UUID, handle: Handle) -> None:
+        await self._keep_alive(sandbox, handle, self._idle_for(sandbox))
+        async with self._scope().begin() as work:
+            await work.connection.execute(
+                """UPDATE sandboxes SET expires_at=GREATEST(expires_at,now()+make_interval(secs=>$2))
+                   WHERE id=$1 AND state='running'""",
+                sandbox,
+                self._idle_for(sandbox),
+            )
+            await work.commit()
+
+    async def note_stream_control(self, sandbox: UUID) -> None:
+        await self._audit_action(sandbox, "sandbox.input", {"input": "stream"})
+
     async def _held_screen(self, call: UUID, *, taking: bool = False) -> tuple[UUID, Handle] | None:
         """The screen a waiting hand-back would return. ``taking`` also deletes the server's
         record of the buttons held on it, which the hand-back then lets go of."""
@@ -1181,6 +1244,12 @@ class SandboxRuntime:
                 and (self._of_a_run or live["hold_user"] != self._user)
             ):
                 raise SandboxRefusal(409, "The sandbox screen is held for another task.")
+            if (
+                live is not None
+                and live["control_user"]
+                and (self._of_a_run or live["control_user"] != self._user)
+            ):
+                raise SandboxRefusal(409, "A person has control of this screen.")
             if live is not None:
                 handle = await self._handle(work, live)
                 settings = _settings(owner)
@@ -1203,6 +1272,12 @@ class SandboxRuntime:
                 _LOCK_SEED,
             )
             live = await _live(work, owner["id"])
+            if (
+                live is not None
+                and live["control_user"]
+                and (self._of_a_run or live["control_user"] != self._user)
+            ):
+                raise SandboxRefusal(409, "A person has control of this screen.")
             if live is not None:
                 ready = (live, await self._handle(work, live), _settings(owner))
             else:
@@ -1754,7 +1829,8 @@ async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
     # Runs expose the reservation across the space. Tool calls are audience-private.
     # release_screen changes the reason atomically with the last answer.
     return await work.connection.fetchrow(
-        """SELECT s.*,h.hold_run,h.hold_user,h.hold_since FROM sandboxes s
+        """SELECT s.*,h.hold_run,h.hold_user,h.hold_since,c.user_id AS control_user
+           FROM sandboxes s
            LEFT JOIN LATERAL (
              SELECT r.root_run_id AS hold_run,r.principal_user_id AS hold_user,
                     r.waiting_since AS hold_since
@@ -1766,6 +1842,8 @@ async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
                   WHERE path.descendant_bot_id=b.id AND path.ancestor_bot_id=s.owner_bot_id)))
              ORDER BY r.waiting_since NULLS FIRST,r.id LIMIT 1
            ) h ON true
+           LEFT JOIN sandbox_screen_controls c
+             ON c.sandbox_id=s.id AND c.expires_at > now()
            WHERE s.owner_bot_id=$1 AND s.state IN ('creating','running','paused')""",
         owner,
     )

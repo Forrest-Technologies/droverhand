@@ -24,6 +24,7 @@ from drover.sandboxes.runtime import (
     SandboxFileRefusal,
     SandboxRefusal,
 )
+from drover.sandboxes.screen_control import held_for_bot
 from drover.sandboxes.tools import COMPUTER_NAMES, sandbox_tools
 from drover.sandboxes.transcript import OnOutput
 
@@ -200,6 +201,8 @@ class GovernedSandbox:
             _computer_available(cast(dict[str, object], row), self._broker)
         if await _screen_held(work, context.run_id, stamp.tool_call_id):
             raise SandboxAuthorizationError("The sandbox screen is held for the person.")
+        if await held_for_bot(work, context.run_id):
+            raise SandboxAuthorizationError("A person has control of this screen.")
         _validate_arguments(stamp.tool_name, arguments, max_file_bytes=max_file_bytes)
         settings = _object(item["sandbox_settings"])
         return PreparedSandboxInvocation(
@@ -292,6 +295,8 @@ class GovernedSandbox:
         _computer_available(item, self._broker)
         if await _screen_held(work, context.run_id, stamp.tool_call_id):
             raise SandboxAuthorizationError("The sandbox screen is already held for the person.")
+        if await held_for_bot(work, context.run_id):
+            raise SandboxAuthorizationError("A person has control of this screen.")
         await work.connection.execute(
             """UPDATE tool_calls SET sandbox_id=$2,secret_window_id='sandbox-screen',
                secret_window_title='Sandbox screen',secret_origin='sandbox'
