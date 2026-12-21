@@ -6,35 +6,41 @@ import { join } from 'node:path'
 import { client, html } from './build.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 
-const bundle = await readFile(join(client, 'dist/browser/app.js'), 'utf8')
-const platform = '.notificationHost)("web", false)'
-const transport = 'return transport(action, args, onEvent);'
-assert.ok(bundle.includes(platform) && bundle.includes(transport))
-const app = bundle.replace(platform, '.notificationHost)("android", false)').replace(transport, `
+if (import.meta.main) {
+    const { chromium } = await loadPlaywright()
+    const browser = await chromium.launch({ executablePath: await chromiumPath() })
+    try {
+        await checkUnifiedPushPreferences(browser, join(client, 'dist/browser'))
+    } finally {
+        await browser.close()
+    }
+}
+
+export async function checkUnifiedPushPreferences(browser, out) {
+    const bundle = await readFile(join(out, 'app.js'), 'utf8')
+    const platform = '.notificationHost)("web", false)'
+    const transport = 'return transport(action, args, onEvent);'
+    assert.ok(bundle.includes(platform) && bundle.includes(transport))
+    const app = bundle.replace(platform, '.notificationHost)("android", false)').replace(transport, `
     if (['notifications', 'enableNotifications', 'disableNotifications', 'unifiedPushOptions', 'enableUnifiedPush'].includes(action)) {
         return globalThis.samplePush(action, args);
     }
     ${transport}`)
-const policy = await contentSecurityPolicy()
-const { chromium } = await loadPlaywright()
-const browser = await chromium.launch({ executablePath: await chromiumPath() })
-try {
+    const policy = await contentSecurityPolicy()
     for (const width of [360, 1280]) {
         for (const colorScheme of ['dark', 'light']) {
             const page = await browser.newPage({ viewport: { width, height: 800 }, colorScheme, serviceWorkers: 'block' })
             try {
-                await check(page, width, colorScheme)
+                await check(page, width, colorScheme, app, policy)
                 console.log('Android delivery preferences', width, colorScheme, 'passed')
             } finally {
                 await page.close()
             }
         }
     }
-} finally {
-    await browser.close()
 }
 
-async function check(page, width, scheme) {
+async function check(page, width, scheme, app, policy) {
     page.setDefaultTimeout(5000)
     const space = { id: randomUUID(), name: 'Sample field team', kind: 'team', role: 'member', slug: 'sample' }
     const session = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample', spaces: [space] }
@@ -106,7 +112,7 @@ async function check(page, width, scheme) {
             return box.left >= 0 && box.right <= innerWidth && (clipped || node.scrollWidth <= node.clientWidth + 1) &&
                 (!node.matches('[role=button]') || box.height >= 44)
         })), 'Content must fit in ' + name)
-        await page.screenshot({ path: join(client, 'dist/unified-push-proof', [width, scheme, name].join('-') + '.png') })
+        if (import.meta.main) await page.screenshot({ path: join(client, 'dist/unified-push-proof', [width, scheme, name].join('-') + '.png') })
     }
 
     await page.goto('https://sample.example.test/')

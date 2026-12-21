@@ -28,6 +28,7 @@ import { checkRichChat } from './richChat.mjs'
 import { checkAccountAccess } from './accountAccess.mjs'
 import { checkScreenNavigation } from './screenNavigation.mjs'
 import { checkWebInstall } from './webInstall.mjs'
+import { checkUnifiedPushPreferences } from './unifiedPushPreferences.mjs'
 import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
@@ -183,6 +184,7 @@ async function main() {
     await checkScreenNavigation(owned.browser, built.out)
     await checkWebInstall(owned.browser, built.out)
     await checkWebNotifications(owned.browser, built.out)
+    await checkUnifiedPushPreferences(owned.browser, built.out)
     await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
