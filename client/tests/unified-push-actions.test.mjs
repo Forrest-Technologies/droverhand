@@ -263,11 +263,7 @@ test('enableUnifiedPush is explicit, keeps secrets out of results, and blocks Ex
             space: 'space-a',
             distributor: distributor.id,
         })
-        assert.equal(enabled.status, 'on')
-        assert.equal(enabled.available, true)
-        assert.equal(enabled.permission, 'granted')
-        assert.equal(JSON.stringify(enabled).includes(endpoint), false)
-        assert.equal(JSON.stringify(enabled).includes(authSecret), false)
+        assert.deepEqual(enabled, { status: 'on', problem: null, available: true, permission: 'granted' })
         const options = await request('unifiedPushOptions', { account: user.email, space: 'space-a' })
         assert.equal(options.selected, distributor.id)
         const notifications = await request('notifications', { account: user.email, space: 'space-a' })
@@ -384,10 +380,9 @@ test('a wake is authorized with the subscription header and a 403 shows nothing'
         const opened = await request('openNotification', {
             data: { kind: 'run.finished', thread: '33333333-3333-4333-8333-333333333333', user: user.userId },
         })
-        assert.equal(opened.refreshInbox, true)
+        assert.deepEqual(opened, { refreshInbox: true, threads: [] })
         const wake = server.seen.find((item) => item.path === '/api/push/wake')
         assert.equal(wake.headers['push-endpoint'], endpoint)
-        assert.equal(JSON.stringify(opened).includes(endpoint), false)
     } finally {
         await server.close()
     }
@@ -400,7 +395,7 @@ test('a wake is authorized with the subscription header and a 403 shows nothing'
         const opened = await request('openNotification', {
             data: { kind: 'run.finished', thread: '33333333-3333-4333-8333-333333333333', user: user.userId },
         })
-        assert.equal(opened.refreshInbox, false)
+        assert.deepEqual(opened, { refreshInbox: false })
     } finally {
         await refused.close()
     }
