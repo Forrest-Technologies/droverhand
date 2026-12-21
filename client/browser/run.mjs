@@ -7,7 +7,8 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { buildStaticWeb, html } from './build.mjs'
+import { buildStaticWeb } from './build.mjs'
+import { sampleShell } from './sampleShell.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 import { checkFirstRun } from './firstRun.mjs'
 import { checkToolServers } from './toolServers.mjs'
@@ -62,7 +63,7 @@ async function main() {
     owned.server = fixture.server
     await new Promise((resolve) => fixture.server.listen(0, '127.0.0.1', resolve))
     const origin = `http://127.0.0.1:${fixture.server.address().port}`
-    fixture.serve = { html: html(), bundle: await fs.readFile(path.join(built.out, 'app.js')) }
+    fixture.serve = await sampleShell(built.out)
     const { chromium } = await loadPlaywright()
     owned.browser = await chromium.launch({
         executablePath: await chromiumPath(),
@@ -95,6 +96,14 @@ async function main() {
         failures.push(text)
     })
     await page.goto(origin, { waitUntil: 'networkidle' })
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated', null, { timeout: 10000 })
+    const cached = await page.evaluate(async () => {
+        const names = (await caches.keys()).filter(name => name.startsWith('drover-shell-'))
+        const shell = await caches.open(names[0])
+        return (await shell.keys()).map(request => new URL(request.url).pathname).sort()
+    })
+    assert.deepEqual(cached, ['/', ...Object.keys(built.manifest.files)
+        .filter(name => name !== 'service-worker.js').map(name => '/' + name)].sort())
     await page.getByLabel('Email address').waitFor({ timeout: 15000 })
     assert.equal(await page.getByRole('button', { name: 'Sign in' }).count(), 1)
     assert.equal(await page.getByLabel('Password').count(), 1)
@@ -234,28 +243,14 @@ async function sampleServer(password) {
         runs: new Map(),
     }
     const policy = await contentSecurityPolicy()
-    const fixture = { state, server: null, serve: { html: '', bundle: Buffer.alloc(0) } }
+    const fixture = { state, server: null, serve: null }
     fixture.server = http.createServer(async (request, response) => {
         response.setHeader('Content-Security-Policy', policy)
         response.setHeader('X-Content-Type-Options', 'nosniff')
         response.setHeader('Cache-Control', 'no-store')
         const url = new URL(request.url ?? '/', 'http://127.0.0.1')
         try {
-            if (url.pathname === '/' || url.pathname === '/setup' || url.pathname === '/index.html') {
-                response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-                response.end(fixture.serve.html)
-                return
-            }
-            if (url.pathname === '/app.js') {
-                response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-                response.end(fixture.serve.bundle)
-                return
-            }
-            if (url.pathname === '/favicon.ico') {
-                response.writeHead(204)
-                response.end()
-                return
-            }
+            if (fixture.serve(request, response, url.pathname)) return
             await handleApi(request, response, url, {
                 password,
                 spaceId,
