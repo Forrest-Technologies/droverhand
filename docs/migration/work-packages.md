@@ -310,7 +310,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 - [Choose when a bot notifies you](capabilities.md#botsnotify): implemented. A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - [Web push in the browser](capabilities.md#pushweb): missing. Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
-- [Android push through UnifiedPush](capabilities.md#pushunifiedpush): partial. The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Preferences UI, the embedded distributor, and on-device delivery are still open.
+- [Android push through UnifiedPush](capabilities.md#pushunifiedpush): partial. The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Settings requires turning off the active service before switching. No embedded distributor ships. Delivery with a real distributor on a device remains unverified.
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 
 Decide first: [Which push channels do the new apps support?](decisions.md#decide-push-channels)

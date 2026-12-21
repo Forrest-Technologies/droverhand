@@ -468,6 +468,12 @@
       "source": "client/browser/fileExperience.mjs",
       "date": "2026-12-20"
     },
+    "android-delivery-choice": {
+      "level": "sample",
+      "shows": "Wave 60 Chromium samples exercise Expo opt-in, distributor selection, denied permission, removal and recovery in both themes at phone and desktop widths.",
+      "source": "client/browser/unifiedPushPreferences.mjs",
+      "date": "2026-12-21"
+    },
     "react-rich-chat": {
       "level": "sample",
       "shows": "Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work.",
@@ -617,7 +623,7 @@
     "decide-push-channels": {
       "status": "open",
       "title": "Which push channels do the new apps support?",
-      "detail": "Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. The UnifiedPush client and migration of existing subscriptions remain open.",
+      "detail": "Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. Wave 60 supports installed Android distributors by explicit choice. Migration of existing subscriptions remains open.",
       "sources": [
         "docs/adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md"
       ],
@@ -5371,7 +5377,10 @@
         "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": [
+        "android-delivery-choice"
+      ],
       "legacySources": [
         "src/Shared/Android/UnifiedPushTransport.cs",
         "src/Shared/Android/AndroidPushRegistration.cs",
@@ -5386,11 +5395,14 @@
         "enableUnifiedPush"
       ],
       "sources": [
+        "client/src/Notifications.tsx",
+        "client/src/androidNotificationPreference.ts",
         "client/src/push/unified.ts",
         "client/src/androidUnifiedPush.ts",
         "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt"
       ],
       "tests": [
+        "client/tests/android-notification-preference.test.mjs",
         "client/tests/unified-push-actions.test.mjs",
         "client/tests/androidUnifiedPushNative.test.mjs",
         "client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt"
@@ -5401,7 +5413,7 @@
           "role": "related"
         }
       ],
-      "gap": "The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Preferences UI, the embedded distributor, and on-device delivery are still open.",
+      "gap": "The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Settings requires turning off the active service before switching. No embedded distributor ships. Delivery with a real distributor on a device remains unverified.",
       "package": "push",
       "decision": "decide-push-channels",
       "platforms": [
