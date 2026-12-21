@@ -131,8 +131,8 @@ class Grant:
     remote_name: str | None = None
     # The tool connection's display name, as tools_find groups a server's tools.
     connection: str | None = None
-    # A planning pass's call that runs on its grant now but would ask once the pass reads
-    # untrusted text: built as one that can be held, and cleared without a person until then.
+    # The framework must be able to hold a call if its arguments match an Ask rule
+    # or if a planning pass later needs approval. Neither changes the underlying grant.
     later: bool = False
     timed_screen: bool = False
 
@@ -418,12 +418,15 @@ class Governor:
                 continue
             if gate is not None and not gate.offers(tool.name, tool.sensitivity):
                 continue
+            # A private browser session keeps its explicit Allow after a page read.
+            # The extension still enforces its own consent on every job.
+            browser_allowed = tool.name == "local.browser" and row["effect"] == "allow"
             current = effect(
                 tool,
                 row["effect"],
                 level,
                 reviewed=row["reviewed"],
-                force=run["requires_call_approval"] or run["tainted"],
+                force=run["requires_call_approval"] or (run["tainted"] and not browser_allowed),
             )
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
@@ -440,8 +443,8 @@ class Governor:
             grant = Grant(
                 row["id"],
                 tool,
-                "ask" if ask or tool.name == "crew.change" else current,
-                later=later,
+                "ask" if tool.name == "crew.change" else current,
+                later=later or ask,
                 timed_screen=(
                     tool.name
                     in {
@@ -475,7 +478,7 @@ class Governor:
                 force = (
                     run["requires_call_approval"] or run["tainted"] and tool.sensitivity != "Read"
                 )
-                current = "ask" if force or ask else granted
+                current = "ask" if force else granted
                 later = False
                 if gate is not None:
                     current = gate.effect_for(
@@ -486,7 +489,7 @@ class Governor:
                     later = gate.may_ask_later(tool.name, tool.sensitivity)
                 if label in grants:
                     raise ValueError("Duplicate model tool name")
-                grants[label] = Grant(key, tool, current, label, connection, later)
+                grants[label] = Grant(key, tool, current, label, connection, later or ask)
         return grants
 
     async def _gate(self, work: TenantWork, run: asyncpg.Record) -> Gate | None:
@@ -753,7 +756,7 @@ class Governor:
             and verdict.rule is None
             and not consent.scope_of(grant.tool.name)
         ):
-            # Held only because it may ask later (ClearsWithoutAPerson): nothing untrusted read yet.
+            # The live grant allows this call and no rule asks about these arguments.
             return replace(verdict, reuse_consent=True)
         if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
             return verdict
@@ -891,7 +894,7 @@ class Governor:
                 if not target or target.routine or arguments.get("computer") != target.name:
                     raise ValueError("The requested computer changed before approval")
                 details = target.details()
-            elif not grant or grant.effect != "ask":
+            elif not grant or (grant.effect != "ask" and not (grant.later and event.rule)):
                 raise ValueError("Grant changed during approval")
             if await work.connection.fetchval(
                 "SELECT true FROM tool_calls WHERE run_id=$1 AND (model_call_id=$2 OR approval_request_id=$3)",
