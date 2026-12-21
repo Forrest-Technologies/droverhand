@@ -1104,11 +1104,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### nav.deep-links
 
-**Open a screen from an address.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Open a screen from an address.** .NET: implemented. Wave 4: missing. develop: missing. Tested: running server.
 
-- Gap: React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.
+- Gap: Wave 46 adds browser addresses, history and bookmark recovery. Old activity and summary links open the conversation without restoring the individual run. Native deep links remain unverified.
 - Work package: [navigation](work-packages.md#navigation)
 - Decision: [decide-web-addresses](decisions.md#decide-web-addresses)
+- Evidence, 2026-12-20: Chromium exercised browser history, signed-out return, legacy bookmarks and inaccessible conversations at phone and desktop widths. [client/browser/screenNavigation.mjs](../../client/browser/screenNavigation.mjs)
+- Evidence, 2026-12-20: Chromium reloaded a chat address against the disposable Python API and restored persisted messages without selecting the bot again. [client/browser/live.mjs](../../client/browser/live.mjs)
+- Tests: [client/tests/screenNavigation.test.mjs](../../client/tests/screenNavigation.test.mjs), [backend/tests/test_web_client.py](../../backend/tests/test_web_client.py)
+- Current source: [client/src/ScreenNavigation.tsx](../../client/src/ScreenNavigation.tsx), [client/src/screenRoutes.ts](../../client/src/screenRoutes.ts), [client/src/browserHistory.ts](../../client/src/browserHistory.ts), [client/src/App.tsx](../../client/src/App.tsx), [backend/drover/web.py](../../backend/drover/web.py)
 - Old source: [src/Drover.Native/Shell/Screens.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Shell/Screens.cs), [src/Drover.Native/Pages/NotFoundPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/NotFoundPage.cs)
 - Related issues: [#605](https://github.com/Forrest-Technologies/droverhand/issues/605)
 

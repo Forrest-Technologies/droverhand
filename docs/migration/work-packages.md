@@ -331,7 +331,7 @@ Tracking: [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666
 
 **Addresses and links.** An address opens its screen on the web, and an old link reaches the right place.
 
-- [Open a screen from an address](capabilities.md#navdeep-links): missing. React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.
+- [Open a screen from an address](capabilities.md#navdeep-links): missing. Wave 46 adds browser addresses, history and bookmark recovery. Old activity and summary links open the conversation without restoring the individual run. Native deep links remain unverified.
 
 Decide first: [Do screens have addresses again?](decisions.md#decide-web-addresses)
 

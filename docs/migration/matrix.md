@@ -163,7 +163,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Open a screen from an address](capabilities.md#navdeep-links) | Implemented | Missing | Missing | None | No | None | [navigation](work-packages.md#navigation) |
+| [Open a screen from an address](capabilities.md#navdeep-links) | Implemented | Missing | Missing | Running server | No | None | [navigation](work-packages.md#navigation) |
 | [Tabs, side panels, back and wide layouts](capabilities.md#navshell) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 
 ## Developer tools

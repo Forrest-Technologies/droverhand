@@ -52,7 +52,7 @@ What the live Chromium smoke checks:
 1. The Python API serves `/` (`index.html`) and `/app.js` with `backend/drover/http.py`'s content security policy (`frame-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cache-Control: no-cache, no-store`, with zero CSP or page errors.
 2. Cold `/api/session` returns 401 and renders the login form; a rejected sign-in shows an alert without leaking the password; valid browser sign-in sets `HttpOnly`+`Secure` `__Host-Drover.Session`, `__Host-Drover.Known`, and `__Host-Drover.Antiforgery` cookies hidden from `document.cookie`, rotates `XSRF-TOKEN`, never calls `/api/native/session`, and stores no password or session cookie in web storage.
 3. Sending a chat message streams the reply over SSE through the disposable Python API, single worker, and loopback sample model.
-4. Reloading the page restores the signed-in session from the `HttpOnly` cookie and reloads persisted messages from PostgreSQL.
+4. Reloading the chat address restores the signed-in session from the `HttpOnly` cookie and loads persisted messages from PostgreSQL without selecting the bot again.
 5. Exporting the conversation as Markdown downloads a real `.md` file in Chromium containing both the sent message and the streamed reply.
 6. Creating a project, uploading a labeled sample file through Chromium’s filechooser over HTTP/1.1 (`POST /api/spaces/{spaceId}/projects/{projectId}/files`), confirming stored bytes, and reloading to confirm project and file persistence.
 7. Signing out clears `__Host-Drover.Session`, returns to the login screen, and keeps the browser signed out across reload.

@@ -508,7 +508,9 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     )
     evidence.push(`sent "${sampleHello}" and streamed "${sampleReply}" via SSE from disposable Python worker`)
 
-    // 4. Reload page: verify cookie session restoration and PostgreSQL message persistence.
+    // Restore the same conversation directly from its address, without selecting the bot again.
+    const conversation = page.url()
+    check(/^\/chats\/[a-f0-9-]{36}$/i.test(new URL(conversation).pathname), 'chat has a thread address', true)
     await reloadPage(page, () => {
         reloading = true
     }, () => {
@@ -516,7 +518,8 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     })
     await page.getByText(sampleBot).first().waitFor({ timeout: 15_000 })
     check((await page.getByLabel('Email address').count()) === 0, 'reload stayed signed in without Login screen', 0)
-    await openBotChat(page, sampleBot)
+    await composer.waitFor({ timeout: 15_000 })
+    check(page.url() === conversation, 'reload kept the chat address', true)
     await page.getByText(sampleHello).first().waitFor({ timeout: 15_000 })
     await page.getByText(sampleReply).first().waitFor({ timeout: 15_000 })
     evidence.push('verified page reload restored cookie session and persisted chat history from PostgreSQL')

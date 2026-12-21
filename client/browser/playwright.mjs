@@ -69,15 +69,11 @@ export async function chromiumPath() {
     throw new Error('Chromium is unavailable. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE.')
 }
 
-// The loopback sample serves the document at /. Supply that same document and
-// CSP for a reload, keeping the address and history entry under test intact.
+// Exercise the sample host's page fallback at the actual bookmark.
 export async function reloadScreen(page, origin, pathname) {
     const url = origin + pathname
     await page.waitForURL(url)
-    await page.route(url, async route => {
-        assert.ok(route.request().isNavigationRequest())
-        await route.fulfill({ response: await route.fetch({ url: origin }) })
-    }, { times: 1 })
-    await page.reload()
+    const response = await page.reload()
+    assert.equal(response.status(), 200)
     assert.equal(page.url(), url)
 }

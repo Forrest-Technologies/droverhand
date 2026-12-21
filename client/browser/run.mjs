@@ -26,6 +26,7 @@ import { checkConversationCards } from './conversationCards.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
 import { checkRichChat } from './richChat.mjs'
 import { checkAccountAccess } from './accountAccess.mjs'
+import { checkScreenNavigation } from './screenNavigation.mjs'
 import { checkWebInstall } from './webInstall.mjs'
 import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
@@ -169,6 +170,7 @@ async function main() {
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     await checkRichChat(owned.browser, origin, await context.storageState())
     await checkAccountAccess(owned.browser, origin)
+    await checkScreenNavigation(owned.browser, built.out)
     await checkWebInstall(owned.browser, built.out)
     await checkWebNotifications(owned.browser, built.out)
     await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)

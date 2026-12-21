@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { shellFiles } from './build.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 
 export async function checkScreenNavigation(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url))) {
@@ -47,8 +48,8 @@ async function exercise(page, width, theme, out, policy) {
             errors.push('Unexpected origin')
             return route.abort()
         }
-        if (request.isNavigationRequest() || name === '/app.js') return route.fulfill({
-            path: path.join(out, name === '/app.js' ? 'app.js' : 'index.html'),
+        if (request.isNavigationRequest() || shellFiles.includes(name.slice(1))) return route.fulfill({
+            path: path.join(out, request.isNavigationRequest() ? 'index.html' : name.slice(1)),
             headers: { 'Content-Security-Policy': policy },
         })
         const reply = (json, status = 200) => route.fulfill({ json, status })

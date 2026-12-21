@@ -87,7 +87,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Server status and health checks](../capabilities.md#systemstatus) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | Sample in an app |
-| [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
+| [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | Running server |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | Retired | Retired | Retired | None |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Partial | Partial | Implemented | Implemented | Sample in an app |
