@@ -97,6 +97,12 @@ def test_names_and_content_types_do_not_trust_the_caller() -> None:
     )
     picture = inspect(png, "wrong.txt")
     assert (picture.content_type, picture.width, picture.height) == ("image/png", 2, 3)
+    html = inspect(b"<p>safe</p>", "page.html")
+    assert (html.kind, html.content_type) == ("text", "text/html")
+    named_text = inspect(b"<p>safe</p>", "page.txt")
+    assert (named_text.kind, named_text.content_type) == ("text", "text/plain")
+    pdf = inspect(b"%PDF-1.7", "picture.png")
+    assert (pdf.kind, pdf.content_type) == ("document", "application/pdf")
 
 
 def test_preview_grants_are_hashed_bound_single_use_and_bounded() -> None:
@@ -109,6 +115,32 @@ def test_preview_grants_are_hashed_bound_single_use_and_bounded() -> None:
     assert grants.take("not-a-token") is None
     assert grants.take(token) is not None
     assert grants.take(token) is None
+
+
+def test_preview_grant_revoke_is_bound_and_expiry_fails_closed() -> None:
+    grants = PreviewGrants()
+    space, user, file = uuid4(), uuid4(), uuid4()
+    token = grants.add(space, user, file, "a" * 64)
+    assert token is not None
+    grants.revoke(token, space, uuid4(), file)
+    grants.revoke(token, uuid4(), user, file)
+    grants.revoke(token, space, user, uuid4())
+    claimed = grants.take(token)
+    assert claimed is not None
+    assert (claimed.space, claimed.user, claimed.file, claimed.sha256) == (
+        space,
+        user,
+        file,
+        "a" * 64,
+    )
+    token = grants.add(space, user, file, "b" * 64)
+    assert token is not None
+    grants.revoke(token, space, user, file)
+    assert grants.take(token) is None
+    expired = PreviewGrants(lifetime_seconds=0)
+    stale = expired.add(space, user, file, "c" * 64)
+    assert stale is not None
+    assert expired.take(stale) is None
 
 
 def test_html_preview_strips_active_and_address_bearing_content() -> None:
@@ -124,6 +156,23 @@ def test_html_preview_strips_active_and_address_bearing_content() -> None:
     assert "https://evil" not in cleaned
     assert "data:image/png;base64,AA==" in cleaned
     assert "safe &amp; text" in cleaned
+
+
+def test_html_preview_drops_forms_embeds_and_refresh() -> None:
+    source = """<form action="https://evil"><input name="q"></form>
+        <iframe src="https://evil">framed</iframe>
+        <base href="https://evil/">
+        <meta http-equiv="refresh" content="0;url=https://evil">
+        <p>kept</p>"""
+    cleaned = sanitize_html(source)
+
+    assert "form" not in cleaned
+    assert "iframe" not in cleaned
+    assert "framed" not in cleaned
+    assert "base" not in cleaned
+    assert "refresh" not in cleaned
+    assert "https://evil" not in cleaned
+    assert "<p>kept</p>" in cleaned
 
 
 def test_native_preview_is_bounded_strict_and_fail_closed() -> None:
