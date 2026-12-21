@@ -37,6 +37,7 @@ object ScreenLimits {
         "com.android.shell" to ScreenAppLimit.SHELL,
         "android" to ScreenAppLimit.SYSTEM,
         "com.forresttechnologies.drover.companion" to ScreenAppLimit.ITSELF,
+        "ai.droverhand.client.companion" to ScreenAppLimit.ITSELF,
         "com.forresttechnologies.drover.client" to ScreenAppLimit.ITSELF,
         "com.forresttechnologies.drover.client.dev" to ScreenAppLimit.ITSELF,
         "ai.droverhand.client" to ScreenAppLimit.ITSELF,

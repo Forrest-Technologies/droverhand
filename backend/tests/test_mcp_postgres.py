@@ -36,7 +36,7 @@ from drover.mcp import (
     oauth,
 )
 from drover.mcp.client import McpEndpoint
-from drover.mcp.oauth import OAuthMetadata, RegisteredClient
+from drover.mcp.oauth import OAuthMetadata, RegisteredClient, SignInDiscovery
 from drover.mcp.routes import mcp_routes
 from drover.mcp.service import McpRefresh
 from drover.mcp.source import McpToolSource, announce_change, tool_sessions
@@ -158,12 +158,22 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
     )
     connection = cast(UUID, created.connection["id"])
 
-    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
-        del issuer, allow_private_network
-        return OAuthMetadata(
-            "https://login.example.test",
-            "https://login.example.test/authorize",
-            "https://login.example.test/token",
+    async def discover(
+        mcp_url: str,
+        *,
+        pinned_issuer: str | None,
+        allow_private_network: bool,
+        challenge: str | None = None,
+    ) -> SignInDiscovery:
+        del mcp_url, pinned_issuer, allow_private_network, challenge
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+            ),
+            "https://tools.example.test/mcp",
+            "",
         )
 
     async def exchange(*args: object, **kwargs: object) -> dict[str, object]:
@@ -176,7 +186,7 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
         del self, space_id, user_id, connection_id
         return McpRefresh({}, (), None)
 
-    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
     monkeypatch.setattr("drover.mcp.routes.exchange_code", exchange)
     monkeypatch.setattr(McpConnections, "refresh", refresh)
     tickets = Tickets([Fernet.generate_key()])
@@ -380,12 +390,22 @@ async def test_shared_oauth_rechecks_admin_and_signout_during_exchange(
     release = [asyncio.Event(), asyncio.Event()]
     exchanges = 0
 
-    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
-        del issuer, allow_private_network
-        return OAuthMetadata(
-            "https://login.example.test",
-            "https://login.example.test/authorize",
-            "https://login.example.test/token",
+    async def discover(
+        mcp_url: str,
+        *,
+        pinned_issuer: str | None,
+        allow_private_network: bool,
+        challenge: str | None = None,
+    ) -> SignInDiscovery:
+        del mcp_url, pinned_issuer, allow_private_network, challenge
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+            ),
+            "https://tools.example.test/mcp",
+            "",
         )
 
     async def exchange(*args: object, **kwargs: object) -> dict[str, object]:
@@ -403,7 +423,7 @@ async def test_shared_oauth_rechecks_admin_and_signout_during_exchange(
         del self, space_id, user_id, connection_id
         return McpRefresh({}, (), None)
 
-    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
     monkeypatch.setattr("drover.mcp.routes.exchange_code", exchange)
     monkeypatch.setattr(McpConnections, "refresh", refresh)
     tickets = Tickets([Fernet.generate_key()])
@@ -513,13 +533,23 @@ async def test_dynamic_oauth_client_store_rechecks_admin_after_registration(
     connection = cast(UUID, created.connection["id"])
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
-        del issuer, allow_private_network
-        return OAuthMetadata(
-            "https://tools.example.test",
-            "https://tools.example.test/authorize",
-            "https://tools.example.test/token",
-            "https://tools.example.test/register",
+    async def discover(
+        mcp_url: str,
+        *,
+        pinned_issuer: str | None,
+        allow_private_network: bool,
+        challenge: str | None = None,
+    ) -> SignInDiscovery:
+        del mcp_url, pinned_issuer, allow_private_network, challenge
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://tools.example.test",
+                "https://tools.example.test/authorize",
+                "https://tools.example.test/token",
+                "https://tools.example.test/register",
+            ),
+            "https://tools.example.test/mcp",
+            "",
         )
 
     async def register(*args: object, **kwargs: object) -> RegisteredClient:
@@ -528,7 +558,7 @@ async def test_dynamic_oauth_client_store_rechecks_admin_after_registration(
         await release.wait()
         return RegisteredClient("registered-client", "registered-secret")
 
-    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
     monkeypatch.setattr("drover.mcp.routes.register_client", register)
     tickets = Tickets([Fernet.generate_key()])
     app = FastAPI()
@@ -602,17 +632,27 @@ async def test_personal_signout_cancels_begin_waiting_for_discovery(
     connection = cast(UUID, created.connection["id"])
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
-        del issuer, allow_private_network
+    async def discover(
+        mcp_url: str,
+        *,
+        pinned_issuer: str | None,
+        allow_private_network: bool,
+        challenge: str | None = None,
+    ) -> SignInDiscovery:
+        del mcp_url, pinned_issuer, allow_private_network, challenge
         started.set()
         await release.wait()
-        return OAuthMetadata(
-            "https://login.example.test",
-            "https://login.example.test/authorize",
-            "https://login.example.test/token",
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+            ),
+            "https://tools.example.test/mcp",
+            "",
         )
 
-    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
     tickets = Tickets([Fernet.generate_key()])
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)

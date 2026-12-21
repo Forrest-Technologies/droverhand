@@ -4,7 +4,7 @@ DroverHand Browser lets a bot use ordinary web tabs in the browser profile where
 
 ## Install the ZIP
 
-Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the same [DroverHand release](https://github.com/Forrest-Technologies/droverhand/releases). Compare the SHA-256 digest before installing:
+Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the [DroverHand companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). Compare the SHA-256 digest before installing:
 
 - Linux: `(cd artifacts/browser && sha256sum -c droverhand-chromium.zip.sha256)` for a locally built ZIP, or `sha256sum -c droverhand-chromium.zip.sha256` beside the downloaded files.
 - macOS: `shasum -a 256 -c droverhand-chromium.zip.sha256`.
@@ -73,7 +73,7 @@ An unpacked extension's identity and local storage belong to the folder path you
 2. Extract the new ZIP to a temporary folder and confirm it contains `manifest.json` with the expected version. Replace the files in the original extension folder with the new files, without changing that folder's path or name. Open the extensions page and choose **Reload** for DroverHand Browser. Check the footer shows the expected version, then resume access.
 3. To roll back, verify the previous ZIP and checksum, extract it to a temporary folder, replace the files in the same original extension folder with the previous version's files, and choose **Reload** again. The connector stays paired because the path and extension data did not change. Confirm the version in the footer and test **Share this tab** or a read before resuming routine work.
 
-**Check for ZIP updates** opens repository releases. Unpacked installs have no silent repository updater. For ZIP import (including Quetta), follow the browser's replacement flow; if the browser clears extension data, pair again. To roll back a ZIP import, import the previous verified ZIP and pair again if needed. [Chromium distribution rules](https://developer.chrome.com/docs/extensions/how-to/distribute) provide separate store and managed distribution paths.
+**Check for ZIP updates** opens the fixed companion release. Unpacked installs have no silent repository updater. For ZIP import (including Quetta), follow the browser's replacement flow; if the browser clears extension data, pair again. To roll back a ZIP import, import the previous verified ZIP and pair again if needed. [Chromium distribution rules](https://developer.chrome.com/docs/extensions/how-to/distribute) provide separate store and managed distribution paths.
 
 ## Build and test
 

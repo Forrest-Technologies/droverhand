@@ -28,7 +28,8 @@ android {
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.forresttechnologies.drover.companion"
+        // The app identity follows the main React Native app, with .companion appended.
+        applicationId = "ai.droverhand.client.companion"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = companionVersionCode.get()

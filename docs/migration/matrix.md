@@ -210,7 +210,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Connector pairing, jobs and refresh on the server](capabilities.md#connectorprotocol) | Implemented | Implemented | Implemented | Offline tests | From source | None | None |
 | [drover-connector program: folders and commands](capabilities.md#connectorcli) | Implemented | Missing | Missing | None | No | [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861) | [connector](work-packages.md#connector) |
 | [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Partial | Missing | Missing | None | No | None | [connector](work-packages.md#connector) |
-| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Implemented | Missing | Missing | None | No | None | [connector](work-packages.md#connector) |
+| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Implemented | Missing | Partial | Offline tests | No | None | [connector](work-packages.md#connector) |
 
 ## Android Companion
 
