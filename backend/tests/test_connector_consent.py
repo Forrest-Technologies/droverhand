@@ -114,6 +114,8 @@ async def test_consent_binds_one_computer_and_scope(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://test"
     ) as client:
+        blocked = await client.post(path, json={"approved": True, "approveFor15Minutes": True})
+        assert blocked.status_code == 409
         response = await client.post(path, json={"approved": approved})
         assert response.status_code == 200, response.text
         if not approved:
@@ -231,3 +233,74 @@ async def test_shared_routine_requires_shared_folder_approval(
     async with claim.begin(app_pool) as work:
         shared = await resolve(work, seed.run, "local.run", {})
         assert shared and shared.allowed and shared.shared
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_timed_click(
+    database: asyncpg.Connection, app_pool: DatabasePool, timed: bool
+) -> None:
+    name = "local.click"
+    seed = await _seed(database)
+    await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    definition = next(t for t in builtins() if t.name == name)
+    await database.execute(
+        "UPDATE tools SET name=$2,definition_hash=$3 WHERE id=$1",
+        seed.tool,
+        name,
+        definition.definitionHash,
+    )
+    await database.execute("DELETE FROM tool_calls WHERE id=$1", seed.call)
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,attempt=1,lease_owner='worker',
+        lease_expires_at=now()+interval '90 seconds' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_grants SET effect='ask' WHERE tool_id=$1", seed.tool)
+    claim = Claim(seed.run, seed.space, seed.owner, "worker", 1, seed.thread, seed.bot, seed.owner)
+    governor = Governor(app_pool, claim)
+    tools, _ = await governor.prepare()
+    tool = next(t for t in tools if t.name == name.replace(".", "_"))
+    assert tool.requires_approval
+    request = ToolCallRequest(str(seed.run), "call", str(seed.tool), tool.name, {}, False)
+    first = await governor.decide(request)
+    assert not first.reuse_consent and first.arguments == {"computer": "Mac mini"}
+    await governor.wait(
+        ApprovalRequested("approval", "call", tool.name, json.dumps(first.arguments))
+    )
+
+    event = json.loads(
+        await database.fetchval("SELECT data FROM run_events WHERE type='tool.approval_requested'")
+    )
+    assert event.get("canApproveFor15Minutes"), event
+    await database.execute("UPDATE runs SET status='waiting' WHERE id=$1", seed.run)
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+    )
+    path = f"/api/spaces/{seed.space}/tool-calls/{event['toolCallId']}/decision"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://test"
+    ) as client:
+        response = await client.post(path, json={"approved": True, "approveFor15Minutes": timed})
+        assert response.status_code == 200, response.text
+    await database.execute("UPDATE runs SET status='running' WHERE id=$1", seed.run)
+    next_click = ToolCallRequest(
+        str(seed.run),
+        "next",
+        str(seed.tool),
+        tool.name,
+        {"computer": "Mac mini", "window": "other"},
+        False,
+    )
+    assert (await governor.decide(next_click)).reuse_consent is timed
+    async with claim.begin(app_pool) as work:
+        other = await resolve(work, seed.run, "local.scroll", {}, timed_tool=seed.tool)
+        assert other and not other.recent_screen_action
+    await database.execute("UPDATE runs SET tainted=true WHERE id=$1", seed.run)
+    assert not (await governor.decide(request)).reuse_consent
+    await database.execute("UPDATE runs SET tainted=false WHERE id=$1", seed.run)
+    await database.execute(
+        "UPDATE run_events SET created_at=now()-interval '16 minutes' WHERE type='tool.approved'"
+    )
+    assert not (await governor.decide(request)).reuse_consent

@@ -133,6 +133,7 @@ class Grant:
     # A planning pass's call that runs on its grant now but would ask once the pass reads
     # untrusted text: built as one that can be held, and cleared without a person until then.
     later: bool = False
+    timed_screen: bool = False
 
     @property
     def model_name(self) -> str:
@@ -439,6 +440,26 @@ class Governor:
                 tool,
                 "ask" if ask or tool.name == "crew.change" else current,
                 later=later,
+                timed_screen=(
+                    tool.name
+                    in {
+                        "local.click",
+                        "local.scroll",
+                        "local.windows",
+                        "local.look",
+                        "local.key",
+                        "local.type",
+                    }
+                    and current == "ask"
+                    and row["effect"] == "ask"
+                    and row["reviewed"]
+                    and not tool.alwaysAsks
+                    and not run["tainted"]
+                    and not run["requires_call_approval"]
+                    and run["trigger"] == "message"
+                    and not c.root
+                    and c.user == c.audience
+                ),
             )
             grants[grant.model_name] = grant
         # The internal pilot follows the live read-screen grant, including its approval level.
@@ -734,7 +755,13 @@ class Governor:
         if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
             return verdict
         args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
-        computer = await consent.resolve(work, self.claim.run, grant.tool.name, args)
+        computer = await consent.resolve(
+            work,
+            self.claim.run,
+            grant.tool.name,
+            args,
+            timed_tool=grant.id if grant.timed_screen and decision is None else None,
+        )
         if not computer or (computer.routine and grant.effect != "allow"):
             return ToolCallDecision(
                 "refuse", "No allowed connected computer can run this call.", {}
@@ -743,7 +770,9 @@ class Governor:
         return ToolCallDecision(
             "run",
             arguments=args,
-            reuse_consent=computer.allowed and grant.effect == "allow" and verdict.rule is None,
+            reuse_consent=computer.allowed
+            and (grant.effect == "allow" or computer.recent_screen_action)
+            and verdict.rule is None,
             rule=verdict.rule,
         )
 
@@ -901,6 +930,11 @@ class Governor:
                     "requestId": event.request_id,
                     "callId": event.call_id,
                     "details": details,
+                    **(
+                        {"canApproveFor15Minutes": True}
+                        if grant.timed_screen and not event.rule and details
+                        else {}
+                    ),
                 },
             )
             await work.commit()
@@ -946,8 +980,18 @@ class Governor:
             ):
                 return await self._unauthorized(work, request, refused)
             local = not grant.remote_name and consent.scope_of(grant.tool.name) is not None
+            timed = False
             if local:
-                target = await consent.resolve(work, c.run, grant.tool.name, request.arguments)
+                target = await consent.resolve(
+                    work,
+                    c.run,
+                    grant.tool.name,
+                    request.arguments,
+                    timed_tool=grant.id
+                    if grant.timed_screen and request.approved and decision is None
+                    else None,
+                )
+                timed = bool(target and target.recent_screen_action)
                 if (
                     not target
                     or not target.allowed
@@ -995,9 +1039,13 @@ class Governor:
                     and row["decided_by_user_id"] is not None
                 ):
                     return refused
-            elif grant.effect == "allow" and (
-                not request.approved
-                or ((local or grant.later) and not (decision and decision.effect == "ask"))
+            elif (
+                timed
+                or grant.effect == "allow"
+                and (
+                    not request.approved
+                    or ((local or grant.later) and not (decision and decision.effect == "ask"))
+                )
             ):
                 row = await self._record(
                     work,

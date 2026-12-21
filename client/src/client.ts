@@ -118,6 +118,8 @@ export type Activity = {
         arguments?: string
         toolCallId: string
         effect: string
+        canApproveFor15Minutes?: boolean
+        consent?: string
     }[]
     ruleSuggestion?: RuleSuggestionNotice
 }

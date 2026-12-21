@@ -6,7 +6,7 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ## Built today
 
-The server protocol in `backend/drover/connectors/` and the Python command line connector in `backend/drover/connector_cli/` are built. The earlier .NET connector library, CLI, ACP agent client, registry discovery and desktop app are retired at tag `dotnet-final` (commit `3905d45a`); the sections marked "retired .NET reference" record their behavior for the Python ports tracked separately (#1537, #1539, #1540, #1541, #1861). The Python desktop screen module is being added separately under `backend/drover/desktop_screen/` and plugs into `ConnectorLoop` through the optional `ScreenHost` seam described below.
+The server protocol in `backend/drover/connectors/` and the Python command line connector in `backend/drover/connector_cli/` are built. The earlier .NET connector library, CLI, ACP agent client, registry discovery and desktop app are retired at tag `dotnet-final` (commit `3905d45a`); the sections marked "retired .NET reference" record their behavior for the Python ports tracked separately (#1537, #1539, #1540, #1541, #1861). The Python desktop screen module lives under `backend/drover/desktop_screen/` and plugs into `ConnectorLoop` through the optional `ScreenHost` seam described below.
 
 ### Data and tenancy (layer 1a)
 
@@ -142,7 +142,11 @@ The shared client lists the signed-in member’s computers in the active space w
 
 ### The desktop app as a computer (layer 4, retired .NET reference; Python screen host under `desktop_screen`)
 
-The Python desktop screen module is being ported separately under `backend/drover/desktop_screen/`; it integrates with `ConnectorLoop` through the optional `ScreenHost` protocol in `backend/drover/connector_cli/screens.py`. The command line program passes no screen host. The following describes the retired .NET desktop app at tag `dotnet-final`.
+The [standalone Windows companion](../../companion/windows/README.md) packages the Python connector and desktop screen host for x64 and ARM64. It uses the shared outbound connector protocol and a separate per-user pairing. Each session needs local approval. Screen access, foreground control and a folder with command access are optional. The app offers no folder by default. Closing it stops the session. The CLI can also supply a screen host with the interactive option --allow-screen.
+
+In private chat a person can approve an eligible screen action for up to 15 minutes within the same run. The server advertises this option on the approval event. It records the chosen computer on the answer and checks the run, tool definition, owner, computer and current conversation consent again at execution. The timer starts with the explicit decision and does not slide. Independent rules, forced review, unreviewed tools and tainted runs cannot reuse it. Stopping the run ends the permission. The companion separately asks about apps and can remember an identified app until the current session ends.
+
+The following describes the retired .NET desktop app at tag `dotnet-final`.
 
 The desktop head of `Drover.Native` references `Drover.Connector` in its desktop-only item group, so Android, iOS and browser builds carry none of it, and only `Platforms/Desktop` uses it. `DesktopConnector` implements `IThisComputer` (`Drover.Presentation/Platform`); other heads register none, and the Computers screen then shows what layer 2c describes.
 

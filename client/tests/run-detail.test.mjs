@@ -242,6 +242,8 @@ test('query mapping keeps Chat and Runs filters on the v1 names', () => {
     assert.equal(runsQuery({ outcome: 'failed', after: ids.run }), `?after=${ids.run}&outcome=failed`)
     assert.equal(activityQuery({ run: ids.run }), `?runs=${ids.run}`)
     assert.deepEqual(decisionOf({ approve: false, thread: ids.thread, run: ids.run, call: ids.call }), { approved: false })
+    assert.deepEqual(decisionOf({ approve: true, approveFor15Minutes: true }), { approved: true, approveFor15Minutes: true })
+    assert.deepEqual(decisionOf({ approve: false, approveFor15Minutes: true }), { approved: false })
     assert.throws(() => decisionOf({ call: ids.call }), (error) => error instanceof RunDetailProblem)
     assert.throws(() => runsQuery({ after: 'nope' }), /cursor/)
 })

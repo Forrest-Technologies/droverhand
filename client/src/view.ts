@@ -75,8 +75,12 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     const toolId = typeof data.toolCallId === 'string' ? data.toolCallId : ''
     const tool = toolId ? live.tools.get(toolId) : undefined
     if (!tool) return 'cursor'
-    if (event.type === 'tool.approval_requested') tool.state = 'awaiting_approval'
-    else if (event.type === 'tool.started') tool.state = 'running'
+    if (event.type === 'tool.approval_requested') {
+        tool.state = 'awaiting_approval'
+        if (data.canApproveFor15Minutes === true) tool.canApproveFor15Minutes = true
+        const consent = Array.isArray(data.details) && data.details.find(item => item?.name === 'consent')
+        if (typeof consent?.text === 'string') tool.consent = consent.text
+    } else if (event.type === 'tool.started') tool.state = 'running'
     else if (event.type === 'tool.approved') tool.state = 'approved'
     else if (event.type === 'tool.denied') tool.state = 'denied'
     else if (event.type === 'tool.completed' && typeof data.outcome === 'string') tool.state = data.outcome

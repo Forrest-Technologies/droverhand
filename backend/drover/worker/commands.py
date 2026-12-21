@@ -24,6 +24,7 @@ from drover.worker.tools import ENABLED
 
 class Decision(BaseModel):
     approved: StrictBool
+    approveFor15Minutes: StrictBool = False
     reason: str | None = None
 
 
@@ -87,11 +88,30 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 )
             if not secret and source != "mcp" and name not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
+            timed_computer = None
+            if body.approveFor15Minutes and not (
+                body.approved
+                and source == "builtin"
+                and consent.scope_of(name) == "screen"
+                and run["acting_run"] == run["id"]
+                and await db.fetchval(
+                    """SELECT true FROM run_events WHERE root_run_id=$1 AND run_id=$1
+                    AND type='tool.approval_requested' AND data->>'toolCallId'=$2
+                    AND data->>'canApproveFor15Minutes'='true'""",
+                    run["id"],
+                    str(call_id),
+                )
+            ):
+                raise Problem(409, "This action needs individual approval.")
             decided = [call_id]
             if source == "builtin" and consent.scope_of(name):
                 recorded = await consent.record(work, run, call, user, body.approved)
                 if body.approved and not recorded:
                     raise Problem(409, "The computer or conversation changed. Ask again.")
+                if body.approveFor15Minutes and recorded:
+                    if recorded.shared or recorded.routine:
+                        raise Problem(409, "This action needs individual approval.")
+                    timed_computer = recorded.id
                 if recorded:
                     decided.extend(
                         await consent.settle_others(
@@ -138,12 +158,16 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                    INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
                    SELECT c.space_id,$1,a.base+i.n,c.run_id,c.thread_id,c.audience_user_id,$3,
                           jsonb_build_object('toolCallId',c.id,'decidedByUserId',$4::uuid)
+                          || CASE WHEN i.n=1 AND $5::uuid IS NOT NULL
+                               THEN jsonb_build_object('screenActionComputer',$5::uuid)
+                               ELSE '{}'::jsonb END
                    FROM unnest($2::uuid[]) WITH ORDINALITY AS i(id,n)
                    JOIN tool_calls c ON c.id=i.id CROSS JOIN allocated a""",
                 run["id"],
                 decided,
                 "tool.approved" if body.approved else "tool.denied",
                 user,
+                timed_computer,
             )
             await notify_decision(work, run)
             await work.commit()
