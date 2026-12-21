@@ -43,6 +43,7 @@ const request = createAppleEntryTransport({
         media,
         available: Boolean(mediaModule),
     }),
+    terminalNative: NativeModules.DroverSocket ?? null,
 })
 configureTransport(request)
 startApplePush(request, NativeModules.DroverPush)

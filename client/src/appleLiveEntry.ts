@@ -31,6 +31,7 @@ export type AppleEntryHost = {
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
+    terminalNative?: import('./sandboxTerminalTransport.ts').SandboxTerminalNative | null
 }
 
 const unavailable = 'Apple streaming HTTP is unavailable on this host.'
@@ -55,6 +56,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
+        terminalNative: host.terminalNative,
     })
 }
 

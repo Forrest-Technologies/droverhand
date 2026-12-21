@@ -67,7 +67,8 @@ const request = createAndroidEntryTransport({
                   connect: createAndroidCallConnect(socketModule),
               })
             : undefined,
-})
+        terminalNative: socketModule ?? null,
+    })
 configureTransport(request)
 if (live) {
     startAndroidPush(

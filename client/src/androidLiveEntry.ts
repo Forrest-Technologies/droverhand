@@ -19,6 +19,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
+    terminalNative?: import('./sandboxTerminalTransport.ts').SandboxTerminalNative | null
 }
 
 export type AndroidStreamingNative = {
@@ -78,6 +79,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
+        terminalNative: host.terminalNative,
     })
 }
 

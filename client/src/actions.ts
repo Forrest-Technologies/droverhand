@@ -60,6 +60,7 @@ export const implementedActions = [
     ...botEditorActions,
     ...botSandboxActions,
     ...sandboxManagementActions,
+    'sandboxTerminal',
     ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
@@ -225,6 +226,7 @@ async function dispatch(
         ...waitingResponseWrites,
         ...screenAccessActions,
         ...sandboxManagementActions,
+        'sandboxTerminal',
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...speechActions,
@@ -264,6 +266,7 @@ async function dispatch(
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (sandboxManagementActions.some(name => name === action)) return client.sandboxManagement(action, args)
     if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
+    if (action === 'sandboxTerminal') return client.sandboxTerminal(args)
     if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
