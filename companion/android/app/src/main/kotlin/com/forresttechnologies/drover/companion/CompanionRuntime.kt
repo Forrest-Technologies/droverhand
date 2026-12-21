@@ -25,6 +25,13 @@ import com.forresttechnologies.drover.companion.core.OfferedFolder
 import com.forresttechnologies.drover.companion.core.PhoneSettings
 import com.forresttechnologies.drover.companion.core.ScreenDriver
 import com.forresttechnologies.drover.companion.cellular.CellularCalls
+import com.forresttechnologies.drover.companion.core.PhoneGuide
+import com.forresttechnologies.drover.companion.core.shouldPauseForTouch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,7 +101,7 @@ object CompanionRuntime {
     private lateinit var safTree: SafFolderTree
 
     private var loopJob: Job? = null
-    private var activeJob: Job? = null
+    @Volatile private var activeJob: Job? = null
     private var activeApi: ConnectorApi? = null
     @Volatile private var connectorGeneration = 0L
     private var statusGeneration = 0L
@@ -109,6 +116,7 @@ object CompanionRuntime {
     fun init(context: Context) {
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
+        ScreenNotices.ensureChannels(appContext)
         tokenStore = KeystoreTokenStore(appContext)
         preferences = CompanionPreferences(appContext)
         safTree = SafFolderTree(appContext) { _state.value.settings.offeredFolder }
@@ -244,10 +252,19 @@ object CompanionRuntime {
         refreshSystemStatus()
     }
 
-    fun onPhysicalTouchDetected() {
+    fun onScreenInterrupted() {
+        // Android can interrupt accessibility feedback even when no bot holds the screen.
+        if (_state.value.activeBotLabel != null) setPaused(true)
+    }
+
+    fun onPhysicalTouchDetected(foregroundPackage: () -> String?) {
         val current = _state.value
-        if (!current.settings.pauseOnTouch || current.paused) return
-        if (current.activeBotLabel != null || current.consentPending) {
+        if (current.settings.shouldPauseForTouch(
+                controlling = current.activeBotLabel != null,
+                consentPending = current.consentPending,
+                foregroundPackage = foregroundPackage,
+            )
+        ) {
             setPaused(true)
         }
     }
@@ -497,63 +514,60 @@ object CompanionRuntime {
             executor = { job ->
                 val svc = ScreenService.current()
                 val generationStillCurrent = { generation == connectorGeneration }
-                val touchesScreen = job.kind.startsWith("screen_") &&
-                    job.kind != "screen_clipboard_read" &&
-                    job.kind != "screen_notifications"
-                val asksConsent = touchesScreen &&
-                    job.kind != "screen_windows" &&
-                    !_state.value.settings.fullAuto
-                val driver = svc?.phoneScreen
-                val observed = if (driver != null && asksConsent) {
+                val screenJob = job.kind.startsWith("screen_")
+                val observed = svc?.phoneScreen?.let { driver ->
                     object : ScreenDriver by driver {
                         override suspend fun requestConversationConsent(
                             conversationId: String,
                             botName: String,
                         ): Boolean {
-                            _state.update { it.copy(consentPending = true, activeBotLabel = null) }
+                            _state.update { it.copy(consentPending = true) }
                             try {
-                                val allowed = driver.requestConversationConsent(conversationId, botName)
-                                if (allowed && generationStillCurrent()) {
-                                    _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
-                                    ScreenNotices.showStatus(
-                                        appContext,
-                                        _state.value.paused,
-                                        "A bot is using this screen.",
-                                    )
-                                }
-                                return allowed
+                                return driver.requestConversationConsent(conversationId, botName)
                             } finally {
-                                _state.update { it.copy(consentPending = false) }
+                                if (generationStillCurrent()) _state.update { it.copy(consentPending = false) }
                             }
                         }
                     }
-                } else {
-                    driver
                 }
                 val router = CompanionJobRouter(
                     screen = observed,
                     folderJobs = folderJobs,
                     choicesProvider = { _state.value.settings.toScreenChoices() },
+                    onControl = {
+                        if (!generationStillCurrent() || isPaused()) throw CancellationException()
+                        val label = "A bot is using this screen."
+                        _state.update { it.copy(activeBotLabel = label) }
+                        ScreenNotices.showStatus(appContext, isPaused(), label)
+                    },
                 )
-                val running = scope.async {
-                    if (touchesScreen && !asksConsent && generationStillCurrent()) {
-                        _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
-                        if (svc != null) {
-                            ScreenNotices.showStatus(appContext, _state.value.paused, "A bot is using this screen.")
+                if (!screenJob || observed == null) {
+                    router.execute(job)
+                } else coroutineScope {
+                    // The heartbeat owns this work too. A cancelled claim must not outlive its prompt.
+                    val running = async(start = CoroutineStart.LAZY) {
+                        ScreenNotices.ensureChannels(appContext)
+                        if (!ScreenNotices.notificationsReady(appContext)) {
+                            refreshSystemStatus()
+                            FolderTreeJobs.error("Turn on screen status and permission notifications for DroverHand Companion.")
+                        } else {
+                            router.execute(job)
                         }
                     }
-                    router.execute(job)
-                }
-                activeJob = running
-                try {
-                    running.await()
-                } finally {
-                    if (activeJob === running) {
-                        activeJob = null
-                        if (touchesScreen && generationStillCurrent()) {
-                            _state.update { it.copy(activeBotLabel = null) }
-                            if (ScreenService.current() != null && _state.value.credential != null) {
-                                ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                    activeJob = running
+                    try {
+                        running.await()
+                    } catch (cancelled: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isPaused()) throw cancelled
+                        FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
+                    } finally {
+                        if (activeJob === running) {
+                            activeJob = null
+                            if (generationStillCurrent()) {
+                                _state.update { it.copy(activeBotLabel = null, consentPending = false) }
+                                // Restore Resume even if Android dismissed the ongoing notification.
+                                ScreenNotices.showStatus(appContext, isPaused(), null, requestedWhilePaused = true)
                             }
                         }
                     }

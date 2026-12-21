@@ -35,6 +35,12 @@ class ScreenQueueTests {
         val cleared = mutableListOf<String>()
         val consent = mutableListOf<Boolean>()
         var consentCalls = 0
+        var decision: Boolean? = null
+        var onConsent: () -> Unit = {}
+
+        override fun conversationDecision(conversationId: String): Boolean? =
+            if (conversationId == TALK) decision else null
+
         var treeReads = 0
         var onTree: (Int) -> String = { TREE }
         var onAction: suspend (String) -> Unit = {}
@@ -47,6 +53,7 @@ class ScreenQueueTests {
 
         override suspend fun requestConversationConsent(conversationId: String, botName: String): Boolean {
             consentCalls++
+            onConsent()
             return if (consent.isEmpty()) true else consent.removeAt(0)
         }
 
@@ -147,7 +154,10 @@ class ScreenQueueTests {
             return "Touched."
         }
 
-        override suspend fun open(target: String, choices: ScreenChoices): String = "Opened."
+        override suspend fun open(target: String, choices: ScreenChoices): String {
+            actions += "open:$target"
+            return "Opened."
+        }
 
         override suspend fun writeClipboard(text: String): String = "Copied."
 
@@ -161,6 +171,7 @@ class ScreenQueueTests {
 
     private class Harness(choices: ScreenChoices = ScreenChoices.Safe) {
         val screen = FakeScreen()
+        var controlStarts = 0
         var now = 0L
         var onSleep: () -> Unit = {}
         val router = CompanionJobRouter(
@@ -168,8 +179,86 @@ class ScreenQueueTests {
             folderJobs = null,
             choicesProvider = { choices },
             nowMs = { now },
+            onControl = { controlStarts++ },
             sleep = { milliseconds -> now += milliseconds; onSleep() },
         )
+    }
+
+    private suspend fun open(harness: Harness, kind: String = "screen_open") = harness.router.execute(
+        ConnectorJobAssignment(
+            id = "job-open",
+            claimId = "claim-open",
+            kind = kind,
+            request = ConnectorApi.wireJson.parseToJsonElement(
+                """{"conversation":"$TALK","bot":"Helper","app":"Mail"}""",
+            ),
+        ),
+    )
+
+    @Test
+    fun answeringPermissionAndChattingDoNotPauseControl() {
+        val settings = PhoneSettings()
+        assertFalse(settings.shouldPauseForTouch(false, false) { error("Idle") })
+        assertFalse(settings.shouldPauseForTouch(false, true) { error("Waiting") })
+        assertFalse(settings.shouldPauseForTouch(true, true) { error("Answering") })
+        for (pkg in listOf("ai.droverhand.client", "com.forresttechnologies.drover.companion", "com.android.systemui")) {
+            assertFalse(settings.shouldPauseForTouch(true, false) { pkg })
+        }
+        assertTrue(settings.shouldPauseForTouch(true, false) { null })
+        assertTrue(settings.copy(fullAuto = true).shouldPauseForTouch(true, false) { "example.mail" })
+        assertFalse(settings.copy(pauseOnTouch = false).shouldPauseForTouch(true, false) { "example.mail" })
+    }
+
+    @Test
+    fun listingWindowsDoesNotTakeControlAndOpenWaitsForApproval() = runTest {
+        val harness = Harness()
+        assertFalse(open(harness, "screen_windows").isError)
+        assertEquals(harness.controlStarts, 0)
+        assertEquals(harness.screen.consentCalls, 0)
+        harness.screen.onConsent = {
+            assertEquals(harness.controlStarts, 0)
+            assertTrue(harness.screen.actions.isEmpty())
+        }
+        assertFalse(open(harness).isError)
+        assertEquals(harness.screen.consentCalls, 1)
+        assertEquals(harness.controlStarts, 1)
+        assertEquals(harness.screen.actions, listOf("open:Mail"))
+        harness.screen.decision = true
+        assertFalse(open(harness).isError)
+        assertEquals(harness.screen.consentCalls, 1)
+    }
+
+    @Test
+    fun fullAutoSkipsPromptButRespectsRefusalAndPause() = runTest {
+        val harness = Harness(PhoneSettings(fullAuto = true).toScreenChoices())
+        harness.screen.paused = true
+        assertTrue(open(harness).isError)
+        harness.screen.paused = false
+        harness.screen.decision = false
+        assertTrue(open(harness).isError)
+        assertEquals(harness.controlStarts, 0)
+        harness.screen.decision = null
+        assertFalse(open(harness).isError)
+        assertEquals(harness.screen.consentCalls, 0)
+        assertEquals(harness.screen.actions, listOf("open:Mail"))
+    }
+
+    @Test
+    fun pauseOrLockDuringApprovalPreventsOpeningAndQueuedActions() = runTest {
+        for (pause in listOf(true, false)) {
+            val harness = Harness()
+            harness.screen.onConsent = {
+                if (pause) harness.screen.paused = true else harness.screen.locked = true
+            }
+            assertTrue(open(harness).isError)
+            harness.screen.paused = false
+            harness.screen.locked = false
+            val result = runQueue(harness, """[{"do":"click","element":"e12"}]""")
+            assertEquals(harness.screen.consentCalls, 2)
+            assertEquals(number(result, "ran"), 0)
+            assertEquals(harness.controlStarts, 0)
+            assertTrue(harness.screen.actions.isEmpty())
+        }
     }
 
     private suspend fun runQueue(

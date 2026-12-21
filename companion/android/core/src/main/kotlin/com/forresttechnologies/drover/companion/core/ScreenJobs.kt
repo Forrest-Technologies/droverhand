@@ -43,6 +43,7 @@ interface ScreenDriver {
     val isPaused: Boolean
     val phoneName: String
 
+    fun conversationDecision(conversationId: String): Boolean? = null
     suspend fun requestConversationConsent(conversationId: String, botName: String): Boolean
     suspend fun listWindows(choices: ScreenChoices): List<ScreenWindowInfo>
     suspend fun readTree(windowId: String, find: String?, choices: ScreenChoices): String
@@ -96,6 +97,7 @@ class CompanionJobRouter(
     private val choicesProvider: () -> ScreenChoices,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val onControl: () -> Unit = {},
 ) {
     private data class QueueEnd(val stop: String, val note: String?, val reason: String? = null)
 
@@ -147,11 +149,14 @@ class CompanionJobRouter(
         val conversationId = req.str("conversation").orEmpty()
         val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
 
-        if (choices.askForEachApp && kind != "screen_windows" && kind != "screen_notifications") {
-            val allowed = requestConsent(driver, conversationId, botName)
+        if (kind != "screen_windows" && kind != "screen_notifications") {
+            val allowed = hasConsent(driver, choices, conversationId, botName)
             if (!allowed) {
                 return FolderTreeJobs.error("You did not allow $botName to use ${driver.phoneName}.")
             }
+            if (driver.isPaused) return FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
+            if (driver.isLocked) return FolderTreeJobs.error(PhoneGuide.LOCKED_GUIDE_SENTENCE)
+            onControl()
         }
 
         return when (kind) {
@@ -277,7 +282,7 @@ class CompanionJobRouter(
         }
         val conversationId = req.str("conversation").orEmpty()
         val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
-        if (choices.askForEachApp && !requestConsent(driver, conversationId, botName)) {
+        if (!hasConsent(driver, choices, conversationId, botName)) {
             return actionOutcome(
                 false,
                 "You did not allow $botName to use ${driver.phoneName}.",
@@ -301,6 +306,7 @@ class CompanionJobRouter(
                     ConnectorRefusalCodes.NEEDS_PERSON,
                 )
             }
+            if (press == 0) onControl()
             summary = try {
                 driver.key(window, normalized, choices)
             } catch (cancelled: CancellationException) {
@@ -346,7 +352,7 @@ class CompanionJobRouter(
         }
         val conversationId = req.str("conversation").orEmpty()
         val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
-        val started = nowMs()
+        var started = nowMs()
         var ran = 0
         var ended: QueueEnd? = null
         for ((index, step) in spec.steps.withIndex()) {
@@ -354,29 +360,22 @@ class CompanionJobRouter(
                 ended = QueueEnd(ScreenQueueStops.TIMEOUT, PhoneGuide.QUEUE_TIME_SENTENCE)
                 break
             }
-            if (driver.isPaused) {
-                ended = QueueEnd(
-                    ScreenQueueStops.REFUSED,
-                    PhoneGuide.PAUSED_SENTENCE,
-                    ConnectorRefusalCodes.PAUSED,
-                )
-                break
-            }
-            if (ran > 0 && driver.isLocked) {
-                ended = QueueEnd(
-                    ScreenQueueStops.REFUSED,
-                    PhoneGuide.LOCKED_QUEUE_SENTENCE,
-                    ConnectorRefusalCodes.NEEDS_PERSON,
-                )
-                break
-            }
-            if (choices.askForEachApp && !requestConsent(driver, conversationId, botName)) {
+            ended = interruption(driver)
+            if (ended != null) break
+            if (!hasConsent(driver, choices, conversationId, botName)) {
                 ended = QueueEnd(
                     ScreenQueueStops.REFUSED,
                     "You did not allow $botName to use ${driver.phoneName}.",
                     ConnectorRefusalCodes.NEEDS_PERSON,
                 )
                 break
+            }
+            ended = interruption(driver)
+            if (ended != null) break
+            if (index == 0) {
+                // Waiting for the person is not time spent executing the queue.
+                started = nowMs()
+                onControl()
             }
             val failure = runQueueStep(driver, spec.window, step, index + 1, started, choices)
             if (failure != null) {
@@ -775,14 +774,23 @@ class CompanionJobRouter(
             isError = false,
         )
 
-    private suspend fun requestConsent(driver: ScreenDriver, conversationId: String, botName: String): Boolean =
-        try {
+    private suspend fun hasConsent(
+        driver: ScreenDriver,
+        choices: ScreenChoices,
+        conversationId: String,
+        botName: String,
+    ): Boolean {
+        // An explicit refusal still applies if the person later enables automatic access.
+        driver.conversationDecision(conversationId)?.let { return it }
+        if (!choices.askForEachApp) return true
+        return try {
             driver.requestConversationConsent(conversationId, botName)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             false
         }
+    }
 
     private fun okJson(element: JsonElement): LocalJobOutcome = LocalJobOutcome(result = element, isError = false)
 

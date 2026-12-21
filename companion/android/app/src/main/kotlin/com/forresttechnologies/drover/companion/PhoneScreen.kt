@@ -84,6 +84,9 @@ class PhoneScreen(
     override val phoneName: String
         get() = Build.MODEL?.takeIf { it.isNotBlank() } ?: "this phone"
 
+    override fun conversationDecision(conversationId: String): Boolean? =
+        ScreenNotices.decision(conversationId)
+
     override suspend fun requestConversationConsent(conversationId: String, botName: String): Boolean =
         ScreenNotices.requestConsent(service, conversationId, botName, phoneName)
 

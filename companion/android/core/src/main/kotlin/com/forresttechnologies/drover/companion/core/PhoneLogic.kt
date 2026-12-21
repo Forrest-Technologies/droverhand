@@ -70,6 +70,17 @@ data class PhoneSettings(
     )
 }
 
+/** Only a touch during control can take the phone back. Unknown foregrounds fail safe. */
+fun PhoneSettings.shouldPauseForTouch(
+    controlling: Boolean,
+    consentPending: Boolean,
+    foregroundPackage: () -> String?,
+): Boolean {
+    if (!pauseOnTouch || paused || !controlling || consentPending) return false
+    val foreground = foregroundPackage()
+    return foreground != "com.android.systemui" && ScreenLimits.limitFor(foreground) != ScreenAppLimit.ITSELF
+}
+
 object PhoneKeys {
     val supportedKeys: Set<String> = setOf(
         "enter",
