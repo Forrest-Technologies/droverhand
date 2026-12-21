@@ -782,12 +782,12 @@ export default function Chat({
             setSending(false)
         }
     }
-    async function control(action: string, call?: string, approve?: boolean) {
+    async function control(action: string, call?: string, approve?: boolean, approveFor15Minutes?: boolean) {
         if (sending) return
         setSending(true)
         setError('')
         try {
-            await request(action, { thread: id, run, call, approve })
+            await request(action, { thread: id, run, call, approve, ...(approveFor15Minutes ? { approveFor15Minutes } : {}) })
         } catch (e) {
             setError(failure(e))
         } finally {
@@ -1122,7 +1122,10 @@ export default function Chat({
                             <T kind="mono" one>
                                 {approval.toolName}
                             </T>
-                            <T>{approval.effect}</T>
+                            {approval.consent ? <T>{approval.consent}</T> : <T>{approval.effect}</T>}
+                            {approval.canApproveFor15Minutes && (
+                                <T kind="sub">The timer covers this action on this computer, across windows. It ends when this run stops or after 15 minutes.</T>
+                            )}
                             {!!approval.arguments && (
                                 <T kind="mono" select>
                                     {approval.arguments}
@@ -1140,6 +1143,13 @@ export default function Chat({
                                     disabled={sending}
                                     press={() => control('answer', approval.toolCallId, true)}
                                 />
+                                {approval.canApproveFor15Minutes && (
+                                    <Button
+                                        title="Approve for 15 minutes"
+                                        disabled={sending}
+                                        press={() => control('answer', approval.toolCallId, true, true)}
+                                    />
+                                )}
                             </View>
                         </View>
                     )}

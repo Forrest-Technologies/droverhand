@@ -6,13 +6,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 export ANDROID_HOME="$work" VERSION_CODE=18 PLAY_ACCESS_TOKEN=fixture
-export digest
-digest=$(printf 'ab%.0s' {1..32})
 tools=build-tools/37.0.0
 mkdir -p "$tools"
 cat > "$tools/apksigner" <<'EOF'
 #!/bin/bash
-echo "Signer #1 certificate SHA-256 digest: ${signer:-$digest}"
+echo "V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: 299480b09b54fc56742c1e309fcb4c49c1628e20a6557c5d5d9e3db9609e922b"
+echo "V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: c81088a4bcdc3ae98b91e81b911fdec2129ee63076aaa574cf8252630da0e26d"
+echo "V3.0 Signer: certificate SHA-256 digest: ${signer:-c39f7684781c9615e231d98b817061f09b35348e6be6f5a49e51473a97b3aa5b}"
+echo "Source Stamp Signer: certificate SHA-256 digest: 3257d599a49d2c961a471ca9843f59d341a405884583fc087df4237b733bbd6d"
 EOF
 cat > "$tools/aapt2" <<'EOF'
 #!/bin/bash
@@ -27,7 +28,7 @@ curl() {
         touch seen
         echo '{}'
       else
-        echo '{"generatedApks":[{"certificateSha256Hash":"'"$digest"'","generatedUniversalApk":{"downloadId":"one/two"}}]}'
+        echo '{"generatedApks":[{"generatedUniversalApk":{"downloadId":"one/two"}}]}'
       fi ;;
     */generatedApks/18/downloads/one%2Ftwo:download?alt=media) echo fixture ;;
     *) exit 1 ;;

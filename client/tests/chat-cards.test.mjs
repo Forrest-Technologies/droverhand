@@ -1203,3 +1203,16 @@ test('card answers use scoped SendMessage alone and reject a stale session or mi
     await assert.rejects(request('send', send), /Reload/)
     assert.equal(calls.filter(call => call.method === 'POST').length, 2)
 })
+
+test('only an eligible approval event offers timed access and exposes device consent', () => {
+    const live = liveRun()
+    const send = (seq, type, data) => applyRunEvent(live, { seq, type, runId: 'root', data: JSON.stringify(data) }, 'root')
+    send(1, 'tool.requested', { toolCallId: 'click', toolName: 'local.click', effect: 'ask' })
+    send(2, 'tool.approval_requested', { toolCallId: 'click', canApproveFor15Minutes: true, details: [{ name: 'consent', text: 'Screen access' }] })
+    send(3, 'tool.requested', { toolCallId: 'other', toolName: 'local.click', effect: 'ask' })
+    send(4, 'tool.approval_requested', { toolCallId: 'other' })
+    const [click, other] = activityOf(live).tools
+    assert.equal(click.canApproveFor15Minutes, true)
+    assert.equal(click.consent, 'Screen access')
+    assert.equal(other.canApproveFor15Minutes, undefined)
+})

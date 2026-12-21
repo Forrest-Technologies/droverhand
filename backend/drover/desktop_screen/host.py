@@ -34,6 +34,7 @@ from drover.desktop_screen.checks import (
     allowed_screen_apps,
     current_system,
 )
+from drover.desktop_screen.constants import WHOLE_SCREEN_ID
 from drover.desktop_screen.driver_source import ScreenSource
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.jobs import ScreenJobs
@@ -159,10 +160,7 @@ class DesktopScreenHost:
                 paused=status.paused if status is not None else False,
                 bot=status.bot if status is not None else None,
                 app=status.app if status is not None else None,
-                asking=tuple(
-                    ScreenAppRequest(waiting.request.id, waiting.question.bot, waiting.question.app)
-                    for waiting in self._asking
-                ),
+                asking=tuple(waiting.request for waiting in self._asking),
                 esc_stops=self._source.esc_stops,
                 problem=self._problem,
                 starting=self._starting,
@@ -498,7 +496,12 @@ class DesktopScreenHost:
 
     async def _ask(self, question: ScreenAppQuestion) -> ScreenAppAnswer:
         loop = asyncio.get_running_loop()
-        request = ScreenAppRequest(uuid.uuid4().hex, question.bot, question.app)
+        request = ScreenAppRequest(
+            uuid.uuid4().hex,
+            question.bot,
+            question.app,
+            bool(question.app_id) and question.app_id != WHOLE_SCREEN_ID,
+        )
         waiting = _Waiting(request, question, loop.create_future())
         with self._lock:
             self._asking.append(waiting)

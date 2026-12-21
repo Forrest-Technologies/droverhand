@@ -52,6 +52,7 @@ class Computer:
     allowed: bool
     bot_name: str
     agent: bool
+    recent_screen_action: bool = False
 
     def details(self) -> list[dict[str, str]]:
         details = []
@@ -78,9 +79,14 @@ class Computer:
 
 
 async def resolve(
-    work: TenantWork, run: UUID, name: str, arguments: Mapping[str, object]
+    work: TenantWork,
+    run: UUID,
+    name: str,
+    arguments: Mapping[str, object],
+    *,
+    timed_tool: UUID | None = None,
 ) -> Computer | None:
-    return await resolve_connection(work.connection, run, name, arguments)
+    return await resolve_connection(work.connection, run, name, arguments, timed_tool=timed_tool)
 
 
 async def resolve_connection(
@@ -88,6 +94,8 @@ async def resolve_connection(
     run: UUID,
     name: str,
     arguments: Mapping[str, object],
+    *,
+    timed_tool: UUID | None = None,
 ) -> Computer | None:
     scope = scope_of(name)
     requested = arguments.get("computer")
@@ -97,6 +105,20 @@ async def resolve_connection(
     rows = await connection.fetch(
         """SELECT c.id,c.name,b.name bot_name,root.trigger='schedule' routine,
                   h.audience_user_id<>root.principal_user_id shared,
+                  CASE WHEN $4::uuid IS NOT NULL AND r.id=root.id AND root.trigger='message'
+                    AND h.audience_user_id=root.principal_user_id AND $2='screen' THEN EXISTS(
+                      SELECT 1 FROM run_events e
+                      JOIN tool_calls tc ON tc.run_id=r.id AND tc.id::text=e.data->>'toolCallId'
+                      JOIN tools t ON t.id=tc.tool_id AND t.definition_hash=tc.tool_definition_hash
+                      JOIN connector_thread_approvals a ON a.connector_id=c.id AND a.thread_id=h.id
+                        AND a.bot_id=r.bot_id AND a.scope='screen'
+                      WHERE e.root_run_id=r.id AND e.run_id=r.id AND e.type='tool.approved'
+                        AND e.created_at>clock_timestamp()-interval '15 minutes'
+                        AND e.created_at>=greatest(c.paired_at,a.approved_at)
+                        AND e.data->>'screenActionComputer'=c.id::text
+                        AND tc.tool_id=$4 AND t.name=$3 AND tc.decided_by_user_id=r.principal_user_id
+                        AND tc.arguments->>'computer'=c.name
+                    ) ELSE false END recent_screen_action,
                   CASE WHEN c.platform='browser' AND $3='local.browser' THEN true
                        ELSE EXISTS(SELECT 1 FROM connector_thread_approvals a
                          WHERE a.connector_id=c.id AND a.thread_id=h.id AND a.bot_id=root.bot_id
@@ -131,6 +153,7 @@ async def resolve_connection(
         run,
         scope,
         canonical,
+        timed_tool,
     )
     if requested:
         rows = [
@@ -150,6 +173,7 @@ async def resolve_connection(
         row["approved"] or row["routine"],
         row["bot_name"],
         row["agent"],
+        row["recent_screen_action"],
     )
 
 

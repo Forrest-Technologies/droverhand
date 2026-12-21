@@ -105,7 +105,7 @@ The version code is the workflow run number plus the `version_code_offset` input
 
 After a successful push to `develop` reaches Play Internal, anyone can download `droverhand-play-<code>.apk` and its SHA-256 checksum from [GitHub Releases](https://github.com/Forrest-Technologies/droverhand/releases). Choose the matching `android-play-v0.1.0-internal.<code>` tag. This universal APK is signed by Google Play. Installing it directly does not enroll you in the Play test. Manual workflow runs do not create public prereleases.
 
-The workflow checks the Play certificate, package name and version code before publishing. If Play is still generating the APK or GitHub publishing fails, use **Re-run failed jobs** on that run to keep the same version code. The original bundle and locally signed APK stay out of GitHub Releases.
+The workflow verifies the APK signature, package name and version code. It compares the full set of app signing fingerprints with the deployment and both hybrid certificates from Play Console. When rotating keys, download the app signing certificates from Play Console and review their SHA-256 fingerprints in `tools/download-play-apk.sh` and its test fixture. If Play is still generating the APK or GitHub publishing fails, use **Re-run failed jobs** on that run to keep the same version code. The original bundle and locally signed APK stay out of GitHub Releases.
 
 ### Build it locally
 

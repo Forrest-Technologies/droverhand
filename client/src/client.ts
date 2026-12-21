@@ -123,6 +123,8 @@ export type Activity = {
         effect: string
         handoff?: import('./richHistory').Handoff
         card?: import('./agentCards').AgentCard
+        canApproveFor15Minutes?: boolean
+        consent?: string
     }[]
     ruleSuggestion?: RuleSuggestionNotice
 }
