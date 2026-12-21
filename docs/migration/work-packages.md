@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Commands use request and response. Screen input is non-exclusive.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The screens call sandboxTerminal and sandboxLiveScreen, which createApiTransport does not register yet. Browser checks used simulated streams. Real providers, devices and live transport remain open. This work is not in a published build.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.
 
 Check before closing:
@@ -155,7 +155,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Runs can take over from a snapshot and hand the screen back. Live streaming, exclusive control and device verification remain open.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Wave 57 adds a live screen on waiting runs, with snapshot fallback. The screen calls sandboxLiveScreen, which createApiTransport does not register yet. Browser checks used a simulated stream. Exclusive control against a live sandbox, real providers and devices remain open. This work is not in a published build.
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
 
 Check before closing:
@@ -289,7 +289,7 @@ Tracking: None. Related: [#413](https://github.com/Forrest-Technologies/droverha
 **Live calls and avatars.** Browser and Android get call media, and each host proves a call with a real provider.
 
 - [Call a bot and interrupt it](capabilities.md#callslive-audio): partial. Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
-- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
+- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Wave 55 adds browser and Android live avatar renderers. Avatar providers have not been checked with real accounts on the Python server. Physical devices remain untested. This work is not in a published build.
 
 Check before closing:
 
@@ -351,7 +351,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Wave 43 adds send shortcut and status preferences. Check hardware keyboards on devices.
-- [Themes added by an extension](capabilities.md#accountextension-themes): partial. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart.
+- [Themes added by an extension](capabilities.md#accountextension-themes): partial. Wave 56 applies validated type and motion tokens from accepted themes, with reading scale and reduced-motion overrides. Verify Appearance against a running server, native storage on restart, and devices. This work is not in a published build.
 - [Server status and health checks](capabilities.md#systemstatus): implemented. Check the rendered policy and health reports against a running server and on native devices.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. Wave 43 adds build details and notices. Verify notices in installed release builds.
 
