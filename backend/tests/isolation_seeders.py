@@ -783,6 +783,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "sandbox_id": seed.parent("sandboxes"),
             "user_id": seed.user,
             "session_id": uuid7(),
+            "viewer_id": uuid7(),
             "expires_at": now() + timedelta(seconds=20),
         },
     ),

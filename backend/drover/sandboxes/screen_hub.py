@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -49,9 +49,11 @@ class ScreenHub:
         self._clock = clock
         self._viewers: dict[UUID, Viewer] = {}
         self._task: asyncio.Task[None] | None = None
+        self._sends: set[asyncio.Task[None]] = set()
         self._kept = 0.0
         self._started = clock()
         self._idle_sent = False
+        self.stopped = False
         self.captures = 0
 
     @property
@@ -59,20 +61,20 @@ class ScreenHub:
         return len(self._viewers)
 
     async def attach(self, viewer: Viewer) -> None:
+        if self.stopped:
+            raise RuntimeError("This screen stream has ended.")
         if len(self._viewers) >= self._limit:
             raise OverflowError(f"{self._limit} people are already watching this screen.")
         self._viewers[viewer.key] = viewer
-        if self._task is None:
+        if self._task is None or self._task.done():
             self._started = self._clock()
             self._idle_sent = False
             self._task = asyncio.create_task(self._run())
 
     async def detach(self, key: UUID) -> None:
         self._viewers.pop(key, None)
-        if not self._viewers and self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+        if not self._viewers:
+            await self._stop()
 
     def touch(self, key: UUID) -> None:
         viewer = self._viewers.get(key)
@@ -86,16 +88,19 @@ class ScreenHub:
             return
         viewer.sending = True
         try:
-            while viewer.pending is not None:
+            while viewer.pending is not None and viewer.key in self._viewers:
                 payload = viewer.pending
                 viewer.pending = None
                 await viewer.send(payload)
+        except Exception:  # noqa: BLE001 - one viewer ending must not end the shared hub.
+            _LOG.info("A live sandbox screen viewer send ended.")
+            await self._drop(viewer, "The screen stream ended.")
         finally:
             viewer.sending = False
 
     async def _run(self) -> None:
         try:
-            while self._viewers:
+            while self._viewers and not self.stopped:
                 started = self._clock()
                 try:
                     picture = await self._capture()
@@ -108,12 +113,18 @@ class ScreenHub:
                 await self._maybe_keep()
                 await self._maybe_idle()
                 for viewer in list(self._viewers.values()):
-                    asyncio.create_task(self.offer(viewer, frame))
+                    self._spawn(self.offer(viewer, frame))
                 delay = self._interval - (self._clock() - started)
                 if delay > 0:
                     await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
+        finally:
+            self.stopped = True
+            self._task = None
+            pending = list(self._sends)
+            for send in pending:
+                send.cancel()
 
     async def _maybe_keep(self) -> None:
         now = self._clock()
@@ -146,13 +157,63 @@ class ScreenHub:
                 ),
             }
             for viewer in list(self._viewers.values()):
-                await viewer.send(notice)
+                self._spawn(self._notify(viewer, notice))
+
+    async def _notify(self, viewer: Viewer, notice: dict[str, object]) -> None:
+        try:
+            await viewer.send(notice)
+        except Exception:  # noqa: BLE001 - a stalled viewer is dropped; others keep watching.
+            _LOG.info("A live sandbox screen notice was not sent.")
+            await self._drop(viewer, "The screen stream ended.")
+
+    async def _drop(self, viewer: Viewer, problem: str) -> None:
+        if self._viewers.get(viewer.key) is not viewer:
+            return
+        self._viewers.pop(viewer.key, None)
+        try:
+            await viewer.close(problem)
+        except Exception:  # noqa: BLE001 - a closed socket cannot take the notice.
+            _LOG.info("A live sandbox screen viewer was not closed.")
+        if not self._viewers:
+            await self._stop()
 
     async def _close_all(self, problem: str) -> None:
         viewers = list(self._viewers.values())
         self._viewers.clear()
-        for viewer in viewers:
-            await viewer.close(problem)
+        self.stopped = True
+        await asyncio.gather(
+            *(self._close_one(viewer, problem) for viewer in viewers),
+            return_exceptions=True,
+        )
+
+    async def _close_one(self, viewer: Viewer, problem: str) -> None:
+        await viewer.close(problem)
+
+    async def _stop(self) -> None:
+        self.stopped = True
+        task = self._task
+        self._task = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        pending = list(self._sends)
+        for send in pending:
+            send.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def _spawn(self, work: Coroutine[object, object, None]) -> None:
+        task = asyncio.create_task(work)
+        self._sends.add(task)
+        task.add_done_callback(self._sends.discard)
+        task.add_done_callback(self._observe)
+
+    def _observe(self, task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            _LOG.info("A live sandbox screen viewer task ended.")
 
 
 class ScreenHubs:
@@ -164,15 +225,21 @@ class ScreenHubs:
 
     def put(self, space: UUID, sandbox: UUID, hub: ScreenHub) -> ScreenHub:
         current = self._hubs.get((space, sandbox))
-        if current is not None:
+        if current is not None and not current.stopped:
             return current
         self._hubs[(space, sandbox)] = hub
         return hub
 
-    async def drop_if_empty(self, space: UUID, sandbox: UUID) -> None:
-        hub = self._hubs.get((space, sandbox))
-        if hub is not None and hub.viewers == 0:
-            self._hubs.pop((space, sandbox), None)
+    async def drop_if_empty(self, space: UUID, sandbox: UUID, hub: ScreenHub | None = None) -> None:
+        current = self._hubs.get((space, sandbox))
+        if current is None or current.viewers:
+            return
+        if hub is not None and current is not hub:
+            return
+        self._hubs.pop((space, sandbox), None)
+
+    def reset(self) -> None:
+        self._hubs.clear()
 
 
 HUBS = ScreenHubs()

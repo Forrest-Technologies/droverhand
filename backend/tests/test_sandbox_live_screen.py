@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from drover.sandboxes.protocol import Picture
-from drover.sandboxes.screen_hub import ScreenHub, Viewer
+from drover.sandboxes.screen_hub import HUBS, ScreenHub, Viewer
 from drover.sandboxes.screen_wire import ScreenWireError, decode_frame, encode_frame, input_of
 
 
@@ -94,3 +94,124 @@ async def test_a_ninth_viewer_is_refused() -> None:
         await hub.attach(Viewer(uuid4(), send, closed))
     for key in keys:
         await hub.detach(key)
+
+
+async def test_a_failing_viewer_does_not_end_the_shared_hub() -> None:
+    captures = 0
+
+    async def capture() -> Picture:
+        nonlocal captures
+        captures += 1
+        return _png()
+
+    async def keep() -> None:
+        return None
+
+    hub = ScreenHub(capture, keep, updates_per_second=40, watch_seconds=30, viewers_limit=8)
+    seen: list[bytes] = []
+    closed_keys: list[str] = []
+
+    async def boom(payload: bytes | dict[str, object]) -> None:
+        del payload
+        raise RuntimeError("viewer send failed")
+
+    async def fast(payload: bytes | dict[str, object]) -> None:
+        if isinstance(payload, bytes):
+            seen.append(payload)
+
+    async def closed(problem: str) -> None:
+        closed_keys.append(problem)
+
+    failing = uuid4()
+    watching = uuid4()
+    await hub.attach(Viewer(failing, boom, closed))
+    await hub.attach(Viewer(watching, fast, closed))
+    await asyncio.sleep(0.1)
+    assert captures >= 1
+    assert seen
+    assert watching in hub._viewers
+    await hub.detach(watching)
+
+
+async def test_a_slow_idle_notice_does_not_stall_other_viewers() -> None:
+    captures = 0
+
+    async def capture() -> Picture:
+        nonlocal captures
+        captures += 1
+        return _png()
+
+    async def keep() -> None:
+        return None
+
+    hub = ScreenHub(capture, keep, updates_per_second=40, watch_seconds=2, viewers_limit=8)
+    seen: list[bytes] = []
+    held = asyncio.Event()
+
+    async def slow(payload: bytes | dict[str, object]) -> None:
+        if isinstance(payload, dict):
+            await held.wait()
+
+    async def fast(payload: bytes | dict[str, object]) -> None:
+        if isinstance(payload, bytes):
+            seen.append(payload)
+
+    async def closed(problem: str) -> None:
+        del problem
+
+    slow_key = uuid4()
+    fast_key = uuid4()
+    await hub.attach(Viewer(slow_key, slow, closed))
+    await hub.attach(Viewer(fast_key, fast, closed))
+    await asyncio.sleep(0.12)
+    assert captures >= 2
+    assert seen
+    held.set()
+    await hub.detach(slow_key)
+    await hub.detach(fast_key)
+
+
+async def test_a_stopped_hub_is_replaced_before_the_next_viewer_attaches() -> None:
+    captures = 0
+
+    async def capture() -> Picture:
+        nonlocal captures
+        captures += 1
+        if captures == 1:
+            raise RuntimeError("capture failed")
+        return _png()
+
+    async def keep() -> None:
+        return None
+
+    space, sandbox = uuid4(), uuid4()
+    first = ScreenHub(capture, keep, updates_per_second=20, watch_seconds=30, viewers_limit=8)
+    notices: list[str] = []
+
+    async def send(payload: bytes | dict[str, object]) -> None:
+        del payload
+
+    async def closed(problem: str) -> None:
+        notices.append(problem)
+
+    key = uuid4()
+    hub = HUBS.put(space, sandbox, first)
+    await hub.attach(Viewer(key, send, closed))
+    await asyncio.sleep(0.08)
+    assert first.stopped
+    replacement = ScreenHub(capture, keep, updates_per_second=20, watch_seconds=30, viewers_limit=8)
+    current = HUBS.put(space, sandbox, replacement)
+    assert current is replacement
+    seen: list[bytes] = []
+
+    async def watching(payload: bytes | dict[str, object]) -> None:
+        if isinstance(payload, bytes):
+            seen.append(payload)
+
+    next_key = uuid4()
+    await current.attach(Viewer(next_key, watching, closed))
+    await asyncio.sleep(0.08)
+    assert seen
+    await current.detach(next_key)
+    await HUBS.drop_if_empty(space, sandbox, current)
+    HUBS.reset()

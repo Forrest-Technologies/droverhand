@@ -69,6 +69,8 @@ def screen_routes(
         controlling = False
         inputs = 0
         window = time.monotonic()
+        attached = False
+        hub: ScreenHub | None = None
 
         async def send(value: bytes | dict[str, object]) -> None:
             async with writes, asyncio.timeout(5):
@@ -90,28 +92,47 @@ def screen_routes(
         async def keep() -> None:
             await runtime.watch_keep(sandbox, handle)
 
-        hub = HUBS.put(
-            space_id,
-            sandbox,
-            ScreenHub(
-                capture,  # type: ignore[arg-type]
-                keep,
-                updates_per_second=policy.limit("MaxSandboxScreenUpdatesPerSecond"),
-                watch_seconds=policy.limit("MaxSandboxWatchMinutes") * 60,
-                viewers_limit=policy.limit("MaxSandboxScreenViewers"),
-            ),
-        )
+        async def lose_control() -> None:
+            nonlocal controlling
+            controlling = False
+            viewer.control = False
+            await send({"type": "control", "on": False})
+
         viewer = Viewer(viewer_id, send, close_viewer)
         try:
-            await hub.attach(viewer)
-        except OverflowError as error:
-            await send({"type": "notice", "text": str(error)})
-            await websocket.close(code=1008)
-            return
-
-        await send({"type": "ready", "control": False})
-        last_check = time.monotonic()
-        try:
+            hub = HUBS.put(
+                space_id,
+                sandbox,
+                ScreenHub(
+                    capture,  # type: ignore[arg-type]
+                    keep,
+                    updates_per_second=policy.limit("MaxSandboxScreenUpdatesPerSecond"),
+                    watch_seconds=policy.limit("MaxSandboxWatchMinutes") * 60,
+                    viewers_limit=policy.limit("MaxSandboxScreenViewers"),
+                ),
+            )
+            try:
+                await hub.attach(viewer)
+            except OverflowError as error:
+                await send({"type": "notice", "text": str(error)})
+                await websocket.close(code=1008)
+                return
+            except RuntimeError:
+                hub = HUBS.put(
+                    space_id,
+                    sandbox,
+                    ScreenHub(
+                        capture,  # type: ignore[arg-type]
+                        keep,
+                        updates_per_second=policy.limit("MaxSandboxScreenUpdatesPerSecond"),
+                        watch_seconds=policy.limit("MaxSandboxWatchMinutes") * 60,
+                        viewers_limit=policy.limit("MaxSandboxScreenViewers"),
+                    ),
+                )
+                await hub.attach(viewer)
+            attached = True
+            await send({"type": "ready", "control": False})
+            last_check = time.monotonic()
             while True:
                 try:
                     message = await asyncio.wait_for(websocket.receive(), timeout=_CHECK_SECONDS)
@@ -124,15 +145,15 @@ def screen_routes(
                         raise Problem(401)
                     if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
                         raise Problem(403)
-                    await runtime.watch_open(bot_id)
+                    current_id, current = await runtime.watch_open(bot_id)
+                    if current_id != sandbox or current.provider_id != handle.provider_id:
+                        await close_viewer("The sandbox was paused or replaced.")
+                        break
                     if controlling and not await renew(
-                        pool, space_id, identity.user_id, sandbox, identity.session_id
+                        pool, space_id, identity.user_id, sandbox, viewer_id
                     ):
-                        controlling = False
-                        await send({"type": "control", "on": False})
+                        await lose_control()
                 if message is None:
-                    if controlling:
-                        await renew(pool, space_id, identity.user_id, sandbox, identity.session_id)
                     continue
                 if message["type"] == "websocket.disconnect":
                     break
@@ -156,6 +177,7 @@ def screen_routes(
                                 identity.user_id,
                                 sandbox,
                                 identity.session_id,
+                                viewer_id,
                             )
                             controlling = True
                             viewer.control = True
@@ -169,7 +191,7 @@ def screen_routes(
                                     space_id,
                                     identity.user_id,
                                     sandbox,
-                                    identity.session_id,
+                                    viewer_id,
                                 )
                             controlling = False
                             viewer.control = False
@@ -182,9 +204,13 @@ def screen_routes(
                         inputs += 1
                         if inputs > _MAX_INPUT_PER_SECOND:
                             raise ScreenWireError("Too much input was sent. Wait a moment.")
-                        if not controlling or not await holds(
-                            pool, space_id, identity.user_id, sandbox, identity.session_id
+                        if (
+                            not controlling
+                            or not await holds(pool, space_id, identity.user_id, sandbox, viewer_id)
+                            or not await renew(pool, space_id, identity.user_id, sandbox, viewer_id)
                         ):
+                            controlling = False
+                            viewer.control = False
                             raise SandboxRefusal(409, NOT_HELD)
                         action = input_of(body)
                         await runtime.input(
@@ -192,9 +218,9 @@ def screen_routes(
                             action,
                             operator=True,
                             session=identity.session_id,
+                            viewer=viewer_id,
                         )
                         hub.touch(viewer_id)
-                        await renew(pool, space_id, identity.user_id, sandbox, identity.session_id)
                         await send({"type": "ok"})
                         continue
                     raise ScreenWireError("That screen message could not be read.")
@@ -208,9 +234,13 @@ def screen_routes(
             _LOG.info("A live sandbox screen socket ended.")
         finally:
             if controlling:
-                await release(pool, space_id, identity.user_id, sandbox, identity.session_id)
-            await hub.detach(viewer_id)
-            await HUBS.drop_if_empty(space_id, sandbox)
+                try:
+                    await release(pool, space_id, identity.user_id, sandbox, viewer_id)
+                except Exception:  # noqa: BLE001 - cleanup still detaches the viewer.
+                    _LOG.info("A live sandbox screen lease was not released.")
+            if attached and hub is not None:
+                await hub.detach(viewer_id)
+                await HUBS.drop_if_empty(space_id, sandbox, hub)
 
     return router
 
