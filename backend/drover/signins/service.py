@@ -596,7 +596,7 @@ async def load_signed_in_provider(
                 model,
                 current.access_token,
                 responses_path="/codex/responses",
-                models_path="/codex/models",
+                models_path="/codex/models?client_version=0.159.3",
                 extra_headers={
                     "chatgpt-account-id": account,
                     "originator": "drover",
@@ -771,10 +771,11 @@ def _display_name(kind: SignInKind) -> str:
 def _tokens(value: object) -> OAuthTokens:
     if not isinstance(value, dict):
         raise ProviderError("The model sign-in could not be read.")
-    access = value.get("access_token")
-    refresh = value.get("refresh_token")
-    expires = value.get("expires_at")
-    label = value.get("account_label")
+    # ModelCredentials.Write used JsonSerializerDefaults.Web before the Python migration.
+    access = value.get("access_token", value.get("accessToken"))
+    refresh = value.get("refresh_token", value.get("refreshToken"))
+    expires = value.get("expires_at", value.get("expiresAt"))
+    label = value.get("account_label", value.get("accountLabel"))
     if not isinstance(access, str) or not access:
         raise ProviderError("The model sign-in has ended.")
     if refresh is not None and not isinstance(refresh, str):

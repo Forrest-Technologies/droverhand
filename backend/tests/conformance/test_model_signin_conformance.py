@@ -144,6 +144,7 @@ def _id_token(audience: str, nonce: str | None) -> str:
         "iss": "https://auth.openai.com",
         "aud": audience,
         "sub": "person-test-subject",
+        "https://api.openai.com/auth": {"chatgpt_account_id": "account-test"},
         "email": "person@example.test",
         "exp": int(time.time()) + 300,
     }

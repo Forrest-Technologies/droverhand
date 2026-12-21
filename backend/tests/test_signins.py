@@ -263,7 +263,7 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
             payload = (
                 base64.urlsafe_b64encode(
                     json.dumps(
-                        {"https://api.openai.com/auth.chatgpt_account_id": "account-1"}
+                        {"https://api.openai.com/auth": {"chatgpt_account_id": "account-1"}}
                     ).encode()
                 )
                 .rstrip(b"=")
@@ -278,7 +278,11 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
                         fields["client_id"],
                         "browser-nonce" if request.path.startswith("/api/") else None,
                     ),
-                    "scope": "openid chatgpt.tokens.use.direct",
+                    **(
+                        {"scope": "openid chatgpt.tokens.use.direct"}
+                        if request.path.startswith("/api/")
+                        else {}
+                    ),
                 }
             )
         raise web.HTTPNotFound()
