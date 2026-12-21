@@ -642,55 +642,6 @@ class Threads:
             raise Problem(400, "Write a message of up to 100000 characters.")
         if request_key is not None and payload_hash is None:
             raise RuntimeError("A request identity needs its payload hash")
-        try:
-            return await self._send_once(
-                thread,
-                text,
-                steer,
-                policy=policy,
-                settings=settings,
-                files=files,
-                quote=quote,
-                answer=answer,
-                refs=refs,
-                summary=summary,
-                request_key=request_key,
-                payload_hash=payload_hash,
-            )
-        except asyncpg.UniqueViolationError:
-            if request_key is None:
-                raise
-            return await self._send_once(
-                thread,
-                text,
-                steer,
-                policy=policy,
-                settings=settings,
-                files=files,
-                quote=quote,
-                answer=answer,
-                refs=refs,
-                summary=summary,
-                request_key=request_key,
-                payload_hash=payload_hash,
-            )
-
-    async def _send_once(
-        self,
-        thread: UUID,
-        text: str,
-        steer: bool,
-        *,
-        policy: Policy,
-        settings: FileSettings | None,
-        files: list[UUID] | None,
-        quote: Quote | None,
-        answer: Answer | None,
-        refs: list[Reference] | None,
-        summary: bool,
-        request_key: UUID | None,
-        payload_hash: bytes | None,
-    ) -> tuple[UUID, dict[str, object]]:
         replayed: tuple[asyncpg.Record, UUID, bool, bool, int] | None = None
         async with self.scope.begin() as work:
             db = work.connection
@@ -703,26 +654,39 @@ class Threads:
             # key in a new statement: READ COMMITTED rechecks the locked thread row, but
             # a join in that same command can miss the other transaction's insert.
             prior = None
-            if request_key is not None:
-                prior = await db.fetchrow(
-                    """SELECT payload_hash AS send_payload_hash, message_id AS send_message_id,
-                              run_id AS send_run_id
-                       FROM message_send_keys
-                       WHERE space_id=$1 AND audience_user_id=$2 AND thread_id=$3
-                         AND request_key=$4""",
-                    self.space,
-                    self.user,
-                    thread,
-                    request_key,
-                )
-            if prior is not None:
-                replayed = await self._replay_send(work, thread, prior, payload_hash)
-            if replayed is None:
+            if request_key is None:
                 active = await db.fetchrow(
                     """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs WHERE thread_id=$1
                        AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                     thread,
                 )
+            else:
+                state = await db.fetchrow(
+                    """SELECT active.id, active.principal_user_id, active.cancel_requested_at,
+                              active.last_event_seq, prior.payload_hash AS send_payload_hash,
+                              prior.message_id AS send_message_id, prior.run_id AS send_run_id
+                       FROM (SELECT $1::uuid AS thread_id) t
+                       LEFT JOIN LATERAL (
+                           SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs
+                           WHERE thread_id=t.thread_id AND parent_run_id IS NULL
+                             AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1
+                       ) active ON true
+                       LEFT JOIN message_send_keys prior
+                         ON prior.space_id=$2 AND prior.audience_user_id=$3
+                        AND prior.thread_id=t.thread_id AND prior.request_key=$4""",
+                    thread,
+                    self.space,
+                    self.user,
+                    request_key,
+                )
+                if state is None:
+                    raise RuntimeError("Missing send state")
+                active = state if state["id"] is not None else None
+                if state["send_message_id"] is not None:
+                    prior = state
+            if prior is not None:
+                replayed = await self._replay_send(work, thread, prior, payload_hash, active)
+            if replayed is None:
                 last = None
                 if not active:
                     if not await db.fetchval(
@@ -799,20 +763,28 @@ class Threads:
                         self.user,
                         policy.limit("InitiativeCheckMinutes"),
                     )
-                await db.execute(
-                    """UPDATE threads SET last_activity_at=clock_timestamp(),
-                    title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
-                    thread,
-                    bool(active),
-                    text.strip()[:80],
-                )
-                if request_key is not None:
+                if request_key is None:
                     await db.execute(
-                        """INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
-                           payload_hash,message_id,run_id) VALUES($1,$2,$3,$4,$5,$6,$7)""",
+                        """UPDATE threads SET last_activity_at=clock_timestamp(),
+                        title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
+                        thread,
+                        bool(active),
+                        text.strip()[:80],
+                    )
+                else:
+                    await db.execute(
+                        """WITH touched AS (
+                               UPDATE threads SET last_activity_at=clock_timestamp(),
+                               title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END
+                               WHERE id=$1 RETURNING id)
+                           INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
+                           payload_hash,message_id,run_id)
+                           SELECT $4,$5,$1,$6,$7,$8,$9 FROM touched""",
+                        thread,
+                        bool(active),
+                        text.strip()[:80],
                         self.space,
                         self.user,
-                        thread,
                         request_key,
                         payload_hash,
                         message,
@@ -859,6 +831,7 @@ class Threads:
         thread: UUID,
         row: asyncpg.Record,
         payload_hash: bytes | None,
+        active: asyncpg.Record | None,
     ) -> tuple[asyncpg.Record, UUID, bool, bool, int]:
         db = work.connection
         if payload_hash is None or row["send_payload_hash"] != payload_hash:
@@ -876,12 +849,6 @@ class Threads:
             or stored["author_user_id"] != self.user
         ):
             raise Problem(409, "This send can no longer be returned.")
-        active = await db.fetchrow(
-            """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs
-               WHERE thread_id=$1 AND parent_run_id IS NULL
-               AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
-            thread,
-        )
         await work.commit()
         author_can_steer = bool(
             active
