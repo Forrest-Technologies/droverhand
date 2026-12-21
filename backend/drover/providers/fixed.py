@@ -175,6 +175,40 @@ class FixedProviderClient(
         await self.aclose()
 
 
+# Existing connections can run before the next catalog refresh. Defaults from
+# openai/codex@219674a394f68f29af6b2a10225c5bd176c9b74c, codex-rs/models-manager/models.json.
+_PLAN_LEVELS = {"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+_PLAN_DEFAULTS = {
+    "gpt-6.3-astra": "low",
+    "gpt-6.2-sol": "low",
+    "gpt-6.2-astra": "low",
+    "gpt-6-astra": "low",
+    "gpt-6.1-sol": "low",
+    "gpt-6.1-terra": "low",
+    "gpt-6-sol": "medium",
+    "gpt-6-luna": "medium",
+    "gpt-5.6-sol": "low",
+    "gpt-5.6-terra": "medium",
+    "gpt-5.6-luna": "medium",
+    "gpt-5.5": "medium",
+}
+
+
+def plan_default_effort(model: str, capabilities: Mapping[str, object]) -> str | None:
+    """An omitted effort can itself be rejected. Honor the effective catalog, including overrides."""
+    if capabilities.get("reasoning") is False:
+        return None
+    levels = capabilities.get("reasoning_efforts")
+    default = capabilities.get("default_reasoning_effort") or _PLAN_DEFAULTS.get(model)
+    if not isinstance(default, str) or default not in _PLAN_LEVELS:
+        return None
+    if isinstance(levels, list) and not any(
+        isinstance(level, str) and level.lower() == default for level in levels
+    ):
+        return None
+    return default
+
+
 class OpenAIResponsesClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-openai"
     PIPELINE = "openai"
@@ -192,6 +226,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         retry_rate_limits: bool = True,
         breaker: CircuitBreaker | None = None,
         plan: Plan | None = None,
+        default_effort: str | None = None,
     ) -> None:
         if breaker is None and not retry_rate_limits:
             breaker = breaker_for("openai-plan", transport.url("/"), time.monotonic)
@@ -202,6 +237,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         self._retry_rate_limits = retry_rate_limits
         # ResponsesRules: None is a key's whole wire; a plan streams every call and is shaped as it requires.
         self._plan = plan
+        self._default_effort = default_effort
         self._summary_refused = False
         self._effort_refused = False
 
@@ -225,8 +261,9 @@ class OpenAIResponsesClient(FixedProviderClient):
         body = _responses_body(
             self.model, messages, options, stream=stream, summary=not self._summary_refused
         )
-        effort = options.get("reasoning_effort")
-        if effort and not self._effort_refused:
+        effort = None if self._effort_refused else options.get("reasoning_effort")
+        effort = effort or self._default_effort
+        if effort:
             body["reasoning"] = {**_object(body.get("reasoning")), "effort": effort}
         return body if self._plan is None else _plan_body(body, self._plan)
 
@@ -248,7 +285,12 @@ class OpenAIResponsesClient(FixedProviderClient):
                 self._effort_refused |= refused.field == "effort"
                 retry = request.copy()
                 retry.pop("reasoning")
-                if not self._effort_refused and "effort" in reasoning:
+                if refused.field == "effort":
+                    if self._default_effort == reasoning.get("effort"):
+                        self._default_effort = None
+                    if self._default_effort:
+                        retry["reasoning"] = {"effort": self._default_effort}
+                elif "effort" in reasoning:
                     retry["reasoning"] = {"effort": reasoning["effort"]}
                 response = await stack.enter_async_context(super()._send(method, path, retry))
             yield response
@@ -878,7 +920,15 @@ def _plan_models(body: object) -> Sequence[ModelInfo]:
                         and effort.strip()
                     )
                 )
-            listed.append(ModelInfo(slug, reasoning_efforts=efforts))
+            raw_default = model.get("default_reasoning_level")
+            default = raw_default.strip().lower() if isinstance(raw_default, str) else None
+            if default not in _PLAN_LEVELS:
+                default = None
+            if efforts is None and default:
+                efforts = (default,)
+            listed.append(
+                ModelInfo(slug, reasoning_efforts=efforts, default_reasoning_effort=default)
+            )
     return listed
 
 

@@ -863,13 +863,14 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
     model = _Model()
     async with _serving(model) as origin:
         client = await load_signed_in_provider(
-            app_pool, vault, DEFAULT, space, owner.user_id, connection, "example"
+            app_pool, vault, DEFAULT, space, owner.user_id, connection, "gpt-6.2-sol"
         )
         await _aim(client, origin)
         async with client:
             reply = await client.get_response(_HELLO)
             assert reply.text == "Hi."
         assert model.keys == [access]
+        assert model.bodies[-1]["reasoning"]["effort"] == "low"
 
     async def catalog(request: web.Request) -> web.Response:
         assert request.headers["chatgpt-account-id"] == "account-1"
@@ -881,6 +882,7 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
                     {
                         "slug": "example",
                         "visibility": "list",
+                        "default_reasoning_level": "low",
                         "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
                     }
                 ]
@@ -916,6 +918,11 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
             prefix = f"/api/spaces/{space}"
             thread = (await http.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
             assert result.json()["models"][0]["capabilities"]["reasoningEfforts"] == ["low", "high"]
+            async with await load_signed_in_provider(
+                app_pool, vault, DEFAULT, space, owner.user_id, connection, "example"
+            ) as refreshed:
+                assert (await refreshed.get_response(_HELLO)).text == "Hi."
+            assert model.bodies[-1]["reasoning"]["effort"] == "low"
             chosen = await http.put(
                 f"{prefix}/threads/{thread}/model", json={"reasoningEffort": "HIGH"}
             )
@@ -928,7 +935,7 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
                 await database.fetchval("SELECT status FROM runs WHERE id=$1::uuid", run)
                 == "completed"
             )
-            assert model.keys == [access, access]
+            assert model.keys == [access, access, access]
             assert model.bodies[-1]["reasoning"] == {"summary": "auto", "effort": "high"}
     finally:
         await runner.cleanup()

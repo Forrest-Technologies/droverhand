@@ -25,6 +25,7 @@ from drover.providers import (
     ProviderError,
 )
 from drover.providers.failures import ProviderFailure
+from drover.providers.fixed import plan_default_effort
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
 from drover.providers.transport import SecureTransport
 from drover.signins.protocols import (
@@ -487,14 +488,17 @@ async def load_signed_in_provider(
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     async with scope.begin() as work:
         row = await work.connection.fetchrow(
-            """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label
+            """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label,
+                        m.capabilities || coalesce(m.operator_capabilities, '{}'::jsonb) AS model_facts
                  FROM model_connections c
                  JOIN model_connection_credentials s ON s.model_connection_id=c.id
+                 LEFT JOIN model_catalog m ON m.model_connection_id=c.id AND m.model=$4
                 WHERE c.id=$1 AND c.kind=ANY($3::text[]) AND c.status='ready'
                   AND s.audience_user_id=$2""",
             connection_id,
             user_id,
             SIGN_IN_KINDS,
+            model,
         )
         if row is None or (row["status"] == "needs_sign_in" and row["account_label"] is None):
             # A row kept after a sign-out holds no account label: the person is not signed in.
@@ -588,6 +592,7 @@ async def load_signed_in_provider(
             current.access_token,
         )
     if kind == "openai_signin":
+        default_effort = plan_default_effort(model, json.loads(row["model_facts"] or "{}"))
         if current.details.get("flow") == "code":
             account = current.details.get("account_id")
             if account is None:
@@ -605,6 +610,7 @@ async def load_signed_in_provider(
                     "OpenAI-Beta": "responses=experimental",
                 },
                 plan="code",
+                default_effort=default_effort,
             )
         return RenewingResponsesClient(
             token,
@@ -612,6 +618,7 @@ async def load_signed_in_provider(
             model,
             current.access_token,
             plan="browser",
+            default_effort=default_effort,
         )
     if kind == "anthropic_signin":
         settings = _runner_settings()

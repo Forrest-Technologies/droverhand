@@ -218,7 +218,7 @@ Notes:
   bot's default. A connection change waits until the conversation has no active run.
 - `threads.reasoning_effort` and `threads.web_search` are the conversation's own effort and web search, and a
   conversation stored before they existed has neither. `null` follows the bot's setting. For the effort, an empty
-  string is the model's own default (no effort is sent) and any other value is one level. `web_search` is `off`,
+  string is the model's own default (sent explicitly when known for a signed-in plan) and any other value is one level. `web_search` is `off`,
   `automatic` or `on` (`ck_threads_web_search`). The application role may update both columns, by column like the
   others. A choice stores the whole state: `PUT .../threads/{threadId}/model` takes the model, its connection, the
   effort and the web search together, and all of them null resets the conversation to the bot's own. The server
