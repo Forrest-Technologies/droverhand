@@ -2,7 +2,7 @@ import { NativeEventEmitter, NativeModules, Linking } from 'react-native'
 const native = NativeModules.Drover
 const events = new NativeEventEmitter(native)
 // The native picker supplies attachments. Browser drops and paste are scoped to its own text field.
-export function composerTransfers(_receive: (ticket?: number, problem?: string) => void) {
+export function composerTransfers(_receive: (ticket?: number, problem?: string) => void, _field?: unknown) {
     return () => {}
 }
 export async function copyText(text: string): Promise<void> {

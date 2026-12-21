@@ -1,8 +1,8 @@
 # Chat attachment handler
 
-Shared upload, download, and preview for conversation files. `createApiTransport` now maps `attach`, `detach`, and `preview`. Download and HTML preview stay methods on `createDroverClient`, because the pilot inventory has no action for them.
+Shared upload, download, and preview for conversation files. `createApiTransport` maps `attach`, `detach`, `preview`, `saveAttachment`, and `openHtmlPreview`.
 
-Screens keep calling `attach`, `detach`, and `preview`. They never see a bearer, cookie, antiforgery token, or `authorize`. The transport resolves a picked file through injected host file operations, then calls `createAttachmentHandlers`. Do not send file bytes through `sendHttp` or `session.request`: both JSON-encode the body.
+Screens never see a bearer, cookie, antiforgery token, or `authorize`. The transport resolves a picked file through injected host file operations, then calls `createAttachmentHandlers`. Do not send file bytes through `sendHttp` or `session.request`: both JSON-encode the body.
 
 ## Host wiring
 
@@ -20,7 +20,7 @@ const request = createApiTransport({
 
 `files.pick` opens the host picker. Return `null` when the person cancels. Return `{ problem }` when the host cannot read the file. Otherwise return a `ScopedFileHandle`. `ticket` stays with the host and is not read by the handler. `files.save` is optional; `downloadAttachment` still returns the bytes.
 
-A browser host can wrap `File` the same way. An Android live host must turn `pickAndroidFile` into a handle that can `read` the staged bytes; the sample fixture transport is unchanged and still owns sample `attach`.
+The browser composer accepts one file per paste or drop on its text field. A one-use ticket expires when the transfer event returns, including if the composer is busy. Plain text uses normal editing. Attach file opens the picker on all hosts. An Android live host must turn `pickAndroidFile` into a handle that can `read` the staged bytes; the sample fixture transport is unchanged and still owns sample `attach`.
 
 The bounded fetch adapter pulls `UploadBody.next`, sets `Content-Length` when the host allows it, leaves redirects manual, and stops a download at the caller's byte limit.
 
@@ -34,7 +34,7 @@ if (chatAttachmentActions.some((name) => name === action)) {
 }
 ```
 
-Download, HTML preview, and cancel are client methods, not screen actions:
+The lower-level client also exposes these methods.
 
 ```ts
 await client.downloadAttachment(file)
@@ -93,7 +93,11 @@ The shared session authorizes file operations for the captured origin, user, spa
 
 `detach` args are `{ account, space, file }` and DELETE `/api/spaces/{spaceId}/files/{fileId}`.
 
-`preview` args are `{ account, space, file, kind }`. `kind` is ignored; the server decides. A `project` value is rejected so project files stay on the pilot gateway. The result is the existing screen shape: an image data URI, `{ text, cut }`, or `null`.
+`preview` args are `{ account, space, file, kind }`. `kind` is ignored; the server decides. Chat and project members use the same file-id endpoint. A non-null refusal suppresses the preview. The viewer displays bounded text, images or up to ten PDF pages of extracted text or PNG scans.
+
+`saveAttachment` passes the bounded original to `files.save` and returns only a file id. Cancel or close stops an outstanding download before handoff. Project downloads still use `downloadProjectFile`.
+
+`openHtmlPreview` is browser-only. The viewer requires a credentialless sandboxed iframe and loads the validated single-use address with no referrer. Closing the viewer revokes the grant in its original scope even if the grant arrived after close. See [ADR 0017](../docs/adr/0017-preview-untrusted-files-by-type.md).
 
 `downloadAttachment` is GET `?download=true`. The host saves `bytes`. It must not navigate the app origin to the file URL. Inline `text/html` is refused.
 
@@ -141,5 +145,4 @@ The Apple development host compiles `client/apple/Files/DroverFiles.mm` and pass
 
 - Android live entry passes `createAndroidFileOperations` and `createAndroidAttachmentFetch`. Sample fixture `attach` is unchanged.
 - Apple uploads use `appleAttachmentFetch`, which sends exact bytes through `DroverHttp` and does not cast `appleFetch` to a binary platform fetch.
-- Browser drop and paste still need a host `files.pick` (or a drop path that returns a handle).
-- `choosePortrait`, project files, and `picture` stay on the pilot gateway.
+- Native hosts use the picker for attachments and show a save fallback for HTML. The host save implementations stage files locally. Device export and share sheets require separate platform verification.

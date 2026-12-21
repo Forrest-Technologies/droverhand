@@ -42,6 +42,7 @@ from drover.sandboxes import (
     retire_live_for_owners,
     sandbox_tools,
 )
+from drover.sandboxes.sizes import refused_size
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import ensure_search_tool, search_tools
 
@@ -866,6 +867,18 @@ class Bots:
                     desktop and not self.policy.enabled("AllowDesktopSandboxes")
                 ):
                     raise BotProblem("This server does not allow those sandbox settings.")
+            if request.sandboxSettings is not None:
+                idle = request.sandboxSettings.idleTimeoutMinutes
+                maximum_idle = self.policy.limit("MaxSandboxIdleMinutes")
+                if idle is not None and not 1 <= idle <= maximum_idle:
+                    raise BotProblem(f"Choose an idle time from 1 to {maximum_idle} minutes.")
+                refused = refused_size(
+                    sandbox_settings,
+                    self.sandbox.capabilities if self.sandbox else None,
+                    self.policy,
+                )
+                if refused:
+                    raise BotProblem(refused)
             voice = row["voice"]
             if "voice" in request.model_fields_set:
                 voice = None

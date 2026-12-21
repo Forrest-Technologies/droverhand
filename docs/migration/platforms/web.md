@@ -6,55 +6,33 @@ Browser build served by the server. From source on develop.
 
 Shared features use one implementation. Host evidence is blank where nobody recorded a check on Web itself.
 
-49 of 91 capabilities have a gap here.
+27 of 91 capabilities have a gap here.
 
 ## Gaps
 
 | Capability | State | What is missing | Work package |
 | --- | --- | --- | --- |
-| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Missing | Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices. | [first-run](../work-packages.md#first-run) |
 | [Create an account where registration is open](../capabilities.md#accessregistration) | Missing | Server operations only. The old client had no screen either, so this is new work, not a regression. | [accounts](../work-packages.md#accounts) |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | Missing | Server operations only. The old client had no screen either. | [accounts](../work-packages.md#accounts) |
-| [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | Missing | Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open. | [computers-page](../work-packages.md#computers-page) |
-| [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | Missing | Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox. | [chat-cards](../work-packages.md#chat-cards) |
-| [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts. | [chat-cards](../work-packages.md#chat-cards) |
-| [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation. | [chat-cards](../work-packages.md#chat-cards) |
-| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices. | [chat-cards](../work-packages.md#chat-cards) |
-| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices. | [chat-cards](../work-packages.md#chat-cards) |
+| [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | Partial | Runs can take over from a snapshot and hand the screen back. Live streaming, exclusive control and device verification remain open. | [computers-page](../work-packages.md#computers-page) |
+| [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations. | [chat-cards](../work-packages.md#chat-cards) |
+| [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual. | [chat-cards](../work-packages.md#chat-cards) |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not. | [settings-status](../work-packages.md#settings-status) |
-| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3. | [spoken-messages](../work-packages.md#spoken-messages) |
-| [Dictate a message](../capabilities.md#chatdictation) | Missing | Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately. | [spoken-messages](../work-packages.md#spoken-messages) |
-| [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save. | [files-projects](../work-packages.md#files-projects) |
-| [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | The composer transfer hook does nothing on every host. | [sharing](../work-packages.md#sharing) |
+| [Read a reply aloud](../capabilities.md#chatread-aloud) | Partial | Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3. | [spoken-messages](../work-packages.md#spoken-messages) |
+| [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Wave 38 lacked PDF, isolated HTML and attachment saves. Wave 40 adds these on the branch. Native hosts offer saving instead of isolated HTML. Device checks remain open. | [files-projects](../work-packages.md#files-projects) |
+| [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker. | [sharing](../work-packages.md#sharing) |
 | [Send content into DroverHand from another app](../capabilities.md#filesshare-in) | Missing | Never existed in the browser (#608). | [sharing](../work-packages.md#sharing) |
 | [Share a file through the system sheet](../capabilities.md#filesshare-out) | Missing | No host offers the system share sheet. The old sheet was Android only; other systems saved the file. | [sharing](../work-packages.md#sharing) |
-| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server. | [files-projects](../work-packages.md#files-projects) |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Saving keeps the stored values. React shows only some of them. | [bot-extras](../work-packages.md#bot-extras) |
-| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Verify native file selection and saving with the Wave 31 Crew controls. | [bot-extras](../work-packages.md#bot-extras) |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges. | [bot-extras](../work-packages.md#bot-extras) |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Server operations only. The old client had no screen either. | [space-automation](../work-packages.md#space-automation) |
-| [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Saving keeps the stored size. React neither shows nor changes it. | [sandbox](../work-packages.md#sandbox) |
-| [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices. | [first-run](../work-packages.md#first-run) |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures. | [space-automation](../work-packages.md#space-automation) |
-| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting. | [push](../work-packages.md#push) |
-| [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | React shows sandbox settings, not whether the machine runs. | [sandbox](../work-packages.md#sandbox) |
-| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control. | [sandbox](../work-packages.md#sandbox) |
-| [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Server operations only. The old client had no screen either. | [sandbox](../work-packages.md#sandbox) |
-| [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification. | [computers-page](../work-packages.md#computers-page) |
-| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | Verify sign-in and repository permissions with live Git accounts and on native devices. | [git](../work-packages.md#git) |
-| [Rules for every bot in a space](../capabilities.md#spacerules) | Missing | Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates. | [space-automation](../work-packages.md#space-automation) |
-| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Verify paging and member turn-off with multiple live accounts and on native devices. | [space-automation](../work-packages.md#space-automation) |
-| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery. | [space-automation](../work-packages.md#space-automation) |
-| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Verify Wave 32 samples on native devices and key management with live avatar services. | [models-admin](../work-packages.md#models-admin) |
-| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Verify the space editor and conflicting saves against a running server and check native navigation with a draft. | [space-automation](../work-packages.md#space-automation) |
-| [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation. | [models-admin](../work-packages.md#models-admin) |
-| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write. | [models-admin](../work-packages.md#models-admin) |
-| [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Wave 6 adds settings under Connections. Verify with a live provider and paired computer. | [models-admin](../work-packages.md#models-admin) |
-| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method. | [tools-admin](../work-packages.md#tools-admin) |
-| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Verify provider tests and cellular voice with a live phone service and on devices. | [tools-admin](../work-packages.md#tools-admin) |
-| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Verify native file selection and connections to a live extension service. | [tools-admin](../work-packages.md#tools-admin) |
-| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. | [settings-status](../work-packages.md#settings-status) |
-| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Check the rendered policy and health reports against a running server and on native devices. | [settings-status](../work-packages.md#settings-status) |
+| [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider. | [sandbox](../work-packages.md#sandbox) |
+| [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Wave 41 adds manual status refresh and Git access details. Continuous updates remain open. | [sandbox](../work-packages.md#sandbox) |
+| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Partial | Wave 41 adds lifecycle controls, commands and screen input. Commands use request and response. Screen input is non-exclusive. | [sandbox](../work-packages.md#sandbox) |
+| [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox. | [sandbox](../work-packages.md#sandbox) |
+| [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification. | [computers-page](../work-packages.md#computers-page) |
+| [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Searchable presets and personal sign-in are on develop. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation. | [models-admin](../work-packages.md#models-admin) |
+| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | The shared editor is on develop. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method. | [tools-admin](../work-packages.md#tools-admin) |
+| [Themes added by an extension](../capabilities.md#accountextension-themes) | Partial | The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart. | [settings-status](../work-packages.md#settings-status) |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices. | [settings-status](../work-packages.md#settings-status) |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app. | [navigation](../work-packages.md#navigation) |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Partial | Chromium captured synthetic audio and interrupted playback over a loopback socket. Other browsers and live providers remain untested. | [calls](../work-packages.md#calls) |
@@ -66,6 +44,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 
 | Capability | State | Evidence for the feature | Host evidence |
 | --- | --- | --- | --- |
+| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Implemented | Running server |  |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | Implemented | Running server |  |
 | [Choose a server on a device](../capabilities.md#accessserver-choice) | Not applicable | Sample in an app |  |
 | [Switch between spaces](../capabilities.md#accessspaces) | Implemented | Offline tests |  |
@@ -82,15 +61,22 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Formatted replies, code, tables, links and quotes](../capabilities.md#chatrich-reply) | Implemented | Sample in an app |  |
 | [Follow tools, runs and their detail](../capabilities.md#chatactivity) | Implemented | Running server |  |
 | [Answer a tool approval](../capabilities.md#chatapprovals) | Implemented | Offline tests |  |
+| [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | Implemented | Sample in an app |  |
+| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Implemented | Sample in an app |  |
+| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Implemented | Sample in an app |  |
+| [Dictate a message](../capabilities.md#chatdictation) | Implemented | Running server |  |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Offline tests |  |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Offline tests |  |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Offline tests |  |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Running server |  |
+| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Implemented | Running server |  |
 | [See the crew and its tree](../capabilities.md#botslist) | Implemented | Running server |  |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Sample in an app |  |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Sample in an app |  |
+| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Implemented | Running server |  |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Sample in an app |  |
 | [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Sample in an app |  |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | Implemented | Sample in an app |  |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Offline tests |  |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Sample in an app |  |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | Implemented | Sample in an app |  |
@@ -101,10 +87,24 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | Implemented | Sample in an app |  |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | Implemented | Sample in an app |  |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Sample in an app |  |
+| [Meet the first bot](../capabilities.md#botsonboarding) | Implemented | Sample in an app |  |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Implemented | Running server |  |
+| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Implemented | Running server |  |
+| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Implemented | Sample in an app |  |
 | [Approval levels for a space](../capabilities.md#spaceapprovals) | Implemented | Sample in an app |  |
 | [Shared instructions and reply style](../capabilities.md#spaceinstructions) | Implemented | Sample in an app |  |
+| [Rules for every bot in a space](../capabilities.md#spacerules) | Implemented | Sample in an app |  |
+| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Implemented | Sample in an app |  |
+| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Implemented | Sample in an app |  |
+| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Implemented | Sample in an app |  |
+| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Implemented | Sample in an app |  |
+| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Running server |  |
+| [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Sample in an app |  |
+| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Implemented | Sample in an app |  |
+| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Implemented | Running server |  |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Sample in an app |  |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Offline tests |  |
+| [Server status and health checks](../capabilities.md#systemstatus) | Implemented | Running server |  |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Sample in an app |  |
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | None |  |
 | [Browser app served by the server](../capabilities.md#hostweb-bundle) | Implemented | Running server | Running server |

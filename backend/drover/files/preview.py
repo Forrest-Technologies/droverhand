@@ -6,6 +6,7 @@ import html
 import re
 import secrets
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from uuid import UUID
@@ -125,6 +126,8 @@ _CSS = {
     "word-spacing",
 }
 _VOID = {"br", "hr", "img", "col"}
+# Integer values from the frozen NativePreviewRefusal enum on the ASP.NET wire.
+_REFUSAL_WIRE = {"unsupported": 0, "tooLarge": 1, "malformed": 2, "tooComplex": 3}
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +212,16 @@ def native_preview(content: bytes, content_type: str) -> dict[str, object | None
     if content_type == "application/pdf" and len(content) > 1024 * 1024:
         return {**empty, "refusal": "tooLarge"}
     return {**empty, "refusal": "unsupported"}
+
+
+def native_preview_wire(preview: Mapping[str, object | None]) -> dict[str, object | None]:
+    """Map an internal preview refusal onto the frozen integer HTTP contract."""
+    refusal = preview["refusal"]
+    if refusal is None:
+        return dict(preview)
+    if not isinstance(refusal, str) or refusal not in _REFUSAL_WIRE:
+        raise ValueError("Unknown native preview refusal")
+    return {**preview, "refusal": _REFUSAL_WIRE[refusal]}
 
 
 # Rust candidate: tokenizing and re-serializing HTML in html.parser costs about 75 ms of CPU

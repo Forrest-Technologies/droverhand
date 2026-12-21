@@ -36,12 +36,12 @@ class RegisterTest(unittest.TestCase):
             self.assertEqual(label, register.TESTED[item["tested"]])
 
     def test_a_gap_needs_a_package_and_an_explanation(self):
-        del capability(self.inventory, "git.connections")["gap"]
-        self.assertReports("git.connections: a missing capability needs a gap", self.problems())
+        del capability(self.inventory, "chat.agent-cards")["gap"]
+        self.assertReports("chat.agent-cards: a missing capability needs a gap", self.problems())
 
     def test_retired_needs_a_settled_decision(self):
         item = capability(self.inventory, "connector.browser-extension")
-        item["states"]["wave4"] = "retired"
+        item["states"]["develop"] = "retired"
         self.assertReports("connector.browser-extension: retired needs a settled decision", self.problems())
 
     def test_a_test_level_needs_evidence_at_that_level(self):
@@ -79,8 +79,46 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(register.combined_state(["editable", "editable"]), "implemented")
         self.assertEqual(register.combined_state(["editable", "missing"]), "partial")
         self.assertEqual(register.combined_state(["pilot_only"]), "partial")
+        self.assertEqual(register.combined_state(["partial"]), "partial")
         self.assertEqual(register.combined_state(["preserved"]), "preserved")
         self.assertEqual(register.combined_state(["missing", "missing"]), "missing")
+
+    def test_explicit_develop_bot_states_must_match_the_current_audit(self):
+        raw = register.load()
+        self.assertFalse(
+            any(item["states"]["develop"] == "from_audit" for item in raw["capabilities"]),
+            "develop bot rows are explicit; validation must not depend on from_audit",
+        )
+        self.assertEqual(register.check_develop_audit(self.inventory), [])
+        capability(self.inventory, "bots.identity")["states"]["develop"] = "missing"
+        capability(self.inventory, "space.rules")["states"]["develop"] = "missing"
+        capability(self.inventory, "sandbox.console")["states"]["develop"] = "implemented"
+        errors = register.check_develop_audit(self.inventory)
+        self.assertReports("bots.identity says missing on develop", errors)
+        self.assertReports("space.rules says missing on develop", errors)
+        self.assertReports("sandbox.console says implemented on develop", errors)
+
+    def test_offline_check_rejects_a_wrong_explicit_develop_bot_state(self):
+        raw = register.load()
+        capability(raw, "space.rules")["states"]["develop"] = "missing"
+        load = register.load
+        register.load = lambda: raw
+        try:
+            errors = register.check()
+        finally:
+            register.load = load
+        self.assertReports("space.rules says missing on develop", errors)
+
+    def test_history_checks_explicit_develop_bot_states_and_keeps_wave4(self):
+        self.assertEqual(register.check_history(self.inventory), [])
+        capability(self.inventory, "space.bot-defaults")["states"]["develop"] = "partial"
+        capability(self.inventory, "bots.identity")["states"]["wave4"] = "missing"
+        errors = register.check_history(self.inventory)
+        self.assertReports("history: space.bot-defaults says partial on develop", errors)
+        self.assertReports("history: bots.identity says missing on wave4", errors)
+        retired = capability(self.inventory, "bots.sprite-animation")
+        self.assertEqual(retired["states"]["develop"], "retired")
+        self.assertEqual(retired["states"]["wave4"], "retired")
 
     def test_a_platform_can_differ_from_the_shared_feature(self):
         states = {p: {i["id"]: s for i, s, _ in register.platform_rows(self.inventory, p)} for p in ("web", "ios")}
@@ -106,6 +144,18 @@ class RegisterTest(unittest.TestCase):
 
     def test_pages_do_not_depend_on_the_working_directory(self):
         self.assertEqual(register.ROOT, Path(register.__file__).resolve().parents[2])
+
+    def test_develop_is_the_current_baseline_and_wave4_stays_historical(self):
+        pages = register.render(self.inventory, self.issues)
+        matrix = pages[register.HERE / "matrix.md"]
+        coverage = pages[register.HERE / "coverage.md"]
+        self.assertIn("| Capability | .NET | Wave 4 | develop |", matrix)
+        self.assertNotIn("| Capability | .NET | develop | Wave 4 |", matrix)
+        self.assertIn("## What develop changes since Wave 4", coverage)
+        self.assertNotIn("## What Wave 4 changes", coverage)
+        self.assertEqual(self.inventory["refs"]["develop"]["commit"], "e499b2c28b1110475577b2908647d827064ed532")
+        self.assertEqual(self.inventory["refs"]["dotnet"]["name"], "dotnet-final")
+        self.assertEqual(self.inventory["refs"]["wave4"]["commit"], "d64fb3dda88ed273c07876124fa5a15a98243a54")
 
 
 if __name__ == "__main__":

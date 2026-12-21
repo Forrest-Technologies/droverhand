@@ -4,6 +4,8 @@ This register compares the old .NET product with the React clients and the Pytho
 
 It is a dated audit, not a tracker. [GitHub Issues](https://github.com/Forrest-Technologies/droverhand/issues) hold status and ownership. If this page and an issue disagree, trust the issue and correct the register.
 
+The current baseline is `develop` at the Wave 38 merge. Wave 4 stays in the matrix as a historical snapshot. `dotnet-final` stays the old-product reference. Implementation, verification and release stay separate: a screen can exist while a device check or a published build is still missing.
+
 ## Start here
 
 | I want to | Open |
@@ -80,10 +82,10 @@ python3 -B docs/migration/test_register.py
 - Keep the gap text to what is missing and why it matters.
 - Use `tracks` for an open issue that covers this work in the new product. Use `related` for anything else.
 - `retired` needs a settled decision with its record. Deleted code alone is not a decision.
-- Bot editor states come from the [React audit](../../client/bot-editor-react-audit.md). Entries marked `from_audit` follow it, so change the audit first.
-- `check` fails on a new v1 operation, client action, bot setting or screen that nobody mapped.
+- Bot editor states come from the [React audit](../../client/bot-editor-react-audit.md). Every develop bot row is checked against that working-tree audit, including rows that record an explicit state. Change the audit first. `retired` may stand where the audit still says `preserved`.
+- `check` fails on a new v1 operation, client action, bot setting or screen that nobody mapped. It also fails when a develop bot row disagrees with the current audit. That comparison needs no Git history.
 
-Before a new audit, run `python3 -B docs/migration/register.py drift origin/develop` to list capabilities whose files changed. Then update the commits in `refs`, the audit date and the states, and run `check --history`. That check needs full Git history and the `dotnet-final` tag.
+Before a new audit, run `python3 -B docs/migration/register.py drift origin/develop` to list capabilities whose files changed. Then update the commits in `refs`, the audit date and the states, and run `check --history`. That check needs full Git history and the `dotnet-final` tag. Wave 4 bot states follow the audit at the Wave 4 commit and stay historical. Current `develop` states follow the working-tree bot editor audit, after that audit is reconciled with the code.
 
 `python3 -B docs/migration/register.py issues` compares cited issues with GitHub. Add `--write` to refresh the saved titles and states. It only reads GitHub.
 

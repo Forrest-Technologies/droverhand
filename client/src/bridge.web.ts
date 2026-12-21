@@ -1,8 +1,6 @@
 // Browser bindings. This file never loads the managed Drover gateway.
 
-export function composerTransfers(_receive: (ticket?: number, problem?: string) => void) {
-    return () => {}
-}
+export { composerTransfers } from './browserFiles.ts'
 
 export async function copyText(text: string): Promise<void> {
     const clipboard = (globalThis as { navigator?: { clipboard?: { writeText(value: string): Promise<void> } } }).navigator

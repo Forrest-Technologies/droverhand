@@ -30,6 +30,10 @@ import { useTheme } from './theme'
 import { ordered, recover } from './outbox'
 import FilePreview from './FilePreview'
 import type { StoredFile } from './client'
+import AgentCardView from './AgentCard'
+import type { AgentCard, CardAnswer } from './agentCards'
+import { DelegatedWork, Delegation } from './Delegation'
+import { answerState, type Work } from './richHistory'
 import Reply from './Reply'
 import ReplyLinks from './ReplyLinks'
 import MessagePanel from './MessagePanel'
@@ -70,6 +74,7 @@ type Props = {
     thread: Thread
     focus?: string
     bot?: Bot
+    bots: Bot[]
     request: Request
     back: () => void
     details: () => void
@@ -85,6 +90,7 @@ export default function Chat({
     thread,
     focus,
     bot,
+    bots,
     request,
     back,
     details,
@@ -98,6 +104,7 @@ export default function Chat({
     const [messages, setMessages] = useState<Message[]>([]),
         [run, setRun] = useState(thread.activeRunId),
         [activity, setActivity] = useState<Activity>()
+    const attaching = useRef(false)
     const [fileError, fileProblem] = useState(''),
         [percent, progress] = useState<number>()
     const [parts, setParts] = useState<Parts>(empty),
@@ -124,6 +131,9 @@ export default function Chat({
     const [reconnect, setReconnect] = useState(0)
     const [expandedCall, expandCall] = useState(false)
     const [preview, setPreview] = useState<StoredFile>()
+    const [work, openWork] = useState<Work>()
+    const [refusals, setRefusals] = useState(new Map<string, string>())
+    const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
     const [actionId, setActionId] = useState<string>()
     const [replyId, returnTo] = useState<string>()
     const [match, setMatch] = useState(focus),
@@ -190,8 +200,8 @@ export default function Chat({
     const { state: audio, controls, options: voices } = speech
     const composer = useRef<React.ComponentRef<typeof Input>>(null)
     React.useLayoutEffect(() => {
-        if (options || actionId || preview) controls?.stop()
-    }, [controls, options, actionId, preview])
+        if (options || actionId || preview || work) controls?.stop()
+    }, [controls, options, actionId, preview, work])
     useEffect(() => {
         let active = true
         request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
@@ -344,7 +354,7 @@ export default function Chat({
     }, [refreshCards, loading, sending, paused])
 
     async function chooseCard(message: Message, intent: Decision) {
-        if (answering.current !== undefined || loading || !live.current) return
+        if (answering.current !== undefined || pending.current || loading || !live.current) return
         answering.current = 'writing'
         const revision = counter.current
         setCardAction({ id: message.id, busy: intent.action === 'open' ? 'Opening side chat…' : 'Saving…' })
@@ -458,6 +468,7 @@ export default function Chat({
             seen.current = false
             updated(page.summary)
             setMessages(page.messages)
+            setResponse(current => current?.busy ? current : undefined)
             setRun(page.summary.activeRunId ?? undefined)
             setEarlier(page.hasEarlier)
             setNextPage(page.next)
@@ -646,18 +657,19 @@ export default function Chat({
             fileProblem(problem)
             return
         }
-        if (!ready || !draftReady || fileBusy || sending || run) {
+        if (!ready || !draftReady || attaching.current || fileBusy || sending || run || speech.dictating || paused) {
             fileProblem('Wait until the chat is ready, then attach the file again.')
             return
         }
         if (ticket !== undefined) attach(undefined, ticket)
     })
     useEffect(() => {
-        if (preview || actionId || options || expandedCall) return
-        return composerTransfers((ticket, problem) => transfer(ticket, problem))
-    }, [preview, actionId, options, expandedCall, id])
+        if (work || preview || actionId || options || expandedCall) return
+        return composerTransfers((ticket, problem) => transfer(ticket, problem), composer.current)
+    }, [work, preview, actionId, options, expandedCall, id])
     async function attach(remove?: Attachment, ticket?: number) {
-        if (fileBusy || sending || !draftReady) return
+        if (attaching.current || fileBusy || sending || !draftReady) return
+        attaching.current = true
         setFileBusy(true)
         fileProblem('')
         progress(undefined)
@@ -680,12 +692,13 @@ export default function Chat({
         } catch (e) {
             fileProblem(failure(e))
         } finally {
+            attaching.current = false
             setFileBusy(false)
             progress(undefined)
         }
     }
     async function send(busy?: 'queue' | 'steer') {
-        if (speech.dictating || botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
+        if (work || speech.dictating || botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
             return
         pending.current = true
         setSending(true)
@@ -782,9 +795,49 @@ export default function Chat({
         }
     }
     const older = cursor.current.length > 1 || !!match
+    const blocked = !!work || !!error || loading || sending || paused || botPaused || !!run || fileBusy ||
+        !ready || !draftReady || speech.dictating || answering.current !== undefined
+    async function answerCard(message: Message, card: AgentCard, answer: CardAnswer) {
+        const call = card.toolCallId
+        if (blocked || refusals.has(call) || !live.current || pending.current || answer.toolCallId !== call ||
+            !message.cards?.includes(card) || answerState(messages, message, card, older)) return
+        pending.current = true
+        setSending(true)
+        setResponse({ call, busy: true })
+        try {
+            const result = await request<{ message: Message; run: string }>('send', { thread: id, answer })
+            if (!live.current) return
+            setResponse({ call, locked: 'Answered' })
+            setMessages(rows => [...rows.filter(row => row.id !== result.message.id), result.message])
+            setUndo(undefined)
+            setRun(result.run)
+            latest()
+        } catch (reason) {
+            if (!live.current) return
+            const status = (reason as { status?: number })?.status
+            if (status === 400) setResponse({ call, error: 'Check your answer and try again.' })
+            else if (status === 403 || status === 404 || status === 409) {
+                const reason = status === 403 ? 'You can’t answer this card.' :
+                    status === 404 ? 'This card is unavailable.' : 'This card is no longer open.'
+                setRefusals(previous => new Map(previous).set(call, reason))
+                setResponse(undefined)
+                if (status === 409) await load(undefined, 'latest')
+            } else {
+                // A dropped response may hide a successful write. Check without repeating the POST.
+                setResponse({ call, locked: 'Check the conversation before answering again.' })
+                await load(undefined, 'latest')
+                if (live.current) setNotice('Couldn’t confirm the answer. Check the conversation.')
+            }
+        } finally {
+            pending.current = false
+            setSending(false)
+        }
+    }
+    const delegation = { request, bots, thread: id, open: openWork }
     function shown(m: Message) {
         return (
-            m.text || m.links?.length || m.quote || m.files.length || m.tools.length || m.role === 'user' || outreachFor(m)
+            m.cards?.length || m.handoffs?.length || m.text || m.links?.length || m.quote ||
+            m.files.length || m.tools.length || m.role === 'user' || outreachFor(m)
         )
     }
     const visible = messages.filter(shown)
@@ -792,7 +845,7 @@ export default function Chat({
         const outreach = outreachFor(m)
         const rule = suggestionFor(m, thread)
         const cardControls = {
-            disabled: loading || answering.current !== undefined,
+            disabled: loading || sending || answering.current !== undefined,
             busy: cardAction?.id === m.id ? cardAction.busy : undefined,
             error: cardAction?.id === m.id ? cardAction.error : undefined,
             choose: (intent: Decision) => chooseCard(m, intent),
@@ -921,11 +974,11 @@ export default function Chat({
                             title={'Open ' + f.name}
                             key={f.id}
                             press={() => setPreview(f)}
-                            style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 1 }}
+                            style={[s.row, { justifyContent: 'flex-start', paddingHorizontal: 0 }]}
                         >
-                            <Icon name="File" color={c.live} />
+                            <Icon name="File" color={c.intent} />
                             <View style={{ flexShrink: 1 }}>
-                                <T color={c.live} one>
+                                <T color={c.intent} one>
                                     {f.name}
                                 </T>
                             </View>
@@ -936,6 +989,21 @@ export default function Chat({
                             {t}
                         </T>
                     ))}
+                    {m.cards?.map(card => {
+                        const state = response?.call === card.toolCallId ? response : undefined
+                        return <AgentCardView key={card.toolCallId} card={card}
+                            locked={answerState(messages, m, card, older) ??
+                                refusals.get(card.toolCallId) ?? state?.locked}
+                            disabled={blocked} sending={state?.busy} error={state?.error}
+                            send={answer => answerCard(m, card, answer)} />
+                    })}
+                    {m.handoffs?.map(item => {
+                        const source = item.source
+                        const liveWork = source && source.run === run && item.outcome === 'running'
+                            ? activity?.tools.find(tool => tool.toolCallId === source.call)?.handoff : undefined
+                        return <Delegation key={source?.call ?? item.target?.run}
+                            item={liveWork ?? item} {...delegation} />
+                    })}
                     {!!m.links?.length && <ReplyLinks links={m.links} />}
                     {!!m.reactions?.length && (
                         <T kind="sub">
@@ -961,6 +1029,7 @@ export default function Chat({
     const reconnecting = !!run && !!activity?.reconnecting
     const onHardwareReturn = React.useEffectEvent((text: string) => {
         if (
+            composer.current?.isFocused() &&
             text === input.current &&
             text === draft &&
             enable &&
@@ -975,6 +1044,7 @@ export default function Chat({
     useEffect(() => composerReturn((text) => onHardwareReturn(text)), [])
     const other = alternative(preferred)
     const enable =
+        !work &&
         !speech.dictating &&
         !botPaused &&
         !reconnecting &&
@@ -1039,6 +1109,13 @@ export default function Chat({
                             <T select>{activity.text}</T>
                         </View>
                     )}
+                    {activity?.tools.map(tool => {
+                        if (tool.card && !messages.some(m => m.cards?.some(card => card.toolCallId === tool.toolCallId)))
+                            return <AgentCardView key={tool.toolCallId} card={tool.card} locked="Waiting for the reply to finish" />
+                        if (tool.handoff && !messages.some(m => m.handoffs?.some(h => h.source?.call === tool.toolCallId)))
+                            return <Delegation key={tool.toolCallId} item={tool.handoff} {...delegation} />
+                        return null
+                    })}
                     {approval && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
@@ -1167,6 +1244,8 @@ export default function Chat({
                 )
             }}
         >
+            {work && <DelegatedWork target={work} request={request} bot={bots.find(item => item.id === work.bot)}
+                close={() => openWork(undefined)} />}
             {options && (
                 <Options
                     locked={!!run || messages.some((m) => m.pending) || !ready}

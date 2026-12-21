@@ -36,6 +36,7 @@ from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.git import git_routes
+from drover.git.command import GitCommands
 from drover.http import Boundary, Problem, problem_reply
 from drover.mcp import mcp_routes
 from drover.memory import memory_routes
@@ -106,6 +107,7 @@ def create_app(
     schema_ready: bool = True,
     push: Channel | None = None,
     sandbox_provider: SandboxProvider | None = None,
+    git_commands: GitCommands | None = None,
     proxies: TrustedProxies | None = None,
     limits: RateLimits | None = None,
     client_files: ClientFiles | None = None,
@@ -308,7 +310,16 @@ def create_app(
             mcp_routes(auth, pool, vault, policy, public_base_url=os.getenv("DROVER_PUBLIC_URL"))
         )
         app.include_router(sandbox_secret_routes(auth, pool, vault, policy))
-        app.include_router(sandbox_routes(auth, pool, vault, sandbox_provider, policy))
+        app.include_router(
+            sandbox_routes(
+                auth,
+                pool,
+                vault,
+                sandbox_provider,
+                policy,
+                git_commands if git_commands is not None else GitCommands(),
+            )
+        )
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
     app.include_router(memory_routes(auth, pool, tickets, policy))

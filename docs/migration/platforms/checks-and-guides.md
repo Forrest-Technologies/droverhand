@@ -10,7 +10,7 @@ Tests, licenses and documentation. Not a product.
 
 | Capability | State | What is missing | Work package |
 | --- | --- | --- | --- |
-| [License reviews that block app distribution](../capabilities.md#releaselicense-gates) | Partial | Android has six open reviews. Apple has four, and the Mac one more. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only. | [license-reviews](../work-packages.md#license-reviews) |
+| [License reviews that block app distribution](../capabilities.md#releaselicense-gates) | Partial | pending-reviews.json still lists six Android reviews and four Apple reviews. Preview approvals let Play, TestFlight and the Mac prerelease proceed. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only. | [license-reviews](../work-packages.md#license-reviews) |
 | [Keyboard, names, contrast and 360 px checks](../capabilities.md#qualityaccessibility) | Partial | Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI. | [quality](../work-packages.md#quality) |
 | [Automated screen checks on each platform](../capabilities.md#qualityui-checks) | Missing | The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen. | [quality](../work-packages.md#quality) |
 | [Client smoke against a disposable server](../capabilities.md#qualityintegration-smoke) | Partial | Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack. | [quality](../work-packages.md#quality) |

@@ -31,6 +31,14 @@ function BotAccess({ request, space, tabs }: ServiceProps) {
             {crew.data?.length === 0 && <T>There are no bots in this space.</T>}
             {!!crew.data?.length && <Choices title="Bot" value={bot} disabled={false} choose={choose}
                 items={crew.data.map(item => ({ value: item.id, label: item.name, detail: item.handle }))} />}
+            <GitAccessRows access={access} />
+        </ServiceScreen>
+    )
+}
+
+export function GitAccessRows({ access }: { access: ReturnType<typeof useOptions<BotGitAccess[]>> }) {
+    return (
+        <>
             {access.notice}
             {access.data?.length === 0 && <T>This bot has no Git access in your runs.</T>}
             {access.data?.map((item, index) => <View key={index} style={s.group}>
@@ -39,7 +47,7 @@ function BotAccess({ request, space, tabs }: ServiceProps) {
                 {item.repositories.length ? <T kind="mono" select>{item.repositories.join(', ')}</T>
                     : <T>All repositories the credential can reach</T>}
             </View>)}
-        </ServiceScreen>
+        </>
     )
 }
 

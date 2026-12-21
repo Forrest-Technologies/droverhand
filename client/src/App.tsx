@@ -429,7 +429,9 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                 if (serial.current === mine) setLoading(false)
             })
     }
-    function load(next: Tab) {
+    const [openGit, startGit] = useState(false)
+    function load(next: Tab, git = false) {
+        startGit(git)
         setRemovedProject('')
         configure(undefined)
         setTab(next)
@@ -777,6 +779,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
             space={space.name}
             {...{ bots, request, open, loading }}
             reload={() => load('Crew')}
+            git={() => navigate(() => load('Connections', true))}
             connections={() => navigate(() => load('Connections'))}
         />
     ) : tab === 'Settings' ? (
@@ -883,7 +886,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                         ) : tab === 'Computers' ? (
                             <Computers request={request} space={space.name} origin={address} />
                         ) : tab === 'Connections' ? (
-                            <Connections request={request} space={space.name} manage={canManage} />
+                            <Connections openGit={openGit} request={request} space={space.name} manage={canManage} />
                         ) : project && tab === 'Projects' ? (
                             <ProjectView
                                 key={project.id + space.role}
@@ -918,7 +921,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                                 places={places}
                                 scope={person.account + space.id}
                                 key={thread.id + (focus || '')}
-                                {...{ thread, bot, request, focus, updated }}
+                                {...{ thread, bot, bots, request, focus, updated }}
                                 back={() => load('Chats')}
                                 details={() => bot && side(bot)}
                             />

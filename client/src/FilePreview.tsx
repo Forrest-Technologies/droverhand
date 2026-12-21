@@ -1,90 +1,131 @@
-import React, { useState, useEffect } from 'react'
-import { ActivityIndicator, Image, ScrollView, View } from 'react-native'
-import { failure, type Request, type StoredFile } from './client'
+import React, { useState, useEffect, useRef } from 'react'
+import { Image, Platform, ScrollView, View } from 'react-native'
+import type { Request, StoredFile } from './client'
+import type { NativePreview, PdfPage } from './attachmentBounds'
+import HtmlPreview from './HtmlPreview'
 import { bytes } from './project'
 import { Button, Problem, T, s } from './ui'
-import { useTheme } from './theme'
+import { previewImageHeight, useTheme } from './theme'
 
-type Contents = string | { text: string; cut: boolean } | null
-export default function FilePreview({
-    file,
-    request,
-    project,
-    close,
-    actions,
-}: {
+type Props = {
     file: StoredFile
     request: Request
     project?: string
     close: () => void
     actions?: React.ReactNode
-}) {
+}
+
+export default function FilePreview(props: Props) {
+    return <Viewer key={props.file.id} {...props} />
+}
+
+function Viewer({ file, request, project, close, actions }: Props) {
     const c = useTheme()
-    const [contents, set] = useState<Contents>(),
-        [error, setError] = useState(''),
-        [retry, reload] = useState(0)
+    const html = file.contentType.split(';')[0].trim().toLowerCase() === 'text/html'
+    const [contents, set] = useState<NativePreview>()
+    const [error, setError] = useState(false)
+    const [retry, reload] = useState(0)
+    const [saving, setSaving] = useState<'fetching' | 'writing'>()
+    const [status, setStatus] = useState('')
+    const [saveFailed, setSaveFailed] = useState(false)
+    const active = useRef<AbortController | null>(null)
+    const back = useRef<React.ComponentRef<typeof View>>(null)
     useEffect(() => {
-        let active = true
-        setError('')
+        if (!project) back.current?.focus()
+        return () => active.current?.abort()
+    }, [project])
+    useEffect(() => {
+        if (html) return
+        const controller = new AbortController()
+        const signal = controller.signal
+        setError(false)
         set(undefined)
-        request<Contents>('preview', { file: file.id, project, kind: file.kind })
-            .then((result) => {
-                if (active) set(result)
+        request<NativePreview>('preview', { file: file.id, project, kind: file.kind, signal })
+            .then(result => {
+                if (!signal.aborted) set(result)
             })
-            .catch((e) => {
-                if (active) setError(failure(e))
+            .catch(() => {
+                if (!signal.aborted) setError(true)
             })
-        return () => {
-            active = false
+        return () => controller.abort()
+    }, [file.id, file.kind, project, html, retry, request])
+
+    async function save() {
+        if (active.current) return
+        const controller = new AbortController()
+        active.current = controller
+        setSaving('fetching')
+        setStatus('')
+        setSaveFailed(false)
+        try {
+            const receipt = await request<{ fileId: string }>('saveAttachment', {
+                file: file.id, name: file.name, signal: controller.signal,
+            }, event => {
+                if (!controller.signal.aborted && 'kind' in event && event.kind === 'saving') setSaving('writing')
+            })
+            if (controller.signal.aborted) return
+            if (receipt?.fileId !== file.id) throw new Error()
+            setStatus(Platform.OS === 'web' ? 'Download started.' : 'Saved on this device.')
+        } catch {
+            if (controller.signal.aborted) return
+            setSaveFailed(true)
+            setStatus('Couldn’t save this file. Try saving again.')
+        } finally {
+            if (active.current === controller) {
+                active.current = null
+                setSaving(undefined)
+            }
         }
-    }, [file.id, project, retry])
+    }
+
+    function cancel() {
+        active.current?.abort()
+        active.current = null
+        setSaving(undefined)
+        setStatus('Save cancelled.')
+    }
+
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                <Button title="Close file" icon="‹" press={close} />
+                <Button ref={back} title="Close file" icon="‹" press={close} />
                 <View style={s.fill}>
-                    <T kind="name" one>
-                        {file.name}
-                    </T>
-                    <T kind="sub" one>
-                        {bytes(file.size)}
-                    </T>
+                    <T kind="name" one>{file.name}</T>
+                    <T kind="sub" one>{bytes(file.size)}</T>
                 </View>
+                {!project && (
+                    <Button
+                        title={saving === 'fetching' ? 'Cancel save' : 'Save file'}
+                        press={saving ? cancel : save}
+                        disabled={saving === 'writing'}
+                        style={{ backgroundColor: c.card }}
+                    />
+                )}
             </View>
-            <ScrollView
-                contentContainerStyle={{
-                    padding: 16,
-                    gap: 12,
-                    width: '100%',
-                    maxWidth: 756,
-                    alignSelf: 'center',
-                }}
-            >
+            <ScrollView contentContainerStyle={s.page}>
                 {actions}
-                {error && project ? (
+                {(!!status || !!saving) && (
+                    <View accessibilityRole={saveFailed ? 'alert' : undefined} accessibilityLiveRegion="polite">
+                        <T kind="sub" color={saveFailed ? c.error : c.sub}>{saving ? 'Saving file…' : status}</T>
+                    </View>
+                )}
+                {html ? (
+                    <HtmlPreview file={file.id} request={request} />
+                ) : (error || contents === null) && project ? (
                     <T>A preview isn’t available. Download the file to open it.</T>
                 ) : error ? (
-                    <Problem text={error} retry={() => reload((v) => v + 1)} />
+                    <Problem text="Couldn’t load the preview. Try again or save the file." retry={() => reload(v => v + 1)} />
                 ) : contents === undefined ? (
-                    <ActivityIndicator color={c.live} />
+                    <T kind="sub">Loading preview…</T>
                 ) : !contents ? (
-                    <T>
-                        {file.kind === 'image'
-                            ? 'Previews support PNG, JPEG, WebP and GIF images up to 4 MB.'
-                            : 'A preview isn’t available for this file type.'}
-                    </T>
+                    <T>{file.contentType === 'application/pdf'
+                        ? 'This PDF can’t be previewed. Save the file to open it.'
+                        : 'A preview isn’t available. Save the file to open it.'}</T>
                 ) : typeof contents === 'string' ? (
-                    <Image
-                        source={{ uri: contents }}
-                        resizeMode="contain"
-                        accessibilityLabel={file.caption || file.name}
-                        style={{
-                            width: '100%',
-                            aspectRatio:
-                                file.width && file.height ? Math.max(0.42, file.width / file.height) : 1,
-                            maxHeight: 690,
-                        }}
-                    />
+                    <Picture uri={contents} label={file.caption || file.name}
+                        aspectRatio={file.width && file.height ? file.width / file.height : 1} />
+                ) : contents.pages ? (
+                    <Pdf pages={contents.pages} />
                 ) : (
                     <>
                         {contents.cut && <T kind="sub">Showing the first 32,768 characters.</T>}
@@ -93,5 +134,38 @@ export default function FilePreview({
                 )}
             </ScrollView>
         </View>
+    )
+}
+
+function Pdf({ pages }: { pages: PdfPage[] }) {
+    const [index, change] = useState(0)
+    const page = pages[index]
+    const label = 'Page ' + (index + 1) + ' of ' + pages.length
+    return (
+        <>
+            <View style={s.row}>
+                {pages.length > 1 && (
+                    <Button title="Previous page" icon="‹" disabled={!index} press={() => change(index - 1)} />
+                )}
+                <View accessibilityLiveRegion="polite" style={s.fill}>
+                    <T kind="sub" center>{label}</T>
+                </View>
+                {pages.length > 1 && (
+                    <Button title="Next page" icon="›" disabled={index === pages.length - 1} press={() => change(index + 1)} />
+                )}
+            </View>
+            {page.image && <Picture key={index} uri={page.image} label={label} aspectRatio={page.aspectRatio} />}
+            {!!page.text && <T select>{page.text}</T>}
+            {!page.image && !page.text && <T>This page has no preview. Save the file to read the original.</T>}
+        </>
+    )
+}
+
+function Picture({ uri, label, aspectRatio }: { uri: string; label: string; aspectRatio?: number }) {
+    const [failed, fail] = useState(false)
+    if (failed) return <T>Couldn’t display the picture. Save the file to open it.</T>
+    return (
+        <Image source={{ uri }} resizeMode="contain" accessibilityLabel={label} onError={() => fail(true)}
+            style={{ width: '100%', aspectRatio, maxHeight: previewImageHeight }} />
     )
 }

@@ -53,7 +53,15 @@ SCOPES = {"shared", "host", "server", "connector", "companion", "process"}
 SHARED_HOSTS = ("web", "android", "ios", "catalyst")
 BROWSER_ONLY = ("windows", "linux")
 GAP_STATES = {"partial", "preserved", "missing", "unknown"}
-AUDIT_STATES = {"editable": "implemented", "preserved": "preserved", "missing": "missing"}
+AUDIT_STATES = {
+    "editable": "implemented",
+    "partial": "partial",
+    "preserved": "preserved",
+    "missing": "missing",
+}
+STATE_KEYS = ("dotnet", "wave4", "develop")
+CURRENT = "develop"
+HISTORICAL = "wave4"
 CAPABILITY_KEYS = {
     "id", "title", "scope", "states", "tested", "platforms", "hosts", "botInventory", "operations",
     "actions", "legacyRoutes", "legacySources", "sources", "tests", "evidence", "issues", "gap",
@@ -108,13 +116,26 @@ def bot_states(inventory, text):
     }
 
 
+def audit_at(inventory, commit):
+    return git("show", commit + ":" + inventory["reused"]["botAudit"])
+
+
 def resolve_states(inventory):
-    """Fill in the Wave 4 states that the bot editor audit owns."""
-    audit = (ROOT / inventory["reused"]["botAudit"]).read_text(encoding="utf-8")
-    derived = bot_states(inventory, audit)
+    """Fill states the bot editor audit owns. Wave 4 uses the audit at that commit."""
+    current = bot_states(inventory, (ROOT / inventory["reused"]["botAudit"]).read_text(encoding="utf-8"))
+    historical = None
+    wave4 = inventory.get("refs", {}).get("wave4", {}).get("commit")
+    if wave4:
+        try:
+            historical = bot_states(inventory, audit_at(inventory, wave4))
+        except RuntimeError:
+            historical = current
     for item in inventory["capabilities"]:
-        if item["states"]["wave4"] == "from_audit":
-            item["states"]["wave4"] = derived.get(item["id"], "unknown")
+        if item["states"].get(CURRENT) == "from_audit":
+            item["states"][CURRENT] = current.get(item["id"], "unknown")
+        if item["states"].get(HISTORICAL) == "from_audit":
+            source = historical if historical is not None else current
+            item["states"][HISTORICAL] = source.get(item["id"], "unknown")
     return inventory
 
 
@@ -175,9 +196,9 @@ def platform_rows(inventory, platform):
     for item in inventory["capabilities"]:
         override = item.get("hosts", {}).get(platform, {})
         if item["scope"] == "shared" and platform in SHARED_HOSTS or item["scope"] == "host" and platform in item["platforms"]:
-            yield item, override.get("state", item["states"]["wave4"]), override
+            yield item, override.get("state", item["states"][CURRENT]), override
         elif item["scope"] == platform:
-            yield item, item["states"]["wave4"], override
+            yield item, item["states"][CURRENT], override
 
 
 def check_capability(item, inventory, issues):
@@ -187,8 +208,8 @@ def check_capability(item, inventory, issues):
         errors.append(f"{name}: the ID needs a known area and a lowercase name")
     if item["scope"] not in SCOPES:
         errors.append(f"{name}: unknown scope {item['scope']}")
-    if set(item["states"]) != {"dotnet", "develop", "wave4"} or not set(item["states"].values()) <= set(STATES):
-        errors.append(f"{name}: states need a known value for dotnet, develop and wave4")
+    if set(item["states"]) != set(STATE_KEYS) or not set(item["states"].values()) <= set(STATES):
+        errors.append(f"{name}: states need a known value for dotnet, wave4 and develop")
     if item["tested"] not in TESTED:
         errors.append(f"{name}: unknown test level {item['tested']}")
     hosts = item.get("hosts", {})
@@ -202,7 +223,7 @@ def check_capability(item, inventory, issues):
     for platform in item.get("platforms", []):
         if platform not in inventory["platforms"]:
             errors.append(f"{name}: unknown platform {platform}")
-    state = item["states"]["wave4"]
+    state = item["states"][CURRENT]
     if state in GAP_STATES and not (item.get("gap") and item.get("package")):
         errors.append(f"{name}: a {state} capability needs a gap and a work package")
     if item.get("package") and not item.get("gap"):
@@ -357,6 +378,28 @@ def covers(prefix, path):
     return path == prefix or path.startswith(prefix.rstrip("/") + "/")
 
 
+def recorded_bot_state_allowed(recorded, derived):
+    """Retired is the only recorded state that may differ from the bot editor audit."""
+    return recorded in {derived, "retired"}
+
+
+def check_develop_audit(inventory):
+    """Compare every develop bot row with the working-tree audit. Explicit states count."""
+    derived = bot_states(
+        inventory, (ROOT / inventory["reused"]["botAudit"]).read_text(encoding="utf-8")
+    )
+    errors = []
+    for item in inventory["capabilities"]:
+        if item["id"] not in derived:
+            continue
+        recorded = item["states"][CURRENT]
+        if not recorded_bot_state_allowed(recorded, derived[item["id"]]):
+            errors.append(
+                f"{item['id']} says {recorded} on develop, the current audit says {derived[item['id']]}"
+            )
+    return errors
+
+
 def check_history(inventory):
     """Compare recorded facts with the audited commits. Needs full history and tags."""
     refs = inventory["refs"]
@@ -383,12 +426,16 @@ def check_history(inventory):
     screens = git("show", old + ":src/Drover.Native/Shell/Screens.cs")
     routes = {r.replace(":guid", "") for r in re.findall(r'"(/(?:[a-z][^"\s]*)?)"', screens)}
     errors += exact_coverage("old route", routes, mapped(inventory, "legacyRoutes"))
-    for key in ("develop", "wave4"):
-        derived = bot_states(inventory, git("show", refs[key]["commit"] + ":" + inventory["reused"]["botAudit"]))
-        for item in inventory["capabilities"]:
-            recorded = item["states"][key]
-            if item["id"] in derived and recorded not in {derived[item["id"]], "retired"}:
-                errors.append(f"history: {item['id']} says {recorded} on {key}, the audit there says {derived[item['id']]}")
+    derived_wave4 = bot_states(inventory, audit_at(inventory, refs[HISTORICAL]["commit"]))
+    for item in inventory["capabilities"]:
+        recorded_wave4 = item["states"][HISTORICAL]
+        if item["id"] in derived_wave4 and not recorded_bot_state_allowed(
+            recorded_wave4, derived_wave4[item["id"]]
+        ):
+            errors.append(
+                f"history: {item['id']} says {recorded_wave4} on wave4, the audit there says {derived_wave4[item['id']]}"
+            )
+    errors += [f"history: {error}" for error in check_develop_audit(inventory)]
     return errors
 
 
@@ -431,8 +478,8 @@ def tested(item, state, inventory):
 
 
 def released(item, inventory):
-    """Where a person can get this today. Only develop's server and web build are available, from source."""
-    if item["states"]["develop"] not in {"implemented", "partial"}:
+    """Where a person can get this today. Shared work stays from source on the web unless a host preview is the only path."""
+    if item["states"][CURRENT] not in {"implemented", "partial"}:
         return "No"
     if item["scope"] == "shared":
         if item.get("hosts", {}).get("web", {}).get("state") in {"missing", "not_applicable"}:
@@ -463,8 +510,8 @@ def render_matrix(inventory):
         rows = [
             [
                 detail(item),
-                *[STATES[item["states"][key]] for key in ("dotnet", "develop", "wave4")],
-                tested(item, item["states"]["wave4"], inventory),
+                *[STATES[item["states"][key]] for key in STATE_KEYS],
+                tested(item, item["states"][CURRENT], inventory),
                 released(item, inventory),
                 issue_links(with_role(item, "tracks")),
                 package_link(item.get("package")),
@@ -472,8 +519,8 @@ def render_matrix(inventory):
             for item in items
         ]
         text += f"\n## {area}\n\n"
-        text += table([".NET" if h == "dotnet" else h for h in
-                       ("Capability", "dotnet", "develop", "Wave 4", "Tested", "Released", "Tracking issue", "Work package")], rows)  # fmt: skip
+        text += table([".NET" if h == "dotnet" else ("Wave 4" if h == "wave4" else h) for h in
+                       ("Capability", "dotnet", "wave4", "develop", "Tested", "Released", "Tracking issue", "Work package")], rows)  # fmt: skip
     return text
 
 
@@ -486,8 +533,8 @@ def render_capabilities(inventory):
         for item in items:
             states = item["states"]
             text += f"\n### {item['id']}\n\n**{item['title']}.** "
-            text += f".NET: {STATES[states['dotnet']].lower()}. develop: {STATES[states['develop']].lower()}. "
-            text += f"Wave 4: {STATES[states['wave4']].lower()}. Tested: {tested(item, states['wave4'], inventory).lower()}.\n\n"
+            text += f".NET: {STATES[states['dotnet']].lower()}. Wave 4: {STATES[states['wave4']].lower()}. "
+            text += f"develop: {STATES[states['develop']].lower()}. Tested: {tested(item, states[CURRENT], inventory).lower()}.\n\n"
             lines = []
             if item.get("gap"):
                 lines.append("Gap: " + item["gap"])
@@ -557,7 +604,7 @@ def render_platform(inventory, key):
     if key == "server":
         text += "\n## Operations by capability\n\n" + table(
             ["Capability", "Operations", "React client"],
-            [[detail(i, "../"), str(len(i["operations"])), STATES[i["states"]["wave4"]]]
+            [[detail(i, "../"), str(len(i["operations"])), STATES[i["states"][CURRENT]]]
              for i in inventory["capabilities"] if i.get("operations")],
         )  # fmt: skip
     return text
@@ -595,7 +642,7 @@ def render_packages(inventory):
     for name, package in packages.items():
         items = grouped[name]
         text += f"\n## {name}\n\n**{package['title']}.** {package['outcome']}\n\n"
-        text += "".join(f"- {detail(item)}: {STATES[item['states']['wave4']].lower()}. {item['gap']}\n" for item in items)
+        text += "".join(f"- {detail(item)}: {STATES[item['states'][CURRENT]].lower()}. {item['gap']}\n" for item in items)
         opened = sorted({i["decision"] for i in items if i.get("decision")})
         if opened:
             text += "\nDecide first: " + ", ".join(f"[{inventory['decisions'][d]['title']}](decisions.md#{slug(d)})" for d in opened) + "\n"
@@ -633,17 +680,18 @@ def render_coverage(inventory, issues):
     text = "# Coverage\n\n" + GENERATED + "## States\n\n"
     rows = []
     for state, title in STATES.items():
-        rows.append([title, *[str(sum(i["states"][key] == state for i in items)) for key in ("dotnet", "develop", "wave4")]])
-    text += table(["State", ".NET", "develop", "Wave 4"], rows)
+        rows.append([title, *[str(sum(i["states"][key] == state for i in items)) for key in STATE_KEYS]])
+    text += table(["State", ".NET", "Wave 4", "develop"], rows)
     text += f"\n{len(items)} capabilities. They differ in size, so do not read these counts as a percentage of the work.\n"
-    changed = [i for i in items if i["states"]["develop"] != i["states"]["wave4"]]
-    text += "\n## What Wave 4 changes\n\n" + table(
-        ["Capability", "develop", "Wave 4"],
-        [[detail(i), STATES[i["states"]["develop"]], STATES[i["states"]["wave4"]]] for i in changed],
+    text += "Wave 4 is the historical React preview. develop is the current baseline.\n"
+    changed = [i for i in items if i["states"][HISTORICAL] != i["states"][CURRENT]]
+    text += "\n## What develop changes since Wave 4\n\n" + table(
+        ["Capability", "Wave 4", "develop"],
+        [[detail(i), STATES[i["states"][HISTORICAL]], STATES[i["states"][CURRENT]]] for i in changed],
     )
-    lost = [i for i in items if i["states"]["dotnet"] in {"implemented", "partial"} and i["states"]["wave4"] == "missing"]
+    lost = [i for i in items if i["states"]["dotnet"] in {"implemented", "partial"} and i["states"][CURRENT] == "missing"]
     text += "\n## In the old product and missing now\n\n" + "".join(f"- {detail(i)}\n" for i in lost)
-    never = [i for i in items if i["states"]["dotnet"] == "missing" and i["states"]["wave4"] in GAP_STATES]
+    never = [i for i in items if i["states"]["dotnet"] == "missing" and i["states"][CURRENT] in GAP_STATES]
     text += "\n## Never had a screen\n\nThese are new work, not regressions.\n\n" + "".join(f"- {detail(i)}\n" for i in never)
     text += "\n## Test levels\n\n" + table(
         ["Highest level on record", "Capabilities"],
@@ -698,11 +746,11 @@ def render(inventory, issues):
 def render_shared(inventory):
     items = [i for i in inventory["capabilities"] if i["scope"] == "shared"]
     text = "# Shared client\n\n" + GENERATED
-    text += "One implementation serves every host. A cell shows the state on that host in Wave 4.\n\n"
+    text += "One implementation serves every host. A cell shows the state on that host on develop.\n\n"
     names = [inventory["platforms"][key]["title"] for key in SHARED_HOSTS]
     rows = [
-        [detail(i, "../"), *[STATES[i.get("hosts", {}).get(k, {}).get("state", i["states"]["wave4"])] for k in SHARED_HOSTS],
-         tested(i, i["states"]["wave4"], inventory)]
+        [detail(i, "../"), *[STATES[i.get("hosts", {}).get(k, {}).get("state", i["states"][CURRENT])] for k in SHARED_HOSTS],
+         tested(i, i["states"][CURRENT], inventory)]
         for i in items
     ]  # fmt: skip
     return text + table(["Capability", *names, "Tested"], rows)
@@ -715,6 +763,8 @@ def check(history=False):
     raw, issues = load(), load_issues()
     inventory = resolve_states(raw)
     errors = check_rules(inventory, issues) + check_coverage(inventory)
+    if not history:
+        errors += check_develop_audit(inventory)
     if errors:
         return errors
     pages = render(inventory, issues)
@@ -730,7 +780,7 @@ def check(history=False):
 
 def write():
     inventory, issues = resolve_states(load()), load_issues()
-    errors = check_rules(inventory, issues) + check_coverage(inventory)
+    errors = check_rules(inventory, issues) + check_coverage(inventory) + check_develop_audit(inventory)
     if errors:
         return errors
     (HERE / "platforms").mkdir(exist_ok=True)
@@ -741,7 +791,7 @@ def write():
 
 def drift(ref):
     inventory = load()
-    base = inventory["refs"]["wave4"]["commit"]
+    base = inventory["refs"]["develop"]["commit"]
     changed = git("diff", "--name-only", base, ref).splitlines()
     print(f"{len(changed)} files changed between {base[:9]} and {ref}")
     for item in inventory["capabilities"]:

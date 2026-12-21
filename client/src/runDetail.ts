@@ -1,3 +1,4 @@
+import { workTarget, type Work } from './richHistory.ts'
 // Contract v1 run detail: waiting calls, approval decisions, tool activity, and the run
 // journal. Screens already read these shapes. Wire payloads stay in this module.
 
@@ -81,6 +82,7 @@ export type RunUsageView = {
 }
 
 export type ActivityToolView = {
+    target?: Work
     toolCallId: string
     toolName: string
     title: string
@@ -97,6 +99,7 @@ export type ActivityToolView = {
 }
 
 type ToolNode = {
+    target?: Work
     toolCallId: string
     toolName: string
     title: string
@@ -457,6 +460,7 @@ function applyOwn(view: RunNode, event: StoredEvent) {
         const childRunId = typeof event.data.childRunId === 'string' ? event.data.childRunId : ''
         if (!isUuid(childRunId) || tool.child) return
         tool.child = startRun(childRunId)
+        tool.target = workTarget(childRunId, event.data.childBotId, event.data.childThreadId)
         return
     }
     if (event.type === 'delegation.completed' && tool.child && typeof event.data.outcome === 'string') {
@@ -507,6 +511,7 @@ function flatten(view: RunNode, depth: number, into: ActivityToolView[]) {
             durationMs: tool.durationMs,
             depth,
         }
+        if (tool.target) row.target = tool.target
         if (tool.preview) row.preview = tool.preview
         if (tool.output) row.output = tool.output
         if (tool.arguments) row.arguments = tool.arguments

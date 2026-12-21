@@ -8,9 +8,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.first-run-setup
 
-**Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Create the first account on a new server.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
+- Gap: The account screen is on develop. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: README.md tells a new owner to open /setup. [README.md](../../README.md)
@@ -26,7 +26,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.sign-in
 
-**Sign in, restore a session and sign out.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Sign in, restore a session and sign out.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Mac Catalyst: Starts signed out after replacing the released Mac client. An unsigned build keeps a session only until it quits.
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
@@ -42,7 +42,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.registration
 
-**Create an account where registration is open.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Create an account where registration is open.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
 
 - Gap: Server operations only. The old client had no screen either, so this is new work, not a regression.
 - Work package: [accounts](work-packages.md#accounts)
@@ -52,7 +52,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.password
 
-**Change a password or use a reset code.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Change a password or use a reset code.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
 
 - Gap: Server operations only. The old client had no screen either.
 - Work package: [accounts](work-packages.md#accounts)
@@ -62,7 +62,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.server-choice
 
-**Choose a server on a device.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
+**Choose a server on a device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
 - Gap: The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
 - Work package: [accounts](work-packages.md#accounts)
@@ -76,7 +76,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.spaces
 
-**Switch between spaces.** .NET: missing. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Switch between spaces.** .NET: missing. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs)
 - Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Preferences.tsx](../../client/src/Preferences.tsx)
@@ -85,7 +85,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.legacy-sign-ins
 
-**Sign-ins made by the .NET server.** .NET: implemented. develop: retired. Wave 4: retired. Tested: offline tests.
+**Sign-ins made by the .NET server.** .NET: implemented. Wave 4: retired. develop: retired. Tested: offline tests.
 
 - Decision: [retire-legacy-sign-ins](decisions.md#retire-legacy-sign-ins)
 - Tests: [backend/tests/test_dotnet_upgrade.py](../../backend/tests/test_dotnet_upgrade.py)
@@ -94,7 +94,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.conversation
 
-**Read, send, stream and stop in a conversation.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Read, send, stream and stop in a conversation.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
@@ -109,7 +109,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.drafts
 
-**Keep an unsent draft.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Keep an unsent draft.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs)
 - Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx)
@@ -117,7 +117,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.message-actions
 
-**Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
 - Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
@@ -126,7 +126,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.reactions
 
-**React to a message.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**React to a message.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
 - Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx)
@@ -136,7 +136,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.side-chats
 
-**Side chats: create, fork, move and delete.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Side chats: create, fork, move and delete.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/thread.test.mjs](../../client/tests/thread.test.mjs)
 - Current source: [client/src/SideChats.tsx](../../client/src/SideChats.tsx)
@@ -146,7 +146,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.inbox-search
 
-**Inbox and message search.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Inbox and message search.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs)
@@ -157,7 +157,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.context-summary
 
-**Summary, clear context and restore it.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Summary, clear context and restore it.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [backend/tests/test_cleared_at_postgres.py](../../backend/tests/test_cleared_at_postgres.py)
 - Current source: [client/src/Summary.tsx](../../client/src/Summary.tsx), [client/src/Options.tsx](../../client/src/Options.tsx)
@@ -167,7 +167,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.export
 
-**Export a conversation as Markdown or JSON.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Export a conversation as Markdown or JSON.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/conversation-export.test.mjs](../../client/tests/conversation-export.test.mjs)
 - Current source: [client/src/Options.tsx](../../client/src/Options.tsx)
@@ -176,7 +176,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.model-override
 
-**Use another model in one conversation.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Use another model in one conversation.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/conversation-model.test.mjs](../../client/tests/conversation-model.test.mjs)
 - Current source: [client/src/ModelPicker.tsx](../../client/src/ModelPicker.tsx), [client/src/Options.tsx](../../client/src/Options.tsx)
@@ -186,7 +186,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.rich-reply
 
-**Formatted replies, code, tables, links and quotes.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Formatted replies, code, tables, links and quotes.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/wire.test.mjs](../../client/tests/wire.test.mjs)
@@ -195,7 +195,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.activity
 
-**Follow tools, runs and their detail.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Follow tools, runs and their detail.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/activity.test.mjs](../../client/tests/activity.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs)
@@ -207,7 +207,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.approvals
 
-**Answer a tool approval.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Answer a tool approval.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
 - Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx)
@@ -216,10 +216,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.takeover
 
-**Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Take over a bot screen and hand it back.** .NET: implemented. Wave 4: missing. develop: partial. Tested: sample in an app.
 
-- Gap: Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
+- Gap: Runs can take over from a snapshot and hand the screen back. Live streaming, exclusive control and device verification remain open.
 - Work package: [computers-page](work-packages.md#computers-page)
+- Evidence, 2026-12-20: Chromium sample Runs answered a secret card and a takeover with snapshot controls. No live sandbox or device. [client/browser/waiting.mjs](../../client/browser/waiting.mjs)
 - Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
 - Current source: [client/src/ScreenRequest.tsx](../../client/src/ScreenRequest.tsx), [client/src/ScreenTarget.tsx](../../client/src/ScreenTarget.tsx)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
@@ -229,10 +230,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.secret-input
 
-**Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Give a bot a secret on a card.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
+- Gap: Runs can answer a masked secret card. Verify with a live sandbox.
 - Work package: [chat-cards](work-packages.md#chat-cards)
+- Evidence, 2026-12-20: Chromium sample Runs answered a secret card and a takeover with snapshot controls. No live sandbox or device. [client/browser/waiting.mjs](../../client/browser/waiting.mjs)
 - Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
 - Current source: [client/src/SecretRequest.tsx](../../client/src/SecretRequest.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
@@ -242,31 +244,34 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.agent-cards
 
-**Cards a bot shows in the conversation.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Cards a bot shows in the conversation.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
+- Gap: Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_cards.py](../../backend/tests/test_cards.py)
+- Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
+- Tests: [backend/tests/test_cards.py](../../backend/tests/test_cards.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/AgentCard.tsx](../../client/src/AgentCard.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs)
 - Related issues: [#905](https://github.com/Forrest-Technologies/droverhand/issues/905), [#929](https://github.com/Forrest-Technologies/droverhand/issues/929)
 
 ### chat.delegation
 
-**See work handed to another bot and open it.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**See work handed to another bot and open it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
+- Gap: Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx)
+- Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
+- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs)
 - Old routes: `/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}`
 - Related issues: [#363](https://github.com/Forrest-Technologies/droverhand/issues/363)
 
 ### chat.outreach-cards
 
-**Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Answer a message a bot sent on its own.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
+- Gap: Verify feedback, dismissal and draft decisions with a running worker and on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
 - Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
 - Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
@@ -278,9 +283,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.rule-suggestions
 
-**Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Accept or refuse a suggested rule.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
+- Gap: Verify suggestion visibility across member accounts and real streamed runs on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
 - Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
 - Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
@@ -293,7 +298,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.display-preferences
 
-**Conversation display preferences.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Conversation display preferences.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
 
 - Gap: Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
 - Work package: [settings-status](work-packages.md#settings-status)
@@ -304,9 +309,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.read-aloud
 
-**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Read a reply aloud.** .NET: implemented. Wave 4: missing. develop: partial. Tested: running server.
 
-- Gap: Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- Gap: Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
 - Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
@@ -319,9 +324,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.dictation
 
-**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Dictate a message.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
+- Gap: Verify draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
 - Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
@@ -336,7 +341,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.attachments
 
-**Attach, upload and remove files before sending.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Attach, upload and remove files before sending.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/attachments.test.mjs](../../client/tests/attachments.test.mjs), [client/tests/attachment-transport.test.mjs](../../client/tests/attachment-transport.test.mjs), [client/tests/attachment-fetch.test.mjs](../../client/tests/attachment-fetch.test.mjs), [client/tests/android-files.test.mjs](../../client/tests/android-files.test.mjs), [client/tests/apple-files.test.mjs](../../client/tests/apple-files.test.mjs), [client/tests/browserFiles.test.mjs](../../client/tests/browserFiles.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
 - Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx)
@@ -346,20 +351,21 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.preview-save
 
-**Preview a file and save it to the device.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Preview a file and save it to the device.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
+- Gap: Wave 38 lacked PDF, isolated HTML and attachment saves. Wave 40 adds these on the branch. Native hosts offer saving instead of isolated HTML. Device checks remain open.
 - Work package: [files-projects](work-packages.md#files-projects)
+- Evidence, 2026-12-20: Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes. [client/browser/fileExperience.mjs](../../client/browser/fileExperience.mjs)
 - Tests: [client/tests/attachments.test.mjs](../../client/tests/attachments.test.mjs)
-- Current source: [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx)
+- Current source: [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx), [client/src/HtmlPreview.web.tsx](../../client/src/HtmlPreview.web.tsx), [client/src/HtmlPreview.tsx](../../client/src/HtmlPreview.tsx)
 - Old source: [src/Drover.Native/Chat/NativeFilePreviewControl.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/NativeFilePreviewControl.cs), [src/Drover.Native/Platforms/Desktop/DesktopFileDelivery.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopFileDelivery.cs), [src/Drover.Native/Platforms/WebAssembly/PlatformFiles.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/PlatformFiles.cs), [src/Shared/Android/AndroidFileDelivery.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidFileDelivery.cs)
 - Server operations: `DownloadFile`, `ReadNativeFilePreview`, `MintFilePreview`, `RevokeFilePreview`
-- Client actions: `preview`
+- Client actions: `preview`, `saveAttachment`, `openHtmlPreview`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669)
 
 ### files.exchanged
 
-**Files exchanged with a bot.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Files exchanged with a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/exchanges.test.mjs](../../client/tests/exchanges.test.mjs)
 - Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx)
@@ -369,17 +375,18 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.paste-drop
 
-**Paste or drop a file into the composer.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Paste or drop a file into the composer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The composer transfer hook does nothing on every host.
+- Gap: Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.
 - Work package: [sharing](work-packages.md#sharing)
+- Evidence, 2026-12-20: Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes. [client/browser/fileExperience.mjs](../../client/browser/fileExperience.mjs)
 - Current source: [client/src/attachmentHost.ts](../../client/src/attachmentHost.ts)
 - Old source: [src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs)
 - Related issues: [#836](https://github.com/Forrest-Technologies/droverhand/issues/836)
 
 ### files.share-in
 
-**Send content into DroverHand from another app.** .NET: partial. develop: missing. Wave 4: missing. Tested: none.
+**Send content into DroverHand from another app.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
 - Work package: [sharing](work-packages.md#sharing)
@@ -391,7 +398,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.share-out
 
-**Share a file through the system sheet.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Share a file through the system sheet.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
 - Work package: [sharing](work-packages.md#sharing)
@@ -402,7 +409,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.core
 
-**Projects: create, edit, choose bots and open a conversation.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Projects: create, edit, choose bots and open a conversation.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs)
 - Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
@@ -414,7 +421,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.files
 
-**Project files: list and upload.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Project files: list and upload.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
 - Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
@@ -425,9 +432,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.removal
 
-**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server.
+**Remove a project or a project file, and download one.** .NET: partial. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
+- Gap: Verify file saving and cancellation on native devices and exercise the project controls against a live server.
 - Work package: [files-projects](work-packages.md#files-projects)
 - Evidence, 2026-12-20: Chromium at 360 and 1280 px in light and dark checks exact downloaded bytes, cancellation, member restrictions, owner and admin confirmation, stale responses and retained chats when the project list fails to refresh. [client/browser/projectRemoval.mjs](../../client/browser/projectRemoval.mjs)
 - Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
@@ -441,7 +448,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.list
 
-**See the crew and its tree.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**See the crew and its tree.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs)
@@ -453,7 +460,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.identity
 
-**Name, handle, description and instructions.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Name, handle, description and instructions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-definition.test.mjs](../../client/tests/bot-definition.test.mjs), [client/tests/bot-editor.test.mjs](../../client/tests/bot-editor.test.mjs)
@@ -467,7 +474,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.read-only-details
 
-**Read-only details of a bot.** .NET: implemented. develop: preserved. Wave 4: preserved. Tested: sample in an app.
+**Read-only details of a bot.** .NET: implemented. Wave 4: preserved. develop: preserved. Tested: sample in an app.
 
 - Gap: Saving keeps the stored values. React shows only some of them.
 - Work package: [bot-extras](work-packages.md#bot-extras)
@@ -480,7 +487,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.lifecycle
 
-**Create, pause, move, duplicate and remove a bot.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Create, pause, move, duplicate and remove a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-lifecycle.test.mjs](../../client/tests/bot-lifecycle.test.mjs)
@@ -492,9 +499,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.import-export
 
-**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Import a bot from a file and export one.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify native file selection and saving with the Wave 31 Crew controls.
+- Gap: Verify native file selection and saving with the Crew controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
 - Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-19: A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory. [client/integration/run.mjs](../../client/integration/run.mjs)
@@ -508,7 +515,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.model
 
-**Model, limits on output, reasoning, search and fallbacks.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Model, limits on output, reasoning, search and fallbacks.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-model.test.mjs](../../client/tests/bot-model.test.mjs), [client/tests/bot-model-fallbacks.test.mjs](../../client/tests/bot-model-fallbacks.test.mjs)
@@ -521,7 +528,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.look
 
-**Bot picture and emoji.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Bot picture and emoji.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/picture-portrait.test.mjs](../../client/tests/picture-portrait.test.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
@@ -532,9 +539,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.picture-generation
 
-**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Generate a bot picture.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
+- Gap: Verify portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 - Work package: [bot-extras](work-packages.md#bot-extras)
 - Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
@@ -547,7 +554,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.sprite-animation
 
-**Generated sprite animation.** .NET: implemented. develop: retired. Wave 4: retired. Tested: offline tests.
+**Generated sprite animation.** .NET: implemented. Wave 4: retired. develop: retired. Tested: offline tests.
 
 - Decision: [retire-sprite-animation](decisions.md#retire-sprite-animation)
 - Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
@@ -558,7 +565,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.live-avatar
 
-**Choose a live avatar for a bot.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Choose a live avatar for a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-voice.test.mjs](../../client/tests/bot-voice.test.mjs), [backend/tests/test_bot_avatar_contracts.py](../../backend/tests/test_bot_avatar_contracts.py)
@@ -569,7 +576,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.voice
 
-**Choose how a bot sounds.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Choose how a bot sounds.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-voice.test.mjs](../../client/tests/bot-voice.test.mjs)
@@ -580,7 +587,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.tools
 
-**Grant tools, set approvals and review changed tools.** .NET: implemented. develop: partial. Wave 4: implemented. Tested: sample in an app.
+**Grant tools, set approvals and review changed tools.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Evidence, 2026-12-19: Group tool grants were added on Wave 4. [https://github.com/Forrest-Technologies/droverhand/pull/1870](https://github.com/Forrest-Technologies/droverhand/pull/1870)
@@ -592,7 +599,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.rules
 
-**Write, test and switch rules for a bot.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Write, test and switch rules for a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-rules.test.mjs](../../client/tests/bot-rules.test.mjs), [client/tests/automation-editor.test.mjs](../../client/tests/automation-editor.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
@@ -603,7 +610,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.memory-settings
 
-**Memory, compaction and note limits.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Memory, compaction and note limits.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-memory.test.mjs](../../client/tests/bot-memory.test.mjs)
@@ -612,7 +619,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.memory-notes
 
-**Read, change, forget and restore memory notes.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Read, change, forget and restore memory notes.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/memory.test.mjs](../../client/tests/memory.test.mjs), [backend/tests/test_memory_postgres.py](../../backend/tests/test_memory_postgres.py)
 - Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx)
@@ -623,7 +630,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.routines
 
-**Create, run and stop routines, including ones started by a call.** .NET: implemented. develop: partial. Wave 4: implemented. Tested: sample in an app.
+**Create, run and stop routines, including ones started by a call.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Evidence, 2026-12-19: Routines started by an incoming call were added on Wave 4. [https://github.com/Forrest-Technologies/droverhand/pull/1870](https://github.com/Forrest-Technologies/droverhand/pull/1870)
@@ -635,7 +642,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.routine-deliveries
 
-**Routine call deliveries, pause and limits.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
 
 - Gap: Server operations only. The old client had no screen either.
 - Work package: [space-automation](work-packages.md#space-automation)
@@ -646,7 +653,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.sandbox-settings
 
-**Sandbox policy, network, timeout, desktop and tools.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Sandbox policy, network, timeout, desktop and tools.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-sandbox.test.mjs](../../client/tests/bot-sandbox.test.mjs)
@@ -658,17 +665,19 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.sandbox-size
 
-**Sandbox size.** .NET: implemented. develop: preserved. Wave 4: preserved. Tested: offline tests.
+**Sandbox size.** .NET: implemented. Wave 4: preserved. develop: preserved. Tested: sample in an app.
 
-- Gap: Saving keeps the stored size. React neither shows nor changes it.
+- Gap: Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.
 - Work package: [sandbox](work-packages.md#sandbox)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
 - Tests: [client/tests/bot-sandbox.test.mjs](../../client/tests/bot-sandbox.test.mjs)
+- Current source: [client/src/SandboxAccess.tsx](../../client/src/SandboxAccess.tsx)
 - Bot settings: `sandbox.size_cpu_memory`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 
 ### bots.limits
 
-**Team, run and judged-check limits, and requests from bots.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Team, run and judged-check limits, and requests from bots.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/bot-limits.test.mjs](../../client/tests/bot-limits.test.mjs)
@@ -679,9 +688,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Meet the first bot.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
+- Gap: The first-bot guide is on develop. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
 - Current source: [client/src/FirstBot.tsx](../../client/src/FirstBot.tsx)
@@ -692,7 +701,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.initiative
 
-**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Initiative settings and the bot's plan.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
 - Gap: Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - Work package: [space-automation](work-packages.md#space-automation)
@@ -709,9 +718,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.notify
 
-**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Choose when a bot notifies you.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
+- Gap: A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - Work package: [push](work-packages.md#push)
 - Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
@@ -727,37 +736,45 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### sandbox.status
 
-**Sandbox state and Git links on a bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Sandbox state and Git links on a bot.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: React shows sandbox settings, not whether the machine runs.
+- Gap: Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.
 - Work package: [sandbox](work-packages.md#sandbox)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/SandboxConsole.tsx](../../client/src/SandboxConsole.tsx)
+- Client actions: `sandboxStatus`
 - Bot settings: `sandbox.status_and_git_links`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 - Related issues: [#664](https://github.com/Forrest-Technologies/droverhand/issues/664), [#665](https://github.com/Forrest-Technologies/droverhand/issues/665)
 
 ### sandbox.console
 
-**Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Sandbox console, screen and controls.** .NET: implemented. Wave 4: missing. develop: partial. Tested: sample in an app.
 
-- Gap: Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
+- Gap: Wave 41 adds lifecycle controls, commands and screen input. Commands use request and response. Screen input is non-exclusive.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
-- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py), [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts), [client/src/SandboxConsole.tsx](../../client/src/SandboxConsole.tsx)
 - Old source: [src/Drover.Native/Pages/Bots/BotSandboxPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotSandboxPage.cs)
 - Old routes: `/bots/{BotId}/sandbox`
 - Server operations: `GetBotSandbox`, `RunBotSandboxCommand`, `SendBotSandboxInput`, `PauseBotSandbox`, `RebuildBotSandbox`, `RestartBotSandbox`, `ResumeBotSandbox`, `GetBotSandboxScreen`, `TurnOffBotSandbox`
-- Client actions: `screenStatus`, `screenFrame`, `screenInput`
+- Client actions: `screenStatus`, `screenFrame`, `screenInput`, `sandboxCommand`, `sandboxPower`
 - Bot settings: `secondary.bot_sandbox_console`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#650](https://github.com/Forrest-Technologies/droverhand/issues/650), [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#663](https://github.com/Forrest-Technologies/droverhand/issues/663), [#666](https://github.com/Forrest-Technologies/droverhand/issues/666), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667), [#668](https://github.com/Forrest-Technologies/droverhand/issues/668), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669), [#671](https://github.com/Forrest-Technologies/droverhand/issues/671)
 
 ### sandbox.secrets
 
-**Secrets a sandbox may use.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Secrets a sandbox may use.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [backend/tests/test_sandbox_secrets.py](../../backend/tests/test_sandbox_secrets.py), [backend/tests/test_sandbox_secrets_postgres.py](../../backend/tests/test_sandbox_secrets_postgres.py)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [backend/tests/test_sandbox_secrets.py](../../backend/tests/test_sandbox_secrets.py), [backend/tests/test_sandbox_secrets_postgres.py](../../backend/tests/test_sandbox_secrets_postgres.py), [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/SandboxSecrets.tsx](../../client/src/SandboxSecrets.tsx)
 - Server operations: `ListBotSandboxSecretNames`, `ListSandboxSecrets`, `CreateSandboxSecret`, `DeleteSandboxSecret`, `ChangeSandboxSecretBinding`, `ChangeSandboxSecretDescription`, `GetSandboxSecretHistory`, `ChangeSandboxSecretScope`, `RotateSandboxSecret`, `ListSecrets`
+- Client actions: `botSecretNames`, `sandboxSecrets`, `sandboxVaultRecords`, `createSandboxSecret`, `rotateSandboxSecret`, `changeSandboxScope`, `changeSandboxBinding`, `describeSandboxSecret`, `deleteSandboxSecret`, `sandboxSecretHistory`
 - Bot settings: `secondary.sandbox_secrets`
 - Related issues: [#397](https://github.com/Forrest-Technologies/droverhand/issues/397), [#885](https://github.com/Forrest-Technologies/droverhand/issues/885)
 
@@ -765,9 +782,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### computers.page
 
-**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: partial. Wave 4: missing. Tested: running server, server only.
+**Paired computers: pair, choose bots and remove.** .NET: implemented. Wave 4: missing. develop: missing. Tested: running server, server only.
 
-- Gap: The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
+- Gap: Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
 - Work package: [computers-page](work-packages.md#computers-page)
 - Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
 - Tests: [client/tests/computers.test.mjs](../../client/tests/computers.test.mjs), [client/integration/connectors.mjs](../../client/integration/connectors.mjs), [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
@@ -783,7 +800,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### git.connections
 
-**Git accounts, sign-in, tokens and bot access.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Git accounts, sign-in, tokens and bot access.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
 - Gap: Verify sign-in and repository permissions with live Git accounts and on native devices.
 - Work package: [git](work-packages.md#git)
@@ -801,7 +818,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.approvals
 
-**Approval levels for a space.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Approval levels for a space.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs)
@@ -815,7 +832,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.instructions
 
-**Shared instructions and reply style.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Shared instructions and reply style.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
 - Tests: [client/tests/instructions.test.mjs](../../client/tests/instructions.test.mjs)
@@ -828,10 +845,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.rules
 
-**Rules for every bot in a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Rules for every bot in a space.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
+- Gap: Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
 - Work package: [space-automation](work-packages.md#space-automation)
+- Evidence, 2026-12-20: Chromium sample Settings created, locked and recovered space rules, including member refusal. No live server. [client/browser/spaceRules.mjs](../../client/browser/spaceRules.mjs)
 - Tests: [client/browser/spaceRules.mjs](../../client/browser/spaceRules.mjs), [client/tests/space-rule-draft.test.mjs](../../client/tests/space-rule-draft.test.mjs), [client/tests/space-rules.test.mjs](../../client/tests/space-rules.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
 - Current source: [client/src/spaceRulesHandlers.ts](../../client/src/spaceRulesHandlers.ts), [client/src/SpaceRules.tsx](../../client/src/SpaceRules.tsx), [client/src/spaceRuleDraft.ts](../../client/src/spaceRuleDraft.ts)
 - Old source: [src/Drover.Native/Pages/Rules/RulesPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Rules/RulesPage.cs)
@@ -843,7 +861,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.routines
 
-**All routines in a space, and turning off your own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**All routines in a space, and turning off your own.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
 - Gap: Verify paging and member turn-off with multiple live accounts and on native devices.
 - Work package: [space-automation](work-packages.md#space-automation)
@@ -859,10 +877,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.bot-defaults
 
-**Defaults for new and existing bots.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Defaults for new and existing bots.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
+- Gap: Bot defaults and impact previews are in Settings. Verify live changes and conflict recovery.
 - Work package: [space-automation](work-packages.md#space-automation)
+- Evidence, 2026-12-20: Chromium sample Settings previewed and saved bot defaults at 360 and 1280 px in light and dark. No live server. [client/browser/botDefaults.mjs](../../client/browser/botDefaults.mjs)
 - Tests: [client/tests/bot-defaults-form.test.mjs](../../client/tests/bot-defaults-form.test.mjs), [client/browser/botDefaults.mjs](../../client/browser/botDefaults.mjs), [client/tests/bot-defaults.test.mjs](../../client/tests/bot-defaults.test.mjs), [backend/tests/test_defaults.py](../../backend/tests/test_defaults.py)
 - Current source: [client/src/BotDefaultsSettings.tsx](../../client/src/BotDefaultsSettings.tsx), [client/src/BotDefaultsFields.tsx](../../client/src/BotDefaultsFields.tsx), [client/src/botDefaults.ts](../../client/src/botDefaults.ts), [client/src/botDefaultsHandlers.ts](../../client/src/botDefaultsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs)
@@ -874,9 +893,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.voice-avatars
 
-**Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Voice service, keys and avatar accounts for a space.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Verify Wave 32 samples on native devices and key management with live avatar services.
+- Gap: Verify samples on native devices and key management with live avatar services.
 - Work package: [models-admin](work-packages.md#models-admin)
 - Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
@@ -890,7 +909,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.model-fallbacks
 
-**Fallback models for a whole space.** .NET: missing. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Fallback models for a whole space.** .NET: missing. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
 - Gap: Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 - Work package: [space-automation](work-packages.md#space-automation)
@@ -905,9 +924,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.connections
 
-**Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: running server.
+**Add, test, re-key and remove model connections.** .NET: implemented. Wave 4: partial. develop: partial. Tested: running server.
 
-- Gap: Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
+- Gap: Searchable presets and personal sign-in are on develop. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
 - Work package: [models-admin](work-packages.md#models-admin)
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Tests: [client/tests/model-connections.test.mjs](../../client/tests/model-connections.test.mjs), [client/tests/model-connection-form.test.mjs](../../client/tests/model-connection-form.test.mjs), [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
@@ -920,9 +939,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.catalog-settings
 
-**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Favorite models and per-model settings.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
+- Gap: Verify favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - Work package: [models-admin](work-packages.md#models-admin)
 - Evidence, 2026-12-20: Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark. [client/browser/modelManagement.mjs](../../client/browser/modelManagement.mjs)
 - Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
@@ -935,10 +954,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.decision-model
 
-**Decision model and fast computer use.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Decision model and fast computer use.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
-- Gap: Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
+- Gap: Settings are under Connections. Verify with a live provider and paired computer.
 - Work package: [models-admin](work-packages.md#models-admin)
+- Evidence, 2026-12-20: Chromium sample Connections edited the decision model and fast computer use. No live provider. [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs)
 - Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [client/tests/decision-model-form.test.mjs](../../client/tests/decision-model-form.test.mjs), [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
 - Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts), [client/src/DecisionModelEditor.tsx](../../client/src/DecisionModelEditor.tsx), [client/src/DecisionModelSettings.tsx](../../client/src/DecisionModelSettings.tsx)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
@@ -950,9 +970,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.connections
 
-**Add, sign in to, refresh and remove tool connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
+**Add, sign in to, refresh and remove tool connections.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
+- Gap: The shared editor is on develop. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
 - Work package: [tools-admin](work-packages.md#tools-admin)
 - Evidence, 2026-12-20: Offline Chromium fixtures exercised tool discovery, editing, header replacement, changed definitions, removal and personal sign-in with keyboard and pointer at 360 and 1280 px in both themes. No live accounts or native callbacks. [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs)
 - Tests: [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs), [client/tests/tool-connections.test.mjs](../../client/tests/tool-connections.test.mjs), [backend/tests/test_mcp_postgres.py](../../backend/tests/test_mcp_postgres.py)
@@ -965,7 +985,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.phone
 
-**Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
+**Phone provider and cellular voice settings.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: sample in an app.
 
 - Gap: Verify provider tests and cellular voice with a live phone service and on devices.
 - Work package: [tools-admin](work-packages.md#tools-admin)
@@ -980,7 +1000,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.extensions
 
-**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Import, connect and remove extensions.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
 - Gap: Verify native file selection and connections to a live extension service.
 - Work package: [tools-admin](work-packages.md#tools-admin)
@@ -999,7 +1019,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.appearance
 
-**Theme, light or dark, and saved appearance.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Theme, light or dark, and saved appearance.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/session.test.mjs](../../client/tests/session.test.mjs)
@@ -1011,9 +1031,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.extension-themes
 
-**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Themes added by an extension.** .NET: implemented. Wave 4: missing. develop: partial. Tested: running server.
 
-- Gap: Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
+- Gap: The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart.
 - Work package: [settings-status](work-packages.md#settings-status)
 - Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
 - Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
@@ -1028,7 +1048,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.usage
 
-**Usage by bot and the costliest runs.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Usage by bot and the costliest runs.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/crew-usage.test.mjs](../../client/tests/crew-usage.test.mjs)
 - Current source: [client/src/Usage.tsx](../../client/src/Usage.tsx)
@@ -1040,7 +1060,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.status
 
-**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
+**Server status and health checks.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
 - Gap: Check the rendered policy and health reports against a running server and on native devices.
 - Work package: [settings-status](work-packages.md#settings-status)
@@ -1056,7 +1076,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.about
 
-**About, version and licenses in the app.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**About, version and licenses in the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 - Work package: [settings-status](work-packages.md#settings-status)
@@ -1067,7 +1087,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### nav.deep-links
 
-**Open a screen from an address.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Open a screen from an address.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.
 - Work package: [navigation](work-packages.md#navigation)
@@ -1077,7 +1097,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### nav.shell
 
-**Tabs, side panels, back and wide layouts.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Tabs, side panels, back and wide layouts.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/androidBackStack.test.mjs](../../client/tests/androidBackStack.test.mjs)
@@ -1089,7 +1109,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### dev.gallery
 
-**Developer gallery of controls.** .NET: implemented. develop: retired. Wave 4: retired. Tested: none.
+**Developer gallery of controls.** .NET: implemented. Wave 4: retired. develop: retired. Tested: none.
 
 - Decision: [retire-dotnet-uno](decisions.md#retire-dotnet-uno)
 - Old source: [src/Drover.Native/Pages/Dev/GalleryPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Dev/GalleryPage.cs)
@@ -1099,7 +1119,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### calls.live-audio
 
-**Call a bot and interrupt it.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
+**Call a bot and interrupt it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
 - Gap: Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
 - Work package: [calls](work-packages.md#calls)
@@ -1118,7 +1138,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### calls.live-avatar
 
-**See a live avatar during a call.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
+**See a live avatar during a call.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
 - Gap: Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
 - Work package: [calls](work-packages.md#calls)
@@ -1135,7 +1155,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### calls.cellular
 
-**Phone calls through the person's own SIM.** .NET: partial. develop: partial. Wave 4: partial. Tested: offline tests.
+**Phone calls through the person's own SIM.** .NET: partial. Wave 4: partial. develop: partial. Tested: offline tests.
 
 - Gap: The bridge is ported but switched off by default. It has not run on a phone with the new app.
 - Work package: [companion](work-packages.md#companion)
@@ -1150,7 +1170,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.web
 
-**Web push in the browser.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Web push in the browser.** .NET: implemented. Wave 4: missing. develop: missing. Tested: offline tests, server only.
 
 - Gap: The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - Work package: [push](work-packages.md#push)
@@ -1162,7 +1182,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.expo
 
-**Push on iPhone and Android through Expo.** .NET: not applicable. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Push on iPhone and Android through Expo.** .NET: not applicable. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Gap: Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - Work package: [push](work-packages.md#push)
@@ -1177,7 +1197,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.unifiedpush
 
-**Android push through UnifiedPush.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Android push through UnifiedPush.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
 - Work package: [push](work-packages.md#push)
@@ -1187,7 +1207,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.live-run-status
 
-**Run status and actions outside the app.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Run status and actions outside the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.
 - Work package: [push](work-packages.md#push)
@@ -1198,7 +1218,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.web-bundle
 
-**Browser app served by the server.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Browser app served by the server.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: CI builds the compose deployment and waits for health. It does not drive the client. [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
@@ -1210,7 +1230,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.web-install
 
-**Install the browser app and update it in place.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Install the browser app and update it in place.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.
 - Work package: [web-install](work-packages.md#web-install)
@@ -1219,7 +1239,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.android
 
-**Android app host.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Android app host.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/androidLiveEntry.test.mjs](../../client/tests/androidLiveEntry.test.mjs), [client/tests/androidLiveChat.test.mjs](../../client/tests/androidLiveChat.test.mjs)
@@ -1230,7 +1250,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.ios
 
-**iPhone and iPad app host.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**iPhone and iPad app host.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Tests: [client/tests/appleHost.test.mjs](../../client/tests/appleHost.test.mjs), [client/tests/appleLiveEntry.test.mjs](../../client/tests/appleLiveEntry.test.mjs), [client/tests/appleFetch.test.mjs](../../client/tests/appleFetch.test.mjs)
@@ -1241,9 +1261,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.catalyst
 
-**Mac app host.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Mac app host.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
-- Evidence, 2026-12-19: Unsigned Mac builds were made. Real signing and notarization of the React app are not on record. [client/apple/CATALYST.md](../../client/apple/CATALYST.md)
+- Evidence, 2026-12-19: Unsigned Mac builds were made earlier. Signed and notarized React previews now exist; see mac-preview. [client/apple/CATALYST.md](../../client/apple/CATALYST.md)
+- Evidence, 2026-12-20: macos-v0.1.0-preview.109 published drover-macos-arm64-0.1.0-preview.109-signed-notarized.dmg from 6f3329c. Nobody recorded installing it on a clean Mac. [https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109](https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109)
 - Tests: [client/tests/appleHost.test.mjs](../../client/tests/appleHost.test.mjs)
 - Current source: [client/apple/CATALYST.md](../../client/apple/CATALYST.md), [client/apple/MAC-UPGRADE.md](../../client/apple/MAC-UPGRADE.md), [client/apple/Host.mm](../../client/apple/Host.mm)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopServices.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopServices.cs), [src/Drover.Native/Platforms/Desktop/Program.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Program.cs)
@@ -1251,7 +1272,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.windows
 
-**Windows app.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Windows app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No maintained Windows app. The browser client is the current path. The host document is a proposal.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
@@ -1262,7 +1283,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.linux
 
-**Linux desktop app.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Linux desktop app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No replacement and no decision about one. The browser client is the current path.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
@@ -1272,12 +1293,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.secure-storage
 
-**Keep a device session in protected storage.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: sample in an app.
+**Keep a device session in protected storage.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
-- Gap: On the Mac a session persists only in a signed build. None has been made.
+- Gap: Signed Mac previews exist. Session persistence after quit on a clean Mac is not recorded.
 - Work package: [apple-release](work-packages.md#apple-release)
 - Mac Catalyst: Partial. Needs a signed build with Keychain entitlements to persist.
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
+- Evidence, 2026-12-20: macos-v0.1.0-preview.109 published drover-macos-arm64-0.1.0-preview.109-signed-notarized.dmg from 6f3329c. Nobody recorded installing it on a clean Mac. [https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109](https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109)
 - Tests: [client/tests/appleLiveEntry.test.mjs](../../client/tests/appleLiveEntry.test.mjs), [client/tests/androidLiveEntry.test.mjs](../../client/tests/androidLiveEntry.test.mjs)
 - Current source: [client/apple/Keychain.mm](../../client/apple/Keychain.mm), [client/android/app/src/main/java/com/forresttechnologies/drover/react/SecureStorageStore.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/SecureStorageStore.kt)
 - Old source: [src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs), [src/Drover.Native/Platforms/Desktop/SystemSecrets.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/SystemSecrets.cs), [src/Drover.Native/Platforms/Desktop/DesktopSecrets.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopSecrets.cs)
@@ -1285,7 +1307,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.retired-app-notice
 
-**Notice in the retired Android preview app.** .NET: implemented. develop: retired. Wave 4: retired. Tested: none.
+**Notice in the retired Android preview app.** .NET: implemented. Wave 4: retired. develop: retired. Tested: none.
 
 - Decision: [retire-dotnet-uno](decisions.md#retire-dotnet-uno)
 - Old source: [src/Drover.Native/Platforms/Android/RetiredApp.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/RetiredApp.cs)
@@ -1294,7 +1316,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.protocol
 
-**Connector pairing, jobs and refresh on the server.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Connector pairing, jobs and refresh on the server.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py), [backend/tests/test_connectors_boundary.py](../../backend/tests/test_connectors_boundary.py), [backend/tests/test_connector_consent.py](../../backend/tests/test_connector_consent.py)
 - Current source: [backend/drover/connectors](../../backend/drover/connectors)
@@ -1303,7 +1325,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.cli
 
-**drover-connector program: folders and commands.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**drover-connector program: folders and commands.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.
 - Work package: [connector](work-packages.md#connector)
@@ -1313,7 +1335,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.desktop-screen
 
-**Desktop app offers its folders and screen.** .NET: partial. develop: missing. Wave 4: missing. Tested: none.
+**Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: No current app or program offers a desktop screen. #1861 names the CLI only.
 - Work package: [connector](work-packages.md#connector)
@@ -1323,12 +1345,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.browser-extension
 
-**Chromium extension for the person's browser.** .NET: implemented. develop: partial. Wave 4: missing. Tested: offline tests, server only.
+**Chromium extension for the person's browser.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
 - Gap: The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 - Work package: [connector](work-packages.md#connector)
-- Decision: [decide-browser-extension](decisions.md#decide-browser-extension)
-- Evidence, 2026-12-20: The Manifest V3 extension source and its unit, packaging, and browser checks are restored under src/Drover.Chromium. The companion release workflow packages droverhand-chromium.zip; no run has published it yet, and pairing against the Python server has not been recorded. [src/Drover.Chromium](../../src/Drover.Chromium)
+- Evidence, 2026-12-20: The Manifest V3 extension and its unit, packaging and browser checks are restored under src/Drover.Chromium. The Companion release workflow packages droverhand-chromium.zip. Pairing against the Python server remains unverified. [src/Drover.Chromium](../../src/Drover.Chromium)
+- Current source: [docs/adr/0049-a-browser-pairs-as-a-connector.md](../../docs/adr/0049-a-browser-pairs-as-a-connector.md)
 - Old source: [src/Drover.Chromium](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Chromium)
 - Related issues: [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603)
 
@@ -1336,7 +1358,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### companion.pairing
 
-**Pair a phone and keep its connection.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Pair a phone and keep its connection.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Evidence, 2026-12-19: The Kotlin Companion has JVM tests, a build and lint. The pull request says it was not checked on a phone. [https://github.com/Forrest-Technologies/droverhand/pull/1867](https://github.com/Forrest-Technologies/droverhand/pull/1867)
 - Tests: [companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt](../../companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt)
@@ -1347,7 +1369,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### companion.screen
 
-**Offer the phone's screen to a bot.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Offer the phone's screen to a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Evidence, 2026-12-19: The Kotlin Companion has JVM tests, a build and lint. The pull request says it was not checked on a phone. [https://github.com/Forrest-Technologies/droverhand/pull/1867](https://github.com/Forrest-Technologies/droverhand/pull/1867)
 - Tests: [companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt](../../companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt)
@@ -1358,7 +1380,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### companion.folder
 
-**Offer one folder on the phone.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Offer one folder on the phone.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Evidence, 2026-12-19: The Kotlin Companion has JVM tests, a build and lint. The pull request says it was not checked on a phone. [https://github.com/Forrest-Technologies/droverhand/pull/1867](https://github.com/Forrest-Technologies/droverhand/pull/1867)
 - Tests: [companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt](../../companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt)
@@ -1368,7 +1390,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### companion.notifications
 
-**Let a bot read phone notifications.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Let a bot read phone notifications.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Evidence, 2026-12-19: The Kotlin Companion has JVM tests, a build and lint. The pull request says it was not checked on a phone. [https://github.com/Forrest-Technologies/droverhand/pull/1867](https://github.com/Forrest-Technologies/droverhand/pull/1867)
 - Tests: [companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt](../../companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt)
@@ -1378,7 +1400,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### companion.device-proof
 
-**Companion checks on a physical phone.** .NET: unknown. develop: missing. Wave 4: missing. Tested: none.
+**Companion checks on a physical phone.** .NET: unknown. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.
 - Work package: [companion](work-packages.md#companion)
@@ -1390,17 +1412,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### server.api-v1
 
-**The v1 HTTP, event stream and voice socket contracts.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**The v1 HTTP, event stream and voice socket contracts.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
-- Evidence, 2026-12-19: Checks on develop at 3684c34cd passed, except the Play upload. [https://github.com/Forrest-Technologies/droverhand/commit/3684c34cd55cc129e04babbf496ad05de5a4858a](https://github.com/Forrest-Technologies/droverhand/commit/3684c34cd55cc129e04babbf496ad05de5a4858a)
+- Evidence, 2026-12-20: On develop at e499b2c, ci, Python backend, security and companion signing passed. Play upload failed. Apple signing jobs were waiting. [https://github.com/Forrest-Technologies/droverhand/commit/e499b2c28b1110475577b2908647d827064ed532](https://github.com/Forrest-Technologies/droverhand/commit/e499b2c28b1110475577b2908647d827064ed532)
 - Tests: [backend/tests/test_contracts_v1.py](../../backend/tests/test_contracts_v1.py), [backend/tests/test_route_inventory.py](../../backend/tests/test_route_inventory.py), [contracts/voice/protocol.test.mjs](../../contracts/voice/protocol.test.mjs)
 - Current source: [contracts/openapi/v1.json](../../contracts/openapi/v1.json), [contracts/voice/README.md](../../contracts/voice/README.md)
 - Tracking issues: [#1843](https://github.com/Forrest-Technologies/droverhand/issues/1843), [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834), [#1842](https://github.com/Forrest-Technologies/droverhand/issues/1842)
 
 ### server.agent-runtimes
 
-**Agent runtimes a server offers.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Agent runtimes a server offers.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [backend/tests/test_claude_runner.py](../../backend/tests/test_claude_runner.py)
 - Current source: [backend/drover/claude_runner](../../backend/drover/claude_runner)
@@ -1409,7 +1431,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### server.upgrade
 
-**Upgrade a .NET installation in place.** .NET: not applicable. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Upgrade a .NET installation in place.** .NET: not applicable. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Gap: Tested on disposable databases. Three pull requests fixed faults found after cutover. The key and rollback rehearsal is still open in HANDOFF.md.
 - Work package: [server-release](work-packages.md#server-release)
@@ -1421,7 +1443,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### server.live-providers
 
-**Providers, sandboxes and avatars against real services.** .NET: unknown. develop: unknown. Wave 4: unknown. Tested: offline tests.
+**Providers, sandboxes and avatars against real services.** .NET: unknown. Wave 4: unknown. develop: unknown. Tested: offline tests.
 
 - Gap: Adapters replay recorded fixtures. The handoff lists avatar media, E2B and Docker desktops, and differential error cases as unchecked. No model run with approvals is on record against the Python server through React.
 - Work package: [server-release](work-packages.md#server-release)
@@ -1431,7 +1453,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### server.parity-review
 
-**Independent security and parity review of the Python server.** .NET: not applicable. develop: missing. Wave 4: missing. Tested: none.
+**Independent security and parity review of the Python server.** .NET: not applicable. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: HANDOFF.md lists it as open.
 - Work package: [server-release](work-packages.md#server-release)
@@ -1443,18 +1465,19 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.companion-apk
 
-**Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: offline tests, server only.
+**Publish the Companion.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The workflow is set to attach the signed APK and the Chromium ZIP to the fixed companion release and to keep both workflow artifacts. No run with the ai.droverhand.client.companion package or the release step has happened, so it installs beside the retired .NET companion rather than updating it; no on-device update has been recorded.
+- Gap: The workflow targets a single release for the signed APK and Chromium ZIP. Verify both published assets and installation on a phone. The new ai.droverhand.client.companion package installs alongside the retired .NET Companion.
 - Work package: [companion](work-packages.md#companion)
-- Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
 - Evidence, 2026-12-20: The workflow built, tested, signed, and verified the Android companion APK at run 50689682307 and uploaded signed-companion-apk. That run used the old package com.forresttechnologies.droverhand.companion and published no release. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307](https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307)
+- Evidence, 2026-12-20: android-companion-release signed and uploaded signed-companion-apk on e499b2c. The file is not a GitHub release asset. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407897](https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407897)
 - Old source: [src/Drover.Companion/Phone/CompanionUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Companion/Phone/CompanionUpdates.cs)
 - Tracking issues: [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862)
 
 ### release.server
 
-**Run the server from source with compose.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
+**Run the server from source with compose.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-19: CI builds the compose deployment and waits for health. It does not drive the client. [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
@@ -1464,7 +1487,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.main-promotion
 
-**Promote develop to production.** .NET: implemented. develop: partial. Wave 4: partial. Tested: none.
+**Promote develop to production.** .NET: implemented. Wave 4: partial. develop: partial. Tested: none.
 
 - Gap: main still holds the .NET server and Uno client. Draft pull request #1279 promotes develop.
 - Work package: [server-release](work-packages.md#server-release)
@@ -1474,14 +1497,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.android-play
 
-**Android app on Google Play internal testing.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Android app on Google Play internal testing.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
 
-- Gap: On develop the upload workflow failed in all three runs while installing the Android SDK. Wave 4 corrects the package name and stops earlier while six license reviews are open. The corrected workflow has not run. No React app is on Play, and the in-app update prompt is gone.
+- Gap: Play internal testing received a signed React bundle from earlier develop commits, including 6f3329c. The e499b2c upload failed while fetching Maven packages after HTTP 429. Nobody has recorded installing the Play build on a phone, and the in-app update prompt is gone.
 - Work package: [android-release](work-packages.md#android-release)
 - Decision: [decide-android-identity](decisions.md#decide-android-identity)
-- Evidence, 2026-12-19: Three upload runs failed while installing the Android SDK, before any build. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50552877763](https://github.com/Forrest-Technologies/droverhand/actions/runs/50552877763)
-- Evidence, 2026-12-19: Wave 4 adds the Apple preview workflow and stops the Play upload at an open license review. Neither has signed, uploaded or published. [docs/ios-release.md](../../docs/ios-release.md)
-- Evidence, 2026-12-19: Open reviews for Android and Apple. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
+- Evidence, 2026-12-20: The e499b2c Play upload failed while fetching Maven packages after HTTP 429, before a bundle was built. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407871](https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407871)
+- Evidence, 2026-12-19: Wave 4 added the Apple preview workflow and stopped the Play upload at an open license review. Later develop runs signed and uploaded; see apple-preview-release and play-internal. [docs/ios-release.md](../../docs/ios-release.md)
+- Evidence, 2026-12-20: pending-reviews.json still lists Android and Apple reviews. Preview channels have shipped under separate preview approvals. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
+- Evidence, 2026-12-20: Play internal testing accepted a signed React bundle from 6f3329c. Nobody recorded installing it on a phone. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599219](https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599219)
+- Evidence, 2026-12-20: The e499b2c Play upload failed with Maven HTTP 429 before a bundle was built. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407871](https://github.com/Forrest-Technologies/droverhand/actions/runs/50699407871)
 - Current source: [.github/workflows/android-play-internal.yml](../../.github/workflows/android-play-internal.yml), [client/android/tools/play_internal_upload.py](../../client/android/tools/play_internal_upload.py), [client/android/audit/REMAINING-DECISIONS.md](../../client/android/audit/REMAINING-DECISIONS.md)
 - Old source: [src/Drover.Native/Platforms/Android/PlayUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/PlayUpdates.cs), [src/Shared/Android/PlayUpdatePrompt.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/PlayUpdatePrompt.cs)
 - Tracking issues: [#1641](https://github.com/Forrest-Technologies/droverhand/issues/1641)
@@ -1489,23 +1514,25 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.android-apk
 
-**Android app as a direct download.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Android app as a direct download.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The newest APK on the releases page is the old client. The new app has another identity, so it installs beside the old one. No workflow publishes a React APK.
 - Work package: [android-release](work-packages.md#android-release)
 - Decision: [decide-android-identity](decisions.md#decide-android-identity)
-- Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
 - Related issues: [#612](https://github.com/Forrest-Technologies/droverhand/issues/612), [#376](https://github.com/Forrest-Technologies/droverhand/issues/376)
 
 ### release.ios-testflight
 
-**iPhone app on TestFlight.** .NET: implemented. develop: missing. Wave 4: partial. Tested: offline tests.
+**iPhone app on TestFlight.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
 
-- Gap: Wave 4 adds the workflow and signing scripts. They have never signed or uploaded. Four license reviews, the approval settings, the App ID and the pinned Hermes download are open.
+- Gap: The apple-preview workflow signed an IPA and uploaded it to TestFlight from 6f3329c. Tester install is not recorded. The e499b2c run is waiting for environment approval. pending-reviews.json still lists four Apple reviews.
 - Work package: [apple-release](work-packages.md#apple-release)
-- Evidence, 2026-12-19: Wave 4 adds the Apple preview workflow and stops the Play upload at an open license review. Neither has signed, uploaded or published. [docs/ios-release.md](../../docs/ios-release.md)
-- Evidence, 2026-12-19: Open reviews for Android and Apple. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
+- Evidence, 2026-12-19: Wave 4 added the Apple preview workflow and stopped the Play upload at an open license review. Later develop runs signed and uploaded; see apple-preview-release and play-internal. [docs/ios-release.md](../../docs/ios-release.md)
+- Evidence, 2026-12-20: pending-reviews.json still lists Android and Apple reviews. Preview channels have shipped under separate preview approvals. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
 - Evidence, 2026-12-19: At d64fb3dda the required ci workflow passed, including the React client, OpenAPI, Companion, compose and simulated Apple signing jobs. The Python workflow had not finished when read. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50556082982](https://github.com/Forrest-Technologies/droverhand/actions/runs/50556082982)
+- Evidence, 2026-12-20: apple-preview run 50691599347 on 6f3329c built unsigned apps, signed iOS, uploaded to TestFlight, notarized the Mac app and published the prerelease. The e499b2c run was still waiting. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347](https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347)
+- Evidence, 2026-12-20: The approved iOS job signed the IPA and uploaded it to TestFlight. App Store Connect processing and tester install were not read. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347](https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347)
 - Tests: [client/apple/tools/test-testflight-signing.py](../../client/apple/tools/test-testflight-signing.py), [client/apple/tools/test-apple-preview.py](../../client/apple/tools/test-apple-preview.py)
 - Current source: [.github/workflows/apple-preview.yml](../../.github/workflows/apple-preview.yml), [client/apple/RELEASE.md](../../client/apple/RELEASE.md), [docs/ios-release.md](../../docs/ios-release.md)
 - Tracking issues: [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434)
@@ -1513,13 +1540,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.mac-dmg
 
-**Mac app as a notarized download.** .NET: implemented. develop: missing. Wave 4: partial. Tested: offline tests.
+**Mac app as a notarized download.** .NET: implemented. Wave 4: partial. develop: implemented. Tested: offline tests.
 
-- Gap: Same workflow as iOS, with an extra Mac review and a missing Mac profile. The last published Mac app is the old client.
+- Gap: A signed and notarized Mac preview is published, newest macos-v0.1.0-preview.109 from 6f3329c. Nobody has recorded installing it on a clean Mac. The e499b2c apple-preview run is waiting for approval, so Wave 38 is not in that download.
 - Work package: [apple-release](work-packages.md#apple-release)
-- Evidence, 2026-12-19: Wave 4 adds the Apple preview workflow and stops the Play upload at an open license review. Neither has signed, uploaded or published. [docs/ios-release.md](../../docs/ios-release.md)
-- Evidence, 2026-12-19: Open reviews for Android and Apple. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
-- Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-19: Wave 4 added the Apple preview workflow and stopped the Play upload at an open license review. Later develop runs signed and uploaded; see apple-preview-release and play-internal. [docs/ios-release.md](../../docs/ios-release.md)
+- Evidence, 2026-12-20: pending-reviews.json still lists Android and Apple reviews. Preview channels have shipped under separate preview approvals. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
+- Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: apple-preview run 50691599347 on 6f3329c built unsigned apps, signed iOS, uploaded to TestFlight, notarized the Mac app and published the prerelease. The e499b2c run was still waiting. [https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347](https://github.com/Forrest-Technologies/droverhand/actions/runs/50691599347)
+- Evidence, 2026-12-20: macos-v0.1.0-preview.109 published drover-macos-arm64-0.1.0-preview.109-signed-notarized.dmg from 6f3329c. Nobody recorded installing it on a clean Mac. [https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109](https://github.com/Forrest-Technologies/droverhand/releases/tag/macos-v0.1.0-preview.109)
 - Tests: [client/apple/tools/test-catalyst-signing.py](../../client/apple/tools/test-catalyst-signing.py)
 - Current source: [.github/workflows/apple-preview.yml](../../.github/workflows/apple-preview.yml), [client/apple/CATALYST.md](../../client/apple/CATALYST.md)
 - Tracking issues: [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434)
@@ -1527,27 +1556,27 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.windows-installer
 
-**Windows installer.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Windows installer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: Old unsigned installers remain on the releases page and get no fixes.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
-- Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.linux-appimage
 
-**Linux AppImage.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Linux AppImage.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The old AppImage remains on the releases page and gets no fixes.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-linux-app](decisions.md#decide-linux-app)
-- Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.desktop-updates
 
-**Desktop update checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Desktop update checks.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The new Mac app does not check for updates. The document still describes the old updater. Whether old installs still find a feed was not checked.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
@@ -1558,12 +1587,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.license-gates
 
-**License reviews that block app distribution.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: offline tests.
+**License reviews that block app distribution.** .NET: not applicable. Wave 4: partial. develop: partial. Tested: offline tests.
 
-- Gap: Android has six open reviews. Apple has four, and the Mac one more. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only.
+- Gap: pending-reviews.json still lists six Android reviews and four Apple reviews. Preview approvals let Play, TestFlight and the Mac prerelease proceed. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only.
 - Work package: [license-reviews](work-packages.md#license-reviews)
 - Decision: [decide-license-gates](decisions.md#decide-license-gates)
-- Evidence, 2026-12-19: Open reviews for Android and Apple. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
+- Evidence, 2026-12-20: pending-reviews.json still lists Android and Apple reviews. Preview channels have shipped under separate preview approvals. [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
 - Current source: [client/apple/notices/pending-reviews.json](../../client/apple/notices/pending-reviews.json), [client/android/notices/pending-reviews.json](../../client/android/notices/pending-reviews.json), [docs/architecture/mobile-preview-license-decisions.md](../../docs/architecture/mobile-preview-license-decisions.md)
 - Related issues: [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856), [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836)
 
@@ -1571,7 +1600,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.accessibility
 
-**Keyboard, names, contrast and 360 px checks.** .NET: partial. develop: partial. Wave 4: partial. Tested: sample in an app.
+**Keyboard, names, contrast and 360 px checks.** .NET: partial. Wave 4: partial. develop: partial. Tested: sample in an app.
 
 - Gap: Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI.
 - Work package: [quality](work-packages.md#quality)
@@ -1582,7 +1611,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.ui-checks
 
-**Automated screen checks on each platform.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Automated screen checks on each platform.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
 
 - Gap: The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen.
 - Work package: [quality](work-packages.md#quality)
@@ -1591,7 +1620,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.integration-smoke
 
-**Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
+**Client smoke against a disposable server.** .NET: not applicable. Wave 4: partial. develop: partial. Tested: running server.
 
 - Gap: Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.
 - Work package: [quality](work-packages.md#quality)
@@ -1613,7 +1642,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.docs
 
-**Guides match the new apps.** .NET: implemented. develop: partial. Wave 4: partial. Tested: none.
+**Guides match the new apps.** .NET: implemented. Wave 4: partial. develop: partial. Tested: none.
 
 - Gap: README.md links to deleted guides and advertises desktop builds. docs/capabilities.md and architecture section 18 describe the old client.
 - Work package: [quality](work-packages.md#quality)
@@ -1623,7 +1652,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.backend-inventory
 
-**The .NET to Python project inventory check.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: none.
+**The .NET to Python project inventory check.** .NET: not applicable. Wave 4: partial. develop: partial. Tested: none.
 
 - Gap: inventory.py compares against src/, which is gone, so it fails. Retire it or point it at dotnet-final.
 - Work package: [quality](work-packages.md#quality)

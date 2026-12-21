@@ -1170,6 +1170,40 @@ test('applyRunEvent exposes safe rule.suggested ids without leaking sentences or
     )
 })
 
+test('card answers use scoped SendMessage alone and reject a stale session or mismatched response', async () => {
+    const answer = { toolCallId: ids.toolCall, choices: [1] }
+    const send = { ...scope, thread: ids.thread, answer }
+    const gate = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    const { request, calls } = await signedInTransport(async ({ path, body }) => {
+        if (path.endsWith('/bots')) return jsonResponse(200, [])
+        assert.equal(path, '/api/spaces/' + ids.space + '/threads/' + ids.thread + '/messages')
+        assert.deepEqual(body, { answer })
+        if (calls.length === 2) {
+            started.resolve()
+            await gate.promise
+        }
+        return jsonResponse(200, {
+            message: wireMessage({ role: 'user', authorUserId: ids.user, threadId: ids.draftThread,
+                parts: [{ kind: 'answer', answer }] }),
+            run: { id: ids.run },
+        })
+    })
+    await request('bots', scope)
+    for (const fields of [{ account: 'other@example.test' }, { space: ids.otherSpace }, { thread: '../different' },
+        { files: [ids.message] }, { text: 'Unsent' }, { quote: ids.message }, { answer: null }])
+        await assert.rejects(request('send', { ...send, ...fields }))
+    assert.equal(calls.length, 1)
+    const sending = request('send', send)
+    await started.promise
+    await request('bots', { ...scope, space: ids.otherSpace })
+    gate.resolve()
+    await assert.rejects(sending, /session changed/i)
+    await request('bots', scope)
+    await assert.rejects(request('send', send), /Reload/)
+    assert.equal(calls.filter(call => call.method === 'POST').length, 2)
+})
+
 test('only an eligible approval event offers timed access and exposes device consent', () => {
     const live = liveRun()
     const send = (seq, type, data) => applyRunEvent(live, { seq, type, runId: 'root', data: JSON.stringify(data) }, 'root')

@@ -1,4 +1,5 @@
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
+import { sandboxManagementActions } from '../src/sandboxManagementHandlers.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
 import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
@@ -488,6 +489,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'setupStatus', 'createFirstAccount',
+        'saveAttachment', 'openHtmlPreview',
         ...toolConnectionWrites,
         ...modelConnectionActions,
         ...decisionModelActions,
@@ -495,6 +497,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botTransferActions,
         ...waitingResponseActions,
         ...screenAccessActions,
+        ...sandboxManagementActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...gitConnectionActions,

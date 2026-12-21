@@ -9,6 +9,7 @@ from starlette.responses import Response as StarletteResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.git.command import GitCommands
 from drover.http import Problem
 from drover.policy import Policy
 from drover.sandboxes.contracts import (
@@ -20,6 +21,7 @@ from drover.sandboxes.contracts import (
 from drover.sandboxes.holds import HOLDS
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.sandboxes.sizes import can_set_size, limit_or_none, offered_sizes
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -30,7 +32,10 @@ def sandbox_routes(
     vault: Vault,
     provider: SandboxProvider | None,
     policy: Policy,
+    git: GitCommands | None = None,
 ) -> APIRouter:
+    commands = git if git is not None else GitCommands()
+
     @asynccontextmanager
     async def held_buttons(app: FastAPI) -> AsyncIterator[None]:
         del app
@@ -53,12 +58,12 @@ def sandbox_routes(
         identity = await auth.require(request)
         if await require_space(pool, identity, space) not in {"owner", "admin"}:
             raise Problem(403)
-        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id)
+        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def member_runtime(request: Request, space: UUID) -> SandboxRuntime:
         identity = await auth.require(request)
         await require_space(pool, identity, space)
-        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id)
+        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def answer(operation: object) -> object:
         try:
@@ -77,31 +82,9 @@ def sandbox_routes(
             if (capabilities is None or network in capabilities.networks)
             and (network != "open" or policy.enabled("AllowOpenSandboxNetwork"))
         ]
-        max_cpu = _limit_or_none(policy.values["MaxSandboxCpu"])
-        max_memory = _limit_or_none(policy.values["MaxSandboxMemoryMb"])
-        sizes = []
-        if capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create):
-            for name, label, cpu, memory in (
-                ("small", "Small", 1, 1024),
-                ("standard", "Standard", 2, 2048),
-                ("large", "Large", 4, 8192),
-            ):
-                if (max_cpu is None or cpu <= max_cpu) and (
-                    max_memory is None or memory <= max_memory
-                ):
-                    parts = []
-                    if capabilities.cpu_at_create:
-                        parts.append("1 core" if cpu == 1 else f"{cpu} cores")
-                    if capabilities.memory_at_create:
-                        parts.append(f"{memory // 1024} GB")
-                    sizes.append(
-                        {
-                            "name": name,
-                            "label": f"{label} ({', '.join(parts)})",
-                            "cpu": cpu,
-                            "memoryMb": memory if capabilities.memory_at_create else None,
-                        }
-                    )
+        max_cpu = limit_or_none(policy.values["MaxSandboxCpu"])
+        max_memory = limit_or_none(policy.values["MaxSandboxMemoryMb"])
+        sizes = offered_sizes(capabilities, policy)
         return {
             "available": provider is not None,
             "openNetwork": "open" in networks,
@@ -115,9 +98,7 @@ def sandbox_routes(
             "sizes": sizes,
             "maxCpu": max_cpu,
             "maxMemoryMb": max_memory,
-            "customSize": bool(
-                capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create)
-            ),
+            "customSize": can_set_size(capabilities),
         }
 
     @router.get("")
@@ -165,7 +146,9 @@ def sandbox_routes(
         request: Request, space_id: UUID, bot_id: UUID, body: SandboxInput
     ) -> None:
         identity = await auth.require(request)
-        current = SandboxRuntime(pool, vault, provider, policy, space_id, identity.user_id)
+        current = SandboxRuntime(
+            pool, vault, provider, policy, space_id, identity.user_id, git=commands
+        )
         try:
             if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
                 raise Problem(403)
@@ -224,10 +207,6 @@ def sandbox_routes(
         )
 
     return router
-
-
-def _limit_or_none(value: str) -> int | None:
-    return None if value == "No limit" else int(value)
 
 
 def _problem(error: SandboxRefusal) -> Problem:

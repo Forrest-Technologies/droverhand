@@ -4,7 +4,7 @@ import { View } from 'react-native'
 import { type StagedGrants, maxAllowedHosts, sandboxTools, screenTools } from './botSandbox'
 import type { loadSandboxEditor } from './botSandboxHandlers'
 import { Choices } from './EditorChoices'
-import { networks, policies, sandboxChoices, type SandboxFields, type sandboxDraft } from './sandboxDraft'
+import { networks, policies, offersMemory, sandboxChoices, type SandboxFields, type sandboxDraft } from './sandboxDraft'
 import type { Bot } from './client'
 import type { BotDefinition, DefinitionLocks } from './botDefinition'
 import { Button, Input, SettingSwitch, T, s } from './ui'
@@ -38,6 +38,12 @@ export default function SandboxAccess({
     const { policy, network, desktop, shared } = draft
     const allowed = sandboxChoices(options, locks)
     const settings = saved.sandboxSettings
+    const size = fields.size ?? settings.size ?? ''
+    const sizes = [
+        { value: '', label: 'Server default' },
+        ...(options.sizes ?? []).map(item => ({ value: item.name, label: item.label })),
+        ...(options.customSize ? [{ value: 'custom', label: 'Custom' }] : []),
+    ]
     const others = policy === 'named'
         ? bots.filter((bot) => bot.id !== saved.id).sort((a, b) => a.name.localeCompare(b.name))
         : []
@@ -145,8 +151,27 @@ export default function SandboxAccess({
                             value={fields.idleTimeoutMinutes ?? String(settings.idleTimeoutMinutes ?? '')}
                             onChangeText={(idleTimeoutMinutes) => change({ idleTimeoutMinutes })}
                         />
-                        <T kind="sub">Leave blank for the server default of {options.maxIdleMinutes} minutes.</T>
+                        <T kind="sub">Leave blank for the server default.</T>
                     </View>
+                    {(sizes.length > 1 || settings.size) && (
+                        <View style={s.group}>
+                            <Choices title="Sandbox size" items={sizes} value={size} disabled={disabled}
+                                choose={size => change({ size })} />
+                            {!sizes.some(item => item.value === size) && <T>Saved size unavailable — {size}</T>}
+                            {size === 'custom' && options.customSize && <>
+                                <T kind="name">CPU cores</T>
+                                <Input label="CPU cores" keyboardType="number-pad" editable={!disabled}
+                                    value={fields.cpu ?? String(settings.cpu ?? '')} onChangeText={cpu => change({ cpu })} />
+                                {offersMemory(options) && <>
+                                    <T kind="name">Memory in MB (optional)</T>
+                                    <Input label="Memory in MB" keyboardType="number-pad" editable={!disabled}
+                                        value={fields.memoryMb ?? String(settings.memoryMb ?? '')}
+                                        onChangeText={memoryMb => change({ memoryMb })} />
+                                </>}
+                            </>}
+                            <T kind="sub">Size applies when a sandbox is created. A shared sandbox uses its owner’s settings.</T>
+                        </View>
+                    )}
                     {allowed.desktop || desktop ? (
                         <View style={s.row}>
                             <View style={s.fill}>

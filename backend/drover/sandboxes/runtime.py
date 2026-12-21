@@ -20,7 +20,7 @@ from weakref import WeakValueDictionary
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.git.command import scrub
+from drover.git.command import GitCommandAccess, GitCommands, scrub
 from drover.policy import Policy
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS
 from drover.sandboxes.contracts import SandboxInput
@@ -277,6 +277,7 @@ class SandboxRuntime:
         holds: PointerHolds | None = None,
         *,
         of_a_run: bool = False,
+        git: GitCommands | None = None,
     ) -> None:
         self._holds = HOLDS if holds is None else holds
         # A run's work is the bot itself: it never acts on a screen with a person's button down.
@@ -287,6 +288,7 @@ class SandboxRuntime:
         self._policy = policy
         self._space = space_id
         self._user = user_id
+        self._git = git
         self._created: set[UUID] = set()
         # Each sandbox's idle time, read with its row by ``_acquire``.
         self._idles: dict[UUID, int] = {}
@@ -772,18 +774,46 @@ class SandboxRuntime:
     async def run(self, bot_id: UUID, command: str) -> dict[str, object]:
         _validate_command(command)
         timeout = min(300, _limit(self._policy.values["MaxSandboxCommandSeconds"]))
+        access, delivered = await self._person_git(bot_id)
         result = await self.execute(
             bot_id,
-            Command("/bin/bash", ("-l", "-c", command), timeout),
+            Command(
+                "/bin/bash",
+                ("-l", "-c", command),
+                timeout,
+                environment=access.environment,
+            ),
+            also=delivered,
         )
+        stdout = scrub(result.stdout, delivered, cut=result.truncated)
+        stderr = scrub(result.stderr, delivered, cut=result.truncated)
         return {
             "exitStatus": None if result.timed_out else result.exit_code,
-            "stdout": result.stdout.decode("utf-8", "replace"),
-            "stderr": result.stderr.decode("utf-8", "replace"),
+            "stdout": stdout.decode("utf-8", "replace"),
+            "stderr": stderr.decode("utf-8", "replace"),
             "truncated": result.truncated,
             "timedOut": result.timed_out,
             "newSandbox": result.new_sandbox,
         }
+
+    async def _person_git(self, bot_id: UUID) -> tuple[GitCommandAccess, tuple[str, ...]]:
+        """Git credentials for a person's command in this bot's sandbox.
+
+        Access is the bot's, read for the person who sent the command. The host is asked
+        only after that transaction has closed.
+        """
+        git = self._git
+        if git is None:
+            return GitCommandAccess(), ()
+        async with self._scope().begin() as work:
+            bot, _owner = await _bot_and_owner(work, bot_id)
+            if bot["sandbox_policy"] == "none":
+                raise SandboxRefusal(409, "This bot does not have a sandbox.")
+            granted = await git.load_granted(
+                work.connection, self._vault, self._space, bot_id, self._user
+            )
+        access = await git.for_command(self._space, bot_id, granted)
+        return access, git.delivered(self._space, bot_id)
 
     async def execute(
         self,
@@ -1305,13 +1335,12 @@ class SandboxRuntime:
             not provider.capabilities.desktop or not self._policy.enabled("AllowDesktopSandboxes")
         ):
             raise SandboxRefusal(409, "This server does not offer desktop sandboxes.")
-        idle = settings.get("idleTimeoutMinutes")
-        idle_minutes = int(idle) if type(idle) is int else 15
-        idle_minutes = max(
-            1, min(idle_minutes, _limit(self._policy.values["MaxSandboxIdleMinutes"]))
-        )
         cpu = settings.get("cpu") if provider.capabilities.cpu_at_create else None
-        memory = settings.get("memoryMb") if provider.capabilities.memory_at_create else None
+        memory = (
+            settings.get("memoryMb", settings.get("memory_mb"))
+            if provider.capabilities.memory_at_create
+            else None
+        )
         size = settings.get("size")
         named = {
             "small": (1, 1024),
@@ -1328,7 +1357,7 @@ class SandboxRuntime:
             cpu = None
         if type(memory) is int and memory > _limit(self._policy.values["MaxSandboxMemoryMb"]):
             memory = None
-        hosts = settings.get("allowedHosts")
+        hosts = settings.get("allowedHosts", settings.get("allowed_hosts"))
         return Spec(
             self._space,
             owner,
@@ -1339,7 +1368,7 @@ class SandboxRuntime:
             desktop,
             cpu if type(cpu) is int else None,
             memory if type(memory) is int else None,
-            idle_minutes * 60,
+            self._idle_of(settings),
             # SandboxBroker.cs: a desktop sandbox's programs draw on its display.
             dict(DISPLAY) if desktop else {},
         )
@@ -1502,7 +1531,7 @@ class SandboxRuntime:
             return self._idle_of(_settings(owner))
 
     def _idle_of(self, settings: Mapping[str, object]) -> int:
-        minutes = settings.get("idleTimeoutMinutes")
+        minutes = settings.get("idleTimeoutMinutes", settings.get("idle_timeout_minutes"))
         value = int(minutes) if type(minutes) is int else 15
         return max(1, min(value, _limit(self._policy.values["MaxSandboxIdleMinutes"]))) * 60
 

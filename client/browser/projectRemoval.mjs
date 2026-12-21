@@ -50,6 +50,7 @@ async function check(page, origin, width) {
         id: randomUUID(), name: 'Sample survey.bin', size: bytes.length,
         kind: 'file', contentType: 'application/octet-stream',
     }
+    const pdf = { ...file, id: randomUUID(), name: 'Sample field notes.pdf', kind: 'other', contentType: 'application/pdf' }
     const long = { ...file, id: randomUUID(), name: 'Sample-' + 'survey'.repeat(26) + '.bin' }
     const target = path + '/files/' + file.id
     const chat = {
@@ -111,6 +112,11 @@ async function check(page, origin, width) {
         if (suffix === path + '/files') {
             await loading.promise
             return reply(files.map(file => ({ file, uploadedAt: chat.lastActivityAt, projectId: project.id })))
+        }
+        if (suffix === '/files/' + file.id + '/native-preview') return reply({ refusal: 'unsupported' })
+        if (suffix === '/files/' + pdf.id + '/native-preview') {
+            assert.equal(role, 'member')
+            return reply({ pages: [{ number: 1, text: 'Sample field notes', image: null }] })
         }
         if (suffix === '/files/rules') return reply({ maxFileBytes: 4096 })
         if (suffix === target && url.search === '?download=true') {
@@ -210,9 +216,14 @@ async function check(page, origin, width) {
 
     role = 'member'
     projects = [project]
-    files = [file]
+    files = [file, pdf]
     await open()
     await fit(file.name)
+    await act(pdf.name)
+    await fit('Sample field notes')
+    assert.equal(await button('Save file').count(), 0)
+    await button('Download ' + pdf.name).waitFor()
+    await alternate('Close file')
     assert.equal(await button('Upload file').count(), 0)
     assert.equal(await button('Remove ' + file.name).count(), 0)
     await download()

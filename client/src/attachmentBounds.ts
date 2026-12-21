@@ -2,6 +2,8 @@
 // mapping from a v1 file payload back to the shapes Chat.tsx and FilePreview.tsx
 // already render. The server inspects bytes again on upload.
 
+import { decodeBase64 } from './call/frames.ts'
+
 export const attachmentReadBytes = 64 * 1024
 export const maxImagePixels = 32_000_000
 export const maxAttachmentNameLength = 200
@@ -222,11 +224,38 @@ export function storedAttachment(value: unknown): StoredAttachment {
     return file
 }
 
-/**
- * The pilot preview action: an image data URI, a bounded text preview, or null when
- * this screen has nothing to draw. Diagrams and PDF page images stay unavailable here.
- */
-export function chatPreview(value: unknown): string | { text: string; cut: boolean } | null {
+export type PdfPage = { text: string; image?: string; aspectRatio?: number }
+export type NativePreview = string | { text: string; cut: boolean; pages?: PdfPage[] } | null
+
+// Match the isolated PDF worker. Only its bounded raster copies reach the image decoder.
+function pdfPreview(pages: unknown[]): NativePreview {
+    if (!pages.length || pages.length > 10) return null
+    const result: PdfPage[] = []
+    let characters = 0
+    for (const value of pages) {
+        const page = recordOf(value, 'The PDF page could not be read.')
+        if (whole(page.number) !== result.length + 1 || typeof page.text !== 'string') return null
+        characters += page.text.length
+        if (characters > 16_384) return null
+        if (page.image == null) {
+            result.push({ text: page.text })
+            continue
+        }
+        const encoded = page.image
+        if (typeof encoded !== 'string') return null
+        const bytes = imageHeader(encoded)
+        if (!bytes || bytes.length < 33) return null
+        const data = new DataView(bytes.buffer)
+        if (data.getUint32(0) !== 0x89504e47 || data.getUint32(4) !== 0x0d0a1a0a ||
+            data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) return null
+        const width = data.getUint32(16), height = data.getUint32(20)
+        if (!width || !height || width * height > 4_000_000) return null
+        result.push({ text: page.text, image: 'data:image/png;base64,' + encoded, aspectRatio: width / height })
+    }
+    return { pages: result, text: result.map(page => page.text).join('\n\n'), cut: false }
+}
+
+export function chatPreview(value: unknown): NativePreview {
     const record = recordOf(value, 'The server’s answer could not be read.')
     if ('refusal' in record && record.refusal !== null && record.refusal !== undefined) return null
     if ('image' in record && record.image !== null && record.image !== undefined) {
@@ -235,18 +264,7 @@ export function chatPreview(value: unknown): string | { text: string; cut: boole
         return imageUri(record.image)
     }
     if (typeof record.markdown === 'string') return boundedText(record.markdown)
-    if (Array.isArray(record.pages)) {
-        const text = record.pages
-            .map((page) => {
-                if (!page || typeof page !== 'object') return ''
-                const words = (page as { text?: unknown }).text
-                return typeof words === 'string' ? words : ''
-            })
-            .filter((words) => words.length > 0)
-            .join('\n\n')
-        if (!text) return null
-        return boundedText(text)
-    }
+    if (Array.isArray(record.pages)) return pdfPreview(record.pages)
     return null
 }
 
@@ -266,11 +284,11 @@ export function isolatedPreview(apiOrigin: string, address: string, grant: strin
         return null
     }
     if (preview.username || preview.password || preview.hash) return null
-    if (preview.protocol !== 'https:') return null
+    if (preview.protocol !== 'https:' || preview.pathname !== '/preview/file') return null
     if (siteOf(preview.hostname) === siteOf(api.hostname) || preview.origin === api.origin) return null
     const keys = [...preview.searchParams.keys()]
     if (keys.length !== 1 || keys[0] !== 'grant' || preview.searchParams.get('grant') !== grant) return null
-    return address
+    return address === preview.origin + '/preview/file?grant=' + grant ? address : null
 }
 
 export function sizeWords(bytes: number): string {
@@ -309,9 +327,8 @@ function boundedText(text: string): { text: string; cut: boolean } {
 }
 
 function imageUri(encoded: string): string | null {
-    if (encoded.length > Math.ceil(maxNativeImageBytes / 3) * 4) return null
-    const bytes = decodeBase64(encoded)
-    if (bytes.byteLength > maxNativeImageBytes) return null
+    const bytes = imageHeader(encoded)
+    if (!bytes) return null
     const type = imageType(bytes)
     if (!type) return null
     return `data:${type};base64,${encoded}`
@@ -339,16 +356,16 @@ function imageType(bytes: Uint8Array): string | null {
     return null
 }
 
-function decodeBase64(value: string): Uint8Array {
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length % 4 !== 0) {
+// Validate the size before decoding. Only the signature and PNG header are needed,
+// even on native hosts with no atob and documents containing several scans.
+function imageHeader(encoded: string): Uint8Array | null {
+    if (encoded.length > Math.ceil(maxNativeImageBytes / 3) * 4) return null
+    if (encoded.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
         throw new Error('The server’s answer could not be read.')
     }
-    const atobFn = (globalThis as { atob?: (encoded: string) => string }).atob
-    if (!atobFn) throw new Error('The server’s answer could not be read.')
-    const binary = atobFn(value)
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-    return bytes
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+    if (encoded.length / 4 * 3 - padding > maxNativeImageBytes) return null
+    return decodeBase64(encoded.slice(0, 44))
 }
 
 function recordOf(value: unknown, message: string): Record<string, unknown> {

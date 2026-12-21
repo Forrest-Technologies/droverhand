@@ -19,8 +19,16 @@ export const policies: Record<string, string> = {
 export const networks: Record<string, string> = { off: 'Off', allowlist: 'Named hosts', open: 'Open internet' }
 
 export type SandboxFields = Pick<SandboxEdit, 'sandboxPolicy' | 'sandboxSharedWith' | 'network' | 'desktop'> & {
+    size?: string
+    cpu?: string
+    memoryMb?: string
     allowedHosts?: string
     idleTimeoutMinutes?: string
+}
+
+export function offersMemory(options: SandboxOptions) {
+    // Empty presets can also mean that the memory ceiling is below the smallest preset.
+    return !options.sizes?.length || options.sizes.some(item => item.memoryMb != null)
 }
 
 export function sandboxChoices(options: SandboxOptions, locks?: DefinitionLocks) {
@@ -55,6 +63,14 @@ export function sandboxDraft(
     if (policy !== saved.sandboxPolicy) action.sandboxPolicy = policy
     if (policy === 'named' && fields.sandboxSharedWith) action.sandboxSharedWith = shared
     if (policy !== 'none') {
+        const size = fields.size ?? settings.size
+        if (size !== settings.size || (size === 'custom' && (fields.cpu !== undefined || fields.memoryMb !== undefined))) {
+            action.size = size ?? ''
+            if (size === 'custom') {
+                action.cpu = fields.cpu ?? String(settings.cpu ?? '')
+                action.memoryMb = options && !offersMemory(options) ? '' : fields.memoryMb ?? String(settings.memoryMb ?? '')
+            }
+        }
         if (network !== settings.network) action.network = network
         if (desktop !== settings.desktop) action.desktop = desktop
         if (network === 'allowlist' && fields.allowedHosts !== undefined) action.allowedHosts = fields.allowedHosts

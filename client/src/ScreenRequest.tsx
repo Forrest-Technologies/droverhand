@@ -421,7 +421,7 @@ export default function ScreenRequest({
     )
 }
 
-function ScreenControls({
+export function ScreenControls({
     point,
     input,
 }: {

@@ -1,6 +1,12 @@
 // Chat attachment operations for the v1 file API. Wire them from the shared
 // transport; this module does not register itself. See client/attachments.md.
 
+import type { HostFileOperations } from './attachmentHost.ts'
+import { projectIdOf } from './projects.ts'
+import {
+    boundDownloadLimit, contentLengthOf, dispositionOf, mediaTypeOf, resolveSavedFileName,
+} from './projectRemoval.ts'
+import { decodeUtf8 } from './speech.ts'
 import type { Params, Signal } from './client.ts'
 import { ApiError, isAbort } from './http.ts'
 import { apiUrl, parseOrigin } from './origin.ts'
@@ -17,6 +23,7 @@ import {
     oversizeProblem,
     sameScope,
     storedAttachment,
+    type NativePreview,
     type AttachmentRules,
     type AttachmentScope,
     type ScopedFileHandle,
@@ -30,7 +37,7 @@ export type {
     StoredAttachment,
 } from './attachmentBounds.ts'
 
-export const chatAttachmentActions = ['attach', 'detach', 'preview'] as const
+export const chatAttachmentActions = ['attach', 'detach', 'preview', 'saveAttachment', 'openHtmlPreview'] as const
 
 export type AttachmentAuthorization = {
     bearer: string | null
@@ -91,7 +98,9 @@ export type HtmlPreview = { address: string; grant: string } | { problem: string
 
 type SoftRefusal = { problem: string; refusal?: string }
 
-export function createAttachmentHandlers(gateway: AttachmentGateway) {
+export type IsolatedPreview = { address: string; close(): void } | { problem: string }
+
+export function createAttachmentHandlers(gateway: AttachmentGateway, files?: HostFileOperations, browser = false) {
     const calls = new Set<AbortController>()
     const uploads = new Map<string, AbortController>()
     const unsubscribe = gateway.onReset(() => {
@@ -120,6 +129,8 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
             if (action === 'attach') return attach(args, onEvent)
             if (action === 'detach') return detach(args)
             if (action === 'preview') return preview(args)
+            if (action === 'saveAttachment') return saveAttachment(args, onEvent)
+            if (action === 'openHtmlPreview') return openHtmlPreview(args)
             return Promise.reject(new Error(`The shared client has no HTTP mapping for '${action}' yet.`))
         },
         download(args: Params = {}): Promise<DownloadedAttachment> {
@@ -213,14 +224,35 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
         }
     }
 
-    async function preview(args: Params): Promise<string | { text: string; cut: boolean } | null> {
-        if (typeof args.project === 'string' && args.project) {
-            throw new Error('Project file preview stays on the pilot gateway.')
-        }
+    async function openHtmlPreview(args: Params): Promise<IsolatedPreview> {
+        if (!browser) throw new Error('This device cannot preview HTML safely.')
+        const scope = openScope(gateway, args)
+        const file = fileOf(args)
+        const result = await mintHtmlPreview(args)
+        if ('problem' in result) return { problem: 'HTML preview is unavailable.' }
+        ensure(gateway, scope)
+        return { address: result.address, close: () => void revokeQuietly(scope, file, result.grant) }
+    }
+
+    async function saveAttachment(args: Params, onEvent?: (event: Signal) => void) {
+        if (!files?.save || args.project) throw new Error('This device cannot save chat files.')
+        const scope = openScope(gateway, args)
+        const { name, bytes, contentType } = await download(args)
+        ensure(gateway, scope)
+        if ((args.signal as AbortSignal | undefined)?.aborted) throw cancelled()
+        onEvent?.({ kind: 'saving' })
+        await files.save({ name, bytes, contentType })
+        ensure(gateway, scope)
+        return { fileId: args.file }
+    }
+
+    async function preview(args: Params): Promise<NativePreview> {
+        // Native preview is authorized by file id for both project members and chat participants.
+        if (args.project !== undefined) projectIdOf(args)
         const scope = openScope(gateway, args)
         const file = fileOf(args)
         const controller = begin()
-        const gate = link(controller, timeoutMs)
+        const gate = link(controller, timeoutMs, args.signal as AbortSignal | undefined)
         try {
             const response = await send(
                 gateway,
@@ -233,7 +265,11 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
             )
             if (response.status === 404) throw new ApiError(404, 'That file is not available.')
             if (!response.ok) throw await refused(response)
-            return chatPreview(await readJson(response))
+            // Ten base64-encoded 1 MiB page images plus the worker's bounded text.
+            const bytes = await response.bytes(14 * 1024 * 1024, gate.signal)
+            ensure(gateway, scope)
+            const raw = decodeUtf8(bytes, () => new Error('The preview could not be read.'))
+            return chatPreview(JSON.parse(raw))
         } catch (error) {
             throw settle(error, gateway, scope, gate.timedOut())
         } finally {
@@ -246,7 +282,7 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
         const scope = openScope(gateway, args)
         const file = fileOf(args)
         const controller = begin()
-        const gate = link(controller, timeoutMs)
+        const gate = link(controller, timeoutMs, args.signal as AbortSignal | undefined)
         try {
             const rules = await send(
                 gateway,
@@ -258,7 +294,7 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
                 'application/json',
             )
             if (!rules.ok) throw await refused(rules)
-            const maxFileBytes = fileRuleBytes(await readJson(rules))
+            const maxFileBytes = boundDownloadLimit(fileRuleBytes(await readJson(rules)))
             ensure(gateway, scope)
             const response = await send(
                 gateway,
@@ -271,9 +307,10 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
             )
             if (response.status === 404) throw new ApiError(404, 'That file is not available.')
             if (!response.ok) throw await refused(response)
-            const declared = contentLength(response.headers.get('content-length'))
+            if (response.status !== 200) throw new Error('The file could not be read.')
+            const declared = contentLengthOf(response.headers.get('content-length'))
             if (declared !== null && declared > maxFileBytes) throw new ApiError(413, oversizeProblem(maxFileBytes).problem, 'too_large')
-            const type = mediaType(response.headers.get('content-type') ?? 'application/octet-stream')
+            const type = mediaTypeOf(response.headers.get('content-type') ?? 'application/octet-stream')
             const disposition = dispositionOf(response.headers.get('content-disposition'))
             if (type === 'text/html' && disposition !== 'attachment') {
                 throw new Error('This file cannot be shown on this server.')
@@ -291,7 +328,10 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
             ensure(gateway, scope)
             return {
                 fileId: file,
-                name: fileNameOf(response.headers.get('content-disposition')),
+                name: resolveSavedFileName(
+                    response.headers.get('content-disposition'),
+                    typeof args.name === 'string' ? args.name : null,
+                ),
                 contentType: type,
                 disposition,
                 bytes,
@@ -674,9 +714,11 @@ async function send(
 ): Promise<AttachmentFetchResponse> {
     // Cleanup of a file already stored may run after the person has changed server or
     // space. It still speaks only to the scope that stored the file.
+    if (signal.aborted) throw cancelled()
     if (!stale) ensure(gateway, scope)
     const auth = await gateway.authorize(scope, method)
     if (!stale) ensure(gateway, scope)
+    if (signal.aborted) throw cancelled()
     if (!auth) throw new Error('Sign in before continuing.')
     if (auth.credentials !== 'include' && auth.credentials !== 'omit') throw new Error('The request could not be sent.')
     const headers = new Headers()
@@ -763,38 +805,6 @@ function record(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>
 }
 
-function contentLength(value: string | null): number | null {
-    if (!value || !/^(0|[1-9]\d*)$/.test(value)) return null
-    const parsed = Number(value)
-    return Number.isSafeInteger(parsed) ? parsed : null
-}
-
-function mediaType(value: string): string {
-    return value.split(';', 1)[0]?.trim().toLowerCase() || 'application/octet-stream'
-}
-
-function dispositionOf(value: string | null): 'attachment' | 'inline' {
-    if (!value) return 'inline'
-    const kind = value.split(';', 1)[0]?.trim().toLowerCase()
-    return kind === 'attachment' ? 'attachment' : 'inline'
-}
-
-function fileNameOf(value: string | null): string | null {
-    if (!value) return null
-    const star = /filename\*=(?:UTF-8|utf-8)''([^;]+)/.exec(value)
-    if (star?.[1]) {
-        try {
-            const name = decodeURIComponent(star[1].trim())
-            return name && name.length <= 200 && !/[\0\r\n]/.test(name) ? name : null
-        } catch {
-            return null
-        }
-    }
-    const plain = /filename="([^"]*)"/.exec(value)
-    if (!plain?.[1] || plain[1].length > 200 || /[\0\r\n]/.test(plain[1])) return null
-    return plain[1]
-}
-
 function safeHeader(value: string) {
     if (/[\r\n]/.test(value)) throw new Error('The request could not be sent.')
 }
@@ -810,7 +820,7 @@ function abortReason(signal: AbortSignal): Error {
     return cancelled()
 }
 
-function link(caller: AbortController, timeoutMs: number): { signal: AbortSignal; timedOut: () => boolean; clear: () => void } {
+function link(caller: AbortController, timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; timedOut: () => boolean; clear: () => void } {
     const linked = new AbortController()
     let expired = false
     const timer = setTimeout(() => {
@@ -819,6 +829,9 @@ function link(caller: AbortController, timeoutMs: number): { signal: AbortSignal
         error.name = 'AbortError'
         linked.abort(error)
     }, timeoutMs)
+    const stop = () => caller.abort(cancelled())
+    if (external?.aborted) stop()
+    else external?.addEventListener('abort', stop, { once: true })
     const onCaller = () => linked.abort(caller.signal.reason)
     if (caller.signal.aborted) linked.abort(caller.signal.reason)
     else caller.signal.addEventListener('abort', onCaller)
@@ -827,6 +840,7 @@ function link(caller: AbortController, timeoutMs: number): { signal: AbortSignal
         timedOut: () => expired,
         clear() {
             clearTimeout(timer)
+            external?.removeEventListener('abort', stop)
             caller.signal.removeEventListener('abort', onCaller)
         },
     }

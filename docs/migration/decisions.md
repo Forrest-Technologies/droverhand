@@ -35,15 +35,6 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 - Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
 - Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md)
 
-### decide-browser-extension
-
-**Restore or retire the Chromium extension?** ADR 0049 still stands, and its source is gone. Removing it was a side effect, not a recorded choice.
-
-- Option: Restore the JavaScript source from dotnet-final
-- Option: Retire it with an ADR
-- Affects: [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension)
-- Record: [docs/adr/0049-a-browser-pairs-as-a-connector.md](../../docs/adr/0049-a-browser-pairs-as-a-connector.md)
-
 ### decide-push-channels
 
 **Which push channels do the new apps support?** Expo push is optional by ADR 0054. Web push and UnifiedPush still have server code or stored subscriptions, and no client can use them.

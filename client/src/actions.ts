@@ -1,3 +1,4 @@
+import { sandboxManagementActions } from './sandboxManagementHandlers.ts'
 import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
@@ -56,6 +57,7 @@ export const implementedActions = [
     ...botDefinitionActions,
     ...botEditorActions,
     ...botSandboxActions,
+    ...sandboxManagementActions,
     ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
@@ -101,10 +103,9 @@ export const implementedActions = [
     ...typingActions,
     'address',
     'appearance',
-    'attach',
+    ...chatAttachmentActions,
     'bots',
     'createFirstAccount',
-    'detach',
     'draft',
     'history',
     'inbox',
@@ -113,7 +114,6 @@ export const implementedActions = [
     'open',
     'openNotification',
     'parts',
-    'preview',
     'disableNotifications',
     'enableNotifications',
     'notifications',
@@ -196,6 +196,7 @@ async function dispatch(
         return undefined
     }
     const spaceBound = [
+        ...chatAttachmentActions,
         ...toolConnectionWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,
@@ -205,6 +206,7 @@ async function dispatch(
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
+        ...sandboxManagementActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...speechActions,
@@ -225,7 +227,9 @@ async function dispatch(
         'spaceFallbacks',
         'saveSpaceFallbacks',
     ]
-    if (spaceBound.some((name) => name === action)) {
+    const richChat = (action === 'send' && 'answer' in args) ||
+        ((action === 'history' || action === 'activity') && args.delegated === true)
+    if (richChat || spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
         // send its key, secret or input there, or read that space's screen.
         const current = client.chosenSpace()
@@ -236,6 +240,7 @@ async function dispatch(
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
+    if (sandboxManagementActions.some(name => name === action)) return client.sandboxManagement(action, args)
     if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
     if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
@@ -311,6 +316,11 @@ async function dispatch(
             around: optional(args, 'around'),
             from: optional(args, 'from'),
         })
+    }
+    if (action === 'send' && 'answer' in args) {
+        if (Object.keys(args).some(key => !['thread', 'account', 'space', 'answer'].includes(key)))
+            throw new Error('Send a card answer by itself.')
+        return client.sendMessage(text(args, 'thread', 'Choose a conversation first.'), { answer: args.answer })
     }
     if (action === 'send') {
         const files = Array.isArray(args.files) ? args.files.filter((item): item is string => typeof item === 'string') : []

@@ -1,3 +1,5 @@
+import { answerBody, validId } from './agentCards.ts'
+import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
 import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
@@ -98,6 +100,7 @@ import {
 export type WatchEnd = { status: string; reason?: string }
 
 export type SendInput = {
+    answer?: unknown
     text?: string
     whenBusy?: string
     fileIds?: string[]
@@ -134,7 +137,7 @@ export function createDroverClient(options: DroverClientOptions) {
         fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
         timeoutMs: options.timeoutMs,
     })
-    const attachments = createAttachmentHandlers(filesGateway)
+    const attachments = createAttachmentHandlers(filesGateway, options.files, options.mode === 'browser')
     const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
     const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {
@@ -222,6 +225,12 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
+        },
+        async sandboxManagement(action: string, args: Record<string, unknown>) {
+            const http = scopedHttp()
+            const role = session.person?.spaces.find(space => space.id === http.spaceId)?.role ?? ''
+            if (action === 'sandboxPower' || action === 'sandboxCommand') screen.revoke()
+            return handleSandboxManagement(http, role, action, args)
         },
         async botSandbox(action: string, args: Record<string, unknown>) {
             if (action === 'saveSandbox') return saveWithPortrait(action, args)
@@ -634,6 +643,7 @@ export function createDroverClient(options: DroverClientOptions) {
             return projectThread(result.value)
         },
         async history(threadId: string, cursor: { before?: string; around?: string; from?: string } = {}): Promise<History> {
+            const check = holdSession()
             const chosen = [cursor.before, cursor.around, cursor.from].filter((item) => item)
             if (chosen.length > 1) throw new Error('Ask for a page by one of before, around, and from.')
             const root = spacePath(`/threads/${encodeURIComponent(threadId)}`)
@@ -648,10 +658,19 @@ export function createDroverClient(options: DroverClientOptions) {
                 session.request('GET', root),
                 session.request('GET', `${root}/messages/page${query}`),
             ])
-            return projectHistory(projectThread(thread.value), page.value, session.person?.userId ?? '')
+            check()
+            const summary = projectThread(thread.value)
+            if (summary.id !== threadId) throw new Error('The conversation changed. Reload it.')
+            return projectHistory(summary, page.value, session.person?.userId ?? '')
         },
         async sendMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
+            const check = holdSession()
             const body: Record<string, unknown> = {}
+            const answer = 'answer' in input ? answerBody(input.answer) : undefined
+            if (answer) {
+                if (!validId(threadId) || Object.keys(input).length !== 1) throw new Error('Send a card answer by itself.')
+                body.answer = answer
+            }
             if (typeof input.text === 'string' && input.text) body.text = input.text
             if (input.whenBusy === 'steer' || input.whenBusy === 'queue') body.whenBusy = input.whenBusy
             if (input.fileIds && input.fileIds.length > 0) body.fileIds = input.fileIds
@@ -659,9 +678,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const result = await session.request('POST', spacePath(`/threads/${encodeURIComponent(threadId)}/messages`), body)
             const record = result.value
             if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
-            const sent = record as { message?: unknown; run?: { id?: unknown } }
+            const sent = record as { message?: { threadId?: unknown }; run?: { id?: unknown; threadId?: unknown } }
             if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
-            return { message: projectMessage(sent.message, session.person?.userId ?? ''), run: sent.run.id }
+            check()
+            const message = projectMessage(sent.message, session.person?.userId ?? '')
+            if (answer && (!message.owned || message.answerTo !== answer.toolCallId ||
+                sent.message?.threadId !== threadId || !validId(sent.run.id) ||
+                (sent.run.threadId != null && sent.run.threadId !== threadId)))
+                throw new Error('Reload the conversation to check the answer.')
+            return { message, run: sent.run.id }
         },
         async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
             if (action === 'attach') {
