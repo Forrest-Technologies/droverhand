@@ -17,6 +17,7 @@ function isShortcut(value: unknown): value is ChatPreferences['shortcut'] {
 }
 
 const layouts = new Set(['Theme', 'Bubbles', 'Document'])
+const sidebars = new Set(['Narrow', 'Regular', 'Roomy'])
 const widths = new Set(['Standard', 'Wide', 'Full'])
 const times = new Set(['TwelveHour', 'TwentyFourHour', 'Relative'])
 const scrolls = new Set(['PauseAtStart', 'FollowLatest'])
@@ -39,6 +40,7 @@ export function createChatTyping(store?: SecretStore) {
             statusBar: next.statusBar,
             layout: next.layout,
             width: next.width,
+            sidebar: next.sidebar,
             time: next.time,
             scrolling: next.scrolling,
         }))
@@ -85,7 +87,7 @@ export async function handleTyping(
 
 function preferenceUpdates(args: Record<string, unknown>): Record<string, unknown> {
     const updates: Record<string, unknown> = {}
-    for (const key of ['shortcut', 'statusBar', 'busy', 'scrolling', 'width', 'layout', 'time'] as const) {
+    for (const key of ['shortcut', 'statusBar', 'busy', 'scrolling', 'width', 'sidebar', 'layout', 'time'] as const) {
         if (key in args) updates[key] = args[key]
     }
     return updates
@@ -103,6 +105,7 @@ function apply(current: ChatPreferences, args: Record<string, unknown>): ChatPre
     }
     if ('busy' in args) next.busy = choice(args.busy, busyModes, 'Choose how sending works while the bot is busy.') as WhileWorking
     if ('scrolling' in args) next.scrolling = choice(args.scrolling, scrolls, 'Choose how long replies scroll.') as ChatPreferences['scrolling']
+    if ('sidebar' in args) next.sidebar = choice(args.sidebar, sidebars, 'Choose a sidebar width.') as ChatPreferences['sidebar']
     if ('width' in args) next.width = choice(args.width, widths, 'Choose a chat width.') as ChatPreferences['width']
     if ('layout' in args) next.layout = choice(args.layout, layouts, 'Choose a message layout.') as ChatPreferences['layout']
     if ('time' in args) next.time = choice(args.time, times, 'Choose how times are shown.') as ChatPreferences['time']
@@ -117,6 +120,8 @@ function parseDisplay(value: string | null): Partial<ChatPreferences> {
         if (isShortcut(record.shortcut)) parsed.shortcut = record.shortcut
         if (typeof record.statusBar === 'boolean') parsed.statusBar = record.statusBar
         if (typeof record.layout === 'string' && layouts.has(record.layout)) parsed.layout = record.layout as ChatPreferences['layout']
+        if (typeof record.sidebar === 'string' && sidebars.has(record.sidebar))
+            parsed.sidebar = record.sidebar as ChatPreferences['sidebar']
         if (typeof record.width === 'string' && widths.has(record.width)) parsed.width = record.width as ChatPreferences['width']
         if (typeof record.time === 'string' && times.has(record.time)) parsed.time = record.time as ChatPreferences['time']
         if (typeof record.scrolling === 'string' && scrolls.has(record.scrolling)) {

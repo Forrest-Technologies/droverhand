@@ -12,6 +12,7 @@ import {
 import { useTheme, type TypeFace } from './theme'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
+import { strongText } from './messageReading'
 import { s, T, Button, Icon } from './ui'
 
 type Span = {
@@ -48,7 +49,6 @@ function Inline({ spans }: { spans: Span[] }) {
     const c = useTheme()
     return (
         <>
-            {' '}
             {spans.map(({ text, style }, i) => (
                 <Text
                     key={i}
@@ -263,7 +263,9 @@ export default React.memo(function Reply({
     text,
     blocks,
     copy = false,
+    format = true,
 }: {
+    format?: boolean
     text: string
     blocks?: ReplyBlock[]
     copy?: boolean
@@ -271,7 +273,15 @@ export default React.memo(function Reply({
     const [source, show] = React.useState(false)
     const c = useTheme()
     const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>{text}</Text>
-    if (!blocks?.length) return plain
+    if (!blocks?.length) {
+        if (!format || !text.includes('**')) return plain
+        return (
+            <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>
+                {strongText(text).map((run, index) => run.strong
+                    ? <Text key={index} style={{ fontWeight: '700' }}>{run.text}</Text> : run.text)}
+            </Text>
+        )
+    }
     const table = blocks.some((b) => b.rows?.length)
     const raw = table && source
     return (

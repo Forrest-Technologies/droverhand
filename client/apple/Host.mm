@@ -55,19 +55,43 @@ BOOL DroverSendModifier(UIKeyModifierFlags flags);
 @end
 @implementation DroverWindow
 - (NSArray<UIKeyCommand *> *)keyCommands {
-  if (!DroverComposerField(self, YES)) return [super keyCommands];
   NSMutableArray *keys = [NSMutableArray array];
-  for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
-    if (!DroverSendModifier(modifier.unsignedIntegerValue)) continue;
-    UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
-                                            modifierFlags:modifier.unsignedIntegerValue
-                                                   action:@selector(sendDraft:)];
-    key.discoverabilityTitle = @"Send message";
+#if TARGET_OS_MACCATALYST
+  for (NSString *input in @[ @"=", @"+", @"-", @"0" ]) {
+    UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:input
+                                            modifierFlags:UIKeyModifierCommand
+                                                   action:@selector(zoomWorkspace:)];
+    key.discoverabilityTitle = [input isEqualToString:@"0"] ? @"Actual size" :
+        [input isEqualToString:@"-"] ? @"Zoom out" : @"Zoom in";
     key.wantsPriorityOverSystemBehavior = YES;
     [keys addObject:key];
   }
+#endif
+  if (DroverComposerField(self, YES)) {
+    for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+      if (!DroverSendModifier(modifier.unsignedIntegerValue)) continue;
+      UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
+                                              modifierFlags:modifier.unsignedIntegerValue
+                                                     action:@selector(sendDraft:)];
+      key.discoverabilityTitle = @"Send message";
+      key.wantsPriorityOverSystemBehavior = YES;
+      [keys addObject:key];
+    }
+  }
   return [[keys copy] arrayByAddingObjectsFromArray:[super keyCommands] ?: @[]];
 }
+#if TARGET_OS_MACCATALYST
+- (void)zoomWorkspace:(UIKeyCommand *)key {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSString *setting = @"DroverWorkspaceZoom";
+  NSInteger step = [defaults integerForKey:setting];
+  step = [key.input isEqualToString:@"0"] ? 0 : step + ([key.input isEqualToString:@"-"] ? -1 : 1);
+  step = MIN(5, MAX(-2, step));
+  [defaults setInteger:step forKey:setting];
+  UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
+      [NSString stringWithFormat:@"Zoom %ld percent", (long)(100 + step * 10)]);
+}
+#endif
 - (void)sendDraft:(UIKeyCommand *)key {
   UITextView *field = DroverComposerField(self, YES);
   if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||

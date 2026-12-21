@@ -1,3 +1,5 @@
+import type { Desktop } from './desktop'
+
 export type WhileWorking = 'queue' | 'steer'
 export const actionName = { queue: 'Queue', steer: 'Steer' } as const
 export function alternative(action: WhileWorking): WhileWorking {
@@ -30,6 +32,7 @@ export type ChatPreferences = {
     statusBar: boolean
     busy: WhileWorking
     scrolling: 'PauseAtStart' | 'FollowLatest'
+    sidebar: 'Narrow' | 'Regular' | 'Roomy'
     width: 'Standard' | 'Wide' | 'Full'
     layout: 'Theme' | 'Bubbles' | 'Document'
     time: 'TwelveHour' | 'TwentyFourHour' | 'Relative'
@@ -40,12 +43,13 @@ export const defaults: ChatPreferences = {
     busy: 'queue',
     scrolling: 'PauseAtStart',
     width: 'Standard',
+    sidebar: 'Regular',
     layout: 'Theme',
     time: 'TwelveHour',
 }
-export function readingStyle(value: ChatPreferences, document?: boolean) {
+export function readingStyle(value: ChatPreferences, document?: boolean, desktop?: Desktop) {
     return {
         document: value.layout === 'Document' || (value.layout === 'Theme' && !!document),
-        maxWidth: value.width === 'Full' ? undefined : value.width === 'Wide' ? 864 : 724,
+        maxWidth: value.width === 'Full' ? undefined : value.width === 'Wide' ? desktop?.wideColumn ?? 864 : desktop?.column ?? 724,
     }
 }

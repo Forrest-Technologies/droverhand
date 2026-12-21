@@ -149,3 +149,27 @@ test('untrusted or malformed files are left out one by one', () => {
     assert.equal(duplicateKey('{"a":1,"a":2}'), true)
     assert.equal(duplicateKey(JSON.stringify(good)), false)
 })
+
+test('Crew surfaces, editor portraits and Chat controls keep readable, opaque identity tints', () => {
+    const custom = sample(t => {
+        t.light.color['hue-0'] = t.light.color['text-3']
+        t.dark.color['head-1'] = t.dark.color['head-0']
+    })
+    const [extension] = extensionChoices([record(custom)])
+    assert.ok(extension)
+    for (const choice of [...builtinThemes(), extension]) {
+        for (const variant of choice.variants) {
+            for (const c of [variant.light, variant.dark, variant.black]) {
+                assert.ok(c.characters.some(item => item.surface !== c.panel))
+                for (const { surface, action, accent } of c.characters) {
+                    for (const fill of [surface, action, c.over, c.card, c.panel]) {
+                        assert.match(fill, /^#[a-f0-9]{6}$/i)
+                        for (const ink of [accent, c.ink, c.sub, c.caption, c.intent, c.live, c.error, c.success, c.warning, c.delegation]) {
+                            assert.ok(contrast(ink, fill) >= 4.5, ink + ' on ' + fill)
+                        }
+                    }
+                }
+            }
+        }
+    }
+})
