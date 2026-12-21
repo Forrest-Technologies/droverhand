@@ -3,6 +3,7 @@
 
 import { empty, encode, type Attachment, type Parts, type Quoted } from './parts.ts'
 import type { Message } from './client.ts'
+import type { LocalScope } from './localScope.ts'
 
 export const draftKind = 'draft'
 export const partsKind = 'parts'
@@ -16,72 +17,107 @@ export type SendMark = {
 }
 
 export type DraftStore = {
-    read(threadId: string, kind: string): Promise<string | null>
-    write(threadId: string, kind: string, text: string): Promise<void>
+    read(scope: LocalScope, kind: string, stamp?: number): Promise<string | null>
+    write(scope: LocalScope, kind: string, text: string, stamp?: number): Promise<void>
 }
 
 export function createConversationDraft(store: DraftStore) {
-    async function readDraft(threadId: string): Promise<string | null> {
-        const raw = await store.read(threadId, draftKind)
-        return raw && raw.length > 0 ? raw : null
+    const tails = new Map<string, Promise<void>>()
+
+    async function readDraft(scope: LocalScope, stamp?: number): Promise<string | null> {
+        return locked(scope, async () => {
+            const raw = await store.read(scope, draftKind, stamp)
+            return raw && raw.length > 0 ? raw : null
+        })
     }
 
-    async function writeDraft(threadId: string, text: string): Promise<void> {
-        await store.write(threadId, draftKind, text)
+    async function writeDraft(scope: LocalScope, text: string, stamp?: number): Promise<void> {
+        await locked(scope, () => store.write(scope, draftKind, text, stamp))
     }
 
-    async function readParts(threadId: string): Promise<string | null> {
-        const raw = await store.read(threadId, partsKind)
-        if (!raw) return null
-        const parts = safeParts(raw)
-        const text = encode(parts)
-        return text || null
+    async function readParts(scope: LocalScope, stamp?: number): Promise<string | null> {
+        return locked(scope, async () => {
+            const raw = await store.read(scope, partsKind, stamp)
+            if (!raw) return null
+            const parts = safeParts(raw)
+            const text = encode(parts)
+            return text || null
+        })
     }
 
-    async function writeParts(threadId: string, text: string): Promise<void> {
-        if (text.length === 0) {
-            await store.write(threadId, partsKind, '')
-            return
+    async function writeParts(scope: LocalScope, text: string, stamp?: number): Promise<void> {
+        await locked(scope, async () => {
+            if (text.length === 0) {
+                await store.write(scope, partsKind, '', stamp)
+                return
+            }
+            await store.write(scope, partsKind, encode(requireParts(text)), stamp)
+        })
+    }
+
+    async function addFile(scope: LocalScope, file: Attachment, stamp?: number): Promise<void> {
+        await locked(scope, async () => {
+            const current = safeParts(await store.read(scope, partsKind, stamp))
+            if (current.files.some((item) => item.id === file.id)) return
+            const next = { ...current, files: [...current.files, referenceOf(file)] }
+            await store.write(scope, partsKind, encode(next), stamp)
+        })
+    }
+
+    async function removeFile(scope: LocalScope, fileId: string, stamp?: number): Promise<void> {
+        await locked(scope, async () => {
+            const current = safeParts(await store.read(scope, partsKind, stamp))
+            const files = current.files.filter((item) => item.id !== fileId)
+            if (files.length === current.files.length) return
+            await store.write(scope, partsKind, encode({ ...current, files }), stamp)
+        })
+    }
+
+    async function readSend(scope: LocalScope, stamp?: number): Promise<SendMark | null> {
+        return locked(scope, async () => parseSend(await store.read(scope, sendKind, stamp)))
+    }
+
+    async function writeSend(scope: LocalScope, mark: SendMark, stamp?: number): Promise<void> {
+        await locked(scope, () => store.write(scope, sendKind, JSON.stringify(mark), stamp))
+    }
+
+    async function clearSend(scope: LocalScope, stamp?: number): Promise<void> {
+        await locked(scope, () => store.write(scope, sendKind, '', stamp))
+    }
+
+    async function clearAccepted(
+        scope: LocalScope,
+        text: string,
+        fileIds: string[],
+        quoteId?: string,
+        stamp?: number,
+    ): Promise<void> {
+        await locked(scope, async () => {
+            const draft = await store.read(scope, draftKind, stamp)
+            const parts = safeParts(await store.read(scope, partsKind, stamp))
+            if (draft === text) await store.write(scope, draftKind, '', stamp)
+            const kept = remainingParts(parts, fileIds, quoteId)
+            await store.write(scope, partsKind, encode(kept), stamp)
+            await store.write(scope, sendKind, '', stamp)
+        })
+    }
+
+    async function locked<T>(scope: LocalScope, work: () => Promise<T>): Promise<T> {
+        const key = scopeKey(scope)
+        const previous = tails.get(key) ?? Promise.resolve()
+        let release = () => {}
+        const gate = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const tail = previous.catch(() => {}).then(() => gate)
+        tails.set(key, tail)
+        await previous.catch(() => {})
+        try {
+            return await work()
+        } finally {
+            release()
+            if (tails.get(key) === tail) tails.delete(key)
         }
-        await store.write(threadId, partsKind, encode(requireParts(text)))
-    }
-
-    async function addFile(threadId: string, file: Attachment): Promise<void> {
-        const current = safeParts(await store.read(threadId, partsKind))
-        if (current.files.some((item) => item.id === file.id)) return
-        const next = { ...current, files: [...current.files, referenceOf(file)] }
-        await store.write(threadId, partsKind, encode(next))
-    }
-
-    async function removeFile(threadId: string, fileId: string): Promise<void> {
-        const current = safeParts(await store.read(threadId, partsKind))
-        const files = current.files.filter((item) => item.id !== fileId)
-        if (files.length === current.files.length) return
-        await store.write(threadId, partsKind, encode({ ...current, files }))
-    }
-
-    async function readSend(threadId: string): Promise<SendMark | null> {
-        return parseSend(await store.read(threadId, sendKind))
-    }
-
-    async function writeSend(threadId: string, mark: SendMark): Promise<void> {
-        await store.write(threadId, sendKind, JSON.stringify(mark))
-    }
-
-    async function clearSend(threadId: string): Promise<void> {
-        await store.write(threadId, sendKind, '')
-    }
-
-    async function clearAccepted(threadId: string, text: string, fileIds: string[]): Promise<void> {
-        const draft = await readDraft(threadId)
-        const parts = safeParts(await store.read(threadId, partsKind))
-        const filesMatch =
-            fileIds.length === parts.files.length && fileIds.every((id) => parts.files.some((file) => file.id === id))
-        if ((!draft || draft === text) && (fileIds.length === 0 || filesMatch || parts.files.length === 0)) {
-            await store.write(threadId, draftKind, '')
-            await store.write(threadId, partsKind, '')
-        }
-        await store.write(threadId, sendKind, '')
     }
 
     return { readDraft, writeDraft, readParts, writeParts, addFile, removeFile, readSend, writeSend, clearSend, clearAccepted }
@@ -127,20 +163,59 @@ export function sendDigest(text: string, fileIds: string[], quoteId?: string): s
     return `${fileIds.join(',')}\n${quoteId ?? ''}\n${text.length}\n${hash(text)}`
 }
 
-export function matchingSend(messages: Message[], mark: SendMark, text: string, fileIds: string[], quoteId?: string): Message | undefined {
+export function matchingSend(
+    messages: Message[],
+    mark: SendMark,
+    text: string,
+    fileIds: string[],
+    quoteId?: string,
+): Message | undefined {
     if (mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
-    const wanted = [...fileIds].sort().join(',')
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index]
-        if (!message.owned || message.role !== 'user') continue
+        if (!sameOwnedSend(message, text, fileIds, quoteId)) continue
         const created = Date.parse(message.createdAt)
-        if (Number.isFinite(created) && created + 300_000 < mark.startedAt) continue
-        if (message.text !== text) continue
-        if (message.files.map((file) => file.id).sort().join(',') !== wanted) continue
-        if ((message.quote?.id ?? '') !== (quoteId ?? '')) continue
+        if (!Number.isFinite(created) || created < mark.startedAt) continue
         return message
     }
     return undefined
+}
+
+/** True when history has the same send but the date or run cannot prove it. */
+export function uncertainSend(
+    messages: Message[],
+    mark: SendMark,
+    text: string,
+    fileIds: string[],
+    quoteId?: string,
+): boolean {
+    if (mark.digest !== sendDigest(text, fileIds, quoteId)) return false
+    for (const message of messages) {
+        if (!sameOwnedSend(message, text, fileIds, quoteId)) continue
+        const created = Date.parse(message.createdAt)
+        if (!Number.isFinite(created)) return true
+        if (created >= mark.startedAt && !message.runId) return true
+    }
+    return false
+}
+
+function remainingParts(parts: Parts, fileIds: string[], quoteId?: string): Parts {
+    const sent = new Set(fileIds)
+    const next: Parts = { files: parts.files.filter((file) => !sent.has(file.id)) }
+    if (parts.quote && parts.quote.id !== (quoteId ?? '')) next.quote = parts.quote
+    return next
+}
+
+function sameOwnedSend(message: Message, text: string, fileIds: string[], quoteId?: string): boolean {
+    if (!message.owned || message.role !== 'user') return false
+    if (message.text !== text) return false
+    const wanted = [...fileIds].sort().join(',')
+    if (message.files.map((file) => file.id).sort().join(',') !== wanted) return false
+    return (message.quote?.id ?? '') === (quoteId ?? '')
+}
+
+function scopeKey(scope: LocalScope): string {
+    return `${scope.origin}\0${scope.userId}\0${scope.spaceId}\0${scope.threadId}`
 }
 
 function fileReference(value: unknown): Attachment | null {

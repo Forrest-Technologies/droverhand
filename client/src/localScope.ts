@@ -16,8 +16,13 @@ export function createLocalStore(store?: SecretStore) {
     const indexes = new Map<string, Set<string>>()
     let epoch = 0
 
-    async function read(scope: LocalScope, kind: string): Promise<string | null> {
-        const stamp = epoch
+    function stamp(): number {
+        return epoch
+    }
+
+    async function read(scope: LocalScope, kind: string, expected = epoch): Promise<string | null> {
+        if (expected !== epoch) return null
+        const stamp = expected
         const key = localKey(scope, kind)
         const cached = memory.get(key)
         if (cached !== undefined) return stamp === epoch ? cached : null
@@ -27,8 +32,9 @@ export function createLocalStore(store?: SecretStore) {
         return value
     }
 
-    async function write(scope: LocalScope, kind: string, text: string): Promise<void> {
-        const stamp = epoch
+    async function write(scope: LocalScope, kind: string, text: string, expected = epoch): Promise<void> {
+        if (expected !== epoch) return
+        const stamp = expected
         const key = localKey(scope, kind)
         if (text.length === 0) {
             memory.delete(key)
@@ -135,7 +141,7 @@ export function createLocalStore(store?: SecretStore) {
         }
     }
 
-    return { read, write, forget }
+    return { read, write, forget, stamp }
 }
 
 function ownedPrefix(origin: string, userId: string): string {

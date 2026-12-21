@@ -10,6 +10,7 @@ import {
     requireParts,
     safeParts,
     sendDigest,
+    uncertainSend,
 } from '../src/conversationDraft.ts'
 import { createLocalStore, localKey } from '../src/localScope.ts'
 import { memoryStore } from '../src/session.ts'
@@ -64,32 +65,63 @@ test('a pending send matches only a later owned message with the same text and f
         quoteId: 'quote-1',
     }
     const older = message('old', 'Hello', '2026-12-20T12:00:00.000Z', ['file-1'], 'quote-1')
+    const recent = message('recent', 'Hello', '2026-12-21T11:56:00.000Z', ['file-1'], 'quote-1')
+    const invalid = message('bad', 'Hello', 'not-a-date', ['file-1'], 'quote-1')
     const match = message('new', 'Hello', '2026-12-21T12:00:01.000Z', ['file-1'], 'quote-1')
     assert.equal(matchingSend([older], mark, 'Hello', ['file-1'], 'quote-1'), undefined)
+    assert.equal(matchingSend([recent], mark, 'Hello', ['file-1'], 'quote-1'), undefined)
+    assert.equal(matchingSend([invalid], mark, 'Hello', ['file-1'], 'quote-1'), undefined)
+    assert.equal(uncertainSend([invalid], mark, 'Hello', ['file-1'], 'quote-1'), true)
     assert.equal(matchingSend([older, match], mark, 'Hello', ['file-1'], 'quote-1')?.id, 'new')
     assert.equal(matchingSend([match], mark, 'Changed', ['file-1'], 'quote-1'), undefined)
+})
+
+test('clearAccepted keeps newer draft text, files, and quote', async () => {
+    const memory = new Map()
+    const scope = { origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId: 'thread-1' }
+    const drafts = createConversationDraft({
+        read: async (held, kind) => memory.get(`${held.threadId}:${kind}`) ?? null,
+        write: async (held, kind, text) => {
+            if (!text) memory.delete(`${held.threadId}:${kind}`)
+            else memory.set(`${held.threadId}:${kind}`, text)
+        },
+    })
+    await drafts.writeDraft(scope, 'Hello again')
+    await drafts.writeParts(
+        scope,
+        JSON.stringify({
+            files: [
+                { id: 'file-1', name: 'notes.txt', size: 4 },
+                { id: 'file-2', name: 'later.txt', size: 2 },
+            ],
+            quote: { id: 'quote-2', text: 'Changed' },
+        }),
+    )
+    await drafts.clearAccepted(scope, 'Hello', ['file-1'], 'quote-1')
+    assert.equal(await drafts.readDraft(scope), 'Hello again')
+    assert.deepEqual(JSON.parse(await drafts.readParts(scope)), {
+        files: [{ id: 'file-2', name: 'later.txt', size: 2 }],
+        quote: { id: 'quote-2', text: 'Changed' },
+    })
 })
 
 test('drafts and uploaded references survive a restart and stay inside one scope', async () => {
     const store = recordingStore()
     const local = createLocalStore(store)
+    const scope = { origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId: 'thread-1' }
     const drafts = createConversationDraft({
-        read: (threadId, kind) =>
-            local.read({ origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId }, kind),
-        write: (threadId, kind, text) =>
-            local.write({ origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId }, kind, text),
+        read: (held, kind) => local.read(held, kind),
+        write: (held, kind, text) => local.write(held, kind, text),
     })
-    await drafts.writeDraft('thread-1', draftText)
-    await drafts.addFile('thread-1', { id: 'file-1', name: 'notes.txt', size: 4 })
-    await drafts.addFile('thread-1', { id: 'file-1', name: 'notes.txt', size: 4 })
+    await drafts.writeDraft(scope, draftText)
+    await drafts.addFile(scope, { id: 'file-1', name: 'notes.txt', size: 4 })
+    await drafts.addFile(scope, { id: 'file-1', name: 'notes.txt', size: 4 })
     const restarted = createConversationDraft({
-        read: (threadId, kind) =>
-            local.read({ origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId }, kind),
-        write: (threadId, kind, text) =>
-            local.write({ origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId }, kind, text),
+        read: (held, kind) => local.read(held, kind),
+        write: (held, kind, text) => local.write(held, kind, text),
     })
-    assert.equal(await restarted.readDraft('thread-1'), draftText)
-    assert.equal(JSON.parse(await restarted.readParts('thread-1')).files.length, 1)
+    assert.equal(await restarted.readDraft(scope), draftText)
+    assert.equal(JSON.parse(await restarted.readParts(scope)).files.length, 1)
     assert.equal(
         await local.read({ origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-b', threadId: 'thread-1' }, 'draft'),
         null,
@@ -268,6 +300,406 @@ test('sign-out clears drafts, parts, and pending sends for that account', async 
     }
 })
 
+test('a queued send stays on the original space and does not post after a switch', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+        release = resolve
+    })
+    const posts = []
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname.endsWith('/messages') && req.method === 'POST') {
+            const payload = await body(req)
+            posts.push({ path: url.pathname, text: payload.text })
+            if (posts.length === 1) await gate
+            send(res, 200, {
+                message: wireMessage('message-' + posts.length, payload.text ?? ''),
+                run: { id: 'run-1', threadId: 'thread-1' },
+            })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const client = createDroverClient({ mode: 'device', store: recordingStore(), fetch })
+    try {
+        client.bind(server.origin)
+        await client.signIn(user.email, password)
+        client.useSpace(user.email, 'space-a')
+        const first = client.sendMessage('thread-1', { text: 'One' })
+        await waitFor(() => posts.length === 1)
+        const second = client.sendMessage('thread-1', { text: 'Two' })
+        client.useSpace(user.email, 'space-b')
+        release()
+        await assert.rejects(first, /session changed/)
+        await assert.rejects(second, /session changed/)
+        assert.deepEqual(
+            posts.map((item) => item.path),
+            ['/api/spaces/space-a/threads/thread-1/messages'],
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+test('logout during a queued send does not post again or restore drafts', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+        release = resolve
+    })
+    const posts = []
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname === '/api/sign-out') {
+            send(res, 204, undefined)
+            return
+        }
+        if (url.pathname.endsWith('/messages') && req.method === 'POST') {
+            const payload = await body(req)
+            posts.push(payload.text)
+            if (posts.length === 1) await gate
+            send(res, 200, {
+                message: wireMessage('message-' + posts.length, payload.text ?? ''),
+                run: { id: 'run-1', threadId: 'thread-1' },
+            })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const store = recordingStore()
+    const client = createDroverClient({ mode: 'device', store, fetch })
+    try {
+        client.bind(server.origin)
+        await client.signIn(user.email, password)
+        client.useSpace(user.email, 'space-a')
+        await client.writeLocal('thread-1', 'draft', 'Keep me')
+        const first = client.sendMessage('thread-1', { text: 'One' })
+        await waitFor(() => posts.length === 1)
+        const second = client.sendMessage('thread-1', { text: 'Two' })
+        const outing = client.signOut()
+        await waitFor(() => client.chosenSpace() == null)
+        release()
+        await assert.rejects(first, /session changed|another account|Sign in|Choose an account/)
+        await assert.rejects(second, /session changed|another account|Sign in|Choose an account/)
+        await outing
+        assert.deepEqual(posts, ['One'])
+        assert.equal([...store.values.values()].includes('Keep me'), false)
+        await client.signIn(user.email, password)
+        client.useSpace(user.email, 'space-a')
+        await client.writeLocal('thread-1', 'draft', 'After login')
+        assert.equal(await client.readLocal('thread-1', 'draft'), 'After login')
+    } finally {
+        await server.close()
+    }
+})
+
+test('a send that waits on storage does not write or post after the space changes', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+        release = resolve
+    })
+    let blocked = false
+    const posts = []
+    const values = new Map()
+    const store = {
+        values,
+        get: async (key) => (values.has(key) ? values.get(key) : null),
+        set: async (key, value) => {
+            if (key.endsWith(':send')) {
+                blocked = true
+                await gate
+            }
+            values.set(key, value)
+        },
+        remove: async (key) => {
+            values.delete(key)
+        },
+    }
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname.endsWith('/messages') && req.method === 'POST') {
+            posts.push(url.pathname)
+            send(res, 200, {
+                message: wireMessage('message-1', 'Hello'),
+                run: { id: 'run-1', threadId: 'thread-1' },
+            })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const client = createDroverClient({ mode: 'device', store, fetch })
+    try {
+        client.bind(server.origin)
+        await client.signIn(user.email, password)
+        client.useSpace(user.email, 'space-a')
+        const sendingNow = client.sendMessage('thread-1', { text: 'Hello' })
+        await waitFor(() => blocked)
+        client.useSpace(user.email, 'space-b')
+        release()
+        await assert.rejects(sendingNow, /session changed/)
+        assert.deepEqual(posts, [])
+        assert.equal(
+            [...values.keys()].some((key) => key.includes(encodeURIComponent('space-b'))),
+            false,
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+test('an upload that finishes after a space switch does not write into the new scope', async () => {
+    const space = '11111111-1111-4111-8111-111111111111'
+    const other = '44444444-4444-4444-8444-444444444444'
+    const threadId = '22222222-2222-4222-8222-222222222222'
+    const fileId = '33333333-3333-4333-8333-333333333333'
+    const scopedUser = {
+        ...user,
+        spaces: [
+            { id: space, kind: 'team', name: 'Alpha', slug: 'alpha', role: 'owner' },
+            { id: other, kind: 'team', name: 'Beta', slug: 'beta', role: 'member' },
+        ],
+    }
+    let release
+    const gate = new Promise((resolve) => {
+        release = resolve
+    })
+    let uploading = false
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (url.pathname === '/api/antiforgery') {
+            send(res, 204, undefined, { cookies: ['XSRF-TOKEN=anti; Path=/; Secure'] })
+            return
+        }
+        if (url.pathname === '/api/sign-in') {
+            send(res, 200, scopedUser, { cookies: ['Session=signed; Path=/; Secure'] })
+            return
+        }
+        if (url.pathname === '/api/native/session' || url.pathname === '/api/native/refresh') {
+            send(res, 200, { accessToken: 'access-1', refreshToken: 'refresh-1', expiresIn: 600 })
+            return
+        }
+        if (url.pathname === `/api/spaces/${space}/threads/${threadId}/attachment-rules`) {
+            send(res, 200, { maxFileBytes: 1024, maxFilesPerMessage: 2, modelReadsImages: true, hasSandbox: true })
+            return
+        }
+        if (url.pathname === `/api/spaces/${space}/threads/${threadId}/files` && req.method === 'POST') {
+            uploading = true
+            await gate
+            send(res, 201, { id: fileId, name: 'notes.txt', contentType: 'text/plain', kind: 'text', size: 3 })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const store = recordingStore()
+    const request = createApiTransport({
+        mode: 'device',
+        store,
+        fetch,
+        files: {
+            async pick() {
+                return bytesHandle({ localId: 'pick-1', name: 'notes.txt', bytes: new Uint8Array([1, 2, 3]), contentType: 'text/plain' })
+            },
+        },
+    })
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        const attaching = request('attach', { account: user.email, space, thread: threadId, count: 0 })
+        const rejected = assert.rejects(attaching, /session changed|server changed|file was sent/)
+        await waitFor(() => uploading)
+        await request('bots', { account: user.email, space: other }).catch(() => {})
+        release()
+        await rejected
+        assert.equal(
+            [...store.values.keys()].some((key) => key.includes(encodeURIComponent(other))),
+            false,
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+test('a stale local write after logout does not recreate the draft', async () => {
+    const local = createLocalStore(recordingStore())
+    const scope = { origin: 'http://127.0.0.1:9', userId: 'user-1', spaceId: 'space-a', threadId: 'thread-1' }
+    const stamp = local.stamp()
+    await local.write(scope, 'draft', draftText, stamp)
+    await local.forget(scope.origin, scope.userId)
+    await local.write(scope, 'draft', draftText, stamp)
+    assert.equal(await local.read(scope, 'draft'), null)
+    await local.write(scope, 'draft', 'fresh')
+    assert.equal(await local.read(scope, 'draft'), 'fresh')
+})
+
+test('an accepted send keeps files, quote, and text added while it was in flight', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+        release = resolve
+    })
+    let posting = false
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname.endsWith('/messages') && req.method === 'POST') {
+            posting = true
+            await gate
+            send(res, 200, {
+                message: wireMessage('message-1', 'Hello'),
+                run: { id: 'run-1', threadId: 'thread-1' },
+            })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const request = createApiTransport({ mode: 'device', store: recordingStore(), fetch })
+    const scope = { account: user.email, space: 'space-a', thread: 'thread-1' }
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        await request('saveDraft', { ...scope, text: 'Hello' })
+        const sendingNow = request('send', { ...scope, text: 'Hello' })
+        await waitFor(() => posting)
+        await request('saveDraft', { ...scope, text: 'Hello again' })
+        await request('saveParts', {
+            ...scope,
+            text: JSON.stringify({
+                files: [{ id: 'file-2', name: 'later.txt', size: 2 }],
+                quote: { id: 'quote-2', text: 'Changed' },
+            }),
+        })
+        release()
+        await sendingNow
+        assert.equal(await request('draft', scope), 'Hello again')
+        assert.deepEqual(JSON.parse(await request('parts', scope)), {
+            files: [{ id: 'file-2', name: 'later.txt', size: 2 }],
+            quote: { id: 'quote-2', text: 'Changed' },
+        })
+    } finally {
+        await server.close()
+    }
+})
+
+test('an identical message from before the send is not treated as a lost reply', async () => {
+    const posts = []
+    const older = {
+        ...wireMessage('message-old', 'Hello'),
+        createdAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+        runId: 'run-old',
+    }
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1' && req.method === 'GET') {
+            send(res, 200, thread())
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages/page') {
+            send(res, 200, { hasEarlier: false, messages: [older] })
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages' && req.method === 'POST') {
+            const payload = await body(req)
+            posts.push(payload.text)
+            if (posts.length === 1) {
+                send(res, 500, { title: 'The answer was lost.' }, { type: 'application/problem+json' })
+                return
+            }
+            send(res, 200, { message: wireMessage('message-new', payload.text ?? ''), run: { id: 'run-2' } })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const request = createApiTransport({ mode: 'device', store: recordingStore(), fetch })
+    const scope = { account: user.email, space: 'space-a', thread: 'thread-1' }
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        await assert.rejects(request('send', { ...scope, text: 'Hello' }))
+        const sent = await request('send', { ...scope, text: 'Hello' })
+        assert.equal(posts.length, 2)
+        assert.equal(sent.message.id, 'message-new')
+    } finally {
+        await server.close()
+    }
+})
+
+test('a failed history read does not post the same send again', async () => {
+    const posts = []
+    let failHistory = false
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1' && req.method === 'GET') {
+            if (failHistory) {
+                send(res, 500, { title: 'History failed.' }, { type: 'application/problem+json' })
+                return
+            }
+            send(res, 200, thread())
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages/page') {
+            if (failHistory) {
+                send(res, 500, { title: 'History failed.' }, { type: 'application/problem+json' })
+                return
+            }
+            send(res, 200, { hasEarlier: false, messages: [] })
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages' && req.method === 'POST') {
+            const payload = await body(req)
+            posts.push(payload.text)
+            failHistory = true
+            send(res, 500, { title: 'The answer was lost.' }, { type: 'application/problem+json' })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const request = createApiTransport({ mode: 'device', store: recordingStore(), fetch })
+    const scope = { account: user.email, space: 'space-a', thread: 'thread-1' }
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        await assert.rejects(request('send', { ...scope, text: 'Hello' }))
+        await assert.rejects(request('send', { ...scope, text: 'Hello' }), /Reload the conversation/)
+        assert.equal(posts.length, 1)
+    } finally {
+        await server.close()
+    }
+})
+
+test('recovery does not borrow an unrelated active run', async () => {
+    const posts = []
+    let history = []
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (await auth(req, res, url)) return
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1' && req.method === 'GET') {
+            send(res, 200, { ...thread(), activeRunId: 'run-unrelated' })
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages/page') {
+            send(res, 200, { hasEarlier: false, messages: history })
+            return
+        }
+        if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages' && req.method === 'POST') {
+            const payload = await body(req)
+            posts.push(payload.text)
+            history = [{ ...wireMessage('message-1', payload.text ?? ''), runId: null }]
+            send(res, 500, { title: 'The answer was lost.' }, { type: 'application/problem+json' })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const request = createApiTransport({ mode: 'device', store: recordingStore(), fetch })
+    const scope = { account: user.email, space: 'space-a', thread: 'thread-1' }
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        await assert.rejects(request('send', { ...scope, text: 'Hello' }))
+        await assert.rejects(request('send', { ...scope, text: 'Hello' }), /Reload the conversation/)
+        assert.equal(posts.length, 1)
+    } finally {
+        await server.close()
+    }
+})
+
 test('a silent run stream reconnects with the last cursor and does not repeat events', async () => {
     let streams = 0
     const seen = []
@@ -373,6 +805,7 @@ function message(id, text, createdAt, files, quote) {
         pending: false,
         owned: true,
         quote: quote ? { id: quote } : undefined,
+        runId: 'run-1',
         tools: [],
         timeLabel: '',
         fullTime: createdAt,

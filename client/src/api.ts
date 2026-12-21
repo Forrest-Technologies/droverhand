@@ -73,7 +73,7 @@ import {
     type CallStatus,
 } from './callHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
-import { createConversationDraft, matchingSend, sendDigest } from './conversationDraft.ts'
+import { createConversationDraft, matchingSend, sendDigest, uncertainSend } from './conversationDraft.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { createRunWatch } from './runWatch.ts'
 import { parseOrigin } from './origin.ts'
@@ -192,9 +192,10 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const local = createLocalStore(options.store)
     const drafts = createConversationDraft({
-        read: (threadId, kind) => local.read(localScope(threadId), kind),
-        write: (threadId, kind, text) => local.write(localScope(threadId), kind, text),
+        read: (scope, kind, stamp) => local.read(scope, kind, stamp),
+        write: (scope, kind, text, stamp) => local.write(scope, kind, text, stamp),
     })
+    const uncertain = 'Reload the conversation to check whether the message was sent.'
     const watches = createRunWatch()
     const sending = new Map<string, Promise<unknown>>()
     const typing = createChatTyping(options.store)
@@ -764,28 +765,36 @@ export function createDroverClient(options: DroverClientOptions) {
             return projectHistory(summary, page.value, session.person?.userId ?? '')
         },
         async sendMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
-            const previous = sending.get(threadId) ?? Promise.resolve()
-            const current = previous.catch(() => {}).then(() => postMessage(threadId, input))
-            sending.set(threadId, current)
+            const bound = bindSend(threadId)
+            const key = sendKey(bound.scope)
+            const previous = sending.get(key) ?? Promise.resolve()
+            const current = previous.catch(() => {}).then(() => postMessage(threadId, input, bound))
+            sending.set(key, current)
             try {
                 return await current
             } finally {
-                if (sending.get(threadId) === current) sending.delete(threadId)
+                if (sending.get(key) === current) sending.delete(key)
             }
         },
         async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
+            const bound = bindAttachment(args)
             if (action === 'attach') {
                 const picked = await resolveAttachmentHandle(options.files, args)
                 if (picked == null) return null
                 if (isPickProblem(picked)) return picked
+                bound?.check()
                 const next: Params = { ...args, handle: picked }
                 delete next.ticket
                 const uploaded = await attachments.handle('attach', next, onEvent)
-                await rememberUpload(args, uploaded)
+                bound?.check()
+                await rememberUpload(bound, uploaded)
+                bound?.check()
                 return uploaded
             }
             const result = await attachments.handle(action, args, onEvent)
-            if (action === 'detach') await forgetUpload(args)
+            bound?.check()
+            if (action === 'detach') await forgetUpload(bound, args)
+            bound?.check()
             return result
         },
         async downloadAttachment(file: string): Promise<DownloadedAttachment> {
@@ -806,14 +815,18 @@ export function createDroverClient(options: DroverClientOptions) {
             await session.request('PUT', spacePath(`/threads/${encodeURIComponent(threadId)}/seen`))
         },
         readLocal(threadId: string, kind: string) {
-            if (kind === 'draft') return drafts.readDraft(threadId)
-            if (kind === 'parts') return drafts.readParts(threadId)
-            return local.read(localScope(threadId), kind)
+            const scope = localScope(threadId)
+            const stamp = local.stamp()
+            if (kind === 'draft') return drafts.readDraft(scope, stamp)
+            if (kind === 'parts') return drafts.readParts(scope, stamp)
+            return local.read(scope, kind, stamp)
         },
         writeLocal(threadId: string, kind: string, text: string) {
-            if (kind === 'draft') return drafts.writeDraft(threadId, text)
-            if (kind === 'parts') return drafts.writeParts(threadId, text)
-            return local.write(localScope(threadId), kind, text)
+            const scope = localScope(threadId)
+            const stamp = local.stamp()
+            if (kind === 'draft') return drafts.writeDraft(scope, text, stamp)
+            if (kind === 'parts') return drafts.writeParts(scope, text, stamp)
+            return local.write(scope, kind, text, stamp)
         },
         async cancelRun(runId: string): Promise<{ status: string }> {
             const result = await session.request('POST', spacePath(`/runs/${encodeURIComponent(runId)}/cancel`))
@@ -998,8 +1011,39 @@ export function createDroverClient(options: DroverClientOptions) {
         return { origin: current, userId: person.userId, spaceId: space, threadId }
     }
 
-    async function postMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
+    function sendKey(scope: LocalScope): string {
+        return `${scope.origin}\0${scope.userId}\0${scope.spaceId}\0${scope.threadId}`
+    }
+
+    function bindSend(threadId: string): SendBound {
         const check = holdSession()
+        const scope = localScope(threadId)
+        const stamp = local.stamp()
+        return {
+            scope,
+            stamp,
+            check() {
+                check()
+                if (local.stamp() !== stamp) throw new Error('The session changed. Try again.')
+            },
+        }
+    }
+
+    function bindAttachment(args: Params): SendBound | undefined {
+        if (typeof args.thread !== 'string' || !args.thread) return undefined
+        try {
+            return bindSend(args.thread)
+        } catch {
+            return undefined
+        }
+    }
+
+    async function postMessage(
+        threadId: string,
+        input: SendInput,
+        bound: SendBound,
+    ): Promise<{ message: Message; run: string }> {
+        bound.check()
         const body: Record<string, unknown> = {}
         const answer = 'answer' in input ? answerBody(input.answer) : undefined
         if (answer) {
@@ -1013,77 +1057,112 @@ export function createDroverClient(options: DroverClientOptions) {
         const text = typeof input.text === 'string' ? input.text : ''
         const fileIds = input.fileIds ?? []
         if (!answer) {
-            const recovered = await recoverSend(threadId, text, fileIds, input.quoteId)
+            const recovered = await recoverSend(bound, text, fileIds, input.quoteId)
+            bound.check()
             if (recovered) {
-                check()
-                await drafts.clearAccepted(threadId, text, fileIds).catch(() => {})
+                await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp).catch(() => {})
+                bound.check()
                 return recovered
             }
+            bound.check()
             await drafts
-                .writeSend(threadId, {
-                    digest: sendDigest(text, fileIds, input.quoteId),
-                    startedAt: Date.now(),
-                    fileIds,
-                    quoteId: input.quoteId,
-                })
+                .writeSend(
+                    bound.scope,
+                    {
+                        digest: sendDigest(text, fileIds, input.quoteId),
+                        startedAt: Date.now(),
+                        fileIds,
+                        quoteId: input.quoteId,
+                    },
+                    bound.stamp,
+                )
                 .catch(() => {})
+            bound.check()
         }
-        const result = await session.request('POST', spacePath(`/threads/${encodeURIComponent(threadId)}/messages`), body)
+        const path = `/api/spaces/${encodeURIComponent(bound.scope.spaceId)}/threads/${encodeURIComponent(threadId)}/messages`
+        const result = await session.request('POST', path, body)
+        bound.check()
         const record = result.value
         if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
         const sent = record as { message?: { threadId?: unknown }; run?: { id?: unknown; threadId?: unknown } }
         if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
-        check()
-        const message = projectMessage(sent.message, session.person?.userId ?? '')
+        const message = projectMessage(sent.message, bound.scope.userId)
         if (answer && (!message.owned || message.answerTo !== answer.toolCallId ||
             sent.message?.threadId !== threadId || !validId(sent.run.id) ||
             (sent.run.threadId != null && sent.run.threadId !== threadId)))
             throw new Error('Reload the conversation to check the answer.')
-        if (!answer) await drafts.clearAccepted(threadId, text, fileIds).catch(() => {})
+        if (!answer) {
+            await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp).catch(() => {})
+            bound.check()
+        }
+        bound.check()
         return { message, run: sent.run.id }
     }
 
     async function recoverSend(
-        threadId: string,
+        bound: SendBound,
         text: string,
         fileIds: string[],
         quoteId?: string,
     ): Promise<{ message: Message; run: string } | undefined> {
-        const mark = await drafts.readSend(threadId).catch(() => null)
-        if (!mark || mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
+        bound.check()
+        let mark
         try {
-            const page = await readLatest(threadId)
-            const match = matchingSend(page.messages, mark, text, fileIds, quoteId)
-            if (!match) return undefined
-            const run = match.runId ?? page.summary.activeRunId
-            if (!run) return undefined
-            return { message: match, run }
+            mark = await drafts.readSend(bound.scope, bound.stamp)
         } catch {
-            return undefined
+            bound.check()
+            throw new Error(uncertain)
         }
+        bound.check()
+        if (!mark || mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
+        let page: History
+        try {
+            page = await readLatest(bound)
+        } catch {
+            bound.check()
+            throw new Error(uncertain)
+        }
+        bound.check()
+        const match = matchingSend(page.messages, mark, text, fileIds, quoteId)
+        if (match?.runId) return { message: match, run: match.runId }
+        if (match || uncertainSend(page.messages, mark, text, fileIds, quoteId)) throw new Error(uncertain)
+        return undefined
     }
 
-    async function readLatest(threadId: string): Promise<History> {
-        const root = spacePath(`/threads/${encodeURIComponent(threadId)}`)
+    async function readLatest(bound: SendBound): Promise<History> {
+        bound.check()
+        const root = `/api/spaces/${encodeURIComponent(bound.scope.spaceId)}/threads/${encodeURIComponent(bound.scope.threadId)}`
         const [thread, page] = await Promise.all([
             session.request('GET', root),
             session.request('GET', `${root}/messages/page?limit=${messagePageLimit}`),
         ])
-        return projectHistory(projectThread(thread.value), page.value, session.person?.userId ?? '')
+        bound.check()
+        const summary = projectThread(thread.value)
+        if (summary.id !== bound.scope.threadId) throw new Error('The conversation changed. Reload it.')
+        return projectHistory(summary, page.value, bound.scope.userId)
     }
 
-    async function rememberUpload(args: Params, uploaded: unknown) {
+    async function rememberUpload(bound: SendBound | undefined, uploaded: unknown) {
+        if (!bound) return
         if (!uploaded || typeof uploaded !== 'object' || 'problem' in uploaded) return
         const file = uploaded as { id?: unknown; name?: unknown; size?: unknown }
-        if (typeof args.thread !== 'string' || typeof file.id !== 'string' || typeof file.name !== 'string') return
+        if (typeof file.id !== 'string' || typeof file.name !== 'string') return
         if (typeof file.size !== 'number') return
-        await drafts.addFile(args.thread, uploaded as { id: string; name: string; size: number }).catch(() => {})
+        bound.check()
+        await drafts.addFile(bound.scope, uploaded as { id: string; name: string; size: number }, bound.stamp).catch(() => {})
     }
 
-    async function forgetUpload(args: Params) {
-        if (typeof args.thread !== 'string' || typeof args.file !== 'string') return
-        await drafts.removeFile(args.thread, args.file).catch(() => {})
+    async function forgetUpload(bound: SendBound | undefined, args: Params) {
+        if (!bound || typeof args.file !== 'string') return
+        bound.check()
+        await drafts.removeFile(bound.scope, args.file, bound.stamp).catch(() => {})
     }
+}
+
+type SendBound = {
+    scope: LocalScope
+    stamp: number
+    check(): void
 }
 
 function platformFetch(fetchImpl: ClientOptions['fetch']): AttachmentPlatformFetch | undefined {
