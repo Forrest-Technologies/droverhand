@@ -130,7 +130,7 @@ export default function SandboxConsole(props: Props) {
                             <Button title="Sandbox settings" press={edit}><T color={c.intent} kind="name">Settings</T></Button>
                         </View>
                         {usable && <View style={[s.row, { flexWrap: 'wrap' }]}>
-                            {status.state === 'running' && status.terminal !== false &&
+                            {status.state === 'running' && status.terminal === true &&
                                 <Button title="Open terminal" press={() => view('terminal')} />}
                             {status.desktop && status.desktopOffered && status.state === 'running' &&
                                 <Button title="View screen" press={() => view(status.screenStream === false ? 'snapshot' : 'live')} />}

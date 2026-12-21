@@ -136,6 +136,14 @@ async function check(page, width, theme) {
     }
     await page.goto(origin)
     await act('Crew')
+    for (const capability of [undefined, false]) {
+        status.terminal = capability
+        await act('Sandbox for ' + bot.name)
+        await button('Run command').waitFor()
+        assert.equal(await button('Open terminal').count(), 0)
+        await act('Back to crew')
+    }
+    status.terminal = true
     await act('Sandbox for ' + bot.name)
     await act('Open terminal')
     await words('Sample shell')
