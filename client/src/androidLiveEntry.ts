@@ -1,3 +1,4 @@
+import { isChatPreferenceKey } from './chatTyping.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
@@ -83,7 +84,7 @@ export function androidDeviceStore(storage: AndroidFixtureHost['secureStorage'])
         async set(key, value) {
             const status = await storage.status()
             // Native session-only storage keeps drafts in memory when Keystore is unavailable.
-            if (status.sessionOnly && key.startsWith('drover.local.v1:')) return storage.set(key, value)
+            if (status.sessionOnly && (key.startsWith('drover.local.v1:') || isChatPreferenceKey(key))) return storage.set(key, value)
             if (!status.available || status.sessionOnly) {
                 throw new Error('Secure storage is unavailable for this session.')
             }

@@ -39,6 +39,7 @@ import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
+import About from './About'
 import Connections from './Connections'
 import Computers from './Computers'
 import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
@@ -858,6 +859,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             />
             <ChatDisplay {...display} />
             <AppearancePanel {...styles} />
+            <About />
             <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (

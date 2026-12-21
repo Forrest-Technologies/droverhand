@@ -10,6 +10,7 @@ extern "C" {
 #endif
 UITextView *DroverComposerField(UIView *root, BOOL focused);
 void DroverSendComposerReturn(NSString *text);
+BOOL DroverSendModifier(UIKeyModifierFlags flags);
 #ifdef __cplusplus
 }
 #endif
@@ -51,7 +52,8 @@ void DroverSendComposerReturn(NSString *text);
 - (NSArray<UIKeyCommand *> *)keyCommands {
   if (!DroverComposerField(self, YES)) return [super keyCommands];
   NSMutableArray *keys = [NSMutableArray array];
-  for (NSNumber *modifier in @[ @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+  for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+    if (!DroverSendModifier(modifier.unsignedIntegerValue)) continue;
     UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
                                             modifierFlags:modifier.unsignedIntegerValue
                                                    action:@selector(sendDraft:)];
@@ -64,7 +66,7 @@ void DroverSendComposerReturn(NSString *text);
 - (void)sendDraft:(UIKeyCommand *)key {
   UITextView *field = DroverComposerField(self, YES);
   if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||
-      (key.modifierFlags != UIKeyModifierCommand && key.modifierFlags != UIKeyModifierControl)) return;
+      !DroverSendModifier(key.modifierFlags)) return;
   DroverSendComposerReturn(field.text);
 }
 @end

@@ -21,7 +21,7 @@ obj="$out/obj"
 rm -rf "$out"
 mkdir -p "$obj"
 
-if [[ ! -f "$apple_root/build/main.jsbundle" ]]; then
+if [[ ! -f "$apple_root/build/main.jsbundle" || ! -f "$apple_root/build/js-packages.json" ]]; then
   "$apple_root/tools/bundle.sh"
 fi
 
@@ -112,6 +112,23 @@ xcrun --sdk "$sdkname" clang++ \
   -ObjC \
   -Wl,-rpath,"$rpath" \
   -o "$binary"
+
+# Use the same notice texts as the release packagers without claiming a release identity.
+python3 - "$apple_root" "$app" "$sdk" "$abi" <<'PY'
+from pathlib import Path
+import sys
+
+root, app, sdk = map(Path, sys.argv[1:4])
+sys.path.insert(0, str(root / "tools"))
+from apple_release import NOTICE_ASSET, REQUIRED_FRAMEWORKS, load_js_packages, notice_sections
+
+mac = (app / "Contents").is_dir()
+resources = app / "Contents" / "Resources" if mac else app
+packages = load_js_packages(root / "build" / "js-packages.json")
+frameworks = [f"{name} ({sys.argv[4]})" for name in REQUIRED_FRAMEWORKS]
+text = notice_sections("mac" if mac else "ios", frameworks, packages, sdk)
+(resources / NOTICE_ASSET).write_text(text)
+PY
 
 # Simulator Keychain needs an ad-hoc signature and the development access group.
 # This uses no Apple account, certificate, or provisioning profile. Device builds

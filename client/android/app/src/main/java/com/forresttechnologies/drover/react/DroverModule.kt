@@ -43,6 +43,26 @@ class DroverModule(
     }
 
     @ReactMethod
+    fun appBuild(promise: Promise) {
+        promise.resolve(Arguments.createMap().apply {
+            putString("version", BuildConfig.VERSION_NAME)
+            putString("build", BuildConfig.VERSION_CODE.toString())
+        })
+    }
+
+    @ReactMethod
+    fun thirdPartyNotices(promise: Promise) {
+        ioExecutor.execute {
+            try {
+                val notices = reactContext.assets.open("THIRD-PARTY-NOTICES.txt").bufferedReader().use { it.readText() }
+                promise.resolve(notices)
+            } catch (ex: java.io.IOException) {
+                promise.reject("NOTICES_UNAVAILABLE", "Couldn’t read the bundled notices.", ex)
+            }
+        }
+    }
+
+    @ReactMethod
     fun copyText(text: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             try {

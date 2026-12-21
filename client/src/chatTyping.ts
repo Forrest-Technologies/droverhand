@@ -8,6 +8,14 @@ export const typingActions = ['typing'] as const
 
 const displayKey = 'drover.chat.typing.v1'
 const busyPrefix = 'drover.chat.busy.v1:'
+export function isChatPreferenceKey(key: string) {
+    return key === displayKey || (key.startsWith(busyPrefix) && key.length > busyPrefix.length)
+}
+
+function isShortcut(value: unknown): value is ChatPreferences['shortcut'] {
+    return value === 'Enter' || value === 'Modified' || value === 'Button'
+}
+
 const layouts = new Set(['Theme', 'Bubbles', 'Document'])
 const widths = new Set(['Standard', 'Wide', 'Full'])
 const times = new Set(['TwelveHour', 'TwentyFourHour', 'Relative'])
@@ -27,6 +35,8 @@ export function createChatTyping(store?: SecretStore) {
         const current = await read(userId)
         const next = apply(current, args)
         await persist(displayKey, JSON.stringify({
+            shortcut: next.shortcut,
+            statusBar: next.statusBar,
             layout: next.layout,
             width: next.width,
             time: next.time,
@@ -75,7 +85,7 @@ export async function handleTyping(
 
 function preferenceUpdates(args: Record<string, unknown>): Record<string, unknown> {
     const updates: Record<string, unknown> = {}
-    for (const key of ['busy', 'scrolling', 'width', 'layout', 'time'] as const) {
+    for (const key of ['shortcut', 'statusBar', 'busy', 'scrolling', 'width', 'layout', 'time'] as const) {
         if (key in args) updates[key] = args[key]
     }
     return updates
@@ -83,6 +93,14 @@ function preferenceUpdates(args: Record<string, unknown>): Record<string, unknow
 
 function apply(current: ChatPreferences, args: Record<string, unknown>): ChatPreferences {
     const next = { ...current }
+    if ('shortcut' in args) {
+        if (!isShortcut(args.shortcut)) throw new Error('Choose a send shortcut.')
+        next.shortcut = args.shortcut
+    }
+    if ('statusBar' in args) {
+        if (typeof args.statusBar !== 'boolean') throw new Error('Choose whether to show the conversation status bar.')
+        next.statusBar = args.statusBar
+    }
     if ('busy' in args) next.busy = choice(args.busy, busyModes, 'Choose how sending works while the bot is busy.') as WhileWorking
     if ('scrolling' in args) next.scrolling = choice(args.scrolling, scrolls, 'Choose how long replies scroll.') as ChatPreferences['scrolling']
     if ('width' in args) next.width = choice(args.width, widths, 'Choose a chat width.') as ChatPreferences['width']
@@ -96,6 +114,8 @@ function parseDisplay(value: string | null): Partial<ChatPreferences> {
     try {
         const record = JSON.parse(value) as Record<string, unknown>
         const parsed: Partial<ChatPreferences> = {}
+        if (isShortcut(record.shortcut)) parsed.shortcut = record.shortcut
+        if (typeof record.statusBar === 'boolean') parsed.statusBar = record.statusBar
         if (typeof record.layout === 'string' && layouts.has(record.layout)) parsed.layout = record.layout as ChatPreferences['layout']
         if (typeof record.width === 'string' && widths.has(record.width)) parsed.width = record.width as ChatPreferences['width']
         if (typeof record.time === 'string' && times.has(record.time)) parsed.time = record.time as ChatPreferences['time']

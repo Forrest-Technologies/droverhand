@@ -1,5 +1,6 @@
 import { createBoundedAttachmentFetch } from './attachmentFetch.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
+import { isChatPreferenceKey } from './chatTyping.ts'
 import { createApiTransport } from './actions.ts'
 import { readBrowserAntiforgery } from './browserAntiforgery.ts'
 import { createBrowserRecorder } from './browserRecorder.ts'
@@ -70,19 +71,27 @@ export function createBrowserEntryTransport(host: BrowserEntryHost = {}): Reques
 /** Drafts stay in this page. A browser never stores a device refresh token. */
 export function browserDraftStore(storage?: DraftStorage): SecretStore {
     const memory = new Map<string, string>()
-    const backing = storage ?? sessionStorage()
+    const drafts = storage ?? browserStorage('sessionStorage')
+    const preferences = storage ?? browserStorage('localStorage') ?? drafts
+    function backingFor(key: string) {
+        return isChatPreferenceKey(key) ? preferences : drafts
+    }
     return {
         async get(key) {
-            if (!draftKey(key)) return null
+            if (!draftKey(key) && !isChatPreferenceKey(key)) return null
+            const backing = backingFor(key)
             if (backing) return backing.getItem(key)
             return memory.get(key) ?? null
         },
         async set(key, value) {
-            if (!draftKey(key)) throw new Error('The browser does not store a device session.')
+            if (!draftKey(key) && !isChatPreferenceKey(key)) throw new Error('The browser does not store a device session.')
+            const backing = backingFor(key)
             if (backing) backing.setItem(key, value)
             else memory.set(key, value)
         },
         async remove(key) {
+            if (!draftKey(key) && !isChatPreferenceKey(key)) return
+            const backing = backingFor(key)
             if (backing) backing.removeItem(key)
             else memory.delete(key)
         },
@@ -99,9 +108,9 @@ type DraftStorage = {
     removeItem(key: string): void
 }
 
-function sessionStorage(): DraftStorage | undefined {
+function browserStorage(name: 'localStorage' | 'sessionStorage'): DraftStorage | undefined {
     try {
-        const storage = (globalThis as { sessionStorage?: DraftStorage }).sessionStorage
+        const storage = (globalThis as { sessionStorage?: DraftStorage; localStorage?: DraftStorage })[name]
         if (!storage?.getItem || !storage.setItem || !storage.removeItem) return undefined
         return storage
     } catch {

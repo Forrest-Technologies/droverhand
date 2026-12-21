@@ -3,10 +3,16 @@ import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { type Request } from './client'
 import { actionName, defaults, type ChatPreferences } from './typing'
 import { useTheme } from './theme'
-import { Button, Row, T, s } from './ui'
+import { Button, Row, SettingSwitch, T, s } from './ui'
+import { keyboardShortcuts, syncShortcut } from './deviceSettings'
 
 export function useChatDisplay(request: Request) {
-    const [value, set] = useState(defaults)
+    const keyboard = keyboardShortcuts()
+    // Do not submit plain Return before the saved choice has loaded.
+    const [value, set] = useState<ChatPreferences>({ ...defaults, shortcut: 'Button', statusBar: false })
+    useEffect(() => {
+        syncShortcut(value.shortcut)
+    }, [value.shortcut])
     const [saving, settling] = useState(true),
         [error, failed] = useState(false)
     useEffect(() => {
@@ -21,7 +27,7 @@ export function useChatDisplay(request: Request) {
             })
             .catch(() => {
                 if (active) {
-                    set(defaults)
+                    set({ ...defaults, shortcut: 'Button' })
                     failed(true)
                 }
             })
@@ -45,21 +51,21 @@ export function useChatDisplay(request: Request) {
             settling(false)
         }
     }
-    return { value, saving, error, select }
+    return { value: keyboard ? value : { ...value, shortcut: 'Modified' as const }, keyboard, saving, error, select }
 }
 
-export function ChatDisplay({ value, saving, error, select }: ReturnType<typeof useChatDisplay>) {
+export function ChatDisplay({ value, keyboard, saving, error, select }: ReturnType<typeof useChatDisplay>) {
     const [visible, open] = useState(false),
         c = useTheme()
-    function group<K extends keyof ChatPreferences>(
+    function group<K extends Exclude<keyof ChatPreferences, 'statusBar'>>(
         name: string,
         key: K,
         choices: Record<ChatPreferences[K], string>,
     ) {
         return (
-            <View style={{ gap: 6 }}>
+            <View style={s.group}>
                 <T kind="name">{name}</T>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+                <View style={[s.row, { flexWrap: 'wrap', gap: s.rail.gap }]}>
                     {(Object.keys(choices) as ChatPreferences[K][]).map((item) => (
                         <Button
                             key={item}
@@ -67,7 +73,13 @@ export function ChatDisplay({ value, saving, error, select }: ReturnType<typeof 
                             active={value[key] === item}
                             disabled={saving}
                             press={() => select(key, item)}
-                        />
+                            style={[s.row, { maxWidth: '100%' }]}
+                        >
+                            {value[key] === item && <T color={c.live}>✓</T>}
+                            <View style={{ flexShrink: 1 }}>
+                                <T color={value[key] === item ? c.live : c.ink}>{choices[item]}</T>
+                            </View>
+                        </Button>
                     ))}
                 </View>
             </View>
@@ -83,6 +95,7 @@ export function ChatDisplay({ value, saving, error, select }: ReturnType<typeof 
             {visible && (
                 <Modal
                     visible
+                    accessibilityLabel="Chat on this device"
                     supportedOrientations={['portrait', 'landscape']}
                     presentationStyle="pageSheet"
                     onRequestClose={() => open(false)}
@@ -94,9 +107,11 @@ export function ChatDisplay({ value, saving, error, select }: ReturnType<typeof 
                         </View>
                         <ScrollView contentContainerStyle={s.page}>
                             {error && (
-                                <T kind="sub" color={c.error}>
-                                    Couldn’t keep this choice on this device.
-                                </T>
+                                <View accessibilityRole="alert">
+                                    <T kind="sub" color={c.error}>
+                                        Couldn’t access chat preferences. Choose a setting to try again.
+                                    </T>
+                                </View>
                             )}
                             {group('Message layout', 'layout', {
                                 Theme: 'Follow theme',
@@ -113,10 +128,36 @@ export function ChatDisplay({ value, saving, error, select }: ReturnType<typeof 
                                 TwentyFourHour: '24-hour',
                                 Relative: 'Relative',
                             })}
+                            <View style={s.row}>
+                                <View style={s.fill}>
+                                    <T kind="name">Show conversation status bar</T>
+                                    <T kind="sub">Show the model below the message field.</T>
+                                </View>
+                                <SettingSwitch
+                                    accessibilityLabel="Show conversation status bar"
+                                    value={value.statusBar}
+                                    disabled={saving}
+                                    onValueChange={(next) => select('statusBar', next)}
+                                />
+                            </View>
                             {group('Long replies', 'scrolling', {
                                 PauseAtStart: 'Pause at the first line',
                                 FollowLatest: 'Follow the latest words',
                             })}
+                            {keyboard && (
+                                <View style={s.group}>
+                                    {group('Send shortcut', 'shortcut', {
+                                        Enter: 'Enter',
+                                        Modified: 'Ctrl or Cmd + Enter',
+                                        Button: 'Send button only',
+                                    })}
+                                    <T kind="sub">
+                                        {value.shortcut === 'Enter'
+                                            ? 'Use Shift + Enter for a new line.'
+                                            : 'Enter starts a new line.'}
+                                    </T>
+                                </View>
+                            )}
                             {group('While the bot works', 'busy', actionName)}
                             <T kind="sub">
                                 {value.busy === 'queue'

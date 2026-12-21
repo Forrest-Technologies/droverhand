@@ -3,7 +3,9 @@ export const actionName = { queue: 'Queue', steer: 'Steer' } as const
 export function alternative(action: WhileWorking): WhileWorking {
     return action === 'queue' ? 'steer' : 'queue'
 }
+export type SendShortcut = 'Enter' | 'Modified' | 'Button'
 type Key = {
+    keyCode?: number
     key: string
     metaKey?: boolean
     ctrlKey?: boolean
@@ -11,17 +13,21 @@ type Key = {
     shiftKey?: boolean
     altKey?: boolean
 }
-export function sendGesture(key: Key) {
+export function sendGesture(key: Key, shortcut: SendShortcut = 'Modified') {
     return (
         key.key === 'Enter' &&
+        shortcut !== 'Button' &&
         !key.isComposing &&
+        key.keyCode !== 229 &&
         !key.shiftKey &&
         !key.altKey &&
-        !!key.metaKey !== !!key.ctrlKey
+        (!!key.metaKey !== !!key.ctrlKey || (shortcut === 'Enter' && !key.metaKey && !key.ctrlKey))
     )
 }
 
 export type ChatPreferences = {
+    shortcut: SendShortcut
+    statusBar: boolean
     busy: WhileWorking
     scrolling: 'PauseAtStart' | 'FollowLatest'
     width: 'Standard' | 'Wide' | 'Full'
@@ -29,6 +35,8 @@ export type ChatPreferences = {
     time: 'TwelveHour' | 'TwentyFourHour' | 'Relative'
 }
 export const defaults: ChatPreferences = {
+    shortcut: 'Enter',
+    statusBar: true,
     busy: 'queue',
     scrolling: 'PauseAtStart',
     width: 'Standard',

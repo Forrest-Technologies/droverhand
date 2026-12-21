@@ -17,15 +17,7 @@ import type {
 } from './client'
 import type { Attachment } from './parts'
 import type { Appearance, Choice, Colors } from './theme'
-import type { ChatPreferences } from './typing'
-
-const DEFAULT_TYPING: ChatPreferences = {
-    busy: 'queue',
-    scrolling: 'PauseAtStart',
-    width: 'Standard',
-    layout: 'Theme',
-    time: 'TwelveHour',
-}
+import { defaults as DEFAULT_TYPING, type ChatPreferences } from './typing.ts'
 
 export type FixtureSecureStorage = {
     status: () => Promise<{ available: boolean; sessionOnly: boolean }>
