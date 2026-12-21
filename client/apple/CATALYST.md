@@ -103,6 +103,8 @@ Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Her
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
+Catalyst packages `DroverRunStatus` as a local notice. It does not package RunWidget or Live Activities. `DROVER_APPLE_RUN_WIDGET_PROFILE` is refused. The notice uses the existing notification center, expires after two minutes, and a tap opens the app without a push wake.
+
 Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight compares the embedded frameworks with the recorded Catalyst slices and always fails, because an unsigned candidate cannot be distributed.
 
 ## Commands

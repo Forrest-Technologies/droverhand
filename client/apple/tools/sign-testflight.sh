@@ -21,19 +21,34 @@ staged="$apple_root/build/testflight/DroverHand.app"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-python3 "$tool" prepare --version "$version" --build "$build" --app "$staged" \
+prepare=(python3 "$tool" prepare --version "$version" --build "$build" --app "$staged" \
   --profile "$profile" --identity "$identity" --keychain "$keychain" \
-  --entitlements-out "$scratch/signing.plist"
+  --entitlements-out "$scratch/signing.plist")
+if [[ -d $staged/PlugIns/RunWidget.appex ]]; then
+  prepare+=(--widget-entitlements-out "$scratch/widget.plist")
+fi
+"${prepare[@]}"
 
 mkdir "$scratch/Payload"
 app="$scratch/Payload/DroverHand.app"
 ditto --norsrc --noextattr "$staged" "$app"
 python3 "$tool" stamp "$app"
 cp "$profile" "$app/embedded.mobileprovision"
+widget="$app/PlugIns/RunWidget.appex"
+if [[ -d $widget ]]; then
+  if [[ -z ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
+    echo "Signing RunWidget requires DROVER_APPLE_RUN_WIDGET_PROFILE." >&2
+    exit 1
+  fi
+  cp "$DROVER_APPLE_RUN_WIDGET_PROFILE" "$widget/embedded.mobileprovision"
+fi
 
-# Inside out: prepare has refused any code outside the app and its frameworks.
+# Inside out: prepare has refused any code outside the app, its frameworks, and an optional RunWidget.
 # App Store signing needs no secure timestamp, so signing stays offline.
 sign=(codesign --force --timestamp=none --keychain "$keychain" --sign "$identity")
+if [[ -d $widget ]]; then
+  "${sign[@]}" --entitlements "$scratch/widget.plist" "$widget"
+fi
 for framework in "$app/Frameworks"/{React,ReactNativeDependencies,hermesvm}.framework; do
   "${sign[@]}" "$framework"
 done

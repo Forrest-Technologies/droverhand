@@ -43,6 +43,15 @@ from apple_signing import (
     review_gates,
     run,
 )
+from run_widget import (
+    inspect_widget,
+    profile_path_from_env,
+    require_matching_teams,
+    validate_widget_profile,
+    widget_bundle,
+    widget_entitlements,
+    widget_identity,
+)
 from catalyst_release import macho_arches, nested_macho_files, parse_vtool_platform
 
 
@@ -82,12 +91,21 @@ def build_version(binary: Path) -> str:
     return run("vtool", "-show-build", str(binary)).decode()
 
 
-def inspect_code(app: Path) -> list[Path]:
-    """Allow only the app and its three frameworks to hold code. Returns the frameworks."""
+def inspect_code(app: Path) -> tuple[list[Path], Path | None]:
+    """Allow the app, its three frameworks, and an optional RunWidget. Returns frameworks and widget."""
     if any(path.is_symlink() for path in app.rglob("*")):
         fail("The iOS app must not contain symbolic links.")
     frameworks = [app / "Frameworks" / name for name in REQUIRED_FRAMEWORKS]
+    info = load_plist(app / "Info.plist")
+    widget = widget_bundle(app) if inspect_widget(app, info, host=RELEASE_IDENTITY, required=False) else None
     expected = {app / EXECUTABLE} | {path / path.stem for path in frameworks}
+    if widget is not None:
+        expected.add(widget / "RunWidget")
+        plugins = app / "PlugIns"
+        if set(plugins.iterdir()) != {widget}:
+            fail("The iOS app has unexpected items in PlugIns.")
+    elif (app / "PlugIns").exists():
+        fail("The iOS app has unexpected items in PlugIns.")
     found = set(nested_macho_files(app))
     if found != expected:
         names = sorted(str(path.relative_to(app)) for path in found ^ expected)
@@ -98,15 +116,21 @@ def inspect_code(app: Path) -> list[Path]:
         name = binary.relative_to(app)
         if macho_arches(binary) != ["arm64"]:
             fail(f"{name} must contain only arm64.")
-        if parse_vtool_platform(build_version(binary)) != "IOS":
+        platform = parse_vtool_platform(build_version(binary))
+        if widget is not None and binary == widget / "RunWidget":
+            if platform not in {"IOS", "IOSEXTENSION"}:
+                fail(f"{name} is not built for iOS devices.")
+        elif platform != "IOS":
             fail(f"{name} is not built for iOS devices.")
     if not os.access(app / EXECUTABLE, os.X_OK):
         fail("The main executable is not executable.")
+    if widget is not None and not os.access(widget / "RunWidget", os.X_OK):
+        fail("The RunWidget executable is not executable.")
     for framework in frameworks:
-        info = load_plist(framework / "Info.plist")
-        if info.get("CFBundleExecutable") != framework.stem or not info.get("CFBundleIdentifier"):
+        framework_info = load_plist(framework / "Info.plist")
+        if framework_info.get("CFBundleExecutable") != framework.stem or not framework_info.get("CFBundleIdentifier"):
             fail(f"{framework.name} has an incomplete Info.plist.")
-    return frameworks
+    return frameworks, widget
 
 
 def toolchain_keys(sdk: str, sdk_build: str, xcode: str, host_build: str) -> dict[str, str]:
@@ -143,14 +167,26 @@ def stamp(app: Path) -> None:
     )
     path = app / "Info.plist"
     path.write_bytes(plistlib.dumps({**load_plist(path), **keys}, fmt=plistlib.FMT_XML))
+    widget = widget_bundle(app)
+    if widget.is_dir():
+        widget_info = widget / "Info.plist"
+        widget_info.write_bytes(plistlib.dumps({**load_plist(widget_info), **keys}, fmt=plistlib.FMT_XML))
 
 
 def prepare(
-    app: Path, *, version: str, build: str, profile_path: Path, identity: str, keychain: Path, entitlements_out: Path
+    app: Path,
+    *,
+    version: str,
+    build: str,
+    profile_path: Path,
+    identity: str,
+    keychain: Path,
+    entitlements_out: Path,
+    widget_entitlements_out: Path | None = None,
 ) -> None:
     require_open("TestFlight signing", review_gates())
     load_tool("verify-testflight").inspect_app(app, version=version, build=build, require_unsigned=True)
-    inspect_code(app)
+    _frameworks, widget = inspect_code(app)
     require_audited_slices(app / "Frameworks", "ios-arm64")
     push = load_push_config()
     if load_plist(packaged_entitlements_path(app)) != planned_entitlements(push):
@@ -160,6 +196,23 @@ def prepare(
         fail("The push configuration names a different provisioning profile.")
     entitlements = signing_entitlements(profile, push=push.configured)
     require_identity(identity, keychain, profile, "Apple Distribution")
+    widget_profile_path = profile_path_from_env()
+    if widget is None:
+        if widget_profile_path is not None:
+            fail("A RunWidget profile was supplied, but the staging app has no RunWidget.")
+        if widget_entitlements_out is not None:
+            fail("Widget entitlements were requested for an app without RunWidget.")
+    else:
+        if widget_profile_path is None:
+            fail("Signing RunWidget requires DROVER_APPLE_RUN_WIDGET_PROFILE.")
+        widget_profile = validate_widget_profile(widget_profile_path, host=RELEASE_IDENTITY, distribution=True)
+        require_matching_teams(profile, widget_profile)
+        require_identity(identity, keychain, widget_profile, "Apple Distribution")
+        if widget_entitlements_out is None:
+            fail("Signing RunWidget requires a widget entitlements output path.")
+        widget_entitlements_out.write_bytes(
+            plistlib.dumps(widget_entitlements(widget_profile, host=RELEASE_IDENTITY), fmt=plistlib.FMT_XML)
+        )
     entitlements_out.write_bytes(plistlib.dumps(entitlements, fmt=plistlib.FMT_XML))
 
 
@@ -198,21 +251,44 @@ def check(ipa: Path) -> None:
         )
         if info.get("DTPlatformName") != "iphoneos" or not info.get("DTSDKName") or not info.get("DTXcode"):
             fail("The app does not record the Xcode and SDK that built it.")
-        if list(app.rglob(PROFILE_NAME)) != [app / PROFILE_NAME]:
+        if not (app / PROFILE_NAME).is_file():
             fail("The IPA must hold one provisioning profile, at the app root.")
-        frameworks = inspect_code(app)
+        frameworks, widget = inspect_code(app)
 
         push = "DroverExpoProjectId" in info
         if push and not project_id_valid(info["DroverExpoProjectId"]):
             fail("DroverExpoProjectId must be an Expo project UUID.")
         profile = decode_profile(app / PROFILE_NAME)
+        expected_profiles = [app / PROFILE_NAME]
+        widget_profile = None
+        if widget is not None:
+            widget_profile_path = widget / PROFILE_NAME
+            expected_profiles.append(widget_profile_path)
+            if not widget_profile_path.is_file():
+                fail("The signed RunWidget must embed its own provisioning profile.")
+            widget_profile = decode_profile(widget_profile_path)
+            validate_widget_profile(widget_profile_path, host=RELEASE_IDENTITY, distribution=True)
+            require_matching_teams(profile, widget_profile)
+        if sorted(app.rglob(PROFILE_NAME)) != sorted(expected_profiles):
+            fail("The IPA must hold one provisioning profile at the app root, and one in RunWidget when that extension is packaged.")
         entitlements = signing_entitlements(profile, push=push)
         run("codesign", "--verify", "--deep", "--strict", str(app))
         for framework in frameworks:
             identifier = load_plist(framework / "Info.plist")["CFBundleIdentifier"]
             require_signature(framework, identifier=identifier, profile=profile, entitlements={})
+        if widget is not None and widget_profile is not None:
+            require_signature(
+                widget,
+                identifier=widget_identity(RELEASE_IDENTITY),
+                profile=widget_profile,
+                entitlements=widget_entitlements(widget_profile, host=RELEASE_IDENTITY),
+            )
         require_signature(app, identifier=RELEASE_IDENTITY, profile=profile, entitlements=entitlements)
-    print(f"{ipa.name}: {RELEASE_IDENTITY} {version} ({build}), team {profile_team(profile)}, push {'on' if push else 'off'}")
+    widget_state = "on" if widget is not None else "off"
+    print(
+        f"{ipa.name}: {RELEASE_IDENTITY} {version} ({build}), team {profile_team(profile)}, "
+        f"push {'on' if push else 'off'}, widget {widget_state}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -227,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     preparing.add_argument("--identity", required=True)
     preparing.add_argument("--keychain", type=Path, required=True)
     preparing.add_argument("--entitlements-out", type=Path, required=True)
+    preparing.add_argument("--widget-entitlements-out", type=Path)
     commands.add_parser("stamp").add_argument("app", type=Path)
     commands.add_parser("check").add_argument("ipa", type=Path)
     args = parser.parse_args(argv)
@@ -242,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
             identity=args.identity,
             keychain=args.keychain,
             entitlements_out=args.entitlements_out,
+            widget_entitlements_out=args.widget_entitlements_out,
         )
     elif args.command == "stamp":
         stamp(args.app)

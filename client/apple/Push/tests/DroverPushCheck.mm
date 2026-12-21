@@ -1,4 +1,5 @@
 #import "DroverPush.h"
+#import "RunStatus/DroverRunStatusNotice.h"
 
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
@@ -46,6 +47,8 @@ int main(void) {
         expect(wake[@"url"] == nil, "wake drops url");
         expect(wake[@"thread"] == nil, "wake drops thread");
         expect(DroverPushWakeData(@{@"url" : @"https://evil.example"}).count == 0, "url only is ignored");
+        expect(DroverPushWakeData(@{}).count == 0, "empty run-status tap is not a wake");
+        expect([DroverRunStatusNoticeId isEqualToString:@"drover.run-status"], "run-status notice id");
         [[DroverPushCenter shared] didReceiveWake:@{@"data" : @{@"kind" : @"wake", @"url" : @"https://evil.example"}}];
         NSDictionary *pending = [[DroverPushCenter shared] pendingWake];
         expect([pending[@"kind"] isEqualToString:@"wake"], "pending wake");

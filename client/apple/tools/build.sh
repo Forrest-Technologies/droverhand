@@ -25,7 +25,7 @@ if [[ ! -f "$apple_root/build/main.jsbundle" || ! -f "$apple_root/build/js-packa
   "$apple_root/tools/bundle.sh"
 fi
 
-sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm")
+sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm" "$apple_root/RunStatus/DroverRunStatusNotice.mm")
 shopt -s nullglob
 # #1851 drops self-registering modules here. #1853 drops Media modules here.
 for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm "$apple_root"/Sharing/*.mm; do
@@ -81,11 +81,25 @@ else
 fi
 
 objects=()
-# Keep the app bridge and extension out of device and Catalyst payloads.
+run_status=0
+# Simulator always includes the widget. Device builds stay without it unless a
+# separate RunWidget profile is supplied. Catalyst uses a local notice instead.
 if [[ $rid == iossimulator-arm64 ]]; then
-  "$apple_root/RunStatus/build.sh" "$app" "$obj"
+  run_status=1
+elif [[ $rid == ios-arm64 && -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
+  python3 "$apple_root/tools/run_widget.py" --host ai.droverhand.client.dev
+  run_status=1
+elif [[ $rid == maccatalyst-arm64 ]]; then
+  if [[ -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
+    echo "Mac Catalyst does not package RunWidget." >&2
+    exit 1
+  fi
+  run_status=1
+fi
+if [[ $run_status -eq 1 ]]; then
+  "$apple_root/RunStatus/build.sh" "$app" "$obj" "$sdkname" "$target"
   sources+=("$apple_root/RunStatus/DroverRunStatus.mm")
-  includes+=(-I "$obj" -DDROVER_RUN_WIDGET=1)
+  includes+=(-I "$obj" -DDROVER_RUN_STATUS=1)
   objects+=("$obj/DroverRun.o" "-L$sysroot/usr/lib/swift")
 fi
 for source in "${sources[@]}"; do

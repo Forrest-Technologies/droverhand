@@ -5,9 +5,10 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 
-#ifdef DROVER_RUN_WIDGET
+#ifdef DROVER_RUN_STATUS
 #import "DroverRun-Swift.h"
 #endif
+#import "RunStatus/DroverRunStatusNotice.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,7 +86,8 @@ BOOL DroverSendModifier(UIKeyModifierFlags flags);
   (void)scene;
   (void)session;
   UNNotificationResponse *response = options.notificationResponse;
-  if (response != nil) {
+  if (response != nil &&
+      ![response.notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
     DroverPushDidReceive(response.notification.request.content.userInfo);
   }
   self.window = [[DroverWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
@@ -109,7 +111,7 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
   (void)application;
   (void)launchOptions;
-#ifdef DROVER_RUN_WIDGET
+#ifdef DROVER_RUN_STATUS
   [DroverRunController.shared clear:^{}];
 #endif
   DroverPushInstallNotificationDelegate();

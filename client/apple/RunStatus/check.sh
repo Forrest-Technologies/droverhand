@@ -1,5 +1,6 @@
 #!/bin/bash
-# Offline host checks, plus compilation for both iOS SDKs. No app launch or signing.
+# Offline host checks, plus compilation for iOS, simulator, and Mac Catalyst.
+# No app launch or signing.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(mktemp -d)
@@ -18,3 +19,9 @@ check_target() {
 
 check_target iphoneos arm64-apple-ios17.0
 check_target iphonesimulator arm64-apple-ios17.0-simulator
+
+macos=$(xcrun --sdk macosx --show-sdk-path)
+xcrun --sdk macosx swiftc -warnings-as-errors -sdk "$macos" \
+  -target arm64-apple-ios17.0-macabi -parse-as-library -typecheck \
+  -F "$macos/System/iOSSupport/System/Library/Frameworks" \
+  RunPhase.swift RunNotice.swift RunStatus.swift

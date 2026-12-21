@@ -1,4 +1,5 @@
 #import "DroverPush.h"
+#import "RunStatus/DroverRunStatusNotice.h"
 
 #import <TargetConditionals.h>
 #import <UserNotifications/UserNotifications.h>
@@ -114,7 +115,10 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
     (void)center;
-    (void)notification;
+    if ([notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
+        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+        return;
+    }
     completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound |
                       UNNotificationPresentationOptionList);
 }
@@ -123,7 +127,10 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completionHandler {
     (void)center;
-    DroverPushDidReceive(response.notification.request.content.userInfo);
+    // A run-status tap opens the app. It is not a wake and carries no route.
+    if (![response.notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
+        DroverPushDidReceive(response.notification.request.content.userInfo);
+    }
     completionHandler();
 }
 @end

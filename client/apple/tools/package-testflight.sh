@@ -17,6 +17,7 @@ fi
 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from apple_release import require_version; require_version(sys.argv[2], sys.argv[3])' \
   "$apple_root/tools" "$version" "$build"
 python3 "$apple_root/tools/apple_push_config.py"
+python3 "$apple_root/tools/run_widget.py" --host ai.droverhand.client
 
 sdk=$(drover_apple_sdk)
 drover_require_sdk "$sdk"
@@ -38,7 +39,7 @@ hermesc=$(drover_hermesc "$sdk")
   --packages-out "$out/js-packages.json")
 "$hermesc" -O -w -emit-binary -out "$apple_root/build/main.jsbundle" "$apple_root/build/main.js"
 
-sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm")
+sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm" "$apple_root/RunStatus/DroverRunStatusNotice.mm")
 shopt -s nullglob
 for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm "$apple_root"/Sharing/*.mm; do
   sources+=("$extra")
@@ -55,7 +56,22 @@ includes=(
   -F "$hermes_fw/$hermes_abi"
 )
 
+app="$out/DroverHand.app"
+mkdir -p "$app/Frameworks"
+# Copy Info.plist before compiling so an opted-in widget can match host versions.
+cp "$apple_root/Info.production.plist" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms:0 string $platform" "$app/Info.plist"
+
 objects=()
+if [[ -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
+  "$apple_root/RunStatus/build.sh" "$app" "$obj" "$sdkname" "$target"
+  sources+=("$apple_root/RunStatus/DroverRunStatus.mm")
+  includes+=(-I "$obj" -DDROVER_RUN_STATUS=1)
+  objects+=("$obj/DroverRun.o" "-L$sysroot/usr/lib/swift")
+fi
 for source in "${sources[@]}"; do
   object="$obj/$(basename "$source" .mm).o"
   xcrun --sdk "$sdkname" clang++ \
@@ -68,14 +84,7 @@ for source in "${sources[@]}"; do
   objects+=("$object")
 done
 
-app="$out/DroverHand.app"
-mkdir -p "$app/Frameworks"
 binary="$app/DroverHand"
-cp "$apple_root/Info.production.plist" "$app/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$app/Info.plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" "$app/Info.plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms:0 string $platform" "$app/Info.plist"
 printf 'APPL????' > "$app/PkgInfo"
 ditto "$apple_root/build/main.jsbundle" "$app/main.jsbundle"
 ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Frameworks/React.framework"

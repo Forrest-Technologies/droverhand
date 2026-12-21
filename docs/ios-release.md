@@ -96,6 +96,7 @@ python3 client/apple/tools/catalyst_signing.py gate --build
 # The workflow rules and scripts, with stand-ins for every Apple tool
 python3 client/apple/tools/test-apple-preview.py
 python3 client/apple/tools/test-testflight-signing.py
+python3 client/apple/tools/test-run-widget.py
 python3 client/apple/tools/test-catalyst-signing.py
 ```
 

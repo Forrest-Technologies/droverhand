@@ -41,6 +41,27 @@ When opted in, packaging writes `DroverExpoProjectId` into the staging `Info.pli
 
 A configured unsigned candidate still cannot register for push. `DroverPush` reports available only after a signed build carries the Push Notifications capability.
 
+## Opt-in RunWidget
+
+Default TestFlight packaging omits `PlugIns/RunWidget.appex` and `NSSupportsLiveActivities`. Supply a separate App Store profile only when you intend to distribute the widget:
+
+| Environment variable | Value |
+| --- | --- |
+| `DROVER_APPLE_RUN_WIDGET_PROFILE` | Absolute path to the App Store profile for `ai.droverhand.client.RunWidget` |
+
+The host profile cannot sign the widget. Packaging validates the widget profile and writes an unsigned extension. It does not embed either profile. Signing then requires the same variable, embeds the widget profile in the appex, signs the extension before the frameworks and the app, and checks both signatures. A missing, relative, expired, host, development, or mismatched-team profile fails closed. Leave the variable unset to keep the current staging payload.
+
+```sh
+# Default: leave the variable unset.
+./tools/package-testflight.sh 0.1.0 1
+
+# Opt in for a later signed candidate:
+export DROVER_APPLE_RUN_WIDGET_PROFILE=/absolute/path/to/runwidget.mobileprovision
+./tools/package-testflight.sh 0.1.0 1
+```
+
+`python3 tools/test-run-widget.py` and `python3 tools/test-testflight-signing.py` rehearse profile checks and nested signing with synthetic inputs. They use no certificate, keychain, or network.
+
 ## Sign and prepare an IPA
 
 You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same packager and signer for each `develop` preview. The signer refuses while any license gate is open, and it has no override.
@@ -71,6 +92,7 @@ python3 tools/testflight_signing.py check /path/to/output/drover-ios-0.1.0-7.ipa
 | Profile | App Store Connect profile for the explicit App ID `ai.droverhand.client`. One team, one prefix, not expired, TestFlight allowed, no `get-task-allow`, no device list. Covers the production Keychain group. |
 | Identity | A valid Apple Distribution identity in the given keychain, from the profile's team, whose certificate is in the profile. |
 | Push | Off unless the package, the push configuration and the profile all carry production push. A profile that allows push does not turn push on. |
+| RunWidget | Off unless the staging app contains the extension and `DROVER_APPLE_RUN_WIDGET_PROFILE` names its separate App Store profile. The host profile cannot sign the widget. |
 
 The signer works on a temporary copy, so the staging app stays unsigned. It records the Xcode and SDK in `Info.plist`, embeds the profile, signs each framework, then signs the app with the resolved entitlements. The finished IPA is unpacked and checked again: entries, payload, profile, each signature's team, certificate and identifier, and the exact entitlements. Only an IPA that passes reaches the output directory, with its SHA-256 file. Signing uses no timestamp server and uploads nothing.
 

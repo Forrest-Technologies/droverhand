@@ -11,7 +11,7 @@ public final class RunStatus: NSObject {
     private var expiresAt: Date?
     private var tail: Task<Void, Never>?
 
-    // ActivityKit calls suspend. Preserve the bridge order across those suspension points.
+    // ActivityKit and notification calls suspend. Preserve the bridge order across those suspension points.
     private func enqueue(_ operation: @escaping @MainActor () async -> Void) {
         tail = Task { [previous = tail] in
             await previous?.value
@@ -29,7 +29,7 @@ public final class RunStatus: NSObject {
                 await current.activity.refresh(phase, until: deadline)
             } else {
                 await stop()
-                guard deadline > Date(), let activity = RunActivity.start(phase, until: deadline) else { return }
+                guard deadline > Date(), let activity = await RunActivity.start(phase, until: deadline) else { return }
                 current = (id, activity)
             }
             expiry?.cancel()
@@ -62,8 +62,8 @@ public final class RunStatus: NSObject {
     public func clear(_ completion: @escaping () -> Void) {
         enqueue { [self] in
             await stop()
-            // Also clean up activities surviving a previous app process.
-            for activity in RunActivity.activities { await activity.dismiss() }
+            // Also clean up activities or notices surviving a previous app process.
+            await RunActivity.clearSurviving()
             completion()
         }
     }

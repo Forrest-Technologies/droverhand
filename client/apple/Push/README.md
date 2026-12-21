@@ -22,7 +22,7 @@ The direct token exchange depends on the SDK wire format. Recheck it on SDK upgr
 
 ## What this host does today
 
-`DroverPushModule.mm` self-registers as `DroverPush`. The host compiles every `Push/*.mm` file and forwards APNs callbacks from `Host.mm`. Launch installs the notification-center delegate so a tap can be recorded, but it does not prompt and does not call `registerForRemoteNotifications`. A tap keeps only `{ kind }` from the payload. JavaScript then refreshes the inbox through the signed-in session.
+`DroverPushModule.mm` self-registers as `DroverPush`. The host compiles every `Push/*.mm` file and forwards APNs callbacks from `Host.mm`. Launch installs the notification-center delegate so a tap can be recorded, but it does not prompt and does not call `registerForRemoteNotifications`. A tap keeps only `{ kind }` from the payload. JavaScript then refreshes the inbox through the signed-in session. A Mac Catalyst run-status notice uses the identifier `drover.run-status`. That tap opens the app and is not recorded as a wake.
 
 `status` reports whether the process has an `aps-environment` entitlement. The current development builds do not:
 

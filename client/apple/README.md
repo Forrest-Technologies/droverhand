@@ -31,13 +31,22 @@ when that deadline elapses, another run replaces it, or the matching run ends.
 During suspension WidgetKit can show “Status out of date” until the app runs
 again. Launch and `clear()` remove surviving activities.
 
+Unsigned device builds omit the module and widget unless
+`DROVER_APPLE_RUN_WIDGET_PROFILE` names an absolute path to a separate
+`ai.droverhand.client.dev.RunWidget` profile. That path stays unsigned and
+does not embed the profile. Default device builds stay unchanged when the
+variable is absent.
+
+Mac Catalyst builds include `DroverRunStatus` and post one local notice with
+the same two-minute expiry. The notice title is DroverHand and the body is
+Running or Waiting. It never prompts, never carries a run ID or URL, and a
+tap opens the app without becoming a push wake. Launch, `end`, `clear` and
+the expiry timer remove the notice. Catalyst never packages RunWidget.
+
 Run `./RunStatus/check.sh` for offline lifecycle, privacy and SDK checks.
 The simulator build also checks the extension identity and versions.
-Device, TestFlight and Catalyst builds omit the module, extension and Live
-Activities flag. Signed iOS distribution would need a separate
-`ai.droverhand.client.RunWidget` app ID and provisioning profile, plus
-nested extension signing and verification before the app is signed.
-The release scripts do not accept or install that profile.
+Signed iOS distribution needs a separate `ai.droverhand.client.RunWidget`
+app ID and provisioning profile. See [RELEASE.md](RELEASE.md#opt-in-runwidget).
 
 ## Sibling hookup
 

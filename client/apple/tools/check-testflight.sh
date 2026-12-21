@@ -6,6 +6,7 @@ version=${1:-0.1.0}
 build=${2:-1}
 
 python3 "$apple_root/tools/test-packaging.py"
+python3 "$apple_root/tools/test-run-widget.py"
 python3 "$apple_root/tools/test-notices.py"
 "$apple_root/tools/check-upgrade-session.sh"
 python3 "$apple_root/tools/test-testflight-signing.py"

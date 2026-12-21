@@ -202,7 +202,7 @@ class TestFlightSigningTest(SigningCase):
 
         cases = {
             "loose code": (add("extra.dylib"), "unexpected code"),
-            "a plug-in": (add("PlugIns/Sample.appex/Sample"), "unexpected code"),
+            "a plug-in": (add("PlugIns/Sample.appex/Sample"), "unexpected items in PlugIns"),
             "code inside a framework": (add("Frameworks/React.framework/helper"), "unexpected code"),
             "an extra framework": (add("Frameworks/Other.framework/note.txt", b"x"), "unexpected items in Frameworks"),
             "a link": (lambda: (self.app / "link").symlink_to("main.jsbundle"), "symbolic links"),
@@ -314,6 +314,71 @@ class TestFlightSigningTest(SigningCase):
         return self.run_tool(
             self.tools / "release-testflight.sh", "0.1.0", "7", self.profile, FINGERPRINT, self.keychain, self.output, **env
         )
+
+    def write_widget(self):
+        widget = self.app / "PlugIns" / "RunWidget.appex"
+        widget.mkdir(parents=True)
+        info = plistlib.loads((self.app / "Info.plist").read_bytes())
+        info["NSSupportsLiveActivities"] = True
+        (self.app / "Info.plist").write_bytes(plistlib.dumps(info))
+        extension = {
+            "CFBundleIdentifier": f"{IDENTITY}.RunWidget",
+            "CFBundleExecutable": "RunWidget",
+            "CFBundleVersion": info["CFBundleVersion"],
+            "CFBundleShortVersionString": info["CFBundleShortVersionString"],
+            "CFBundleSupportedPlatforms": info["CFBundleSupportedPlatforms"],
+            "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"},
+        }
+        (widget / "Info.plist").write_bytes(plistlib.dumps(extension))
+        (widget / "RunWidget").write_bytes(MACHO)
+        (widget / "RunWidget").chmod(0o755)
+        self.widget_profile = self.root / "widget.profile"
+        self.write_profile_document(
+            {"Platform": ["iOS"]},
+            {
+                "application-identifier": f"{APP_ID}.RunWidget",
+                "com.apple.developer.team-identifier": TEAM,
+                "get-task-allow": False,
+                "beta-reports-active": True,
+            },
+        )
+        self.widget_profile.write_bytes(self.profile.read_bytes())
+        self.write_profile()
+
+    def test_opted_in_widget_is_signed_inside_out_and_checked(self):
+        self.write_widget()
+        self.assert_passes(self.sign(DROVER_APPLE_RUN_WIDGET_PROFILE=str(self.widget_profile)))
+        signed = self.signatures()
+        self.assertEqual(
+            [Path(call[-1]).name for call in signed],
+            ["RunWidget.appex", "React.framework", "ReactNativeDependencies.framework", "hermesvm.framework", "DroverHand.app"],
+        )
+        result = self.check()
+        self.assert_passes(result)
+        self.assertIn("widget on", result.stdout)
+        app = self.unpack()
+        self.assertEqual((app / "PlugIns/RunWidget.appex/embedded.mobileprovision").read_bytes(), self.widget_profile.read_bytes())
+        widget_ents = json.loads((app / "PlugIns/RunWidget.appex/_CodeSignature/CodeResources").read_text())["entitlements"]
+        self.assertEqual(widget_ents["application-identifier"], f"{APP_ID}.RunWidget")
+        self.assertNotIn("aps-environment", widget_ents)
+
+    def test_widget_signing_refuses_a_missing_or_host_profile(self):
+        self.write_widget()
+        self.assert_not_signed("requires DROVER_APPLE_RUN_WIDGET_PROFILE")
+        self.assert_not_signed("explicit App ID", DROVER_APPLE_RUN_WIDGET_PROFILE=str(self.profile))
+        other = self.root / "other-widget.profile"
+        other.write_bytes(self.widget_profile.read_bytes())
+        self.write_app()
+        self.write_widget()
+        document = plistlib.loads(other.read_bytes())
+        document["TeamIdentifier"] = ["OTHERSAMPL"]
+        other.write_bytes(plistlib.dumps(document))
+        self.assert_not_signed("different team", DROVER_APPLE_RUN_WIDGET_PROFILE=str(other))
+
+    def test_default_signing_still_refuses_an_unsolicited_widget_profile(self):
+        self.widget_profile = self.root / "widget.profile"
+        self.widget_profile.write_bytes(self.profile.read_bytes())
+        self.assert_not_signed("staging app has no RunWidget", DROVER_APPLE_RUN_WIDGET_PROFILE=str(self.widget_profile))
 
     def test_the_release_builds_signs_and_uploads_nothing(self):
         self.stub_packager("package-testflight.sh", self.app.parent, '"0.1.0 7"')

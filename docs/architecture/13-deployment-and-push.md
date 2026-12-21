@@ -234,9 +234,11 @@ Android 16 and later request promotion of an ongoing notification. The system de
 The notice expires after two minutes without a phase change, or ends when the conversation closes, work stops
 or the thread receives a push. The iOS 16.2+ widget displays a local Live Activity on the Lock Screen and
 Dynamic Island where available. It marks the state stale after two minutes without updates. A suspended
-client has no remote ActivityKit update channel. Simulator builds include the widget. Signed device builds
-require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute path in
-the MSBuild property `DroverWidgetProfile`. Without it, device builds omit the extension.
+client has no remote ActivityKit update channel. Simulator builds include the widget. Signed iOS device
+builds require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute
+path in `DROVER_APPLE_RUN_WIDGET_PROFILE`. Without it, device and TestFlight builds omit the extension.
+Mac Catalyst has no Live Activity surface. It posts one local notice through the existing notification
+center, with the same two-minute expiry, and a tap opens the app without a wake payload.
 
 The shared React Native client drives that surface through the optional `DroverRunStatus` module
 (`client/src/runStatus.ts`). A watched authorized run may call `show(runId, state)` with `running` or
