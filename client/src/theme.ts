@@ -108,3 +108,8 @@ export const feedback = {
     directionBias: 2,
     footerRoom: 400,
 }
+
+export const callLayout = {
+    inset: 12, gap: 8, space: 16, small: 4, actionWidth: 76, actionInset: 6, actionPadding: 10,
+    short: 500, compactFace: 88, face: 212,
+}

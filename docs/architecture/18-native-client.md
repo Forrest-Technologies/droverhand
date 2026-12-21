@@ -374,12 +374,14 @@ so a 30 fps feed can supply 25 pictures per second. Selected pictures keep their
 A gap of two output intervals resets the selection clock so missed pictures cannot cause a catch-up burst.
 The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
 during sustained backlog five times a second. The client answers each picture it has taken off the
-socket and handed to the screen with `avatar_ack` and the count of pictures so far (it asks for this with `va=1` on
+socket with `avatar_ack` and the count of pictures so far (it asks for this with `va=1` on
 the call address). The server keeps at most three pictures on their way to such a client and holds the newest one
 back until an earlier one is acknowledged, so a slow connection or a slow reader gets fewer pictures and never a
-growing queue of old ones: the lips stay with the voice. The limit has no timeout. In the browser a picture is
-decoded before it is acknowledged; the other heads decode beside the reader and skip to the newest picture
-themselves. The avatar receives speech after the
+growing queue of old ones. The limit has no timeout. The shared session acknowledges pictures before decoding
+so the socket can keep taking audio. The expanded browser call decodes one JPEG at a time and keeps only the
+newest waiting picture. A clear discards both the pending picture and the result of any decode still in flight.
+Android and Apple display the latest picture in a native view. The compact call keeps the still portrait.
+The avatar receives speech after the
 call socket has sent it. A provider takes a moment to start mouthing speech it was sent, and both providers say
 when the face starts and stops talking (`LiveAvatarFrame.Speaking`). The server gives a picture a speech position
 only while the face is talking and moves that position by the picture clock, so a position is the speech the face

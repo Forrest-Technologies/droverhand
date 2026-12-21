@@ -16,7 +16,7 @@ import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwrigh
 const sampleEmail = 'sample.voice.1848@example.test'
 const sampleName = 'Sample Voice 1848'
 const sampleSpace = 'Sample voice space 1848'
-const sampleBot = 'Sample voice bot 1848'
+export const sampleBot = 'Sample voice bot 1848'
 const sampleHistory = 'Sample 1848 voice thread ready'
 const wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const sampleRate = 24000
@@ -24,7 +24,9 @@ const maxAudioFrameBytes = 256 * 1024
 
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
-if (invoked) {
+if (invoked) await runVoiceSample()
+
+export async function runVoiceSample(verify) {
     const owned = { work: null, server: null, browser: null }
     let cleaning = null
     const cleanup = () => {
@@ -45,7 +47,7 @@ if (invoked) {
         })
     }
     try {
-        const summary = await runBrowserVoiceProof(owned)
+        const summary = await runBrowserVoiceProof(owned, verify)
         console.log('Browser voice integration proof passed.')
         for (const line of summary) console.log(`- ${line}`)
     } catch (error) {
@@ -56,7 +58,7 @@ if (invoked) {
     }
 }
 
-export async function runBrowserVoiceProof(owned = { work: null, server: null, browser: null }) {
+export async function runBrowserVoiceProof(owned = { work: null, server: null, browser: null }, verify) {
     const summary = []
     owned.work = await fs.mkdtemp(path.join(os.tmpdir(), 'drover-1848-browser-voice-'))
     const built = await buildStaticWeb({ out: owned.work })
@@ -83,6 +85,10 @@ export async function runBrowserVoiceProof(owned = { work: null, server: null, b
         ],
     })
 
+    if (verify) {
+        await verify(owned.browser, origin, password, fixture, summary)
+        return summary
+    }
     // 1. Denied-permission context: verify explicit start, 409 refusal, pre-ready silence,
     //    and browser site-settings wording on NotAllowedError with full cleanup.
     await verifyRefusalAndDeniedPermission(owned.browser, origin, password, fixture, summary)
@@ -231,7 +237,7 @@ async function verifyLiveVoiceFlow(browser, origin, password, fixture, summary) 
         assert.equal(fixture.state.probeRequests[0].hasAuthorization, false)
         assert.equal(fixture.state.probeRequests[0].hasXsrf, false)
 
-        // Even though /call/capabilities returned {"videoAvailable": true}, browser never requests avatar=1.
+        // An audio-only call never requests a live avatar.
         assert.equal(socket.query, 'vf=bin&va=1')
         assert.equal(socket.query.includes('avatar=1'), false)
         assert.equal(socket.query.includes('video=narrow'), false)
@@ -244,8 +250,8 @@ async function verifyLiveVoiceFlow(browser, origin, password, fixture, summary) 
         socket.sendText({ type: 'ready', model: 'sample-voice-1848', voice: 'sample-voice' })
         await page.getByText('Listening', { exact: true }).waitFor({ timeout: 10000 })
 
-        // No avatar claims in the call UI even though capabilities answered videoAvailable: true.
-        assert.equal(await page.getByRole('button', { name: /video/i }).count(), 0, 'browser host must not show a video toggle')
+        // A voice-only capability must leave the toggle out of the call.
+        assert.equal(await page.getByRole('button', { name: /video|avatar/i }).count(), 0, 'browser host must not show a video toggle')
 
         // Wait for real Chromium fake audio PCM16 binary frames to arrive on the loopback WebSocket.
         await waitUntil(() => socket.binaryFrames.length >= 3 && socket.binaryBytes >= 2400, 10000, 'Chromium fake audio PCM capture frames')
@@ -406,8 +412,8 @@ async function verifyLiveVoiceFlow(browser, origin, password, fixture, summary) 
             false,
             'browser host must never send video_on',
         )
-        assert.equal(await page.getByRole('button', { name: /video/i }).count(), 0)
-        summary.push('no avatar claims: capabilities videoAvailable=true stayed audio-only (vf=bin&va=1, no video toggle, no video_on)')
+        assert.equal(await page.getByRole('button', { name: /video|avatar/i }).count(), 0)
+        summary.push('no avatar claims: capabilities videoAvailable=false stayed audio-only (vf=bin&va=1, no video toggle, no video_on)')
 
         // Hang up: sends hangup frame, closes socket, stops all tracks, closes all AudioContexts.
         await page.getByRole('button', { name: 'Hang up', exact: true }).click()
@@ -440,7 +446,7 @@ async function verifyLiveVoiceFlow(browser, origin, password, fixture, summary) 
     }
 }
 
-async function createObservedPage(context, origin) {
+export async function createObservedPage(context, origin) {
     const page = await context.newPage()
     await page.addInitScript(() => {
         const probe = {
@@ -549,17 +555,18 @@ async function createObservedPage(context, origin) {
     return { page, failures }
 }
 
-async function signInAndOpenChat(page, origin, password) {
+export async function signInAndOpenChat(page, origin, password) {
     await page.goto(origin, { waitUntil: 'networkidle' })
     await page.getByLabel('Email address').waitFor({ timeout: 15000 })
     await page.getByLabel('Email address').fill(sampleEmail)
     await page.getByLabel('Password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
+    if (page.viewportSize().width < 800) await page.getByText(sampleBot, { exact: true }).first().click()
     await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
 }
 
-async function readProbe(page) {
+export async function readProbe(page) {
     return page.evaluate(() => {
         const p = window.__droverVoiceProbe
         const tracks = p.getUserMediaCalls.flatMap((call) => call.tracks.map((track) => track.readyState))
@@ -585,7 +592,7 @@ async function readProbe(page) {
     })
 }
 
-async function waitForAllAudioReleased(page) {
+export async function waitForAllAudioReleased(page) {
     await page.waitForFunction(
         () => {
             const p = window.__droverVoiceProbe
@@ -611,6 +618,7 @@ async function createVoiceSampleServer(password) {
 
     const state = {
         signedIn: false,
+        videoAvailable: false,
         probeMode: 'upgrade',
         capabilitiesRequests: [],
         probeRequests: [],
@@ -792,8 +800,7 @@ async function handleApi(request, response, url, fixture) {
             hasAuthorization: 'authorization' in request.headers,
             hasXsrf: 'x-xsrf-token' in request.headers,
         })
-        // Deliberately advertise videoAvailable: true to prove the browser host stays voice-only.
-        json(response, 200, { videoAvailable: true })
+        json(response, 200, { videoAvailable: fixture.state.videoAvailable })
         return
     }
     if (url.pathname === fixture.callRoute && request.method === 'GET') {
@@ -1016,8 +1023,7 @@ export function buildSyntheticWav({ durationMs = 1000, frequencyHz = 440 } = {})
 }
 
 /** Builds a valid binary avatar frame matching contracts/voice (`DRVF\x00\x01\xFA\xCE`). */
-export function buildSyntheticAvatarFrame({ answer = 1n, audioMs = 120 } = {}) {
-    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])
+export function buildSyntheticAvatarFrame({ answer = 1n, audioMs = 120, jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9) } = {}) {
     const frame = new Uint8Array(13 + 8 + 4 + jpeg.length)
     frame.set([0x44, 0x52, 0x56, 0x46, 0x00, 0x01, 0xfa, 0xce], 0)
     frame[8] = 0x03
@@ -1037,7 +1043,7 @@ function hasNonZeroSample(bytes) {
     return false
 }
 
-function waitForNextSocket(fixture, timeoutMs = 10000) {
+export function waitForNextSocket(fixture, timeoutMs = 10000) {
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Timed out waiting for WebSocket call connection')), timeoutMs)
         fixture.state.socketWaiters.push((session) => {
@@ -1047,7 +1053,7 @@ function waitForNextSocket(fixture, timeoutMs = 10000) {
     })
 }
 
-async function waitUntil(predicate, timeoutMs, label) {
+export async function waitUntil(predicate, timeoutMs, label) {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
         if (predicate()) return
