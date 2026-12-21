@@ -60,6 +60,7 @@ __all__ = [
 class ModelInfo:
     model_id: str
     owned_by: str | None = None
+    reasoning_efforts: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

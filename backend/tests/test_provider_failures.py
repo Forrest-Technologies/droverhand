@@ -19,6 +19,7 @@ import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 
+from drover.agents.runtime import InferenceOptions
 from drover.providers import (
     AnthropicClient,
     GeminiClient,
@@ -36,7 +37,7 @@ from drover.providers.failures import (
     refusal_reason,
     venice_reset,
 )
-from drover.providers.fixed import FixedProviderClient, VeniceClient
+from drover.providers.fixed import FixedProviderClient, Plan, VeniceClient
 from drover.providers.transport import SecureTransport
 
 _KEY = "test-key-not-a-secret"
@@ -79,6 +80,7 @@ class _Answer:
 class _Script:
     answers: list[_Answer]
     paths: list[str] = field(default_factory=list)
+    bodies: list[dict[str, Any]] = field(default_factory=list)
 
     def next(self) -> _Answer:
         index = min(len(self.paths) - 1, len(self.answers) - 1)
@@ -97,7 +99,8 @@ _OK_ANTHROPIC = {"content": [{"type": "text", "text": "ok"}], "stop_reason": "en
 @asynccontextmanager
 async def _server(script: _Script) -> AsyncIterator[str]:
     async def answer(request: web.Request) -> web.StreamResponse:
-        await request.read()
+        if request.method == "POST":
+            script.bodies.append(await request.json())
         script.paths.append(request.path)
         found = script.next()
         if found.delay:
@@ -1130,3 +1133,83 @@ async def test_a_gemini_read_waits_the_retry_after_the_standard_handler_reads() 
 
     assert sleeps.waits == [3]
     assert len(script.paths) == 2
+
+
+@pytest.mark.parametrize("plan", [None, "code", "browser"])
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("param", ["reasoning_effort", "reasoning.effort", "reasoning.summary"])
+async def test_responses_retries_without_rejected_reasoning_once_per_client(
+    plan: Plan | None, stream: bool, param: str
+) -> None:
+    refusal = _Answer(400, {"error": {"type": "invalid_request_error", "param": param}})
+    success = (
+        _Answer(
+            events=[
+                {"type": "response.output_text.delta", "delta": "ok"},
+                {"type": "response.completed", "response": {}},
+            ]
+        )
+        if stream or plan
+        else _Answer(
+            body={
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]
+            }
+        )
+    )
+    script = _Script([refusal, success])
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            plan=plan,
+        ) as client,
+    ):
+        assert await _ask(client, stream=stream) == "ok"
+        assert await _ask(client, stream=stream) == "ok"
+    original, retry, later = script.bodies
+    assert original.pop("reasoning") == {"summary": "auto"}
+    assert original == retry == later
+
+
+@pytest.mark.parametrize(
+    ("param", "attempts"), [("reasoning_effort", 2), ("tools", 1), ("input", 1)]
+)
+async def test_responses_keeps_the_final_refusal(param: str, attempts: int) -> None:
+    script = _Script([_Answer(400, {"error": {"param": param, "message": _PRIVATE}})])
+    failure = await _failure("responses", [], stream=True, script=script)
+    assert len(script.paths) == attempts
+    assert failure.status == 400 and param in str(failure)
+    _clean(failure, _PRIVATE)
+
+
+@pytest.mark.parametrize("param", ["reasoning.summary", "reasoning_effort"])
+async def test_explicit_effort_survives_only_a_summary_refusal(param: str) -> None:
+    script = _Script([_Answer(400, {"error": {"param": param}}), _Answer(body={"output": []})])
+    async with _server(script) as origin, _client("responses", origin) as client:
+        await client.get_response(
+            [Message(role="user", contents=[Content.from_text("Hello")])],
+            options=InferenceOptions(reasoning_effort="high"),
+        )
+    original, retry = script.bodies
+    assert original["reasoning"] == {"summary": "auto", "effort": "high"}
+    if param == "reasoning.summary":
+        assert retry["reasoning"] == {"effort": "high"}
+    else:
+        assert "reasoning" not in retry
+
+
+async def test_reasoning_error_after_output_never_replays_the_stream() -> None:
+    script = _Script(
+        [
+            _Answer(
+                events=[
+                    {"type": "response.output_text.delta", "delta": "partial"},
+                    {"type": "error", "code": "invalid_request_error", "param": "reasoning_effort"},
+                ]
+            )
+        ]
+    )
+    await _failure("responses", [], stream=True, script=script)
+    assert script.paths == ["/responses"]

@@ -124,7 +124,8 @@ async def _list(
             cap = project(entry)["capabilities"]
             if not isinstance(cap, dict):
                 raise TypeError("Invalid catalog")
-            efforts = [v for v in _LEVELS if v in cap["reasoningEfforts"]]
+            supported = {e.lower() for e in cap["reasoningEfforts"] if isinstance(e, str)}
+            efforts = [v for v in _LEVELS if v in supported]
             models.append(
                 {
                     "model": entry["model"],

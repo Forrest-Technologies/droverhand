@@ -465,6 +465,7 @@ class _Model:
 
     statuses: list[int] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)
+    bodies: list[dict[str, Any]] = field(default_factory=list)
 
     def _answer(self, request: web.Request) -> int:
         self.keys.append(request.headers.get("Authorization", "").removeprefix("Bearer "))
@@ -474,7 +475,8 @@ class _Model:
         status = self._answer(request)
         if status != 200:
             return web.json_response({"error": {"message": "no"}}, status=status)
-        if (await request.json()).get("stream"):
+        self.bodies.append(await request.json())
+        if self.bodies[-1].get("stream"):
             reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
             await reply.prepare(request)
             for event in (
@@ -873,7 +875,17 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
         assert request.headers["chatgpt-account-id"] == "account-1"
         assert request.headers["Authorization"] == f"Bearer {access}"
         assert request.query["client_version"]
-        return web.json_response({"models": [{"slug": "example", "visibility": "list"}]})
+        return web.json_response(
+            {
+                "models": [
+                    {
+                        "slug": "example",
+                        "visibility": "list",
+                        "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+                    }
+                ]
+            }
+        )
 
     server = web.Application()
     server.router.add_get("/codex/models", catalog)
@@ -903,6 +915,11 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
             )
             prefix = f"/api/spaces/{space}"
             thread = (await http.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+            assert result.json()["models"][0]["capabilities"]["reasoningEfforts"] == ["low", "high"]
+            chosen = await http.put(
+                f"{prefix}/threads/{thread}/model", json={"reasoningEffort": "HIGH"}
+            )
+            assert chosen.status_code == 200
             sent = await http.post(f"{prefix}/threads/{thread}/messages", json={"text": "Hello?"})
             assert sent.status_code == 202
             assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
@@ -912,6 +929,7 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
                 == "completed"
             )
             assert model.keys == [access, access]
+            assert model.bodies[-1]["reasoning"] == {"summary": "auto", "effort": "high"}
     finally:
         await runner.cleanup()
     with pytest.raises(ProviderError):

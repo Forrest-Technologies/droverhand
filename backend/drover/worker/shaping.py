@@ -67,6 +67,25 @@ async def unlisted_tools(
     return frozenset(tool.name for tool in listing.lookup)
 
 
+def reasoning_effort(
+    thread: str | None, model_settings: object, capabilities: object
+) -> str | None:
+    """Empty means use the provider default. Only inherit a level the selected model accepts."""
+    settings = _mapping(model_settings)
+    value = (
+        thread
+        if thread is not None
+        else settings.get("reasoning_effort", settings.get("reasoningEffort"))
+    )
+    levels = _mapping(capabilities).get("reasoningEfforts")
+    if not isinstance(value, str) or not isinstance(levels, list):
+        return None
+    effort = value.strip().lower()
+    if effort and any(isinstance(level, str) and effort == level.lower() for level in levels):
+        return effort
+    return None
+
+
 def fit_options(
     run: UUID,
     capabilities: object,
