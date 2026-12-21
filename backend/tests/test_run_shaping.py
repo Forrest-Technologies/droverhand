@@ -12,7 +12,7 @@ import pytest
 
 from drover.agents import ToolDefinition
 from drover.worker import tools as worker_tools
-from drover.worker.shaping import DIRECT_TOOL_LIMIT, fit_options, unlisted_tools
+from drover.worker.shaping import DIRECT_TOOL_LIMIT, fit_options, reasoning_effort, unlisted_tools
 
 
 class _Connection:
@@ -135,3 +135,21 @@ async def test_output_that_reaches_the_limit_exactly_is_marked_and_nothing_follo
     assert [d["text"] for d in written] == [
         "1234\n[The rest of the output is not shown here: a call shows at most 4 characters.]\n"
     ]
+
+
+@pytest.mark.parametrize(
+    ("thread", "supported", "expected"),
+    [
+        (None, ["LOW", "high"], "low"),
+        ("HIGH", ["low", "high"], "high"),
+        ("", ["low"], None),
+        ("high", ["low"], None),
+        (None, ["high"], None),
+        (None, [], None),
+    ],
+)
+def test_effort_follows_the_selected_model(
+    thread: str | None, supported: list[str], expected: str | None
+) -> None:
+    settings = json.dumps({"reasoning_effort": "Low"})
+    assert reasoning_effort(thread, settings, {"reasoningEfforts": supported}) == expected

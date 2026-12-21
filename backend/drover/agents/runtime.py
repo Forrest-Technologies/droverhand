@@ -175,6 +175,7 @@ class RunRequest:
     # How each model call's outgoing copy is shortened and fitted. None sends it as it is.
     fit: FitOptions | None = None
     model: str = ""
+    reasoning_effort: str | None = None
     # Reads a stored result of this run's own tools for tool_result_read.
     read_result: LoadResult | None = None
     too_long: Callable[[str], Exception] | None = None
@@ -319,6 +320,10 @@ async def _answered_by_the_gate(**arguments: object) -> str:
     raise RuntimeError("Lookup tools are answered only through ToolGate.")
 
 
+class InferenceOptions(ChatOptions[None], total=False):
+    reasoning_effort: str
+
+
 class AgentRuntime:
     """Runs the framework loop while retaining DroverHand's authority boundaries."""
 
@@ -364,6 +369,9 @@ class AgentRuntime:
         estimated = 0
         agent = Agent(
             client=client,
+            default_options=InferenceOptions(reasoning_effort=request.reasoning_effort)
+            if request.reasoning_effort
+            else None,
             tools=[*tools, *(m.tool for m in meta)],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),

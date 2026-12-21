@@ -79,6 +79,7 @@ from drover.worker.shaping import (
     applied,
     fit_options,
     note_memory_unavailable,
+    reasoning_effort,
     record_applied,
     result_loader,
     unlisted_tools,
@@ -326,7 +327,7 @@ class Runtime:
             row = await db.fetchrow(
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
                 b.sandbox_settings->>'screenReader' AS screen_reader,
-                b.name AS bot_name,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
+                b.name AS bot_name,t.reasoning_effort,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
                 t.origin AS thread_origin,b.initiative_allowed,t.audience_user_id thread_audience,
                 b.status='active' AS bot_active,m.user_id IS NOT NULL AS visible,
                 c.id IS NOT NULL AS connected,
@@ -564,6 +565,9 @@ class Runtime:
             ],
             unlisted=governor.unlisted,
             find_limit=TOOL_FIND_LIMIT,
+            reasoning_effort=reasoning_effort(
+                row["reasoning_effort"], row["model_settings"], capabilities
+            ),
             fit=fit_options(claim.run, capabilities, row["model_settings"], row["memory_settings"]),
             estimated=claim.calls.estimated,
             model=str(row["chosen_model"]),

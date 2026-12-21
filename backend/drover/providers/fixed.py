@@ -4,6 +4,7 @@ import json
 import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Self, cast
 from urllib.parse import quote
 from uuid import uuid4
@@ -201,17 +202,18 @@ class OpenAIResponsesClient(FixedProviderClient):
         self._retry_rate_limits = retry_rate_limits
         # ResponsesRules: None is a key's whole wire; a plan streams every call and is shaped as it requires.
         self._plan = plan
-        # ResponsesChatClient.summaryRefused: once the provider refuses the reasoning summary, this client's later
-        # calls (a run's) leave it out, so the refusal is paid once per client.
         self._summary_refused = False
+        self._effort_refused = False
 
     def _headers(self) -> dict[str, str]:
         return {**_bearer(self.api_key), **self._extra_headers}
 
     def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
         failure = compatible_failure(status, body, headers, compatible_retry_after(headers))
-        if status == 400 and _names_the_summary(body):
-            return _SummaryRefused(failure)
+        if status == 400 and failure.kind == "rejected":
+            field = _refused_reasoning(body)
+            if field:
+                return _ReasoningRefused(failure, field)
         return failure
 
     def _rule(self) -> Rule:
@@ -223,7 +225,33 @@ class OpenAIResponsesClient(FixedProviderClient):
         body = _responses_body(
             self.model, messages, options, stream=stream, summary=not self._summary_refused
         )
+        effort = options.get("reasoning_effort")
+        if effort and not self._effort_refused:
+            body["reasoning"] = {**_object(body.get("reasoning")), "effort": effort}
         return body if self._plan is None else _plan_body(body, self._plan)
+
+    @asynccontextmanager
+    async def _send(
+        self, method: str, path: str, body: object | None
+    ) -> AsyncIterator[aiohttp.ClientResponse]:
+        # Only retry a rejected HTTP handshake. Never replay a stream once it has opened.
+        async with AsyncExitStack() as stack:
+            try:
+                response = await stack.enter_async_context(super()._send(method, path, body))
+            except _ReasoningRefused as refused:
+                request = _object(body)
+                reasoning = _object(request.get("reasoning"))
+                if not reasoning or (refused.field == "summary" and "summary" not in reasoning):
+                    raise refused.failure from None
+                # A summary alone can trigger the provider's implicit effort validation.
+                self._summary_refused = True
+                self._effort_refused |= refused.field == "effort"
+                retry = request.copy()
+                retry.pop("reasoning")
+                if not self._effort_refused and "effort" in reasoning:
+                    retry["reasoning"] = {"effort": reasoning["effort"]}
+                response = await stack.enter_async_context(super()._send(method, path, retry))
+            yield response
 
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
@@ -233,39 +261,15 @@ class OpenAIResponsesClient(FixedProviderClient):
             return ChatResponse.from_updates(
                 [update async for update in self._stream(messages, options)]
             )
-        asked = not self._summary_refused
-        try:
-            answer = await self._json(
-                "POST", self._responses_path, self._body(messages, options, stream=False)
-            )
-        except _SummaryRefused as refused:
-            if not asked:
-                raise refused.failure from None
-            # The provider refused only the summary; the call is made once without it, and its own failure stands.
-            self._summary_refused = True
-            answer = await self._json(
-                "POST", self._responses_path, self._body(messages, options, stream=False)
-            )
+        answer = await self._json(
+            "POST", self._responses_path, self._body(messages, options, stream=False)
+        )
         answer = _object(answer)
         if answer.get("status") == "failed":
             raise failure_for(_object(answer.get("error")).get("code"))
         return ChatResponse.from_updates([_responses_update(answer)])
 
     async def _stream(
-        self, messages: Sequence[Message], options: Mapping[str, Any]
-    ) -> AsyncIterator[ChatResponseUpdate]:
-        try:
-            async for update in self._stream_once(messages, options):
-                yield update
-        except _SummaryRefused as refused:
-            if self._summary_refused:
-                raise refused.failure from None
-            # Nothing was shown yet (the refusal is the answer's status), so the call is made again once without it.
-            self._summary_refused = True
-            async for update in self._stream_once(messages, options):
-                yield update
-
-    async def _stream_once(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
         completed = False
@@ -863,14 +867,24 @@ def _plan_models(body: object) -> Sequence[ModelInfo]:
             continue
         if slug not in seen:
             seen.add(slug)
-            listed.append(ModelInfo(slug))
+            levels = model.get("supported_reasoning_levels")
+            efforts = None
+            if isinstance(levels, list):
+                efforts = tuple(
+                    dict.fromkeys(
+                        effort.strip().lower()
+                        for level in levels
+                        if isinstance(effort := _object(level).get("effort"), str)
+                        and effort.strip()
+                    )
+                )
+            listed.append(ModelInfo(slug, reasoning_efforts=efforts))
     return listed
 
 
-class _SummaryRefused(ProviderFailure):
-    """A 400 that names the reasoning summary (ResponsesChatClient.RefusesTheSummary): the call is made once without it."""
-
-    def __init__(self, failure: ProviderFailure) -> None:
+class _ReasoningRefused(ProviderFailure):
+    def __init__(self, failure: ProviderFailure, field: str) -> None:
+        self.field = field
         super().__init__(
             failure.kind,
             failure.message,
@@ -881,15 +895,21 @@ class _SummaryRefused(ProviderFailure):
         self.failure = failure
 
 
-def _names_the_summary(body: object) -> bool:
-    """Only the error's param and message are read, and neither is kept."""
+def _refused_reasoning(body: object) -> str | None:
     error = _object(_object(body).get("error"))
     param = error.get("param")
+    if param in ("reasoning", "reasoning.effort", "reasoning_effort"):
+        return "effort"
+    if param in ("reasoning.summary", "reasoning_summary"):
+        return "summary"
     message = error.get("message")
-    said = message.lower() if isinstance(message, str) else ""
-    return (
-        param == "reasoning.summary" or "reasoning.summary" in said or "reasoning summaries" in said
-    )
+    if not param and isinstance(message, str):
+        said = message.lower()
+        if "reasoning.effort" in said or "reasoning_effort" in said:
+            return "effort"
+        if "reasoning.summary" in said or "reasoning summaries" in said:
+            return "summary"
+    return None
 
 
 def _response_call(item: dict[str, Any]) -> Content | None:

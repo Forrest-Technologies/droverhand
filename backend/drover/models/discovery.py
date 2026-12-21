@@ -99,6 +99,7 @@ def discovery_routes(
             raise Problem(403)
         scope = TenantScope(pool.raw_pool, TenantContext(space, identity.user_id))
         names: list[str] = []
+        detected: dict[str, dict[str, object]] = {}
         success = False
         rejected = False
         message = None
@@ -138,6 +139,12 @@ def discovery_routes(
                         if 0 < len(m.model_id) <= 200 and "\0" not in m.model_id
                     )
                 )
+                for model_info in models:
+                    if (levels := model_info.reasoning_efforts) is not None:
+                        detected[model_info.model_id] = {
+                            "reasoning": bool(levels),
+                            "reasoning_efforts": levels,
+                        }
                 success = True
                 if test:
                     message = f"Connected. The endpoint lists {len(models)} models."
@@ -189,7 +196,7 @@ def discovery_routes(
                     space,
                     connection,
                     names,
-                    [json.dumps(speech_marks(name)) for name in names],
+                    [json.dumps(speech_marks(name) | detected.get(name, {})) for name in names],
                 )
             result: dict[str, object] = {
                 "succeeded": success,
