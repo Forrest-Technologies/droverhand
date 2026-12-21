@@ -152,7 +152,12 @@ class WorkflowRulesTest(unittest.TestCase):
         job = self.text.split("jobs:", 1)[1]
         self.assertRegex(job, r"permissions:\n\s+contents: read\n\s+id-token: write")
         self.assertNotIn("write-all", self.text)
-        self.assertEqual(self.text.count("id-token: write"), 1)
+        self.assertEqual(self.text.count("id-token: write"), 2)
+        play, publisher = self.text.split("\n  prerelease:")
+        self.assertNotIn("contents: write", play)
+        self.assertNotIn("id-token:", publisher)
+        self.assertNotIn("checkout@", publisher)
+        self.assertNotIn("environment:", publisher)
 
     def test_runs_on_a_github_hosted_runner_in_the_play_environment(self):
         self.assertIn("runs-on: ubuntu-24.04", self.text)
@@ -202,7 +207,8 @@ class DistributionGateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lines = [line for line in WORKFLOW.read_text().splitlines() if not line.lstrip().startswith("#")]
-        cls.steps = re.split(r"(?m)^      - ", "\n".join(cls.lines).split("    steps:\n", 1)[1])[1:]
+        build = "\n".join(cls.lines).split("\n  play-apk:")[0]
+        cls.steps = re.split(r"(?m)^      - ", build.split("    steps:\n", 1)[1])[1:]
 
     def position(self, marker):
         found = [index for index, step in enumerate(self.steps) if marker in step]
@@ -217,9 +223,13 @@ class DistributionGateTest(unittest.TestCase):
         for step in self.steps:
             self.assertNotRegex(step, r"(?m)^\s*(if|continue-on-error|shell):", step.splitlines()[0])
         self.assertNotIn("continue-on-error", "\n".join(self.lines))
-        # One job, so a second one cannot upload without the gate.
+        # Only the first job can upload. Both downstream jobs require its success.
         jobs = "\n".join(self.lines).split("\njobs:\n", 1)[1]
-        self.assertEqual(re.findall(r"(?m)^  (\S+):$", jobs), ["play-internal"])
+        self.assertEqual(re.findall(r"(?m)^  (\S+):$", jobs), ["play-internal", "play-apk", "prerelease"])
+        self.assertEqual(jobs.count(self.UPLOAD), 1)
+        self.assertIn("needs: play-internal\n    if: github.event_name == 'push'", jobs)
+        self.assertIn("needs: [play-internal, play-apk]", jobs)
+        self.assertNotIn("always()", jobs)
 
     def test_the_preflight_result_is_the_step_result(self):
         command = self.steps[self.position(self.GATE)].split("run: |\n", 1)[1]
@@ -244,8 +254,13 @@ class DistributionGateTest(unittest.TestCase):
 
     def test_the_signed_bundle_is_not_published_as_a_build_artifact(self):
         text = "\n".join(self.lines)
+        build, downstream = text.split("\n  play-apk:")
         for publisher in ("upload-artifact", "gh release", "action-gh-release"):
-            self.assertNotIn(publisher, text)
+            self.assertNotIn(publisher, build)
+        self.assertNotIn(".aab", downstream)
+        self.assertIn("play-apk/*.apk\n            play-apk/*.apk.sha256", downstream)
+        self.assertIn('--target "$GITHUB_SHA" --prerelease --latest=false', downstream)
+        self.assertLess(downstream.index("download-play-apk.sh"), downstream.index("upload-artifact"))
 
 
 class RepositoryRulesTest(unittest.TestCase):
