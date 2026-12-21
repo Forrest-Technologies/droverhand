@@ -1,4 +1,4 @@
-import { groupOptions, toolGroups } from '../src/toolGroups.ts'
+import { changeSummary, groupOptions, toolGroups } from '../src/toolGroups.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -665,4 +665,34 @@ test('the bot grants editor uses search, an explicit clear control and accessibl
     assert.match(source, /No tools available\./)
     assert.doesNotMatch(source, /clearButtonMode/)
     assert.doesNotMatch(source, /\[t\.name, t\.title, t\.connectionName\]/)
+})
+
+test('permission review counts actual changes and accepts object snapshots from bot listings', () => {
+    assert.equal(changeSummary([{ grant: 'ask' }, { grant: 'off' }, { grant: 'ask' }]), 'Ask 2, Off 1')
+    const row = changedTool()
+    row.reviewed.inputSchema = { type: 'object', properties: { query: { type: 'string' } } }
+    assert.deepEqual(JSON.parse(readListedTool(row).reviewed.inputSchema), row.reviewed.inputSchema)
+})
+
+test('a single grant rejects stale decisions before PUT and mismatched acknowledgments after PUT', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child }
+    const current = tool()
+    let writes = 0
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (init.method === 'GET') return Response.json([current])
+        assert.equal(init.method, 'PUT')
+        writes++
+        return Response.json(current)
+    })
+    const [reviewed] = await request('tools', scope)
+    const args = { ...scope, tool: current.toolId, grant: 'off', reviewed }
+    current.ceiling = 'ask'
+    await assert.rejects(request('grant', args), error => error.status === 409)
+    assert.equal(writes, 0)
+    current.ceiling = 'allow'
+    await assert.rejects(request('grant', args), /verify this change/)
+    assert.equal(writes, 1)
 })

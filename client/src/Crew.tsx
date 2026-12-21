@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import SandboxConsole from './SandboxConsole'
 import Initiative, { InitiativePanel } from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
@@ -98,13 +99,16 @@ export default function Crew({
     const wide = width >= 1080
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
-    useBackAction(manage && panel?.view === 'tools', back)
+    useBackAction(manage && panel?.view === 'tools', () => {
+        if (beforeLeave.current) beforeLeave.current(back)
+        else back()
+    })
     if (panel?.view === 'initiative') return <InitiativePanel bot={panel.bot} request={request} close={back} />
     if (panel?.view === 'console') return (
         <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, back, git }}
             edit={() => setPanel({ view: 'edit', bot: panel.bot, sandbox: true })} />
     )
-    if (manage && panel?.view === 'tools') return <Tools bot={panel.bot} {...{ request, back }} />
+    if (manage && panel?.view === 'tools') return <Tools key={panel.bot.id} bot={panel.bot} guard={beforeLeave} {...{ request, back }} />
     if (manage && panel && panel.view !== 'tools')
         return (
             <Profile
@@ -980,6 +984,7 @@ function Profile({
                     bot={bot}
                     request={request}
                     back={() => select(undefined)}
+                    guard={automationGuard}
                     backTitle="Back to profile"
                 />
             )
@@ -1565,7 +1570,7 @@ function Profile({
             {problem}
             {busy ? (
                 <View style={s.inset}>
-                    <T kind="sub">Loading bot settings…</T>
+                    <Pending>Loading bot settings…</Pending>
                 </View>
             ) : key || original ? (
                 <ScrollView

@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
-import { View } from 'react-native'
 import type { ToolReview, CrewTool } from './botToolGrants'
-import { failure, type Request } from './client'
-import { Button, Problem, T, s } from './ui'
+import { type Request } from './client'
+import { Button, Problem, T } from './ui'
+import DefinitionComparison, { ConfirmDefinition } from './DefinitionComparison'
+import { FocusTarget, Pending } from './Feedback'
 import { useOptions } from './EditorChoices'
 
 export default function Review({
@@ -20,7 +21,7 @@ export default function Review({
     busy: boolean
     lock: (value: boolean) => void
 }) {
-    const { data, notice, refresh } = useOptions<ToolReview>(request, 'toolChange', { bot, tool })
+    const { data, notice, refresh, loading } = useOptions<ToolReview>(request, 'toolChange', { bot, tool })
     const [confirm, ask] = useState(false)
     const [error, fail] = useState('')
     async function accept() {
@@ -35,8 +36,8 @@ export default function Review({
                     definitionHash: data.definitionHash,
                 }),
             )
-        } catch (e) {
-            fail(failure(e) + ' Reload the definition before accepting.')
+        } catch {
+            fail('Couldn’t confirm the change. Reload the definition before accepting again.')
             ask(false)
         } finally {
             lock(false)
@@ -44,55 +45,24 @@ export default function Review({
     }
     return (
         <>
-            {notice}
+            {loading ? <Pending focus>Checking the definition…</Pending> : notice}
             {!!error && (
-                <Problem
+                <FocusTarget label={error}><Problem
                     text={error}
                     retry={() => {
                         fail('')
                         refresh()
                     }}
-                />
+                /></FocusTarget>
             )}
             {data && !error && (
                 <>
-                    <T kind="mono" one>
-                        {data.name}
-                    </T>
-                    {[data.reviewed, data].map((snapshot, index) => (
-                        <View key={index} style={s.group}>
-                            <T kind="name">{index ? 'Current definition' : 'Last accepted'}</T>
-                            {snapshot ? (
-                                <>
-                                    {!!snapshot.title && data.reviewed?.title !== data.title && (
-                                        <T>{snapshot.title}</T>
-                                    )}
-                                    {!!snapshot.description && <T select>{snapshot.description}</T>}
-                                    <T kind="mono" select>
-                                        {snapshot.inputSchema || 'No saved schema'}
-                                    </T>
-                                </>
-                            ) : (
-                                <T kind="sub">No previously accepted definition.</T>
-                            )}
-                        </View>
-                    ))}
+                    <FocusTarget label={data.name}><T kind="mono" select>{data.name}</T></FocusTarget>
                     {data.needsReview && data.inputSchema ? (
                         <>
-                            <T>
-                                Accepting ends the extra approval check for every bot in this space.
-                                Existing grants stay the same.
-                            </T>
-                            {confirm ? (
-                                <Button
-                                    title="Confirm for all bots"
-                                    primary
-                                    disabled={busy}
-                                    press={accept}
-                                />
-                            ) : (
-                                <Button title="Accept change" disabled={busy} press={() => ask(true)} />
-                            )}
+                            <DefinitionComparison previous={data.reviewed} current={data} />
+                            <Button title="Accept change" primary press={() => ask(true)} />
+                            {confirm && <ConfirmDefinition name={data.name} confirm={accept} cancel={() => ask(false)} busy={busy} />}
                         </>
                     ) : (
                         <T>There’s no pending definition to accept.</T>

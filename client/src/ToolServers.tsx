@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, ScrollView, View } from 'react-native'
-import { failure, type Request } from './client'
+import Tools from './Tools'
+import type { Guard } from './useEditorExit'
+import { failure, type Bot, type Request } from './client'
 import { useBackAction } from './bridge'
+import DefinitionComparison, { ConfirmDefinition } from './DefinitionComparison'
+import { FocusTarget, Pending } from './Feedback'
 import { useOptions } from './EditorChoices'
-import { ApiError } from './http'
 import { useTheme } from './theme'
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
@@ -11,6 +14,7 @@ import type { CatalogTool, Discovery, SignInStart, ToolServer } from './toolConn
 import { listenForToolReturn, openToolSignIn } from './toolReturn'
 
 type Props = {
+    beforeLeave?: Guard
     request: Request
     space: string
     manage: boolean
@@ -32,13 +36,14 @@ function toolStatus(tool: CatalogTool) {
 }
 
 type Confirm = 'remove' | 'signOut' | 'review'
+const discoveryLabel = 'Discovering tools…'
+const acceptanceLabel = 'Accepting change…'
 const prompts = {
     remove: 'Remove this connection from the space? This deletes its tools, grants and saved credentials for everyone.',
     signOut: 'Remove your sign-in? Bots will lose access to this account until you sign in again.',
-    review: 'Accept this definition for every bot in this space? Existing grants will apply to the changed tool.',
 }
 
-export default function ToolServers({ request, space, manage, tabs }: Props) {
+export default function ToolServers({ beforeLeave, request, space, manage, tabs }: Props) {
     const c = useTheme()
     const list = useOptions<ToolServer[]>(request, 'toolConnections', { view: 'editor' })
     const [server, select] = useState<ToolServer>()
@@ -47,6 +52,10 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     const catalog = useOptions<CatalogTool[]>(request, 'connectionTools',
         server && !discovered ? { connection: server.id, view: 'editor' } : null)
     const [tool, inspect] = useState<CatalogTool>()
+    const [choosing, choose] = useState(false)
+    const [bot, assign] = useState<Bot>()
+    const [botQuery, findBot] = useState('')
+    const crew = useOptions<Bot[]>(request, 'bots', choosing && manage ? {} : null)
     const [query, search] = useState('')
     const [problem, report] = useState('')
     const [message, notify] = useState('')
@@ -54,6 +63,8 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     const [redirect, setRedirect] = useState<Extract<SignInStart, { step: 'redirect' }>>()
     const [opened, setOpened] = useState(false)
     const [busy, work] = useState('')
+    const discovering = busy === discoveryLabel
+    const accepting = busy === acceptanceLabel
     const pending = useRef(false)
     const attempt = useRef(0)
     const mounted = useRef(true)
@@ -72,22 +83,27 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     }
     function back() {
         if (pending.current) return
+        if (choosing) {
+            choose(false)
+            findBot('')
+            return
+        }
         const stay = confirm || redirect
         clear()
         if (stay) return
         if (tool) inspect(undefined)
         else backToList()
     }
-    useBackAction(!!server && !editing, back)
+    useBackAction(!!server && !editing && !bot, back)
 
-    function showDiscovery(result: Discovery) {
+    function showDiscovery(result: Discovery, keepQuery = false) {
         select(result.connection)
         setTools(result.tools)
-        search('')
+        if (!keepQuery) search('')
         if (result.failed && result.connection.status !== 'failed' && !result.connection.signIn?.startsWith('needs_')) {
             report('Couldn’t discover tools. Check the address and authentication, then try again.')
         } else if (!result.failed && result.tools.length) {
-            notify('Tools updated. Manage bot access in Crew.')
+            notify('Tools updated. Choose a tool to review bot access.')
         }
     }
 
@@ -99,12 +115,12 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         try {
             await action()
         } catch (e) {
-            if (e instanceof ApiError && e.status === 409 && tool) {
+            if (label === acceptanceLabel) {
                 inspect(undefined)
                 setTools(undefined)
                 catalog.refresh()
-            }
-            report(failure(e))
+                report('Couldn’t confirm the change. Check the saved definition before accepting again.')
+            } else report(failure(e))
         } finally {
             pending.current = false
             work('')
@@ -133,7 +149,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         catalog.refresh()
         setTools(undefined)
         search('')
-        list.refresh()
+        list.invalidate()
     }
     function finish(ticket?: string) {
         void run('Checking sign-in…', async () => {
@@ -181,13 +197,13 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     const state = server && status(server)
     const header = (
         <View style={[s.bar, { borderColor: c.line }]}>
-            {server && !confirm && !redirect && <Button title={tool ? 'Back to tools' : 'All connections'} icon="‹" disabled={!!busy} press={back} />}
+            {server && (!confirm || confirm === 'review') && !redirect && <Button title={tool ? 'Back to tools' : 'All connections'} icon="‹" disabled={!!busy} press={back} />}
             <View style={s.fill}>
                 <T kind={server ? 'name' : 'title'} one>{server?.name ?? 'Connections'}</T>
                 <T kind="sub" one>{space}</T>
             </View>
-            {server && manage && !tool && !busy && !confirm && !redirect && (
-                <Button title="Edit connection" press={() => { clear(); edit('edit') }}>
+            {server && manage && !tool && (!busy || discovering) && !confirm && !redirect && (
+                <Button title="Edit connection" disabled={discovering} press={() => { clear(); edit('edit') }}>
                     <T color={c.live}>Edit</T>
                 </Button>
             )}
@@ -197,7 +213,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
     )
     const feedback = (
         <View accessibilityLiveRegion="polite">
-            {!!problem && <Problem text={problem} />}
+            {!!problem && <FocusTarget label={problem}><Problem text={problem} /></FocusTarget>}
             {!!message && <T color={c.live}>{message}</T>}
         </View>
     )
@@ -207,23 +223,24 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                 {header}
                 <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                     {tabs}
-                    {list.loading ? <View style={s.inset}><T>Loading tool connections…</T></View> : list.notice ?? (
-                        <FlatList data={list.data} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
+                    {list.loading && !list.previous ? <View style={s.inset}><Pending>Loading tool connections…</Pending></View> : (!list.previous && list.notice) || (
+                        <FlatList data={list.data ?? list.previous} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
                             ListHeaderComponent={
                                 <View style={s.group}>
                                     {(!!problem || !!message) && feedback}
-                                    {!list.data?.length && (
+                                    {list.loading && <Pending>Refreshing tool connections…</Pending>}
+                                    {!list.loading && !list.data?.length && (
                                         <>
                                             <T kind="name">No tool servers connected</T>
                                             <T>{manage ? 'Connect an MCP server to discover its tools. Choose which bots can use them in Crew.'
                                                 : 'Ask a space owner or admin to add a tool server.'}</T>
                                         </>
                                     )}
-                                    {manage && <Button title="Add tool server" primary press={() => { clear(); edit('add') }} />}
+                                    {manage && !list.loading && <Button title="Add tool server" mark="Plus" primary press={() => { clear(); edit('add') }} />}
                                 </View>
                             }
                             renderItem={({ item }) => (
-                                <Button title={item.name} style={[s.item, { backgroundColor: c.panel }]}
+                                <Button title={item.name} disabled={list.loading} style={[s.item, { backgroundColor: c.panel }]}
                                     press={() => { clear(); select(item) }}>
                                     <Icon name="Connections" color={c.sub} />
                                     <View style={s.fill}>
@@ -254,7 +271,7 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
             })
         } else if (action === 'review' && manage && tool?.change) {
             const definitionHash = tool.change.definitionHash
-            void run('Accepting change…', async () => {
+            void run(acceptanceLabel, async () => {
                 await request('reviewConnectionTool', { connection, tool: tool.id, definitionHash })
                 setTools(undefined)
                 catalog.refresh()
@@ -264,23 +281,20 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         }
     }
 
-    if (busy || confirm || redirect) {
-        const action = confirm === 'review' ? 'Confirm for all bots' : 'Confirm removal'
+    if ((busy && !discovering && !accepting) || (confirm && confirm !== 'review') || redirect) {
         return (
             <View style={s.fill}>
                 {header}
                 <ScrollView contentContainerStyle={s.page}>
-                    {busy ? <View accessibilityLiveRegion="polite"><T>{busy}</T></View> : confirm ? (
+                    {busy ? <Pending>{busy}</Pending> : confirm && confirm !== 'review' ? (
                         <>
-                            <T kind="mono" select>{tool?.name || server.url}</T>
+                            <FocusTarget label={prompts[confirm]}><T kind="mono" select>{tool?.name || server.url}</T></FocusTarget>
                             <T>{confirm === 'signOut' && shared
                                 ? 'Remove the shared sign-in? All bots in this space will lose access to this account.'
                                 : prompts[confirm]}</T>
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <Button title="Cancel" press={clear} />
-                                <Button title={action} primary={confirm === 'review'} press={() => confirmed(confirm)}>
-                                    {confirm !== 'review' ? <T color={c.error}>{action}</T> : undefined}
-                                </Button>
+                                <Button title="Confirm removal" primary destructive mark="Trash" press={() => confirmed(confirm)} />
                             </View>
                         </>
                     ) : redirect && (
@@ -312,6 +326,33 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
         )
     }
 
+    if (tool && choosing && manage && beforeLeave) {
+        if (bot) return <Tools key={bot.id} bot={bot} request={request} guard={beforeLeave}
+            target={{ toolId: tool.id, connection: server.id }} backTitle="Back to bot selection"
+            back={() => assign(undefined)} />
+        const query = botQuery.trim().toLowerCase()
+        const bots = crew.data?.filter(b => [b.name, b.handle].some(v => v.toLowerCase().includes(query)))
+        return (
+            <View style={s.fill}>
+                <View style={[s.bar, { borderColor: c.line }]}>
+                    <Button title="Back to tool" icon="‹" press={back} />
+                    <View style={s.fill}>
+                        <FocusTarget label="Choose a bot"><T kind="name">Choose a bot</T></FocusTarget>
+                        <T kind="sub" one>{tool.title || tool.name}</T>
+                    </View>
+                </View>
+                <FlatList data={bots} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
+                    keyExtractor={b => b.id}
+                    ListHeaderComponent={<View style={s.group}>
+                        <T>Review one bot’s access. Nothing changes until you save.</T>
+                        <Input label="Find a bot" value={botQuery} onChangeText={findBot} autoCapitalize="none" />
+                    </View>}
+                    ListEmptyComponent={crew.loading ? <Pending>Loading bots…</Pending> : crew.notice ??
+                        <T>{query ? 'No matching bots.' : 'No bots in this space yet.'}</T>}
+                    renderItem={({ item }) => <Row title={item.name} detail={item.handle} press={() => assign(item)} />} />
+            </View>
+        )
+    }
     if (tool) {
         return (
             <View style={s.fill}>
@@ -320,20 +361,16 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                     <T kind="mono" select>{tool.name}</T>
                     <T color={tool.needsReview ? c.error : c.live}>{toolStatus(tool)}</T>
                     <T kind="sub">Sensitivity: {tool.sensitivity}</T>
+                    {manage && beforeLeave && !confirm && !busy && tool.state !== 'missing' && (
+                        <Button title="Review bot access" mark="Crew" primary={!tool.needsReview} press={() => choose(true)} />
+                    )}
                     {!!problem && feedback}
                     {tool.change ? (
                         <>
-                            {[
-                                { heading: 'Last accepted', ...tool.change.reviewed },
-                                { heading: 'Current definition', ...tool, inputSchema: tool.change.inputSchema },
-                            ].map((snapshot) => (
-                                <View key={snapshot.heading} style={[s.panel, { backgroundColor: c.panel }]}>
-                                    <T kind="name">{snapshot.heading}</T>
-                                    {!!snapshot.title && <T>{snapshot.title}</T>}
-                                    <T select>{snapshot.description || 'No description provided.'}</T>
-                                    <T kind="mono" select>{snapshot.inputSchema}</T>
-                                </View>
-                            ))}
+                            {(confirm === 'review' || accepting) && <ConfirmDefinition name={tool.name}
+                                busy={accepting} confirm={() => confirmed('review')} cancel={clear} />}
+                            <DefinitionComparison previous={tool.change.reviewed}
+                                current={{ ...tool, inputSchema: tool.change.inputSchema }} />
                             {manage && tool.state === 'available'
                                 ? <Button title="Accept change" primary press={() => ask('review')} />
                                 : <T>Only a space admin can accept changes to a listed tool.</T>}
@@ -392,37 +429,37 @@ export default function ToolServers({ request, space, manage, tabs }: Props) {
                             )}
                             {manage && !needsSignIn && !disabled && (
                                 <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary
-                                    press={() => run('Discovering tools…', async () =>
-                                        showDiscovery(await request<Discovery>('refreshToolConnection', { connection })))} />
+                                    disabled={discovering} press={() => run(discoveryLabel, async () =>
+                                        showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
                             )}
                             {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
                                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                                     {manage && server.authKind === 'header' && (
-                                        <Button title="Replace header" press={() => { clear(); edit('header') }} />
+                                        <Button title="Replace header" disabled={discovering} press={() => { clear(); edit('header') }} />
                                     )}
                                     {canSign && server.signIn !== 'needs_sign_in' && (
-                                        <Button title="Remove sign-in" press={() => ask('signOut')}>
+                                        <Button title="Remove sign-in" disabled={discovering} press={() => ask('signOut')}>
                                             <T color={c.error}>Sign out</T>
                                         </Button>
                                     )}
-                                    {manage && <Button title="Remove connection" press={() => ask('remove')}>
-                                        <T color={c.error}>Remove server</T>
-                                    </Button>}
+                                    {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering} press={() => ask('remove')} />}
                                 </View>
                             )}
                         </View>
+                        {discovering && <Pending focus slow={all.length > 1 ? 'You can still search the saved tools below.' :
+                            'Still waiting for the tool server.'}>{busy}</Pending>}
                         {(!!problem || !!message) && feedback}
                         {!!all.length && <T kind="name">Saved tools</T>}
-                        {all.length > 1 && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
+                        {(all.length > 1 || !!query) && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
                     </View>
                 }
                 renderItem={({ item }) => (
-                    <Row title={item.title || item.name} detail={item.description} tag={toolStatus(item)}
+                    <Row wrap disabled={discovering} title={item.title || item.name} detail={item.description} tag={toolStatus(item)}
                         press={() => { clear(); inspect(item) }} />
                 )}
-                ListEmptyComponent={catalog.loading ? <T>Loading saved tools…</T> : catalog.notice ?? (
+                ListEmptyComponent={catalog.loading ? <Pending>Loading saved tools…</Pending> : catalog.notice ?? (
                     term ? <Button title="No matches. Clear search" press={() => search('')} />
-                        : needsSignIn || disabled || problem || server.status === 'failed' ? undefined
+                        : discovering || needsSignIn || disabled || problem || server.status === 'failed' ? undefined
                         : <T>{server.lastListedAt ? 'The server returned no tools. Check which tools this account can access.'
                             : manage ? 'Discover tools to see what this server offers.' : 'Ask a space admin to discover tools.'}</T>
                 )}

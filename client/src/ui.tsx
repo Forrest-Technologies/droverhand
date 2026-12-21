@@ -19,7 +19,7 @@ import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'
 import glyphs from '../assets/icons.json'
 import artwork from '../assets/characters.json'
-import { useTheme } from './theme'
+import { cardLayout, useTheme } from './theme'
 import type { Bot, Request } from './client'
 
 export const s = StyleSheet.create({
@@ -89,8 +89,10 @@ type Words = {
     select?: boolean
     center?: boolean
 }
+const Disabled = React.createContext(false)
 export function T({ children, kind = 'body', color, one, lines, select, center }: Words) {
     const c = useTheme()
+    const disabled = React.useContext(Disabled)
     return (
         <Text
             selectable={select}
@@ -99,7 +101,7 @@ export function T({ children, kind = 'body', color, one, lines, select, center }
             style={[
                 s[kind],
                 {
-                    color: color ?? (kind === 'sub' ? c.sub : c.ink),
+                    color: disabled ? c.sub : color ?? (kind === 'sub' ? c.sub : c.ink),
                     textAlign: center ? 'center' : 'left',
                 },
             ]}
@@ -145,8 +147,12 @@ export function Button({
     press,
     hold,
     active,
+    expanded,
     disabled,
     primary,
+    destructive,
+    mark,
+    label,
     style,
     children,
 }: {
@@ -156,12 +162,18 @@ export function Button({
     press: () => void
     hold?: () => void
     active?: boolean
+    expanded?: boolean
     disabled?: boolean
     primary?: boolean
+    destructive?: boolean
+    mark?: keyof typeof glyphs
+    label?: string
     style?: StyleProp<ViewStyle>
     children?: React.ReactNode
 }) {
     const c = useTheme()
+    const ink = disabled ? c.sub : destructive ? (primary ? c.base : c.error)
+        : primary ? c.on : active ? c.live : c.ink
     return (
         <Pressable
             ref={ref}
@@ -169,30 +181,35 @@ export function Button({
             accessibilityRole="button"
             disabled={disabled}
             {...(Platform.OS === 'web'
-                ? { 'aria-pressed': active }
-                : { accessibilityState: { disabled, selected: active } })}
+                ? { 'aria-pressed': active, 'aria-expanded': expanded }
+                : { accessibilityState: { disabled, selected: active, expanded } })}
             onLongPress={hold}
             onPress={press}
             style={({ pressed }) => [
                 s.button,
-                { backgroundColor: primary ? c.intent : pressed || active ? c.over : 'transparent' },
+                { backgroundColor: primary && !disabled ? (destructive ? c.error : c.intent) : pressed || active || primary ? c.over : 'transparent' },
                 style,
-                (disabled || pressed) && s.muted,
+                pressed && s.muted,
             ]}
         >
-            {children ??
+            {children != null ? <Disabled.Provider value={!!disabled}>{children}</Disabled.Provider> :
                 (icon && symbols[icon] ? (
-                    <Icon name={symbols[icon]} color={primary ? c.on : c.ink} />
+                    <Icon name={symbols[icon]} color={ink} />
                 ) : (
-                    <Text
-                        style={{
-                            color: primary ? c.on : active ? c.live : c.ink,
-                            fontSize: icon ? 23 : 16,
-                            fontWeight: '600',
-                        }}
-                    >
-                        {icon ?? title}
-                    </Text>
+                    <View style={[s.row, { maxWidth: '100%' }]}>
+                        {mark && <Icon name={mark} size={cardLayout.mark} color={ink} />}
+                        <Text
+                            style={{
+                                flexShrink: 1,
+                                textAlign: 'center',
+                                color: ink,
+                                fontSize: icon ? 23 : 16,
+                                fontWeight: '600',
+                            }}
+                        >
+                            {icon ?? label ?? title}
+                        </Text>
+                    </View>
                 ))}
         </Pressable>
     )
@@ -364,6 +381,9 @@ export function Face({
     )
 }
 export function Row({
+    ref,
+    disabled,
+    wrap,
     title,
     detail,
     icon,
@@ -372,6 +392,9 @@ export function Row({
     press,
     tag,
 }: {
+    ref?: React.Ref<React.ComponentRef<typeof View>>
+    disabled?: boolean
+    wrap?: boolean
     title: string
     detail?: string
     icon?: string
@@ -393,7 +416,7 @@ export function Row({
                     </Text>
                 ))}
             <View style={s.fill}>
-                <T kind="name" one>
+                <T kind="name" one={!wrap}>
                     {title}
                 </T>
                 {!!detail && (
@@ -412,6 +435,8 @@ export function Row({
     return press ? (
         <Button
             title={title}
+            ref={ref}
+            disabled={disabled}
             active={active}
             style={[s.item, { justifyContent: 'flex-start' }]}
             press={press}

@@ -292,6 +292,16 @@ remains in words; at rest there is no ring. If the picture fails to load, the se
 A configured live avatar is drawn in an expanded voice call. Reduced motion and the compact call use the bot’s still
 picture or seeded character. The call state and captions remain available with either look.
 
+## Waiting, recovery and input
+
+- Use the theme action fill for a primary button and danger fill for a destructive confirmation. Use danger text for the action that opens it. A familiar mark such as a trash can may accompany the verb. Keep the full accessible name.
+- Drag a fallback by its handle to change its position in the draft. Show the destination in words. Escape or a cancelled gesture leaves the order alone. Keep Move up and Move down available and save separately.
+- Keep progress near the operation. The shared client uses `Pending` for a named wait. After four seconds it adds a single explanation. An action already showing its progress can use the delayed message alone. Keep the current scope visible on a refresh and disable incompatible changes. Projects keep the same project’s files while reading, Status keeps previous observations while reading and tool discovery keeps its filter. Drop old project and status data when a read fails or the scope changes.
+- Leaving a preview cancels its outstanding read. Cancel save stops an attachment fetch before the device starts writing. A submitted permission change waits for the server. A failed acknowledgment calls for reading saved access again before a new decision. Reopening a confirmation never submits it.
+- Confirmation keeps the decision, consequences and item list together. Long reviews reserve space for actions where height and text scale permit. Short screens scroll the actions with the content. On the web, return to the initiating control where it still exists and direct focus to a replacement heading or failure when the action disappears.
+- A horizontal swipe on the PDF page counter turns one page. Keep vertical scroll, selection, zoom, system edges and the document itself free of page gestures. Previous and Next remain available. The page counter settles once over 120 ms in the direction of travel. With reduced motion the label changes in place.
+- Message actions opens by click, tap or keyboard. The same control supports long press, context click and Shift+F10. Escape closes its top level on the web and returns focus to the message action when the message remains mounted. Message text keeps its own selection behavior.
+
 ## Key screens
 
 ### 1. Conversations
@@ -361,10 +371,10 @@ One page, sectioned, with progressive disclosure. Never a wall of settings.
 - **Sandbox** offers three choices in plain words (Private, Shared with its team, Shared with chosen bots) and states what sharing means.
 - **Team** holds the caps on bot building. Whether a bot may build bots at all is a grant like any other: the crew tools in the Tools section.
 - Anything that needs setup says what is missing and links to it: "Add a sandbox provider to use this".
-- The definition (everything but tools, rules, and routines) is saved together from a bar that appears once something has changed. A tool's grant, a rule, and a routine are saved as each is changed, because a grant or a rule takes effect at once.
+- The definition (everything but tools, rules, and routines) is saved together from a bar that appears once something has changed. Tool access has its own explicit save. A single change shows saved and proposed access. Leaving a draft asks first. A group shows the actual changes, their effect on reporting bots and the limits that apply before one confirmation. Duplicate titles keep their identifiers visible. Rules and routines keep their own saves.
 - A closed section's summary sits inside the button that opens it, so it is read out with the section's name.
 - A model the catalog knows cannot call tools replaces the Tools controls with the reason and where to change it.
-- In Tools, built-in tools come first, then one group for each tool connection, also one that has listed nothing. A tool whose definition changed says the bot asks before each use until the change is accepted, shows what was last reviewed beside what it says now, and offers to accept it for every bot. A tool its server no longer lists says so.
+- In Tools, built-in tools come first, then one group for each tool connection, also one that has listed nothing. A changed connected tool is withheld from new runs until reviewed. Ask follows the bot’s approval policy and may allow some actions without a prompt. The gate still applies on every call. A tool its server no longer lists says so.
 - New bot opens the editor on a bot that is not made yet, at `/bots/new` (or `/bots/new?parent=` for New bot under a bot, so the draft keeps its parent), on the connection that last answered, with the name "New bot" and a handle that follows the name. Nothing is stored until the person saves: leaving asks first, with the unsaved-changes prompt, and creates no bot. Only the sections that need no stored bot are shown (Model, Memory, Team, Limits); the others appear once it is made. Saving makes the bot once with the name, model and parent chosen, then sets the rest of the draft on it, and opens it. The handle is the one the server made from the name, numbered if taken, unless the person chose one. There is no separate creation form.
 
 ### 3a. Tool connections
@@ -376,8 +386,8 @@ Its job: add a tool server, see whether it is connected, sign in to it, review c
 - A secret is typed once and never shown back. A stored header has no field until it is being replaced.
 - A sign-in that is missing or has lapsed is said in a sentence with the one button that fixes it. One sign-in for the whole space is an owner's or admin's to give; a person's own is theirs.
 - The provider's page sends the browser back to the start page, which hands it to this screen; the screen says how the sign-in went.
-- A changed tool shows what was last reviewed beside what it says now, and one button accepts it. Removing a server asks first and says what goes with it.
-- The bot editor's Tools section links here when the space has no tool server.
+- Crew and Connections use the same comparison. Show changed fields, both descriptions and the space-wide consequence up front. Schemas are available together on request. Confirm for all bots applies existing grants to the reviewed definition and adds no grants. A changed definition hash requires fresh review. Removing a server asks first and says what goes with it.
+- From a connected tool, an administrator can choose a bot and open the same access editor as Crew. Match the tool and its server by ID. Keep both searches on return. Only Save tool access changes a grant. Definition review still applies to the space.
 
 ### 3b. Rules for all bots
 

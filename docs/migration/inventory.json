@@ -3014,6 +3014,7 @@
       "sources": [
         "client/src/Tools.tsx",
         "client/src/ToolReview.tsx",
+        "client/src/DefinitionComparison.tsx",
         "client/src/GroupAccess.tsx"
       ],
       "tests": [
@@ -4453,6 +4454,7 @@
       "sources": [
         "client/src/Connections.tsx",
         "client/src/ToolServers.tsx",
+        "client/src/DefinitionComparison.tsx",
         "client/src/ToolConnectionEditor.tsx",
         "client/src/toolConnections.ts",
         "client/src/toolConnectionHandlers.ts",
@@ -4883,6 +4885,7 @@
       ],
       "sources": [
         "client/src/App.tsx",
+        "client/src/Feedback.tsx",
         "client/src/ui.tsx"
       ],
       "tests": [

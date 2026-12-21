@@ -35,6 +35,8 @@ The Chromium rendering proof is a separate local check. It consumes this static 
 node client/browser/run.mjs
 ```
 
+The proof also exercises the Message actions keyboard and context menu, Crew’s tool grants, tool discovery and space-wide review, stale writes, project and status refresh, and PDF page turns. The fixtures hold responses to inspect pending decisions and recovery. The page counter accepts touch in addition to the existing page buttons. Those touch checks run with both motion preferences in the browser.
+
 Playwright is loaded from `DROVER_PLAYWRIGHT` or the cached Playwright package (`~/.nuget/packages/microsoft.playwright`). Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the Playwright browser cache (`ms-playwright/chromium-*`). The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
 
 ## Live Python API browser smoke

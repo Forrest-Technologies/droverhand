@@ -131,6 +131,7 @@ async function check(page, origin, width, colorScheme) {
     assert.equal(accountWrites, 2)
 
     const loading = Promise.withResolvers()
+    const refreshing = Promise.withResolvers()
     let healthReads = 0
     let policyReads = 0
     await page.route('**/api/status', route => {
@@ -142,7 +143,7 @@ async function check(page, origin, width, colorScheme) {
         }] } })
     })
     await page.route('**/spaces/*/status', async route => {
-        healthReads++
+        if (++healthReads === 3) await refreshing.promise
         await loading.promise
         if (healthReads === 1) return route.fulfill({ status: 503, json: {} })
         if (healthReads === 2) return route.fulfill({ json: { serverRowsShown: false, rows: [] } })
@@ -161,6 +162,10 @@ async function check(page, origin, width, colorScheme) {
     await fit('No checks reported.')
     await fit('Server policy hides server health checks in this space.')
     await act('Refresh status')
+    await fit('Refreshing saved checks…')
+    await fit('Server policy hides server health checks in this space.')
+    assert.ok(await button('Refresh status').isDisabled())
+    refreshing.resolve()
     await fit('Sample database')
     await fit('Problem')
     await fit('Check the saved key.')
@@ -202,6 +207,21 @@ async function check(page, origin, width, colorScheme) {
     await fit(models[2].name)
     await alternate('Add a fallback, Sample second, Sample connection — sample-second')
     const move = 'Move up Sample second, Sample connection, fallback 2'
+    const grip = index => page.getByTestId('drag-fallback-' + index)
+    await grip(1).scrollIntoViewIfNeeded()
+    const firstBox = await grip(0).boundingBox()
+    const lastBox = await grip(1).boundingBox()
+    await page.mouse.move(lastBox.x + 12, lastBox.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(firstBox.x + 12, firstBox.y + 12, { steps: 6 })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await fit('1. Sample first')
+    await grip(1).dragTo(grip(0))
+    await fit('1. Sample second')
+    await grip(0).dragTo(grip(1))
+    await fit('1. Sample first')
+    assert.equal(writes.length, 0)
     await act(move)
     await fit('1. Sample second')
     await button('Move down Sample second, Sample connection, fallback 1').and(page.locator(':focus')).waitFor()
@@ -209,6 +229,7 @@ async function check(page, origin, width, colorScheme) {
     await alternate('Keep editing')
     await act('Save order')
     await fit('Couldn’t confirm the save. Your draft is here. Try saving again or reload the saved order.')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Couldn’t confirm the save'))
     await alternate('Save order')
     await fit('Fallback order saved.')
     assert.deepEqual(writes, [{ fallbacks: [second, first] }, { fallbacks: [second, first] }])

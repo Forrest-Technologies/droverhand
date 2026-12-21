@@ -1,5 +1,6 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, Keyboard, View } from 'react-native'
+import { FlatList, Keyboard, View } from 'react-native'
 import { failure, type Bot, type Thread, type Request } from './client'
 import { Button, Face, Icon, Input, Problem, Row, T, s } from './ui'
 import { activityTime, chatSections, inbox, type Results, type Hit, type Cursor } from './chatIndex'
@@ -135,7 +136,7 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                     </Button>
                 )}
             </View>
-            {busy && <ActivityIndicator accessibilityLabel="Searching messages" color={c.live} />}
+            {busy && <Pending>Searching messages…</Pending>}
             {!!error && <Problem text={error} retry={() => search()} />}
             {result ? (
                 <>

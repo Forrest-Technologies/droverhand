@@ -1,6 +1,7 @@
+import { Pending } from './Feedback'
 import { connections, type ConnectionTab } from './screenRoutes'
 import React, { useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, View } from 'react-native'
+import { FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
 import GitAccounts from './GitAccounts'
 import PhoneProviders from './PhoneProviders'
@@ -21,6 +22,7 @@ function friendly(value: string) {
     return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
 }
 type Props = {
+    beforeLeave?: import('./useEditorExit').Guard
     request: Request
     space: string
     manage: boolean
@@ -30,7 +32,7 @@ type Props = {
     onReady?: (connection: Connection) => void
 }
 
-export default function Connections({ request, space, manage, section = 'Models', choose, onReady }: Props) {
+export default function Connections({ beforeLeave, request, space, manage, section = 'Models', choose, onReady }: Props) {
     const c = useTheme()
     const modelsOpen = section === 'Models'
     const [source, select] = useState<Connection>()
@@ -44,7 +46,7 @@ export default function Connections({ request, space, manage, section = 'Models'
     const [test, setTest] = useState<TestResult>()
     const [fetched, setFetched] = useState<ModelInfo[]>()
     const models = useOptions<Connection[]>(request, 'connections', modelsOpen ? {} : null)
-    const rows = models.data
+    const rows = models.data ?? models.previous
     const current = models.data?.find((item) => item.id === source?.id)
     const model = current ?? source
     const missing = model && models.data && !current
@@ -53,7 +55,7 @@ export default function Connections({ request, space, manage, section = 'Models'
         'catalog',
         source ? { connection: source.id } : null,
     )
-    const entries = fetched ?? catalog.data ?? []
+    const entries = fetched ?? catalog.data ?? catalog.previous ?? []
     const favorites = useFavorites(request, source?.id)
     const canEdit = manage && modelsOpen
     const busy = !!working
@@ -66,7 +68,10 @@ export default function Connections({ request, space, manage, section = 'Models'
         setFetched(undefined)
     }
     function reload() {
-        reset()
+        report('')
+        ask(undefined)
+        setTest(undefined)
+        setFetched(undefined)
         models.refresh()
         if (source) {
             catalog.refresh()
@@ -106,7 +111,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                 await request('removeModelConnection', args)
                 reset()
                 select(undefined)
-                models.refresh()
+                models.invalidate()
             } else {
                 const response = await request<{ succeeded: boolean; models: ModelInfo[] }>('fetchCatalog', args)
                 if (response.succeeded) {
@@ -169,7 +174,7 @@ export default function Connections({ request, space, manage, section = 'Models'
     )
     if (!onReady) {
         const props = { request, space, manage, tabs }
-        if (section === 'Tools') return <ToolServers {...props} />
+        if (section === 'Tools') return <ToolServers beforeLeave={beforeLeave} {...props} />
         if (section === 'Git') return <GitAccounts {...props} />
         if (section === 'Phone') return <PhoneProviders {...props} />
         if (section === 'Extensions') return <Extensions {...props} />
@@ -187,7 +192,7 @@ export default function Connections({ request, space, manage, section = 'Models'
     const personal = model?.kind.endsWith('_signin')
     const active = model?.signInStatus === 'active'
     const ready = current?.status === 'ready' && (!personal || active) && test?.succeeded !== false
-    const controls = model && !missing && canEdit && confirm !== 'signOut' && (
+    const controls = model && current && !catalog.loading && !missing && canEdit && confirm !== 'signOut' && (
         confirm ? (
             <View style={[s.panel, { backgroundColor: c.panel }]}>
                 <T>
@@ -198,9 +203,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                     <Button title="Cancel" press={() => ask(undefined)} />
                     {confirm === 'remove' ? (
-                        <Button title="Confirm removal" press={() => run(model, 'remove')}>
-                            <T color={c.error}>Confirm removal</T>
-                        </Button>
+                        <Button title="Confirm removal" primary destructive mark="Trash" press={() => run(model, 'remove')} />
                     ) : (
                         <Button title="Fetch models" primary press={() => run(model, 'fetch')} />
                     )}
@@ -213,9 +216,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                     <Button title={model.hasKey ? 'Replace API key' : 'Add API key'} press={() => edit(true)} />
                 )}
                 <Button title="Update from provider" press={() => ask('fetch')} />
-                <Button title="Remove connection" press={() => ask('remove')}>
-                    <T color={c.error}>Remove connection</T>
-                </Button>
+                <Button title="Remove connection" destructive mark="Trash" press={() => ask('remove')} />
             </View>
         )
     )
@@ -254,26 +255,27 @@ export default function Connections({ request, space, manage, section = 'Models'
             <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                 {!source && !onReady && !busy && tabs}
                 {busy ? (
-                    <View style={[s.inset, s.center]} accessibilityLiveRegion="polite">
-                        <ActivityIndicator color={c.live} />
-                        <T>{working}</T>
+                    <View style={s.inset}>
+                        <Pending focus>{working}</Pending>
+                        {!!model && <T kind="sub">{friendly(model.status)} — last saved status</T>}
                     </View>
                 ) : missing ? (
                     <View style={s.inset}>
                         <T>This connection is no longer available. Go back to choose another.</T>
                     </View>
-                ) : !source && models.loading ? (
+                ) : !source && models.loading && !rows ? (
                     <View style={s.inset}>
-                        <T>Loading connections…</T>
+                        <Pending>Loading connections…</Pending>
                     </View>
                 ) : !source ? (
-                    models.notice ?? (
+                    (!rows && models.notice) || (
                         <FlatList<Connection>
                             data={rows}
                             contentContainerStyle={s.inset}
                             keyExtractor={(v) => v.id}
                             ListHeaderComponent={
                                 <View style={s.group}>
+                                    {models.loading && <Pending>Refreshing connections…</Pending>}
                                     {!rows?.length && (
                                         <T>
                                             {manage
@@ -281,8 +283,8 @@ export default function Connections({ request, space, manage, section = 'Models'
                                                 : 'Ask a space owner or admin to connect a model provider.'}
                                         </T>
                                     )}
-                                    {manage ? (
-                                        <Button title="Connect a model" primary press={() => edit(true)} />
+                                    {models.loading ? null : manage ? (
+                                        <Button title="Connect a model" mark="Plus" primary press={() => edit(true)} />
                                     ) : (
                                         <Button title="Sign in to a provider" press={() => edit(true)} />
                                     )}
@@ -294,7 +296,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                                     face={<Icon name="Connections" color={c.live} />}
                                     detail={friendly(item.kind)}
                                     tag={item.signInStatus ? (item.signInStatus === 'active' ? 'Signed in' : 'Sign-in required') : friendly(item.status)}
-                                    press={() => select(item)}
+                                    disabled={models.loading} press={() => select(item)}
                                 />
                             )}
                         />
@@ -303,6 +305,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                     <ModelList
                         key={source.id}
                         items={entries}
+                        refreshing={models.loading || catalog.loading}
                         favorites={favorites}
                         query={query}
                         search={search}
@@ -330,10 +333,11 @@ export default function Connections({ request, space, manage, section = 'Models'
                                             </View>
                                         )}
                                         {models.loading ? (
-                                            <T kind="sub">Checking saved connections…</T>
+                                            <Pending>Checking saved connections…</Pending>
                                         ) : models.notice}
+                                        {!models.loading && !!catalog.previous && <Pending>Refreshing saved models…</Pending>}
                                         {!!problem && <Problem text={problem} />}
-                                        {personal && !confirm && (
+                                        {personal && current && !confirm && (
                                             <Button title={active ? 'Sign out of provider' : 'Sign in to provider'}
                                                 press={() => active ? ask('signOut') : edit(true)} />
                                         )}
@@ -358,7 +362,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                             </View>
                         }
                         empty={catalog.loading && !fetched ? (
-                            <T>Loading saved models…</T>
+                            <Pending>Loading saved models…</Pending>
                         ) : catalog.notice ?? (
                             <T>No models are saved in this catalog.</T>
                         )}

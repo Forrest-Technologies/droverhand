@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useState } from 'react'
 import { View } from 'react-native'
 import {
@@ -211,6 +212,7 @@ export default function ModelSettingsForm({
                 </>
             )}
             {!!(error || problem) && <Problem text={error || problem} />}
+            {busy && <Pending />}
             <Button
                 title={busy ? 'Saving…' : section === 'reset' ? 'Confirm reset' : 'Save changes'}
                 primary

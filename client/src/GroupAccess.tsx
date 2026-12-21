@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { actions, Confirmation } from './AutomationControls'
-import { type Bot, type Request, failure } from './client'
+import { type Bot, type Request } from './client'
 import type { CrewTool } from './botToolGrants'
-import { groupLabels, groupOptions, type GroupChoice, type ToolGroup } from './toolGroups'
+import { FocusTarget } from './Feedback'
+import { changeSummary, groupLabels, groupOptions, type GroupChoice, type ToolGroup } from './toolGroups'
 import { useTheme } from './theme'
 import { Button, Problem, T, s } from './ui'
 
@@ -26,12 +27,18 @@ export default function GroupAccess({
 }) {
     const c = useTheme()
     const [choice, choose] = useState<GroupChoice>()
-    const [saved, report] = useState(false)
+    const [names, showNames] = useState(false)
     const [error, fail] = useState('')
     const sending = useRef(false)
     const options = groupOptions(group)
     if (!options.length) return null
     const plan = options.find((option) => option.choice === choice)
+    const titles = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const { tool } of plan?.changes ?? []) {
+        if (titles.has(tool.title)) duplicates.add(tool.title)
+        titles.add(tool.title)
+    }
     const missing = group.tools.filter((tool) => tool.state === 'missing').length
     async function confirm() {
         if (!plan || busy || sending.current) return
@@ -45,9 +52,8 @@ export default function GroupAccess({
                 reviewed: group.tools,
             })
             apply(rows)
-            report(true)
-        } catch (e) {
-            fail('Couldn’t confirm the changes. Reload tools before trying again. ' + failure(e))
+        } catch {
+            fail('Couldn’t confirm the changes. Reload tools to check access before trying again.')
         } finally {
             choose(undefined)
             sending.current = false
@@ -57,13 +63,13 @@ export default function GroupAccess({
     if (error)
         return (
             <View style={s.group}>
-                <Problem text={error} />
+                <FocusTarget key="failed" label={error}><Problem text={error} /></FocusTarget>
                 <Button title="Reload tools" press={reload} />
             </View>
         )
     return (
         <View style={s.group}>
-            <T kind="name">All tools</T>
+            <FocusTarget label="All tools"><T kind="name">All tools</T></FocusTarget>
             <View style={actions}>
                 {options.map(({ choice, active, disabled }) => (
                     <Pressable
@@ -83,7 +89,7 @@ export default function GroupAccess({
                             s.button,
                             (active || pressed) && { backgroundColor: c.over },
                         ]}
-                        onPress={() => choose(choice)}
+                        onPress={() => { showNames(false); choose(choice) }}
                     >
                         <Text
                             style={[
@@ -112,28 +118,45 @@ export default function GroupAccess({
                 <T kind="sub">Each tool keeps its approval and parent limits.</T>
             )}
             {missing > 0 && <T kind="sub">Unavailable tools stay unchanged.</T>}
-            {saved && (
-                <View accessibilityLiveRegion="polite">
-                    <T>Access saved for {bot.name}.</T>
-                </View>
-            )}
             {plan && (
                 <Confirmation
                     title={'Change access for ' + bot.name + '?'}
-                    summary={[
-                        group.name + ' — ' + groupLabels[plan.choice],
-                        ...plan.changes.map(
-                            ({ tool, grant }) =>
-                                `${tool.title} (${tool.name}) — ${tool.grant} → ${grant}` +
-                                (tool.needsReview ? ' (still needs review)' : ''),
-                        ),
-                        'Only these tools change. This takes effect immediately and may affect reporting bots.',
-                    ].join('\n\n')}
+                    summary={group.name + ' — ' + changeSummary(plan.changes)}
                     action="Apply changes"
                     confirm={confirm}
                     cancel={() => choose(undefined)}
                     busy={busy}
-                />
+                >
+                    <T>Changes apply immediately and may affect bots that report to {bot.name}.</T>
+                    {group.tools[0].source === 'connection' && <T kind="sub">Only this bot’s direct grants change.</T>}
+                    {plan.changes.some(({ grant }) => grant === 'allow') &&
+                        <T kind="sub">Allowed tools may run without asking. Rules still apply.</T>}
+                    {plan.changes.some(({ grant }) => grant === 'ask') &&
+                        <T kind="sub">Ask follows the bot’s approval settings. Some actions may run without asking.</T>}
+                    {missing > 0 && <T kind="sub">Unavailable tools stay unchanged.</T>}
+                    <View style={actions}>
+                        <T kind="name">{plan.changes.length === 1 ? '1 change' : plan.changes.length + ' changes'}</T>
+                        {plan.changes.some(({ tool }) => !duplicates.has(tool.title) && tool.title !== tool.name) &&
+                            <Button title={names ? 'Hide identifiers' : 'Show identifiers'} expanded={names}
+                                press={() => showNames(!names)} />}
+                    </View>
+                    {plan.changes.map(({ tool, grant }) => (
+                        <View key={tool.toolId} style={{
+                            borderTopColor: c.line, borderTopWidth: s.bar.borderBottomWidth, paddingTop: s.group.gap,
+                        }}>
+                            <Text style={[s.name, { color: c.ink }]}>
+                                {tool.title} <Text style={[s.body, { color: c.intent,
+                                    ...(Platform.OS === 'web' && { whiteSpace: 'nowrap' }),
+                                }]}>{tool.grant} → {grant}</Text>
+                            </Text>
+                            {(names || duplicates.has(tool.title)) && tool.name !== tool.title &&
+                                <T kind="mono" color={c.sub} select>{tool.name}</T>}
+                            {tool.needsReview && <T color={c.warning}>This tool still needs review.</T>}
+                            {tool.alwaysAsks ? <T kind="sub">Always asks for approval</T> :
+                                tool.ceiling !== 'allow' && <T kind="sub">Limit from {tool.ceilingBotName || 'parent'} — {tool.ceiling}</T>}
+                        </View>
+                    ))}
+                </Confirmation>
             )}
         </View>
     )

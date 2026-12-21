@@ -149,6 +149,26 @@ async function check(page, origin, width, mode) {
     await fit('Loading preview…')
     loading.resolve()
     await fit('Leave from the north gate.')
+    if (width === 360) {
+        await page.emulateMedia({ reducedMotion: mode === 'light' ? 'reduce' : 'no-preference' })
+        const session = await page.context().newCDPSession(page)
+        async function swipe(from, dx, dy, to) {
+            const box = await page.getByText('Page ' + from + ' of 3', { exact: true }).boundingBox()
+            const x = box.x + box.width / 2 - dx / 2, y = box.y + box.height / 2
+            await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+            await session.send('Input.dispatchTouchEvent', {
+                type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }],
+            })
+            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+            await fit('Page ' + to + ' of 3')
+        }
+        await swipe(1, 70, 0, 1)
+        await swipe(1, -15, 0, 1)
+        await swipe(1, -5, 50, 1)
+        await swipe(1, -70, 0, 2)
+        await swipe(2, 70, 0, 1)
+        await session.detach()
+    }
     await act('Next page')
     await fit('Meet at the lodge.')
     await alternate('Next page')

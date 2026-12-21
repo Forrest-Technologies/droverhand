@@ -56,8 +56,15 @@ export async function handleBotToolGrant(http: ScopedHttp, action: string, args:
         const listed = readBotTools(await call(http, 'GET', botPath(http, botId, '/tools')))
         const current = listed.find((tool) => tool.toolId === toolId)
         if (!current) throw new ApiError(404, 'That tool is gone.')
+        if (args.reviewed && JSON.stringify(current) !== JSON.stringify(args.reviewed)) {
+            throw new ApiError(409, 'This tool changed. Reload it before changing access.')
+        }
         refuseGrant(current, grant)
-        return readBotTool(await call(http, 'PUT', botPath(http, botId, `/tools/${encodeURIComponent(toolId)}`), { grant }))
+        const saved = readBotTool(await call(http, 'PUT', botPath(http, botId, `/tools/${encodeURIComponent(toolId)}`), { grant }))
+        if (saved.toolId !== toolId || saved.grant !== grant || saved.groupId !== current.groupId) {
+            throw new GrantProblem('Couldn’t verify this change. Reload tools to check access.')
+        }
+        return saved
     }
     if (action === 'setApprovals') {
         const choice = approvalChoiceOf(args)
@@ -122,7 +129,7 @@ async function loadReview(
     if (!match || match.definitionHash !== review.definitionHash || !match.inputSchema?.trim()) {
         throw new ApiError(409, "The tool definition could not be verified. Reload it before reviewing.")
     }
-    return reviewOf(tool, match.inputSchema)
+    return reviewOf({ ...tool, reviewed: match.reviewed ?? tool.reviewed }, match.inputSchema)
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {

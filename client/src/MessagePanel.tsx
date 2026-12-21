@@ -1,5 +1,6 @@
+import { focusControl, FocusTarget, Pending } from './Feedback'
 import React, { useState } from 'react'
-import { ActivityIndicator, ScrollView, View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { failure, type Message, type Thread, type Request, type Reaction } from './client'
 import Copy from './Copy'
 import { canCopy, actions, reactions, type Removed } from './messageActions'
@@ -38,6 +39,10 @@ export default function MessagePanel({
     const [text, setText] = useState(m.text)
     const [error, setError] = useState(''),
         [busy, setBusy] = useState(false)
+    const back = React.useRef<React.ComponentRef<typeof View>>(null)
+    React.useLayoutEffect(() => {
+        if (!inspect && !mode) focusControl(back.current)
+    }, [mode, inspect])
     const available = actions(m, messages, run)
     const title = m.pending ? 'Remove from queue' : m.role === 'user' ? 'Delete message' : 'Delete reply'
     const updating = mode === 'rewrite'
@@ -79,9 +84,15 @@ export default function MessagePanel({
     if (inspect && m.runId)
         return <RunDetail id={m.runId} request={request} close={() => open(false)} retried={changed} />
     return (
-        <View style={s.fill}>
+        <View style={s.fill} onKeyDown={event => {
+            if (event.nativeEvent.key === 'Escape' && !busy && !mode) {
+                event.preventDefault()
+                close()
+            }
+        }}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button
+                    ref={back}
                     title={mode ? 'Back to message' : 'Close message'}
                     icon="‹"
                     disabled={busy}
@@ -98,8 +109,10 @@ export default function MessagePanel({
                                 : 'Message'}
                     </T>
                 </View>
-                {busy && <ActivityIndicator color={c.live} />}
+
             </View>
+            {busy && <Pending focus>{mode === 'remove' ? 'Removing message…' :
+                mode === 'regenerate' || mode === 'resend' ? 'Starting run…' : 'Updating conversation…'}</Pending>}
             <ScrollView
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{
@@ -110,7 +123,7 @@ export default function MessagePanel({
                     alignSelf: 'center',
                 }}
             >
-                {!!error && <Problem text={error} />}
+                {!!error && <FocusTarget label={error}><Problem text={error} /></FocusTarget>}
                 {mode === 'remove' ? (
                     <>
                         <T>
@@ -126,13 +139,9 @@ export default function MessagePanel({
                         <Button
                             title={title}
                             disabled={busy || !available.remove}
-                            style={{ backgroundColor: c.panel }}
+                            primary destructive mark="Trash"
                             press={() => act('remove')}
-                        >
-                            <T kind="name" color={c.error}>
-                                {title}
-                            </T>
-                        </Button>
+                        />
                         {!!m.text && <T select>{m.text}</T>}
                         {m.files.map((f) => (
                             <T one key={f.id} kind="sub">
@@ -142,9 +151,7 @@ export default function MessagePanel({
                     </>
                 ) : mode ? (
                     <>
-                        {mode === 'regenerate' ? (
-                            <T select>{m.text}</T>
-                        ) : (
+                        {mode !== 'regenerate' && (
                             <Input
                                 label="Message text"
                                 multiline
@@ -182,6 +189,7 @@ export default function MessagePanel({
                             }
                             press={() => act(mode)}
                         />
+                        {mode === 'regenerate' && <T select>{m.text}</T>}
                     </>
                 ) : (
                     <>
@@ -265,10 +273,9 @@ export default function MessagePanel({
                                 title={title}
                                 disabled={busy}
                                 style={{ alignSelf: 'flex-start' }}
+                                destructive mark="Trash"
                                 press={() => setMode('remove')}
-                            >
-                                <T color={c.error}>{title}</T>
-                            </Button>
+                            />
                         )}
                         {!!m.versions && m.versions.length > 1 && available.number > 0 && (
                             <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}>

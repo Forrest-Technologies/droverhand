@@ -58,6 +58,8 @@ async function check(page, origin, width) {
         lastActivityAt: '2026-12-19T11:00:00Z', projectId: project.id,
     }
     const loading = Promise.withResolvers()
+    const refreshing = Promise.withResolvers()
+    let fileLists = 0
     const waiting = Promise.withResolvers()
     const deleting = Promise.withResolvers()
     const writes = []
@@ -111,6 +113,7 @@ async function check(page, origin, width) {
         if (suffix === path + '/threads') return reply([chat])
         if (suffix === path + '/files') {
             await loading.promise
+            if (++fileLists === 2) await refreshing.promise
             return reply(files.map(file => ({ file, uploadedAt: chat.lastActivityAt, projectId: project.id })))
         }
         if (suffix === '/files/' + file.id + '/native-preview') return reply({ refusal: 'unsupported' })
@@ -154,6 +157,7 @@ async function check(page, origin, width) {
     await alternate('Download ' + file.name)
     await transfer
     await act('Cancel download of ' + file.name)
+    await fit('Download cancelled.')
     waiting.resolve()
     await button('Download ' + file.name).waitFor()
     await download()
@@ -176,6 +180,12 @@ async function check(page, origin, width) {
     await button(file.name).waitFor()
     assert.deepEqual(writes, [target])
     await act('Refresh project')
+    await fit('Refreshing project…')
+    assert.ok(await button(file.name).isVisible())
+    assert.ok(await button('Remove ' + file.name).isDisabled())
+    assert.ok(await button('Download ' + file.name).isDisabled())
+    refreshing.resolve()
+    await button('Refresh project').waitFor()
     await act('Remove ' + file.name)
     await alternate('Remove file')
     await fit('Waiting for the server…')
@@ -201,6 +211,7 @@ async function check(page, origin, width) {
     await confirm.press('Enter')
     await page.getByText(/Sample removal refused/).waitFor()
     await act('Refresh project')
+    await button('Refresh project').waitFor()
     await act('Remove project')
     await confirm.click()
     await page.getByRole('alert').waitFor()

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { ConfirmationBody, actions } from './AutomationControls'
-import { FallbackPicker, RowActions } from './FallbackEditor'
+import { Pending, Recovery } from './Feedback'
+import { FallbackLabel, FallbackPicker, RowActions, useFallbackDrag } from './FallbackEditor'
 import type { ModelFallback } from './botDefinition'
 import type { SpaceFallbackView } from './botModelFallbacksHandlers'
 import {
@@ -78,6 +79,7 @@ export default function SpaceFallbacks({ request, manage, guard }: {
         report('')
     }
     const disabled = !!busy || stale
+    const drag = useFallbackDrag(rows, disabled || !manage, change)
     const retry = manage && !stale && view && (!view.spaceModels || view.spaceModels.unavailable.length > 0 ||
         (!view.connections.length && view.spaceModels.models.length > 0))
     if (discard) return (
@@ -93,21 +95,22 @@ export default function SpaceFallbacks({ request, manage, guard }: {
             <T>Bots that follow this space’s list use these models in order after their primary model.</T>
             {!manage && <T kind="sub">{memberNote}</T>}
             {(busy || saved || error || stale) && <View accessibilityLiveRegion="polite">
-                {busy && <T>{busy === 'save' ? 'Saving order…' : 'Loading fallback models…'}</T>}
+                {busy && <Pending>{busy === 'save' ? 'Saving order…' : 'Loading fallback models…'}</Pending>}
                 {saved && <T color={c.success}>Fallback order saved.</T>}
-                {!!error && <Problem text={error} retry={view ? undefined : () => update('load')} />}
-                {stale && <Problem text="Someone changed the space list. Reload the saved order before editing again." />}
+                {!!error && <Recovery text={error} action={view ? undefined : {
+                    title: 'Try again', press: () => update('load'),
+                }} />}
+                {stale && <Recovery text="Someone changed the space list. Reload the saved order before editing again." />}
             </View>}
             {view && <>
                 <View style={[s.panel, { backgroundColor: c.panel }]} accessibilityLiveRegion="polite">
                     <T kind="name">{dirty ? 'Draft order' : 'Saved order'}</T>
                     {!rows.length && <T kind="sub">No fallback models. Bots using this list have only their primary model.</T>}
                     {rows.map(row => (
-                        <View key={row.key} style={{
+                        <View key={row.key} onLayout={drag.layout(row)} style={{
                             borderTopColor: c.line, borderTopWidth: s.bar.borderBottomWidth, paddingTop: s.group.gap,
                         }}>
-                            <T one>{row.index + 1}. {row.label}</T>
-                            <T one kind="sub">{row.connectionName || row.connectionId}</T>
+                            <FallbackLabel row={row} order={row.index + 1} drag={drag} />
                             {manage && !stale && <RowActions {...{ row, change, disabled }} count={rows.length} />}
                         </View>
                     ))}

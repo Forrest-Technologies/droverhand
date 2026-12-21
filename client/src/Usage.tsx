@@ -1,6 +1,7 @@
+import { Pending } from './Feedback'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { ActivityIndicator, FlatList, SafeAreaView, View } from 'react-native'
+import { FlatList, SafeAreaView, View } from 'react-native'
 import { type Bot, type Thread, type Request, failure } from './client'
 import { Button, Face, Row, T, s, Problem, Icon } from './ui'
 import { useTheme } from './theme'
@@ -165,7 +166,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                         }
                         ListEmptyComponent={
                             error ? undefined : !result ? (
-                                <ActivityIndicator color={c.intent} />
+                                <Pending>Loading usage…</Pending>
                             ) : selected ? (
                                 <T>No runs you can open for this bot in this period.</T>
                             ) : (

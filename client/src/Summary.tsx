@@ -1,5 +1,6 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { failure, type Request } from './client'
 import { Problem, T, s } from './ui'
 import { useTheme } from './theme'
@@ -30,7 +31,7 @@ export function Summary({ thread, request }: { thread: string; request: Request 
             {error ? (
                 <Problem text={error} retry={() => again(retry + 1)} />
             ) : !data ? (
-                <ActivityIndicator color={c.live} />
+                <Pending>Loading summary…</Pending>
             ) : (
                 <>
                     {data.text ? (

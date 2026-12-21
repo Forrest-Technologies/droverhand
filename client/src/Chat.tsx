@@ -1,3 +1,4 @@
+import { focusControl, Pending, Recovery } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
 import {
@@ -138,6 +139,11 @@ export default function Chat({
     const [refusals, setRefusals] = useState(new Map<string, string>())
     const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
     const [actionId, setActionId] = useState<string>()
+    const returnAction = useRef<string | undefined>(undefined)
+    function closeActions() {
+        returnAction.current = actionId
+        setActionId(undefined)
+    }
     const [replyId, returnTo] = useState<string>()
     const [match, setMatch] = useState(focus),
         [draftReady, setDraftReady] = useState(false)
@@ -815,6 +821,13 @@ export default function Chat({
         }
     }
     const older = cursor.current.length > 1 || !!match
+    const uncertainDecision = !!error && typeof answering.current === 'number'
+    const returnToReload = useRef(false)
+    function retryConversation() {
+        returnToReload.current = uncertainDecision
+        load(cursor.current.at(-1))
+        setReconnect((v) => v + 1)
+    }
     const blocked = !!work || !!error || loading || sending || paused || botPaused || !!run || fileBusy ||
         !ready || !draftReady || speech.dictating || answering.current !== undefined
     async function answerCard(message: Message, card: AgentCard, answer: CardAnswer) {
@@ -861,7 +874,7 @@ export default function Chat({
         )
     }
     const visible = messages.filter(shown)
-    const content = (m: Message) => {
+    const content = (m: Message, index: number) => {
         const outreach = outreachFor(m)
         const rule = suggestionFor(m, thread)
         const cardControls = {
@@ -915,12 +928,31 @@ export default function Chat({
                         <Icon name={readingAloud ? 'Stop' : 'Speaker'} color={readingAloud ? c.live : c.sub} />
                     </SpeechButton>
                 )}
-                <Button
-                    title="Message actions"
-                    disabled={sending || fileBusy}
-                    press={() => setActionId(m.id)}
-                    icon="…"
-                />
+                <View {...(Platform.OS === 'web' && !sending && !fileBusy ? {
+                    onContextMenu: (event: { preventDefault(): void }) => {
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                    onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
+                        if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                } : {})}>
+                    <Button
+                        ref={node => {
+                            if (node && returnAction.current === m.id) {
+                                returnAction.current = undefined
+                                focusControl(node)
+                            }
+                        }}
+                        title={'Message actions, ' + (mine ? 'your message' : user ? 'shared message' : 'reply') + ' ' + (index + 1)}
+                        disabled={sending || fileBusy}
+                        press={() => setActionId(m.id)}
+                        hold={() => setActionId(m.id)}
+                        icon="…"
+                    />
+                </View>
             </View>
         )
         return (
@@ -1186,7 +1218,7 @@ export default function Chat({
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview || !!selected, () => {
         if (preview) setPreview(undefined)
-        else if (selected) setActionId(undefined)
+        else if (selected) closeActions()
     })
     if (preview) return (
         <FilePreview
@@ -1202,7 +1234,7 @@ export default function Chat({
                 message={selected}
                 {...{ removed, forked, messages, run, request }}
                 thread={id}
-                close={() => setActionId(undefined)}
+                close={closeActions}
                 replace={(item) => {
                     setMessages((rows) => rows.map((v) => (v.id === item.id ? item : v)))
                     setActionId(undefined)
@@ -1249,15 +1281,20 @@ export default function Chat({
             </View>
             {dial}
             {bot && <Button title="All chats" icon="☰" press={details} />}
-            <Button
+            {!uncertainDecision && <Button
+                ref={node => {
+                    if (node && returnToReload.current) {
+                        returnToReload.current = false
+                        focusControl(node)
+                    }
+                }}
                 title="Reload conversation"
                 icon="↻"
                 press={() => {
                     reloadBots()
-                    load(cursor.current.at(-1))
-                    setReconnect((r) => r + 1)
+                    retryConversation()
                 }}
-            />
+            />}
         </View>
     )
     return (
@@ -1290,7 +1327,7 @@ export default function Chat({
                     { width: '100%', maxWidth, alignSelf: 'center' },
                 ]}
             >
-                {loading && <ActivityIndicator color={c.live} />}
+                {loading && <Pending>{ready ? 'Updating conversation…' : 'Loading conversation…'}</Pending>}
                 {ready && (
                     <FlatList
                         {...scrolling}
@@ -1301,7 +1338,7 @@ export default function Chat({
                         accessibilityLabel="Conversation history"
                         ref={list}
                         data={visible}
-                        renderItem={({ item }) => content(item)}
+                        renderItem={({ item, index }) => content(item, index)}
                         keyExtractor={(item) => item.id}
                         onScrollToIndexFailed={({ index, averageItemLength }) => {
                             list.current?.scrollToOffset({
@@ -1439,15 +1476,9 @@ export default function Chat({
                         />
                     )
                 )}
-                {!!error && (
-                    <Problem
-                        text={error}
-                        retry={() => {
-                            load(cursor.current.at(-1))
-                            setReconnect((v) => v + 1)
-                        }}
-                    />
-                )}
+                {uncertainDecision ? (
+                    <Recovery text={error} action={{ title: 'Reload conversation', press: retryConversation }} />
+                ) : !!error && <Problem text={error} retry={retryConversation} />}
                 {botPaused && (
                     <View
                         style={{ paddingHorizontal: 16, paddingVertical: 6 }}

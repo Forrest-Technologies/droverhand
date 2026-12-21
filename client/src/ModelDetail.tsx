@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { failure, type Connection, type Request } from './client'
@@ -171,7 +172,7 @@ export default function ModelDetail({
                 )}
                 {!entry ? (
                     catalog.loading ? (
-                        <T>Loading model details…</T>
+                        <Pending>Loading model details…</Pending>
                     ) : (
                         catalog.notice
                     )

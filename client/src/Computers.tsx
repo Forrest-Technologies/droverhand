@@ -1,6 +1,6 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-    ActivityIndicator,
     Modal,
     SafeAreaView,
     ScrollView,
@@ -145,6 +145,7 @@ export default function Computers({ request, space, origin }: Props) {
 
     // A code belongs to the space it was requested in; leaving that space drops it and any open sheet.
     useEffect(() => {
+        setComputers(undefined)
         setAdding(false)
         setPairing(undefined)
         setChoosingId(undefined)
@@ -163,6 +164,7 @@ export default function Computers({ request, space, origin }: Props) {
 
     function reload() {
         if (pending.current) return
+        setConfirmingRemove(undefined)
         setProblem('')
         setNotice('')
         setAttempt((value) => value + 1)
@@ -312,8 +314,7 @@ export default function Computers({ request, space, origin }: Props) {
                 <ScrollView contentContainerStyle={s.inset} keyboardShouldPersistTaps="handled">
                     {!!busy && (
                         <View style={[s.row, { flexWrap: 'wrap' }]} accessibilityLiveRegion="polite">
-                            <ActivityIndicator color={c.live} />
-                            <T>{busy}</T>
+                            <Pending>{busy}</Pending>
                         </View>
                     )}
                     {!!notice && (
@@ -323,14 +324,15 @@ export default function Computers({ request, space, origin }: Props) {
                     )}
                     {!!problem && <Problem text={problem} />}
                     <Button
-                        title="Add a computer"
+                        title="Add a computer" mark="Plus"
                         primary
                         disabled={!!busy || loading}
                         press={openPairing}
                     />
+                    {loading && computers && <Pending>Refreshing your computers…</Pending>}
                     {loading && !computers ? (
                         <View accessibilityLiveRegion="polite">
-                            <T>Loading your computers…</T>
+                            <Pending>Loading your computers…</Pending>
                         </View>
                     ) : computers ? (
                         <>
@@ -356,18 +358,17 @@ export default function Computers({ request, space, origin }: Props) {
                                                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                                                     <Button
                                                         title="Cancel removal"
-                                                        disabled={!!busy}
+                                                        disabled={!!busy || loading}
                                                         press={() => setConfirmingRemove(undefined)}
                                                     >
                                                         <T>Cancel</T>
                                                     </Button>
                                                     <Button
                                                         title={`Confirm removing ${computer.name}`}
-                                                        disabled={!!busy}
+                                                        label="Confirm removal" primary destructive mark="Trash"
+                                                        disabled={!!busy || loading}
                                                         press={() => removeComputer(computer)}
-                                                    >
-                                                        <T color={c.error}>Confirm removal</T>
-                                                    </Button>
+                                                    />
                                                 </View>
                                             </>
                                         ) : (
@@ -437,14 +438,14 @@ export default function Computers({ request, space, origin }: Props) {
                                                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                                                     <Button
                                                         title={`Choose the bots that can use ${computer.name}`}
-                                                        disabled={!!busy}
+                                                        disabled={!!busy || loading}
                                                         press={() => openChooser(computer)}
                                                     >
                                                         <T>Choose bots</T>
                                                     </Button>
                                                     <Button
                                                         title={`Remove ${computer.name}`}
-                                                        disabled={!!busy}
+                                                        disabled={!!busy || loading}
                                                         press={() => askRemove(computer)}
                                                     >
                                                         <T color={c.error}>Remove</T>
@@ -490,8 +491,7 @@ export default function Computers({ request, space, origin }: Props) {
                         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                             {!!busy && (
                                 <View accessibilityLiveRegion="polite" style={[s.row, { flexWrap: 'wrap' }]}>
-                                    <ActivityIndicator color={c.live} />
-                                    <T>{busy}</T>
+                                    <Pending>{busy}</Pending>
                                 </View>
                             )}
                             {!!problem && (
@@ -587,8 +587,7 @@ export default function Computers({ request, space, origin }: Props) {
                         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                             {!!busy && (
                                 <View accessibilityLiveRegion="polite" style={[s.row, { flexWrap: 'wrap' }]}>
-                                    <ActivityIndicator color={c.live} />
-                                    <T>{busy}</T>
+                                    <Pending>{busy}</Pending>
                                 </View>
                             )}
                             {!!problem && <Problem text={problem} />}
@@ -646,7 +645,7 @@ export default function Computers({ request, space, origin }: Props) {
                                         <T kind="name">Chosen bots</T>
                                         {crewLoading ? (
                                             <View accessibilityLiveRegion="polite">
-                                                <T>Loading bots…</T>
+                                                <Pending>Loading bots…</Pending>
                                             </View>
                                         ) : crewProblem ? (
                                             <Problem

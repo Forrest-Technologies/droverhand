@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { Modal, SafeAreaView, ScrollView, TextInput, View } from 'react-native'
 import { accountProblem, minimumPassword, type RegistrationStatus } from './accountAccess'
@@ -239,6 +240,7 @@ function Credentials(props: FormProps) {
                 </View>
             )}
             {!!error && <Problem text={error} />}
+            {busy && <Pending />}
             <Button title={busy ? working : title} primary disabled={!valid || busy} press={submit} />
             <Button title={change ? 'Keep password' : 'Back to sign in'} disabled={busy}
                 press={() => change ? props.close() : props.back()} />

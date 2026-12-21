@@ -111,6 +111,17 @@ export async function checkModelManagement(context, origin, checkLayouts) {
     await search.fill('nothing-matches')
     await check('No matches. Try a different search.')
     await search.fill('long-model-path')
+    const refreshing = Promise.withResolvers()
+    await page.route('**/model-connections/' + connection.id + '/models', async route => {
+        await refreshing.promise
+        await route.fallback()
+    }, { times: 1 })
+    await button('Reload saved connections').click()
+    await text('Refreshing saved models…').waitFor()
+    assert.equal(await search.inputValue(), 'long-model-path')
+    assert.equal(await button(displayName).isDisabled(), true)
+    refreshing.resolve()
+    await star.waitFor()
     await star.press('Space')
     await page.getByRole('alert').getByText(/Couldn’t save this favorite/).waitFor()
     await checkLayouts(page, search)

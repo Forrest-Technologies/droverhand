@@ -1,5 +1,6 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, ScrollView, StyleSheet, View } from 'react-native'
+import { FlatList, ScrollView, StyleSheet, View } from 'react-native'
 import {
     failure,
     label,
@@ -58,7 +59,8 @@ export default function ProjectView({
         [error, setError] = useState(''),
         [retry, reload] = useState(0)
     const scope = { project: project.id }
-    const [ready, setReady] = useState(false)
+    const [loaded, setLoaded] = useState<{ id: string; request: Request }>()
+    const ready = loaded?.id === project.id && loaded.request === request
     const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
     const [downloading, setDownloading] = useState<string>()
     const [notice, report] = useState('')
@@ -67,7 +69,6 @@ export default function ProjectView({
 
     useEffect(() => {
         let mounted = true
-        setReady(false)
         report('')
         setLoading(true)
         setError('')
@@ -80,7 +81,7 @@ export default function ProjectView({
             .then(([current, bots, list, entries]) => {
                 if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
                 if (mounted) {
-                    setReady(true)
+                    setLoaded({ id: project.id, request })
                     set(current)
                     setCrew(bots)
                     setThreads(list)
@@ -88,7 +89,10 @@ export default function ProjectView({
                 }
             })
             .catch((e) => {
-                if (mounted) setError(failure(e))
+                if (mounted) {
+                    setLoaded(undefined)
+                    setError(failure(e))
+                }
             })
             .finally(() => {
                 if (mounted) setLoading(false)
@@ -144,8 +148,12 @@ export default function ProjectView({
         return (
             <Button
                 title={(running ? 'Cancel download of ' : 'Download ') + target.name}
-                disabled={busy && !running}
-                press={() => running ? active.current?.abort() : download(target)}
+                disabled={loading || (busy && !running)}
+                press={() => {
+                    if (!running) return download(target)
+                    active.current?.abort()
+                    report('Download cancelled.')
+                }}
             >
                 <T color={c.intent}>{running ? 'Cancel download' : 'Download'}</T>
             </Button>
@@ -161,7 +169,7 @@ export default function ProjectView({
         return (
             <Button
                 title={target ? 'Remove ' + target.name : label}
-                disabled={busy}
+                disabled={busy || loading}
                 style={{ alignSelf: 'flex-start' }}
                 press={() => review({ project: item, file: target })}
             >
@@ -268,7 +276,10 @@ export default function ProjectView({
                     </T>
                 </View>
                 {busy || loading ? (
-                    <ActivityIndicator accessibilityLabel="Loading project" color={c.live} />
+                    <View accessibilityLabel={loading ? 'Loading project' : undefined} style={{ flexShrink: 1 }}>
+                        <Pending focus={ready && loading}>{loading ? (ready ? 'Refreshing project…' : 'Loading project…') : downloading ? 'Downloading…' :
+                            draft ? 'Saving…' : adding ? 'Creating chat…' : removal ? 'Removing…' : 'Uploading…'}</Pending>
+                    </View>
                 ) : draft ? (
                     <Button
                         title="Save"
@@ -412,14 +423,14 @@ export default function ProjectView({
                                 />
                             ))}
                         </View>
-                        {!ready || loading ? null : tab === 'Chats' ? (
+                        {!ready ? null : tab === 'Chats' ? (
                             <FlatList
                                 data={threads}
                                 contentContainerStyle={s.inset}
                                 keyExtractor={(t) => t.id}
                                 ListHeaderComponent={
                                     error ? undefined : available.length ? (
-                                        <Button title="New chat" primary press={() => setAdding(true)} />
+                                        <Button title="New chat" disabled={loading} primary press={() => setAdding(true)} />
                                     ) : (
                                         <View style={s.group}>
                                             <T kind="name">No active bots for new chats</T>
@@ -446,6 +457,7 @@ export default function ProjectView({
                                                       ? 'Working'
                                                       : undefined
                                             }
+                                            disabled={loading}
                                             press={() => show(t, crew)}
                                         />
                                     )
@@ -466,7 +478,7 @@ export default function ProjectView({
                                             <Button
                                                 title="Upload file"
                                                 primary
-                                                disabled={busy}
+                                                disabled={busy || loading}
                                                 press={upload}
                                             />
                                         </View>
@@ -482,7 +494,7 @@ export default function ProjectView({
                                     }]}>
                                         <Button
                                             title={file.name}
-                                            disabled={busy}
+                                            disabled={busy || loading}
                                             style={[s.item, { flexGrow: 1, flexBasis: '50%' }]}
                                             press={() => {
                                                 report('')
@@ -507,7 +519,7 @@ export default function ProjectView({
                         ) : (
                             <ScrollView contentContainerStyle={s.inset}>
                                 {manage && (
-                                    <Button title="Edit project" primary press={() => edit(item)} />
+                                    <Button title="Edit project" disabled={loading} primary press={() => edit(item)} />
                                 )}
                                 {!!item.description && <T select>{item.description}</T>}
                                 <T kind="name">Shared instructions</T>
