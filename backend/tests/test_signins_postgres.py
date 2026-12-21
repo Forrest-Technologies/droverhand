@@ -793,7 +793,9 @@ async def test_a_sign_in_that_ends_partway_is_the_runs_error() -> None:
     )
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
+    legacy: bool,
     database: asyncpg.Connection[asyncpg.Record],
     app_pool: DatabasePool,
     monkeypatch: pytest.MonkeyPatch,
@@ -804,8 +806,10 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
     from drover.accounts.credentials import Tickets
     from drover.app import create_app
     from drover.signins import service
+    from drover.worker.execute import Runner
+    from drover.worker.runtime import Runtime
 
-    owner, member, space, _ = await _seed(database, app_pool)
+    owner, member, space, bot = await _seed(database, app_pool)
     vault = Vault([secrets.token_bytes(32)])
     tickets = Tickets([Fernet.generate_key()])
     app = create_app(app_pool, tickets, vault=vault)
@@ -825,6 +829,16 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
     connection = await ModelSignIns(app_pool, vault, DEFAULT)._store(
         attempt, OAuthTokens(secrets.token_urlsafe())
     )
+    if legacy:
+        # ModelSignIns created the plan with ModelConnection's default API-key metadata.
+        await database.execute(
+            "UPDATE model_connections SET auth_kind='api_key',credential_scope='space' WHERE id=$1",
+            connection,
+        )
+    async with await _client(app, tickets, owner) as http:
+        listed = await http.get(f"/api/spaces/{space}/model-connections")
+        plan = next(item for item in listed.json() if item["id"] == str(connection))
+        assert plan["signIn"]["status"] == "active"
     secret = await database.fetchval(
         "SELECT secret_id FROM model_connection_credentials WHERE model_connection_id=$1",
         connection,
@@ -863,6 +877,7 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
 
     server = web.Application()
     server.router.add_get("/codex/models", catalog)
+    server.router.add_post("/codex/responses", model.responses)
     runner = web.AppRunner(server)
     await runner.setup()
     try:
@@ -881,6 +896,22 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
             assert result.status_code == 200
             assert result.json()["succeeded"]
             assert result.json()["models"][0]["model"] == "example"
+            await database.execute(
+                "UPDATE bots SET model_connection_id=$1,model='example' WHERE id=$2",
+                connection,
+                bot,
+            )
+            prefix = f"/api/spaces/{space}"
+            thread = (await http.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+            sent = await http.post(f"{prefix}/threads/{thread}/messages", json={"text": "Hello?"})
+            assert sent.status_code == 202
+            assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
+            run = sent.headers["location"].rsplit("/", 1)[1]
+            assert (
+                await database.fetchval("SELECT status FROM runs WHERE id=$1::uuid", run)
+                == "completed"
+            )
+            assert model.keys == [access, access]
     finally:
         await runner.cleanup()
     with pytest.raises(ProviderError):

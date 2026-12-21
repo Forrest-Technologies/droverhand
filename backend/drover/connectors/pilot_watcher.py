@@ -30,6 +30,7 @@ from drover.connectors.pilot_plan import PilotPlanError, PilotStep, read_steps
 from drover.data import DatabasePool
 from drover.limits import Limits, Selection
 from drover.models.catalog import project
+from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
@@ -250,7 +251,7 @@ class PilotWatcher:
             view = project(catalog) if catalog else {}
             price = view.get("price")
             capabilities = view.get("capabilities")
-            sign_in = row["auth_kind"] == "sign_in"
+            sign_in = uses_sign_in(row)
             if sign_in and self._vault is None:
                 await work.commit()
                 return None

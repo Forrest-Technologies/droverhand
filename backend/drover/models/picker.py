@@ -12,7 +12,7 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.models.catalog import project
-from drover.models.connections import _KINDS
+from drover.models.connections import _KINDS, uses_sign_in
 from drover.policy import Policy
 from drover.spaces import require_space
 
@@ -96,7 +96,7 @@ async def _list(
             continue
         name = c["name"]
         kind = _KINDS_BY_ID.get(c["kind"], c["kind"])
-        needs = c["auth_kind"] == "sign_in" and c["signed"] != "active"
+        needs = uses_sign_in(c) and c["signed"] != "active"
         if not policy.offers(c["kind"]) or c["status"] == "disabled" or needs:
             why = (
                 f"Sign in to {name} before using its models."
