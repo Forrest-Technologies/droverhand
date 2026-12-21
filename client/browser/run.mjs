@@ -129,6 +129,7 @@ async function main() {
     await signIn.press('Enter')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
+    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     if (speechProof) {
         const { checkChatSpeech } = await import('./chatSpeech.mjs')
         await checkChatSpeech(page, origin)
@@ -187,7 +188,6 @@ async function main() {
     await checkWebInstall(owned.browser, built.out)
     await checkWebNotifications(owned.browser, built.out)
     await checkUnifiedPushPreferences(owned.browser, built.out)
-    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
