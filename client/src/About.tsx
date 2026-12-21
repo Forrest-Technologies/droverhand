@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Modal, Platform, SafeAreaView, ScrollView, View } from 'react-native'
+import AppInstall from './AppInstall'
 import { buildInfo, notices, platformName } from './deviceSettings'
 import { noticeBlocks } from './noticeText'
 import { useTheme } from './theme'
@@ -9,7 +10,11 @@ export default function About() {
     const [open, show] = useState(false)
     return (
         <>
-            <Row title="About" detail="Version and third-party notices" press={() => show(true)} />
+            <Row
+                title="About"
+                detail={Platform.OS === 'web' ? 'Install, updates and notices' : 'Version and third-party notices'}
+                press={() => show(true)}
+            />
             {open && <AboutScreen close={() => show(false)} />}
         </>
     )
@@ -69,6 +74,7 @@ function AboutScreen({ close }: { close: () => void }) {
                                 </>
                             )}
                         </View>
+                        <AppInstall />
                         <Button ref={opener} title="Read third-party notices" style={s.item} press={() => read(true)}>
                             <View style={s.fill}><T kind="name" color={c.intent}>Read third-party notices</T></View>
                             <Icon name="Next" color={c.intent} />
