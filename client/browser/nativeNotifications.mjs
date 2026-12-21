@@ -33,9 +33,11 @@ try {
 async function check(page, host, width, scheme) {
     page.setDefaultTimeout(5000)
     const dispatcher = "if (action === 'enableNotifications') return client.enableNotifications();"
+    const transport = 'return transport(action, args, onEvent);'
     const platform = '.notificationHost)("web", false)'
-    assert.ok(bundle.includes(dispatcher) && bundle.includes(platform))
+    assert.ok(bundle.includes(dispatcher) && bundle.includes(platform) && bundle.includes(transport))
     const app = bundle.replace(dispatcher, 'return globalThis.sampleNotifications(action);')
+        .replace(transport, `if (action === 'unifiedPushOptions') return globalThis.sampleNotifications(action); ${transport}`)
         .replace(platform, host === 'mac' ? '.notificationHost)("ios", true)' : `.notificationHost)("${host}", false)`)
     const space = { id: randomUUID(), name: 'Sample field team', kind: 'team', role: 'member', slug: 'sample' }
     const session = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample', spaces: [space] }
@@ -81,6 +83,7 @@ async function check(page, host, width, scheme) {
     })
     let response
     await page.exposeFunction('sampleNotifications', action => {
+        if (host === 'android' && action === 'unifiedPushOptions') return { distributors: [] }
         actions.push(action)
         return response.promise
     })
@@ -130,11 +133,19 @@ async function check(page, host, width, scheme) {
     await dialog.waitFor({ state: 'hidden' })
     assert.ok(await button('Notifications').evaluate(node => node === document.activeElement))
     await open({ status: 'unconfigured', problem: null })
-    await capture('unavailable', 'Unavailable in this app')
-    assert.equal(await dialog.getByRole('button').count(), 1)
+    if (host === 'android') {
+        await capture('unavailable', 'Default delivery unavailable')
+        await button('Choose a UnifiedPush app').waitFor()
+        assert.equal(await button('Turn on notifications').count(), 0)
+    } else {
+        await capture('unavailable', 'Unavailable in this app')
+        assert.equal(await dialog.getByRole('button').count(), 1)
+    }
     await use(button('Close notifications'), !keys)
     empty = false
     await page.goto('https://sample.example.test/')
+    // Navigating before Chats loads would discard the sample crew.
+    await page.getByText(bot.name, { exact: true }).first().waitFor()
     await use(button('Settings'), keys)
     await open(off)
     await capture('consent', 'Off for this account')

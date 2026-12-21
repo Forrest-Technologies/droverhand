@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
 import { Pending } from './Feedback'
 import type { Request } from './client'
 import {
@@ -8,11 +9,12 @@ import {
     notificationHost,
     notificationPreference,
     type NotificationAction,
-    type NotificationPreference,
 } from './notificationPreference'
 import type { NotificationState } from './pushHandlers'
 import { useTheme } from './theme'
 import { Button, Row, T, s } from './ui'
+
+type Intent = NotificationAction | 'chooseDistributor' | { distributor: string }
 
 const host = notificationHost(Platform.OS, Platform.OS === 'ios' && Platform.isMacCatalyst)
 const progress = {
@@ -24,7 +26,7 @@ const progress = {
 export default function Notifications({ request, crew }: { request: Request; crew?: () => void }) {
     const c = useTheme()
     const [visible, show] = useState(false)
-    const [result, setResult] = useState<NotificationPreference>()
+    const [result, setResult] = useState<DeliveryPreference>()
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
     const dismiss = useRef<React.ComponentRef<typeof View>>(null)
@@ -35,15 +37,21 @@ export default function Notifications({ request, crew }: { request: Request; cre
         }
     }, [visible, pending, result])
 
-    async function run(action: NotificationAction) {
+    async function run(intent: Intent) {
         if (busy.current) return
         busy.current = true
+        const choose = intent === 'chooseDistributor'
+        const action = typeof intent === 'object' ? 'enableNotifications' : choose ? 'notifications' : intent
         // The action button leaves the tab order while the request is pending.
         if (Platform.OS === 'web') dismiss.current?.focus()
         setPending(action)
         try {
-            const state = await request<NotificationState>(action)
-            setResult(notificationPreference(state, action, host))
+            const state = typeof intent === 'object'
+                ? await request<NotificationState>('enableUnifiedPush', intent)
+                : await request<NotificationState>(action)
+            setResult(host === 'android'
+                ? await androidNotificationPreference(request, state, action, choose)
+                : notificationPreference(state, action, host))
         } catch (error) {
             setResult(notificationFailure(action, error, host))
         } finally {
@@ -105,6 +113,7 @@ export default function Notifications({ request, crew }: { request: Request; cre
                                     ) : result && (
                                         <>
                                             <T kind="name" color={result.error ? c.error : c.ink}>{result.title}</T>
+                                            {result.delivery && <T lines={2}>{result.delivery}</T>}
                                             <T>{result.detail}</T>
                                             {result.note && <T kind="sub">{result.note}</T>}
                                             {result.privacy && <T kind="sub">{result.privacy}</T>}
@@ -117,7 +126,20 @@ export default function Notifications({ request, crew }: { request: Request; cre
                                         primary={primary}
                                         title={notificationActions[action]}
                                         style={!primary && { backgroundColor: c.card }}
-                                        press={() => run(action)}
+                                        press={() => run(result.alternative === 'default' ? 'chooseDistributor' : action)}
+                                    />
+                                )}
+                                {!pending && result?.distributors && (
+                                    <DistributorChoices
+                                        apps={result.distributors}
+                                        enable={distributor => run({ distributor })}
+                                    />
+                                )}
+                                {!pending && result?.alternative && (
+                                    <Button
+                                        title={result.alternative === 'unified'
+                                            ? 'Choose a UnifiedPush app' : 'Back to notification settings'}
+                                        press={() => run(result.alternative === 'unified' ? 'chooseDistributor' : 'notifications')}
                                     />
                                 )}
                                 {!native && check}
@@ -132,6 +154,41 @@ export default function Notifications({ request, crew }: { request: Request; cre
                     </SafeAreaView>
                 </Modal>
             )}
+        </>
+    )
+}
+
+function DistributorChoices({ apps, enable }: {
+    apps: Distributor[]
+    enable: (id: string) => void
+}) {
+    const c = useTheme()
+    const [selected, select] = useState<string>()
+    return (
+        <>
+            <View style={s.group}>
+                {apps.map(({ id, name }) => (
+                    <Button
+                        key={id}
+                        title={'Select ' + name + ' (' + id + ')'}
+                        active={id === selected}
+                        style={[s.item, { backgroundColor: id === selected ? c.over : c.card }]}
+                        press={() => select(id)}
+                    >
+                        <View style={s.fill}>
+                            <T kind="name" lines={2}>{name}</T>
+                            <T kind="mono" color={c.sub} one>{id}</T>
+                        </View>
+                        {id === selected && <T kind="sub">Selected</T>}
+                    </Button>
+                ))}
+            </View>
+            <Button
+                primary
+                title="Turn on with UnifiedPush"
+                disabled={!selected}
+                press={() => selected && enable(selected)}
+            />
         </>
     )
 }
