@@ -163,6 +163,7 @@ async function check(page, host, width, scheme) {
     await check(on)
     await disable(off)
     await button('Turn on notifications').waitFor()
+    assert.deepEqual(actions.splice(0), host === 'android' ? ['notifications'] : [])
     await enable(on)
     await capture('enabled', 'On for this account')
     await dialog.getByText(host === 'mac' ? /^Click an alert/ : /^Tap an alert/).waitFor()

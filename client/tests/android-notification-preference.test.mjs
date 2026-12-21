@@ -65,7 +65,8 @@ test('empty, unavailable and uncertain choices recover through a read only', asy
 test('an active distributor must be turned off before switching even after a block or uninstall', async () => {
     const missing = { selected: app.id, distributors: [], problem: 'Sample private error' }
     for (const options of [active, missing, new Error('Sample private error')]) {
-        const view = await render(on, options, 'notifications', true)
+        const state = options === missing ? { ...on, problem: missing.problem } : on
+        const view = await render(state, options, 'notifications', true)
         assert.equal(view.action, 'disableNotifications')
         assert.equal(view.alternative, undefined)
         assert.equal(view.distributors, undefined)
@@ -97,5 +98,19 @@ test('denial, unconfirmed changes and stale sessions never offer enrollment', as
         assert.equal(view.action, undefined)
         assert.equal(view.alternative, undefined)
         assert.equal(view.distributors, undefined)
+    }
+})
+
+test('successful removal checks Expo availability before offering another opt-in', async () => {
+    for (const fresh of [off, unconfigured, new Error('The session changed. Try again.')]) {
+        const reads = []
+        const view = await androidNotificationPreference(async action => {
+            reads.push(action)
+            if (fresh instanceof Error) throw fresh
+            return fresh
+        }, { ...off, permission: 'granted' }, 'disableNotifications', false)
+        assert.deepEqual(reads, ['notifications'])
+        assert.equal(view.action, fresh === off ? 'enableNotifications' : undefined)
+        if (fresh instanceof Error) assert.equal(view.alternative, undefined)
     }
 })

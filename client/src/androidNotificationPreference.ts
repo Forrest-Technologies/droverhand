@@ -25,10 +25,19 @@ export async function androidNotificationPreference(
     if (action === 'enableNotifications' && state.status === 'unconfigured') {
         return notificationFailure(action, undefined, 'android')
     }
+    // Removal reports the old provider’s state. Only a fresh read describes default delivery.
+    if (action === 'disableNotifications' && state.status === 'off' && !state.problem) {
+        try {
+            state = await request<NotificationState>('notifications')
+        } catch (error) {
+            return notificationFailure('notifications', error, 'android')
+        }
+    }
     const view = notificationPreference(state, action, 'android')
-    if (state.status === 'signed-out' || view.error) return view
-
     const on = state.status === 'on'
+    if (state.status === 'signed-out') return view
+    // An uninstalled distributor reports a problem while the registration is still on.
+    if (view.error && !(on && action === 'notifications')) return view
     if (!on && view.action === 'notifications') return view
     if (!on && !choose) {
         if (view.action === 'enableNotifications') {
@@ -67,6 +76,7 @@ export async function androidNotificationPreference(
                 error: true,
             }
         }
+        if (view.error) return { ...view, action: 'disableNotifications', recheck: true }
         if (problem) {
             return {
                 ...view,

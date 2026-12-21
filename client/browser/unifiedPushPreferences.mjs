@@ -71,6 +71,7 @@ async function check(page, width, scheme, app, policy) {
     let state = off, options = empty
     await page.exposeFunction('samplePush', (action, args) => {
         calls.push({ action, args })
+        if (action === 'disableNotifications' && state === unconfigured) return { ...off, permission: 'granted' }
         const result = action === 'unifiedPushOptions' ? options : state
         if (result instanceof Error) throw result
         return result
@@ -128,7 +129,7 @@ async function check(page, width, scheme, app, policy) {
     state = off
     await press(remove)
     await button(choose).waitFor()
-    expectCalls(disable)
+    expectCalls(disable, status)
 
     const loading = Promise.withResolvers()
     options = loading.promise
@@ -187,15 +188,16 @@ async function check(page, width, scheme, app, policy) {
     await press(remove)
     await capture('failure', 'Couldn’t turn notifications off')
     expectCalls(disable)
-    state = on
-    options = { ...empty, selected: second.id, problem: 'Sample private missing app' }
+    state = { ...on, problem: 'Sample private missing app' }
+    options = { ...empty, selected: second.id, problem: state.problem }
     await press(check)
     await capture('missing', 'UnifiedPush app missing')
     expectCalls(status, discover)
-    state = off
+    state = unconfigured
     await press(remove)
-    await button(choose).waitFor()
-    expectCalls(disable)
+    await capture('removed', 'Default delivery unavailable')
+    assert.equal(await button('Turn on notifications').count(), 0)
+    expectCalls(disable, status)
     options = new Error('The session changed. Try again.')
     await press(choose)
     await capture('session', 'Your session changed')
