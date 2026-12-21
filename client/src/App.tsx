@@ -29,7 +29,7 @@ import {
     type Thread,
 } from './client'
 import AppearancePanel from './AppearancePanel'
-import { useAppearance } from './useAppearance'
+import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, entryMarkSize, palette, useTheme, initial, type Choice } from './theme'
@@ -68,11 +68,13 @@ const initialStep = Platform.OS === 'web' ? 'browser' : 'connect'
 
 export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
     const scheme = useColorScheme()
+    const reducedMotion = useReducedMotion()
     const [catalog, setCatalog] = useState<Choice[]>([])
     useEffect(() => {
         call<Choice[]>('themes').then(setCatalog).catch(() => setCatalog(builtinThemes()))
     }, [])
-    const c = useMemo(() => palette(initial, catalog, scheme === 'light'), [catalog, scheme])
+    const c = useMemo(() => palette(initial, catalog, scheme === 'light', { reducedMotion }),
+        [catalog, scheme, reducedMotion])
     const [person, setPerson] = useState<Person>()
     const [address, setAddress] = useState('')
     const [serverStep, setServerStep] = useState<'browser' | 'connect' | 'checked'>(initialStep)
@@ -145,7 +147,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         <ThemedWorkspace
             key={JSON.stringify([address, person.account, space.id])}
             firstRun={!!setup?.open && space === person.spaces[0]}
-            {...{ space, person, setSpace, logout, address, catalog, scheme, passwordReset, setPasswordReset }}
+            {...{ space, person, setSpace, logout, address, catalog, scheme, reducedMotion, passwordReset, setPasswordReset }}
         />
     )
     return (
@@ -369,8 +371,9 @@ type WorkspaceProps = {
     setPasswordReset: (value: boolean) => void
     address: string
 }
-function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
+function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: WorkspaceProps & {
     catalog: Choice[]
+    reducedMotion: boolean
     scheme: ReturnType<typeof useColorScheme>
 }) {
     const { person, space } = props
@@ -388,7 +391,9 @@ function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
         }
         return response
     }, [scoped, refresh])
-    const c = palette(styles.appearance, styles.catalog, scheme === 'light')
+    const c = palette(styles.appearance, styles.catalog, scheme === 'light', {
+        ...styles.reading, reducedMotion,
+    })
     useEffect(() => { syncSystemBars(c.light) }, [c.light])
     return (
         <Theme.Provider value={c}>

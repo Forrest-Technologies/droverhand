@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { AccessibilityInfo, AppState, Image, View } from 'react-native'
+import { AppState, Image, View } from 'react-native'
+import { useTheme } from './theme'
 import { sample, sequence, type Sheet, type Pose } from './poses'
 
 type Props = { sheet: Sheet; pose: Pose; uri: string; size: number; fallback: React.ReactNode }
 export default function Sprite({ sheet, pose, uri, size, fallback }: Props) {
     const [image, set] = useState<{ width: number; height: number; uri: string }>()
-    const [paused, pause] = useState(true),
-        [reduced, reduce] = useState(true)
+    const [paused, pause] = useState(true)
     const [time, tick] = useState(0)
     useEffect(() => {
         let active = true
@@ -19,16 +19,11 @@ export default function Sprite({ sheet, pose, uri, size, fallback }: Props) {
                 if (active) set(undefined)
             },
         )
-        AccessibilityInfo.isReduceMotionEnabled().then((v) => {
-            if (active) reduce(v)
-        })
         pause(AppState.currentState !== 'active')
-        const a = AccessibilityInfo.addEventListener('reduceMotionChanged', reduce)
-        const b = AppState.addEventListener('change', (v) => pause(v !== 'active'))
+        const listener = AppState.addEventListener('change', (v) => pause(v !== 'active'))
         return () => {
             active = false
-            a.remove()
-            b.remove()
+            listener.remove()
         }
     }, [uri])
     const columns = image ? Math.floor(image.width / sheet.frameWidth) : 0
@@ -40,7 +35,8 @@ export default function Sprite({ sheet, pose, uri, size, fallback }: Props) {
                 : null,
         [sheet, pose, columns, rows],
     )
-    const play = !!selected?.loop && !paused && !reduced && size >= 24
+    const { motion } = useTheme()
+    const play = !!selected?.loop && !!motion?.breath && motion.live === 'loop' && !paused && size >= 24
     useEffect(() => {
         tick(0)
         if (!play) return
