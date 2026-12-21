@@ -127,9 +127,21 @@ echo "Building ai.droverhand.client $version_name ($version_code) with push conf
   export DROVER_UPLOAD_KEY_PASSWORD="$keystore_password"
   export DROVER_UPLOAD_KEY_ALIAS="$key_alias"
   export DROVER_UPLOAD_STORE_TYPE=PKCS12
-  ./gradlew --no-daemon :app:bundleRelease :app:assembleRelease \
-    "-Pdrover.versionCode=$version_code" \
-    "-Pdrover.versionName=$version_name"
+  build=(./gradlew --no-daemon :app:bundleRelease :app:assembleRelease
+    "-Pdrover.versionCode=$version_code" "-Pdrover.versionName=$version_name")
+  # Gradle stops resolving the entire repository after a 429. Retry only this build,
+  # before any distribution checks or Play authentication, using the same versions.
+  if ! "${build[@]}" 2>&1 | tee "$work_dir/gradle.log"; then
+    statuses=("${PIPESTATUS[@]}")
+    if (( statuses[1] != 0 )); then
+      exit "${statuses[1]}"
+    fi
+    if ! grep -Eq "Could not (GET|HEAD) 'https://repo[.]maven[.]apache[.]org/maven2/[^']+'[.] Received status code 429( |$)" "$work_dir/gradle.log"; then
+      exit "${statuses[0]}"
+    fi
+    echo "Maven Central rate limited this build. Retrying once with Google's Maven Central mirror."
+    "${build[@]}" -Pdrover.centralMirror=true --max-workers=2
+  fi
 )
 
 # Verify the bundle: release shape, push in BuildConfig, signed, SBOM, then the certificate.

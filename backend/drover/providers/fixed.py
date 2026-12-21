@@ -1,6 +1,7 @@
 """Fixed-origin OpenAI, Venice, Anthropic, and Gemini clients."""
 
 import json
+import re
 import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
@@ -209,6 +210,15 @@ def plan_default_effort(model: str, capabilities: Mapping[str, object]) -> str |
     return default
 
 
+# https://developers.openai.com/api/docs/guides/deployment-checklist
+# These API models require Responses for tools and reject the "none" effort.
+def openai_api_efforts(model: str) -> tuple[str, ...]:
+    name = re.sub(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "", model)
+    if name in {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"}:
+        return ("medium", "low", "high", "xhigh", "max")
+    return ()
+
+
 class OpenAIResponsesClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-openai"
     PIPELINE = "openai"
@@ -227,6 +237,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         breaker: CircuitBreaker | None = None,
         plan: Plan | None = None,
         default_effort: str | None = None,
+        api_efforts: tuple[str, ...] | None = None,
     ) -> None:
         if breaker is None and not retry_rate_limits:
             breaker = breaker_for("openai-plan", transport.url("/"), time.monotonic)
@@ -237,7 +248,8 @@ class OpenAIResponsesClient(FixedProviderClient):
         self._retry_rate_limits = retry_rate_limits
         # ResponsesRules: None is a key's whole wire; a plan streams every call and is shaped as it requires.
         self._plan = plan
-        self._default_effort = default_effort
+        self._api_efforts = api_efforts
+        self._default_effort = api_efforts[0] if api_efforts else default_effort
         self._summary_refused = False
         self._effort_refused = False
 
@@ -262,6 +274,8 @@ class OpenAIResponsesClient(FixedProviderClient):
             self.model, messages, options, stream=stream, summary=not self._summary_refused
         )
         effort = None if self._effort_refused else options.get("reasoning_effort")
+        if self._api_efforts is not None and effort not in self._api_efforts:
+            effort = None
         effort = effort or self._default_effort
         if effort:
             body["reasoning"] = {**_object(body.get("reasoning")), "effort": effort}
@@ -287,12 +301,32 @@ class OpenAIResponsesClient(FixedProviderClient):
                 retry.pop("reasoning")
                 if refused.field == "effort":
                     if self._default_effort == reasoning.get("effort"):
-                        self._default_effort = None
+                        self._default_effort = next(
+                            (
+                                level
+                                for level in self._api_efforts or ()
+                                if level in ("medium", "low") and level != reasoning.get("effort")
+                            ),
+                            None,
+                        )
                     if self._default_effort:
                         retry["reasoning"] = {"effort": self._default_effort}
                 elif "effort" in reasoning:
                     retry["reasoning"] = {"effort": reasoning["effort"]}
-                response = await stack.enter_async_context(super()._send(method, path, retry))
+                try:
+                    response = await stack.enter_async_context(super()._send(method, path, retry))
+                except _ReasoningRefused as final:
+                    if not self._api_efforts or final.field != "effort":
+                        raise final.failure from None
+                    first = reasoning.get("effort", "omitted")
+                    second = _object(retry.get("reasoning")).get("effort", "omitted")
+                    detail = f"OpenAI API key effort attempts: {first}, {second}."
+                    raise ProviderFailure(
+                        final.kind,
+                        f"{final.message}. {detail}",
+                        status=final.status,
+                        reason=f"{final.reason or 'reasoning_effort'}. {detail}",
+                    ) from None
             yield response
 
     async def _complete(

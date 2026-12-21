@@ -88,6 +88,8 @@ One script builds the signed, push-enabled release bundle for `ai.droverhand.cli
 
 The script fails closed. It refuses to run unless all five push values are present and well formed, the upload keystore opens with the given password, and the keystore certificate SHA-256 equals the expected one. After Gradle it checks that the bundle is a signed release for `ai.droverhand.client`, carries the push values and the requested version, and that its signature certificate SHA-256 matches again. No value is printed.
 
+If Maven Central returns HTTP 429 while Gradle downloads a dependency, the script retries the same build once with two workers and Google's Maven Central mirror for both plugins and app dependencies. The retry uses the original version code and passes through all package checks. Other errors stop the build. The script never retries a Play upload.
+
 ### Run it in CI
 
 The `android-play-internal` workflow runs automatically on every push to `develop`. It builds, signs and verifies the packages before authenticating to Google and uploading the bundle under the [Play internal policy](../../docs/architecture/05-dependencies.md#android-play-internal). The bundle is kept out of this public repository's workflow artifacts. Start a manual run with `gh workflow run android-play-internal.yml --ref develop`. The GitHub-hosted job uses the `android-play-internal` environment and needs:

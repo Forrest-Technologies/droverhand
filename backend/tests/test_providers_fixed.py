@@ -267,3 +267,21 @@ def _picture() -> bytes:
     output = BytesIO()
     Image.new("RGB", (2, 3), "blue").save(output, "PNG")
     return output.getvalue()
+
+
+@pytest.mark.parametrize("model", ["gpt-6.2-sol-2026-12-01", "gpt-6.2-astra", "gpt-6.3-astra"])
+async def test_api_models_apply_operator_limits_and_keep_compatible_hosts(model: str) -> None:
+    from drover.providers import OpenAICompatibleChatClient
+
+    async with ProviderClientFactory.create(
+        ProviderConfig("openai", model, api_key="test", allowed_efforts=frozenset({"low"}))
+    ) as client:
+        assert isinstance(client, OpenAIResponsesClient)
+        assert client._body([], {"reasoning_effort": "high"}, stream=True)["reasoning"] == {
+            "summary": "auto",
+            "effort": "low",
+        }
+    async with ProviderClientFactory.create(
+        ProviderConfig("openai_compatible", model, "https://models.example/v1", api_key="test")
+    ) as compatible:
+        assert isinstance(compatible, OpenAICompatibleChatClient)
