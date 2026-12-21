@@ -35,6 +35,29 @@ _SHARED = UUID(int=0)
 _REMEMBERED_BOTS = 4096
 _REMEMBERED_PER_BOT = 32
 _LOG = logging.getLogger(__name__)
+# Same filter as a bot's sandbox.run: a personal token is selected only for the person
+# who connected it. $1 bot, $2 space, $3 that person.
+_GRANTED = """
+SELECT jsonb_agg(jsonb_build_object(
+         'id',a.id,'host',a.host,'external_id',a.external_id,
+         'login',a.login,'access',g.access,'repositories',g.repositories,
+         'uses_token',a.token_secret_id IS NOT NULL,'secret',k.id,
+         'audience',k.audience_user_id,
+         'sealed',encode(k.ciphertext,'base64'))
+       ORDER BY a.host,a.login)
+  FROM git_access g
+  JOIN git_accounts a ON a.space_id=g.space_id AND a.id=g.git_account_id
+  LEFT JOIN secrets k ON k.space_id=a.space_id AND k.id=a.token_secret_id
+   AND k.kind='git_token'
+   AND (NOT a.token_is_personal OR a.connected_by_user_id=$3)
+   AND k.audience_user_id=CASE WHEN a.token_is_personal THEN $3
+     ELSE '00000000-0000-0000-0000-000000000000'::uuid END
+ WHERE g.bot_id=$1 AND g.space_id=$2
+"""
+
+
+class _GrantedRows(Protocol):
+    async def fetchval(self, query: str, *args: object) -> object: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +234,18 @@ class GitCommands:
                 )
             )
         return tuple(found)
+
+    async def load_granted(
+        self,
+        connection: _GrantedRows,
+        vault: Vault,
+        space: UUID,
+        bot: UUID,
+        user: UUID,
+    ) -> tuple[GrantedAccount, ...]:
+        """The accounts this bot may use for a command this person started. Asks no host."""
+        raw = await connection.fetchval(_GRANTED, bot, space, user)
+        return self.granted(vault, space, raw)
 
     async def for_command(
         self, space: UUID, bot: UUID, granted: Sequence[GrantedAccount]

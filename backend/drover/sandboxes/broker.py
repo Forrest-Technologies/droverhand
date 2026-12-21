@@ -27,6 +27,7 @@ class SandboxBroker:
             self.policy,
             space_id,
             user_id,
+            git=self.git,
         )
 
     def for_run(self, space_id: UUID, user_id: UUID) -> SandboxRuntime:
@@ -39,6 +40,7 @@ class SandboxBroker:
             space_id,
             user_id,
             of_a_run=True,
+            git=self.git,
         )
 
     async def run(

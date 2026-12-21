@@ -9,6 +9,7 @@ from starlette.responses import Response as StarletteResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.git.command import GitCommands
 from drover.http import Problem
 from drover.policy import Policy
 from drover.sandboxes.contracts import (
@@ -31,7 +32,10 @@ def sandbox_routes(
     vault: Vault,
     provider: SandboxProvider | None,
     policy: Policy,
+    git: GitCommands | None = None,
 ) -> APIRouter:
+    commands = git if git is not None else GitCommands()
+
     @asynccontextmanager
     async def held_buttons(app: FastAPI) -> AsyncIterator[None]:
         del app
@@ -54,12 +58,12 @@ def sandbox_routes(
         identity = await auth.require(request)
         if await require_space(pool, identity, space) not in {"owner", "admin"}:
             raise Problem(403)
-        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id)
+        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def member_runtime(request: Request, space: UUID) -> SandboxRuntime:
         identity = await auth.require(request)
         await require_space(pool, identity, space)
-        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id)
+        return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def answer(operation: object) -> object:
         try:
@@ -142,7 +146,9 @@ def sandbox_routes(
         request: Request, space_id: UUID, bot_id: UUID, body: SandboxInput
     ) -> None:
         identity = await auth.require(request)
-        current = SandboxRuntime(pool, vault, provider, policy, space_id, identity.user_id)
+        current = SandboxRuntime(
+            pool, vault, provider, policy, space_id, identity.user_id, git=commands
+        )
         try:
             if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
                 raise Problem(403)

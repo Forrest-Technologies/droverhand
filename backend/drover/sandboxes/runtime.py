@@ -20,7 +20,7 @@ from weakref import WeakValueDictionary
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.git.command import scrub
+from drover.git.command import GitCommandAccess, GitCommands, scrub
 from drover.policy import Policy
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS
 from drover.sandboxes.contracts import SandboxInput
@@ -277,6 +277,7 @@ class SandboxRuntime:
         holds: PointerHolds | None = None,
         *,
         of_a_run: bool = False,
+        git: GitCommands | None = None,
     ) -> None:
         self._holds = HOLDS if holds is None else holds
         # A run's work is the bot itself: it never acts on a screen with a person's button down.
@@ -287,6 +288,7 @@ class SandboxRuntime:
         self._policy = policy
         self._space = space_id
         self._user = user_id
+        self._git = git
         self._created: set[UUID] = set()
         # Each sandbox's idle time, read with its row by ``_acquire``.
         self._idles: dict[UUID, int] = {}
@@ -765,18 +767,46 @@ class SandboxRuntime:
     async def run(self, bot_id: UUID, command: str) -> dict[str, object]:
         _validate_command(command)
         timeout = min(300, _limit(self._policy.values["MaxSandboxCommandSeconds"]))
+        access, delivered = await self._person_git(bot_id)
         result = await self.execute(
             bot_id,
-            Command("/bin/bash", ("-l", "-c", command), timeout),
+            Command(
+                "/bin/bash",
+                ("-l", "-c", command),
+                timeout,
+                environment=access.environment,
+            ),
+            also=delivered,
         )
+        stdout = scrub(result.stdout, delivered, cut=result.truncated)
+        stderr = scrub(result.stderr, delivered, cut=result.truncated)
         return {
             "exitStatus": None if result.timed_out else result.exit_code,
-            "stdout": result.stdout.decode("utf-8", "replace"),
-            "stderr": result.stderr.decode("utf-8", "replace"),
+            "stdout": stdout.decode("utf-8", "replace"),
+            "stderr": stderr.decode("utf-8", "replace"),
             "truncated": result.truncated,
             "timedOut": result.timed_out,
             "newSandbox": result.new_sandbox,
         }
+
+    async def _person_git(self, bot_id: UUID) -> tuple[GitCommandAccess, tuple[str, ...]]:
+        """Git credentials for a person's command in this bot's sandbox.
+
+        Access is the bot's, read for the person who sent the command. The host is asked
+        only after that transaction has closed.
+        """
+        git = self._git
+        if git is None:
+            return GitCommandAccess(), ()
+        async with self._scope().begin() as work:
+            bot, _owner = await _bot_and_owner(work, bot_id)
+            if bot["sandbox_policy"] == "none":
+                raise SandboxRefusal(409, "This bot does not have a sandbox.")
+            granted = await git.load_granted(
+                work.connection, self._vault, self._space, bot_id, self._user
+            )
+        access = await git.for_command(self._space, bot_id, granted)
+        return access, git.delivered(self._space, bot_id)
 
     async def execute(
         self,
