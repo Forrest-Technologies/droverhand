@@ -813,3 +813,41 @@ def test_call_instructions_name_the_bot_then_its_role_then_its_rules_and_end_wit
     bare = call_instructions("Helper", "  ", None)
     assert "Bot description" not in bare and "Bot instructions" not in bare
     assert bare.endswith("separate from your identity.\n\n" + SPOKEN_REPLY_INSTRUCTION)
+
+
+def test_call_instructions_offer_the_handover_tool_to_models_without_native_delegation() -> None:
+    from drover.voice.call_work import HANDOVER_CALL_GUIDANCE, HANDOVER_TOOL
+    from drover.voice.realtime import SPOKEN_REPLY_INSTRUCTION, call_instructions
+
+    told = call_instructions(
+        "Inbox Desk",
+        "Helps triage the inbox.",
+        "Answer briefly.",
+        hands_over=True,
+        handover_tool=HANDOVER_TOOL,
+    )
+    assert HANDOVER_CALL_GUIDANCE in told
+    assert HANDOVER_TOOL in told
+    assert "Answer briefly." not in told
+    assert "conversation_show" not in told
+    assert told.endswith(SPOKEN_REPLY_INSTRUCTION)
+
+
+def test_same_connection_model_reads_the_stored_snake_case_voice_choice() -> None:
+    from drover.voice.realtime import _same_connection_model
+
+    connection = uuid4()
+    assert (
+        _same_connection_model(
+            {"connection_id": str(connection), "model": "gpt-4o-transcribe"}, connection
+        )
+        == "gpt-4o-transcribe"
+    )
+    assert (
+        _same_connection_model(
+            {"connectionId": str(connection), "model": "gpt-4o-transcribe"}, connection
+        )
+        == "gpt-4o-transcribe"
+    )
+    assert _same_connection_model({"connection_id": str(uuid4()), "model": "x"}, connection) is None
+    assert _same_connection_model(None, connection) is None

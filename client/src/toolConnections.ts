@@ -174,6 +174,12 @@ export function readSignInStart(value: unknown): SignInStart {
             // Do not include a sign-in URL in an exception.
         }
     }
+    if (result.step === 'failed' && typeof result.problem === 'string') {
+        const problem = result.problem.trim()
+        if (problem && problem.length <= 300 && !/https?:/i.test(problem) && !/[\r\n]/.test(problem)) {
+            throw new ToolConnectionProblem(problem)
+        }
+    }
     throw new ToolConnectionProblem('Couldn’t start sign-in. Check the sign-in service and try again.')
 }
 
