@@ -57,7 +57,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

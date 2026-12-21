@@ -88,7 +88,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Memory, compaction and note limits](capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Read, change, forget and restore memory notes](capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Sample in an app | No | None | [space-automation](work-packages.md#space-automation) |
 | [Sandbox policy, network, timeout, desktop and tools](capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |

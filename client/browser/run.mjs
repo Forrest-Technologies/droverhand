@@ -17,6 +17,7 @@ import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
 import { checkCharacterDesigner } from './characterDesigner.mjs'
 import { checkModelManagement } from './modelManagement.mjs'
+import { checkRoutineDeliveries } from './routineDeliveries.mjs'
 import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
@@ -174,6 +175,7 @@ async function main() {
     await checkCharacterDesigner(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
+    await checkRoutineDeliveries(owned.browser, built.out)
     await checkServiceConnections(context, origin, checkLayouts)
     await checkProjectRemoval(owned.browser, origin, await context.storageState())
     await checkFileExperience(owned.browser, origin, await context.storageState())

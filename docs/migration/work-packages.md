@@ -195,7 +195,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
-- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. The client can read deliveries and change call acceptance and limits. Screen integration is pending.
+- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.
 - [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - [Rules for every bot in a space](capabilities.md#spacerules): implemented. Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.

@@ -474,6 +474,12 @@
       "source": "client/browser/unifiedPushPreferences.mjs",
       "date": "2026-12-21"
     },
+    "routine-delivery-controls": {
+      "level": "sample",
+      "shows": "Wave 58 Chromium samples cover delivery pages, run details, pause and resume, limits and draft protection at phone and desktop widths.",
+      "source": "client/browser/routineDeliveries.mjs",
+      "date": "2026-12-21"
+    },
     "react-rich-chat": {
       "level": "sample",
       "shows": "Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work.",
@@ -3245,7 +3251,10 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": [
+        "routine-delivery-controls"
+      ],
       "botInventory": [
         "routines.call_advanced_api_only"
       ],
@@ -3260,10 +3269,14 @@
         "setRoutineCallLimit"
       ],
       "sources": [
+        "client/src/RoutineCalls.tsx",
+        "client/src/SpaceCallLimit.tsx",
+        "client/src/routineCallDetails.ts",
         "client/src/botRoutinesHandlers.ts",
         "client/src/botRoutines.ts"
       ],
       "tests": [
+        "client/tests/routine-call-details.test.mjs",
         "client/tests/bot-routine-deliveries.test.mjs",
         "backend/tests/test_schedules_postgres.py",
         "backend/tests/test_routines.py"
@@ -3274,7 +3287,7 @@
           "role": "related"
         }
       ],
-      "gap": "The client can read deliveries and change call acceptance and limits. Screen integration is pending.",
+      "gap": "Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.",
       "package": "space-automation"
     },
     {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { client } from './build.mjs'
 import { chromiumPath, loadPlaywright } from './playwright.mjs'
 
-export async function checkRoutineDeliveries(browser) {
+export async function checkRoutineDeliveries(browser, out = resolve(client, 'dist/browser')) {
     for (const width of [360, 1280]) {
         for (const colorScheme of ['dark', 'light']) {
             const context = await browser.newContext({
@@ -17,7 +17,7 @@ export async function checkRoutineDeliveries(browser) {
             })
             const page = await context.newPage()
             try {
-                await check(page, width, colorScheme)
+                await check(page, width, colorScheme, out)
                 console.log('Routine deliveries passed', width, colorScheme)
             } finally {
                 await context.close()
@@ -26,7 +26,7 @@ export async function checkRoutineDeliveries(browser) {
     }
 }
 
-async function check(page, width, mode) {
+async function check(page, width, mode, out) {
     const origin = 'https://sample.invalid'
     async function capture(state) {
         if (process.env.DROVER_PROOF_DIR)
@@ -146,8 +146,7 @@ async function check(page, width, mode) {
         if (!url.pathname.startsWith('/api/'))
             return route.fulfill({
                 path: resolve(
-                    client,
-                    'dist/browser',
+                    out,
                     url.pathname === '/' ? 'index.html' : url.pathname.slice(1),
                 ),
             })

@@ -657,12 +657,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.routine-deliveries
 
-**Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The client can read deliveries and change call acceptance and limits. Screen integration is pending.
+- Gap: Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [client/tests/bot-routine-deliveries.test.mjs](../../client/tests/bot-routine-deliveries.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py), [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
-- Current source: [client/src/botRoutinesHandlers.ts](../../client/src/botRoutinesHandlers.ts), [client/src/botRoutines.ts](../../client/src/botRoutines.ts)
+- Evidence, 2026-12-21: Wave 58 Chromium samples cover delivery pages, run details, pause and resume, limits and draft protection at phone and desktop widths. [client/browser/routineDeliveries.mjs](../../client/browser/routineDeliveries.mjs)
+- Tests: [client/tests/routine-call-details.test.mjs](../../client/tests/routine-call-details.test.mjs), [client/tests/bot-routine-deliveries.test.mjs](../../client/tests/bot-routine-deliveries.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py), [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
+- Current source: [client/src/RoutineCalls.tsx](../../client/src/RoutineCalls.tsx), [client/src/SpaceCallLimit.tsx](../../client/src/SpaceCallLimit.tsx), [client/src/routineCallDetails.ts](../../client/src/routineCallDetails.ts), [client/src/botRoutinesHandlers.ts](../../client/src/botRoutinesHandlers.ts), [client/src/botRoutines.ts](../../client/src/botRoutines.ts)
 - Server operations: `SetScheduleAcceptingCalls`, `ListScheduleDeliveries`, `SetSpaceRoutineCallLimit`
 - Client actions: `routineDeliveries`, `setRoutineAcceptingCalls`, `setRoutineCallLimit`
 - Bot settings: `routines.call_advanced_api_only`
