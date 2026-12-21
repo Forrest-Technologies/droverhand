@@ -265,11 +265,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **See work handed to another bot and open it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
+- Gap: Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.
 - Work package: [chat-cards](work-packages.md#chat-cards)
 - Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
-- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx)
+- Evidence, 2026-12-21: Wave 59 Chromium samples cover automatic history refresh, backgrounding, recovery, access loss, final outcomes, read-only cards and preserving the reader’s place. [client/browser/delegatedWork.mjs](../../client/browser/delegatedWork.mjs)
+- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [backend/tests/test_delegated_history_watch.py](../../backend/tests/test_delegated_history_watch.py), [client/tests/delegated-progress.test.mjs](../../client/tests/delegated-progress.test.mjs), [client/tests/delegated-watch.test.mjs](../../client/tests/delegated-watch.test.mjs), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx), [client/src/delegatedProgress.ts](../../client/src/delegatedProgress.ts), [client/src/delegatedWatch.ts](../../client/src/delegatedWatch.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs)
 - Old routes: `/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}`
 - Related issues: [#363](https://github.com/Forrest-Technologies/droverhand/issues/363)
@@ -657,12 +658,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.routine-deliveries
 
-**Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
+- Evidence, 2026-12-21: Wave 58 Chromium samples cover delivery pages, run details, pause and resume, limits and draft protection at phone and desktop widths. [client/browser/routineDeliveries.mjs](../../client/browser/routineDeliveries.mjs)
+- Tests: [client/tests/routine-call-details.test.mjs](../../client/tests/routine-call-details.test.mjs), [client/tests/bot-routine-deliveries.test.mjs](../../client/tests/bot-routine-deliveries.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py), [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
+- Current source: [client/src/RoutineCalls.tsx](../../client/src/RoutineCalls.tsx), [client/src/SpaceCallLimit.tsx](../../client/src/SpaceCallLimit.tsx), [client/src/routineCallDetails.ts](../../client/src/routineCallDetails.ts), [client/src/botRoutinesHandlers.ts](../../client/src/botRoutinesHandlers.ts), [client/src/botRoutines.ts](../../client/src/botRoutines.ts)
 - Server operations: `SetScheduleAcceptingCalls`, `ListScheduleDeliveries`, `SetSpaceRoutineCallLimit`
+- Client actions: `routineDeliveries`, `setRoutineAcceptingCalls`, `setRoutineCallLimit`
 - Bot settings: `routines.call_advanced_api_only`
 - Related issues: [#962](https://github.com/Forrest-Technologies/droverhand/issues/962)
 
@@ -1226,12 +1230,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.unifiedpush
 
-**Android push through UnifiedPush.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Android push through UnifiedPush.** .NET: implemented. Wave 4: missing. develop: partial. Tested: sample in an app.
 
-- Gap: The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
+- Gap: The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Settings requires turning off the active service before switching. No embedded distributor ships. Delivery with a real distributor on a device remains unverified.
 - Work package: [push](work-packages.md#push)
 - Decision: [decide-push-channels](decisions.md#decide-push-channels)
+- Evidence, 2026-12-21: Wave 60 Chromium samples exercise Expo opt-in, distributor selection, denied permission, removal and recovery in both themes at phone and desktop widths. [client/browser/unifiedPushPreferences.mjs](../../client/browser/unifiedPushPreferences.mjs)
+- Tests: [client/tests/android-notification-preference.test.mjs](../../client/tests/android-notification-preference.test.mjs), [client/tests/unified-push-actions.test.mjs](../../client/tests/unified-push-actions.test.mjs), [client/tests/androidUnifiedPushNative.test.mjs](../../client/tests/androidUnifiedPushNative.test.mjs), [client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt](../../client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt)
+- Current source: [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/src/androidNotificationPreference.ts](../../client/src/androidNotificationPreference.ts), [client/src/push/unified.ts](../../client/src/push/unified.ts), [client/src/androidUnifiedPush.ts](../../client/src/androidUnifiedPush.ts), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt)
 - Old source: [src/Shared/Android/UnifiedPushTransport.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/UnifiedPushTransport.cs), [src/Shared/Android/AndroidPushRegistration.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushRegistration.cs), [src/Shared/Android/AndroidPushSubscription.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushSubscription.cs), [src/Shared/Android/AndroidPushMessages.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushMessages.cs), [src/Shared/Android/PushDeliveryService.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/PushDeliveryService.cs), [src/Shared/Android/PushWakeFlow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/PushWakeFlow.cs), [src/Shared/Android/AndroidPushNotices.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushNotices.cs)
+- Client actions: `unifiedPushOptions`, `enableUnifiedPush`
 - Related issues: [#858](https://github.com/Forrest-Technologies/droverhand/issues/858)
 
 ### push.live-run-status

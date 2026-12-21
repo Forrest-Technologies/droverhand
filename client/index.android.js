@@ -17,6 +17,7 @@ import {
     startAndroidPush,
 } from './src/androidPush'
 import { bindExpoNative } from './src/expoNativeRegistration'
+import { createAndroidUnifiedPushHost, startAndroidUnifiedPush } from './src/androidUnifiedPush'
 import {
     androidFilesNative,
     androidHttpNative,
@@ -34,6 +35,7 @@ const live = androidLiveTransportEnabled()
 const http = live ? androidHttpNative() : undefined
 const liveFetch = live ? createAndroidStreamingFetch(http) : undefined
 const pushNative = NativeModules.DroverPush
+const unifiedPushNative = NativeModules.DroverUnifiedPush
 const voiceModule = live ? androidVoiceNative() : undefined
 const socketModule = live ? androidSocketNative() : undefined
 if (live) {
@@ -58,6 +60,7 @@ const request = createAndroidEntryTransport({
         : undefined,
     runStatus: NativeModules.DroverRunStatus ?? null,
     push: live ? androidPushOptions(pushNative, createAndroidExpoFetch(http)) : undefined,
+    unifiedPush: live ? createAndroidUnifiedPushHost(unifiedPushNative) : undefined,
     call:
         live && liveFetch
             ? createAndroidCallHost({
@@ -76,6 +79,11 @@ if (live) {
         request,
         pushNative,
         pushNative ? new NativeEventEmitter(pushNative) : undefined,
+    )
+    startAndroidUnifiedPush(
+        request,
+        unifiedPushNative,
+        unifiedPushNative ? new NativeEventEmitter(unifiedPushNative) : undefined,
     )
 }
 

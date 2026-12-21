@@ -175,7 +175,7 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 - [Give a bot a secret on a card](capabilities.md#chatsecret-input): implemented. Runs can answer a masked secret card. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations.
-- [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
+- [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.
 - [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): implemented. Verify feedback, dismissal and draft decisions with a running worker and on native devices.
 - [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): implemented. Verify suggestion visibility across member accounts and real streamed runs on native devices.
 
@@ -195,7 +195,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
-- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
+- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.
 - [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - [Rules for every bot in a space](capabilities.md#spacerules): implemented. Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
@@ -310,7 +310,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 - [Choose when a bot notifies you](capabilities.md#botsnotify): implemented. A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - [Web push in the browser](capabilities.md#pushweb): missing. Wave 48 adds opt-in registration, sign-out cleanup and authorized notification taps. Verify real delivery, existing subscriptions and Home Screen use on iPhone.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
-- [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
+- [Android push through UnifiedPush](capabilities.md#pushunifiedpush): partial. The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Settings requires turning off the active service before switching. No embedded distributor ships. Delivery with a real distributor on a device remains unverified.
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status): missing. Wave 51 adds Android run notices and simulator-only iOS Live Activities. Wire signed widget packaging, verify device privacy and per-bot mute behavior, and add desktop notices.
 
 Decide first: [Which push channels do the new apps support?](decisions.md#decide-push-channels)

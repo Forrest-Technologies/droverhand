@@ -1,11 +1,15 @@
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import {
+    acceptingCallsOf,
     afterOf,
     botIdOf,
+    callsADayOf,
     checkOf,
+    deliveryAfterOf,
     disableWrite,
     readCheck,
+    readDeliveryPage,
     readOptions,
     readPage,
     readRoutine,
@@ -13,10 +17,12 @@ import {
     readRunOnce,
     readTimeZones,
     refuseCalls,
+    requireRoutineConfirmed,
     routineIdOf,
     withoutSecret,
     writeOf,
     type BotRoutine,
+    type RoutineDeliveryCursor,
 } from './botRoutines.ts'
 
 export const botRoutineActions = [
@@ -29,6 +35,9 @@ export const botRoutineActions = [
     'checkRoutine',
     'routineOptions',
     'replaceRoutineSecret',
+    'routineDeliveries',
+    'setRoutineAcceptingCalls',
+    'setRoutineCallLimit',
     'timeZones',
     'myRoutines',
     'turnOffMyRoutine',
@@ -60,6 +69,11 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
     }
     if (action === 'spaceRoutines') {
         return listSpaceRoutines(http, afterOf(args))
+    }
+    if (action === 'setRoutineCallLimit') {
+        requireRoutineConfirmed(args, 'Confirm the space call limit first.')
+        await call(http, 'PUT', spacePath(http, '/schedules/call-limit'), { maxCallsPerDay: callsADayOf(args) })
+        return undefined
     }
     const botId = botIdOf(args)
     if (action === 'routines') {
@@ -119,7 +133,36 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
             await call(http, 'POST', botPath(http, botId, `/schedules/${encodeURIComponent(routineId)}/call-secret`)),
         )
     }
+    if (action === 'routineDeliveries') {
+        const routineId = routineIdOf(args)
+        return readDeliveryPage(
+            await call(http, 'GET', deliveriesPath(http, botId, routineId, deliveryAfterOf(args))),
+        )
+    }
+    if (action === 'setRoutineAcceptingCalls') {
+        requireRoutineConfirmed(args, 'Confirm stopping or resuming calls first.')
+        const routineId = routineIdOf(args)
+        return withoutSecret(
+            readRoutine(
+                await call(http, 'PUT', botPath(http, botId, `/schedules/${encodeURIComponent(routineId)}/accepting-calls`), {
+                    acceptingCalls: acceptingCallsOf(args),
+                }),
+                false,
+            ),
+        )
+    }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+function deliveriesPath(
+    http: ScopedHttp,
+    botId: string,
+    routineId: string,
+    after?: RoutineDeliveryCursor,
+): string {
+    const path = botPath(http, botId, `/schedules/${encodeURIComponent(routineId)}/deliveries`)
+    if (!after) return path
+    return `${path}?before=${encodeURIComponent(after.receivedAt)}&beforeId=${encodeURIComponent(after.id)}`
 }
 
 async function listSpaceRoutines(http: ScopedHttp, after?: string) {

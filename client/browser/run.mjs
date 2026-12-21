@@ -17,6 +17,7 @@ import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
 import { checkCharacterDesigner } from './characterDesigner.mjs'
 import { checkModelManagement } from './modelManagement.mjs'
+import { checkRoutineDeliveries } from './routineDeliveries.mjs'
 import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
@@ -24,10 +25,12 @@ import { checkProjectRemoval } from './projectRemoval.mjs'
 import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
+import { checkDelegatedWork } from './delegatedWork.mjs'
 import { checkRichChat } from './richChat.mjs'
 import { checkAccountAccess } from './accountAccess.mjs'
 import { checkScreenNavigation } from './screenNavigation.mjs'
 import { checkWebInstall } from './webInstall.mjs'
+import { checkUnifiedPushPreferences } from './unifiedPushPreferences.mjs'
 import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
@@ -127,6 +130,7 @@ async function main() {
     await signIn.press('Enter')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
+    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     if (speechProof) {
         const { checkChatSpeech } = await import('./chatSpeech.mjs')
         await checkChatSpeech(page, origin)
@@ -173,17 +177,19 @@ async function main() {
     await checkCharacterDesigner(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
+    await checkRoutineDeliveries(owned.browser, built.out)
     await checkServiceConnections(context, origin, checkLayouts)
     await checkProjectRemoval(owned.browser, origin, await context.storageState())
     await checkFileExperience(owned.browser, origin, await context.storageState())
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     await checkRichChat(owned.browser, origin, await context.storageState())
+    await checkDelegatedWork(owned.browser, built.out)
     await checkAccountAccess(owned.browser, origin)
     await checkScreenNavigation(owned.browser, built.out)
     await checkWebInstall(owned.browser, built.out)
     await checkWebNotifications(owned.browser, built.out)
-    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
+    await checkUnifiedPushPreferences(owned.browser, built.out)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 

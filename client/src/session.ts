@@ -236,6 +236,7 @@ export function createSession(options: ClientOptions) {
         bare = false,
         hold = false,
         pin = false,
+        headers?: Record<string, string>,
     ): Promise<HttpResult> {
         const stamp = hold ? holdNow() : null
         const bearer = anonymous ? null : await authorization(current)
@@ -254,6 +255,7 @@ export function createSession(options: ClientOptions) {
             credentials: options.mode === 'browser' ? 'include' : 'omit',
             fetch: fetchImpl,
             timeoutMs,
+            headers: allowedHeaders(headers),
         })
         if (!pin) changed(current)
         if (stamp) checkHold(stamp)
@@ -679,15 +681,27 @@ export function createSession(options: ClientOptions) {
             checkHold(stamp)
             return opened
         },
-        request(method: string, path: string, body?: unknown) {
+        request(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
             const current = origin
             if (!current) return Promise.reject(new Error('Choose a server first.'))
-            return raw(method, current, path, body, false, false, true)
+            return raw(method, current, path, body, false, false, true, false, headers)
         },
     }
 }
 
 export type Session = ReturnType<typeof createSession>
+
+function allowedHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+    if (!headers) return undefined
+    const allowed: Record<string, string> = {}
+    for (const [name, value] of Object.entries(headers)) {
+        if (name.toLowerCase() !== 'push-endpoint' || typeof value !== 'string' || !value) {
+            throw new Error('The request could not be sent.')
+        }
+        allowed['Push-Endpoint'] = value
+    }
+    return allowed
+}
 
 function readRequiresCode(value: unknown): boolean {
     const required = value && typeof value === 'object' ? (value as Record<string, unknown>).requiresCode : undefined

@@ -83,9 +83,12 @@ import { createRunWatch } from './runWatch.ts'
 import { parseOrigin } from './origin.ts'
 import {
     createExpoPush,
+    createUnifiedPush,
     createWebPush,
     type ExpoPushOptions,
     type ExpoPushState,
+    type UnifiedPushHost,
+    type UnifiedPushOptionsResult,
     type WebPushHost,
     type WebPushState,
 } from './push/index.ts'
@@ -95,6 +98,7 @@ import {
     notificationTapOpens,
     type NotificationOpen,
     type NotificationState,
+    type UnifiedPushOptionsState,
 } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError, isAbort } from './http.ts'
@@ -141,6 +145,8 @@ export type DroverClientOptions = ClientOptions & {
     /** Silence before a stream reconnects. Defaults to three 15-second heartbeats. */
     idleMs?: number
     push?: PushHostOptions
+    /** Optional UnifiedPush host. Omit on every non-Android device. Never registers at launch. */
+    unifiedPush?: UnifiedPushHost
     /** Browser Web Push host. Omit to use the page Push API. Never registers a worker. */
     webPush?: WebPushHost
     files?: HostFileOperations
@@ -159,6 +165,8 @@ export type DroverClientOptions = ClientOptions & {
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
 const pushPermissionNeeded = 'Allow notifications before registering this device.'
+const switchOffFirst = 'Turn off notifications before choosing another delivery method.'
+const unifiedUnavailable = 'UnifiedPush is not available on this host.'
 
 export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
@@ -166,14 +174,18 @@ export function createDroverClient(options: DroverClientOptions) {
     const expoPush = options.store && options.mode === 'device'
         ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
         : undefined
+    const unifiedPush = options.store && options.mode === 'device' && options.unifiedPush
+        ? createUnifiedPush({ session, store: options.store, host: options.unifiedPush })
+        : undefined
     const push = webPush ?? expoPush
     const runStatus = createRunStatus({
         session,
         native: () =>
             options.runStatus === undefined ? readRunStatusNative() : usableRunStatusNative(options.runStatus),
         async consented() {
-            if (!push) return false
             try {
+                if (unifiedPush && (await unifiedPush.consented())) return (await unifiedPush.state()).status === 'on'
+                if (!push) return false
                 return (await push.state()).status === 'on'
             } catch {
                 return false
@@ -278,7 +290,8 @@ export function createDroverClient(options: DroverClientOptions) {
         const current = session.origin
         const signed = await authenticate()
         if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
-        if (push) await push.sync().catch(() => {})
+        if (unifiedPush && (await unifiedPush.consented().catch(() => false))) await unifiedPush.sync().catch(() => {})
+        else if (push) await push.sync().catch(() => {})
         return projectPerson(signed)
     }
 
@@ -289,8 +302,9 @@ export function createDroverClient(options: DroverClientOptions) {
         async bindForAuth(address: string, email?: string) {
             const next = parseOrigin(address)
             const prior = session.person
-            if (push && prior && (next !== session.origin || (email && email.trim() !== prior.email))) {
-                await push.leave()
+            if (prior && (next !== session.origin || (email && email.trim() !== prior.email))) {
+                if (unifiedPush) await unifiedPush.leave()
+                if (push) await push.leave()
             }
             session.bind(next)
         },
@@ -627,7 +641,7 @@ export function createDroverClient(options: DroverClientOptions) {
         register: (address: string, body: Registration) => enter(() => session.register(address, body)),
         async resetPassword(address: string, body: PasswordReset) {
             const signed = await session.resetPassword(address, body)
-            if (signed && push) await push.sync().catch(() => {})
+            if (signed) await syncActivePush()
             return signed ? projectPerson(signed) : null
         },
         changePassword: (body: PasswordChange) => session.changePassword(body),
@@ -638,15 +652,20 @@ export function createDroverClient(options: DroverClientOptions) {
             enter(() => session.createFirstAccount(email, displayName, password, setupCode)),
         restore: async () => {
             const signed = await session.restore()
-            if (signed && push) await push.sync().catch(() => {})
+            if (signed) await syncActivePush()
             return signed ? projectPerson(signed) : null
         },
         chosenSpace: () => session.spaceId,
         async notificationState(): Promise<NotificationState> {
+            if (await unifiedActive()) return unifiedNotificationState()
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
             return withNative(push.state())
         },
         async enableNotifications(): Promise<NotificationState> {
+            if (await unifiedActive()) {
+                const current = await unifiedNotificationState()
+                return { ...current, problem: switchOffFirst }
+            }
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
             const generation = session.generation
             const current = await push.state()
@@ -673,16 +692,38 @@ export function createDroverClient(options: DroverClientOptions) {
             return enabled
         },
         async disableNotifications(): Promise<NotificationState> {
+            if (await unifiedActive()) {
+                const disabled = await unifiedPush!.disable()
+                await runStatus.consentChanged()
+                return disabled
+            }
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
             const disabled = await withNative(push.disable())
             await runStatus.consentChanged()
             return disabled
         },
+        async unifiedPushOptions(): Promise<UnifiedPushOptionsState> {
+            if (!unifiedPush) return { distributors: [], problem: unifiedUnavailable }
+            const result = await unifiedPush.options()
+            return projectUnifiedOptions(result)
+        },
+        async enableUnifiedPush(distributor: string): Promise<NotificationState> {
+            if (!unifiedPush) return { status: 'unconfigured', problem: unifiedUnavailable, available: false, permission: 'unavailable' }
+            if (push && (await push.state()).status === 'on') {
+                const current = await withNative(push.state())
+                return { ...current, problem: switchOffFirst }
+            }
+            const enabled = await unifiedPush.enable(distributor)
+            await runStatus.consentChanged()
+            return enabled
+        },
         async syncNotifications(): Promise<NotificationState> {
+            if (await unifiedActive()) return unifiedPush!.sync()
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
             return withNative(await push.sync())
         },
         async rotateNotifications(): Promise<NotificationState> {
+            if (await unifiedActive()) return unifiedPush!.sync()
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
             // Read the device token inside the same owner-bound queue as registration.
             return withNative(await push.sync())
@@ -692,7 +733,38 @@ export function createDroverClient(options: DroverClientOptions) {
                 if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
                 return { refreshInbox: false }
             }
-            const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
+            const unifiedPending = data === undefined && unifiedPush ? await options.unifiedPush?.readPendingWake().catch(() => undefined) : undefined
+            const payload = data === undefined
+                ? unifiedPending && typeof unifiedPending === 'object' && Object.keys(unifiedPending as object).length > 0
+                    ? unifiedPending
+                    : options.push?.readPendingWake
+                      ? await options.push.readPendingWake()
+                      : data
+                : data
+            if (unifiedPush && (await unifiedActive()) && payload && typeof payload === 'object' && 'thread' in (payload as object)) {
+                const signedIn = Boolean(session.person)
+                if (!signedIn) return { refreshInbox: false }
+                const allowed = await unifiedPush.authorize(payload)
+                if (!allowed) {
+                    await options.unifiedPush?.clearPendingWake().catch(() => {})
+                    return { refreshInbox: false }
+                }
+                await runStatus.pushArrived()
+                if (!session.spaceId) return { refreshInbox: true }
+                if (inboxListeners.size) {
+                    for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
+                    await options.unifiedPush?.clearPendingWake().catch(() => {})
+                    return { refreshInbox: true }
+                }
+                const origin = session.origin
+                const userId = session.person?.userId
+                const threads = await thisListThreads()
+                if (session.origin !== origin || session.person?.userId !== userId) {
+                    throw new Error('The session changed. Try again.')
+                }
+                await options.unifiedPush?.clearPendingWake().catch(() => {})
+                return { refreshInbox: true, threads }
+            }
             if (!push) return { refreshInbox: false }
             const signedIn = Boolean(session.person)
             if (webPush) {
@@ -726,6 +798,7 @@ export function createDroverClient(options: DroverClientOptions) {
             controls?.stop()
             const current = session.origin
             const userId = session.person?.userId
+            if (unifiedPush && userId) await unifiedPush.leave()
             if (push && userId) await push.leave()
             await session.signOut()
             if (current && userId) await local.forget(current, userId)
@@ -774,9 +847,13 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async listThreads(): Promise<Thread[]> {
             const generation = session.generation
+            const unifiedWake = unifiedPush ? await options.unifiedPush?.readPendingWake().catch(() => undefined) : undefined
             const wake = await options.push?.readPendingWake?.().catch(() => undefined)
             if (generation !== session.generation) throw new Error('The session changed. Try again.')
             const threads = await thisListThreads()
+            if (unifiedPush && unifiedWake && (await unifiedPush.authorize(unifiedWake))) {
+                await options.unifiedPush?.clearPendingWake().catch(() => {})
+            }
             if (push?.readWake(wake).refreshInbox) await options.push?.clearPendingWake?.().catch(() => {})
             if (generation !== session.generation) throw new Error('The session changed. Try again.')
             return threads
@@ -981,6 +1058,37 @@ export function createDroverClient(options: DroverClientOptions) {
         const native = await options.push?.readNativeStatus?.().catch(() => undefined)
         if (session.generation !== generation) throw new Error('The session changed. Try again.')
         return native ? { ...state, available: native.available, permission: native.permission } : state
+    }
+
+    async function unifiedActive(): Promise<boolean> {
+        if (!unifiedPush) return false
+        try {
+            return await unifiedPush.consented()
+        } catch {
+            return false
+        }
+    }
+
+    async function unifiedNotificationState(): Promise<NotificationState> {
+        const generation = session.generation
+        const state = await unifiedPush!.state()
+        if (session.generation !== generation) throw new Error('The session changed. Try again.')
+        return state
+    }
+
+    async function syncActivePush(): Promise<void> {
+        if (unifiedPush && (await unifiedPush.consented().catch(() => false))) {
+            await unifiedPush.sync().catch(() => {})
+            return
+        }
+        if (push) await push.sync().catch(() => {})
+    }
+
+    function projectUnifiedOptions(result: UnifiedPushOptionsResult): UnifiedPushOptionsState {
+        const projected: UnifiedPushOptionsState = { distributors: result.distributors }
+        if (result.selected) projected.selected = result.selected
+        if (result.problem) projected.problem = result.problem
+        return projected
     }
 
     async function openWebNotification(payload: unknown, signedIn: boolean): Promise<NotificationOpen> {

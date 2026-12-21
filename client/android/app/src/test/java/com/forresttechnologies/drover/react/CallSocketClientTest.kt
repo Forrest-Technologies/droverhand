@@ -137,19 +137,24 @@ class CallSocketClientTest {
         }
     }
 
-    @Test
+    @Test(timeOut = 10000)
     fun oversizeInboundFrameDisconnectsTheCall() {
         val server = LocalWebSocketServer()
         try {
-            server.onConnected = { _, output ->
+            server.onConnected = { input, output ->
+                // Wait for open() to return before exercising the receive limit.
+                readClientFrame(input)
                 writeServerBinaryFrame(output, ByteArray(129))
-                Thread.sleep(200)
+                while (input.read() != -1) {
+                    // The client must initiate the disconnect.
+                }
             }
             val sessions = CallSocketSessions(CallSocketClient(maxInboundFrameBytes = 128))
             sessions.open(
                 "oversize",
                 CallSocketRequest("ws://127.0.0.1:${server.port}/api/spaces/s/threads/t/call", emptyList()),
             )
+            sessions.send("oversize", "ready", null)
             assertNull(sessions.receive("oversize"))
             sessions.close("oversize")
         } finally {

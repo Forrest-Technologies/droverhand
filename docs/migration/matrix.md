@@ -88,7 +88,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Memory, compaction and note limits](capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Read, change, forget and restore memory notes](capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Sample in an app | No | None | [space-automation](work-packages.md#space-automation) |
 | [Sandbox policy, network, timeout, desktop and tools](capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
@@ -186,7 +186,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Sample in an app | No | None | [push](work-packages.md#push) |
 | [Push on iPhone and Android through Expo](capabilities.md#pushexpo) | Not applicable | Implemented | Implemented | Offline tests | Preview | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856) | [push](work-packages.md#push) |
-| [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Missing | None | No | None | [push](work-packages.md#push) |
+| [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Partial | Sample in an app | Preview | None | [push](work-packages.md#push) |
 | [Run status and actions outside the app](capabilities.md#pushlive-run-status) | Implemented | Missing | Missing | None | No | [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666) | [push](work-packages.md#push) |
 
 ## App hosts

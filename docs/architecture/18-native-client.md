@@ -126,6 +126,12 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   shortcut choice is hidden and Enter still breaks the line.
 - **Message timestamps** and **Show conversation status bar** remain device choices.
 
+### Following delegated work
+
+The shared client opens a read-only history from the handoff. While the latest page is visible and the parent reports work in progress, it reads the authorized child history once a second, with at most one request at a time. Child threads have no root active run. The parent handoff supplies the outcome and triggers one final read. The primary conversation keeps its own event stream and draft.
+
+Reading earlier pages, backgrounding the app or closing the view stops automatic refresh. Temporary failures keep the visible history and offer reload alongside bounded retries. Loss of access clears the history. Opening delegated work does not mark it seen or start a second run notification.
+
 ## Screen checks
 
 Every pull request starts the app on Android, iOS, Linux, Windows and macOS and runs one shared set of screen checks:

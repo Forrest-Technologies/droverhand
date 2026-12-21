@@ -31,6 +31,10 @@ Look rows for live avatar identity are unchanged. Wave 55 adds call renderers, w
 
 These checks use offline tests and Chromium samples. Real sandbox providers, live avatar providers, physical devices and end-to-end streaming remain unverified. A loopback WebSocket test checks PNG delivery and control. A second loopback test checks terminal input and resizing.
 
+### Wave 58 branch verification
+
+The [routine delivery sample](browser/routineDeliveries.mjs) exercises the controls for `routines.call_advanced_api_only` on this branch. Editors can page through delivery history, inspect runs, stop calls and adjust limits. Only the creator can resume calls. The space limit can be set or reset, but the API does not return the stored override. The machine-readable rows below retain the Wave 38 baseline. The sample uses simulated deliveries.
+
 ## 1. Totals
 
 | Status | Count | Meaning |

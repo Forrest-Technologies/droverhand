@@ -4,8 +4,10 @@ import { SafeAreaView, ScrollView, View } from 'react-native'
 import { actions, ConfirmationBody } from './AutomationControls'
 import type { BotRoutine, RoutinePage } from './botRoutines'
 import type { Bot, Request } from './client'
+import { useOptions } from './EditorChoices'
 import { ApiError } from './http'
 import { deviceZone, localTime, scheduleWords } from './routineSchedule'
+import SpaceCallLimit from './SpaceCallLimit'
 import { routineGroups } from './routineGroups'
 import { useTheme } from './theme'
 import { Button, Icon, Problem, Row, T, s } from './ui'
@@ -49,11 +51,16 @@ function Panel({
     const c = useTheme()
     const zone = deviceZone()
     const [rows, list] = useState<BotRoutine[]>([])
+    // Opening Settings can interrupt the initial crew load before the routine links have names.
+    const missingCrew = useOptions<Bot[]>(request, 'bots', manage && rows.length && !bots.length ? {} : null)
+    const crew = missingCrew.data ?? bots
     const [attempt, retry] = useState(0)
     const [loading, load] = useState(true)
     const [error, fail] = useState('')
     const [message, report] = useState('')
     const [expanded, expand] = useState(false)
+    const [limit, editLimit] = useState(false)
+    const guard = useRef<(() => void) | null>(null)
     const [review, ask] = useState<BotRoutine>()
     const [busy, wait] = useState(false)
     const sending = useRef(false)
@@ -110,7 +117,8 @@ function Panel({
     }
     function back() {
         if (sending.current) return
-        if (review) ask(undefined)
+        if (guard.current) guard.current()
+        else if (review) ask(undefined)
         else close()
     }
     async function turnOff() {
@@ -144,7 +152,7 @@ function Panel({
     const heading = 'Turn off this routine?'
     const describe = (item: BotRoutine) =>
         item.trigger === 'call' ? 'Starts on an incoming call' : scheduleWords(item.cron, item.timeZone)
-    const owner = (item: BotRoutine) => bots.find(bot => bot.id === item.botId)
+    const owner = (item: BotRoutine) => crew.find(bot => bot.id === item.botId)
     function row(item: BotRoutine) {
         const bot = owner(item)
         const next = item.enabled && item.trigger !== 'call' ? item.nextRunAt : null
@@ -191,12 +199,25 @@ function Panel({
     return (
         <ScreenModal
             visible
-            accessibilityLabel={review ? heading : 'Routines'}
+            accessibilityLabel={limit ? 'Daily call limit' : review ? heading : 'Routines'}
             onRequestClose={back}
             supportedOrientations={['portrait', 'landscape']}
         >
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
-                {review ? (
+                {manage && !mine && limit ? (
+                    <SpaceCallLimit
+                        space={space}
+                        bot={crew[0]?.id ?? rows[0]?.botId}
+                        guard={guard}
+                        request={request}
+                        close={() => editLimit(false)}
+                        saved={message => {
+                            editLimit(false)
+                            refresh(true)
+                            report(message)
+                        }}
+                    />
+                ) : review ? (
                     <ConfirmationBody
                         title={heading}
                         action="Confirm turn off"
@@ -242,6 +263,7 @@ function Panel({
                                 <View style={actions}>
                                     <Button title="All routines" active={!mine} press={() => choose(false)} />
                                     <Button title="Mine" active={mine} press={() => choose(true)} />
+                                    {!mine && <Button title="Set space call limit" press={() => editLimit(true)} />}
                                 </View>
                             )}
                             {mine && <T kind="sub">Only routines that run as you are shown here.</T>}
@@ -264,6 +286,7 @@ function Panel({
                                     )}
                                 </>
                             )}
+                            {missingCrew.notice}
                             {[...groups].map(([day, items]) => (
                                 <View key={day} style={s.group}>
                                     <T kind="chatName">{day}</T>

@@ -468,6 +468,24 @@
       "source": "client/browser/fileExperience.mjs",
       "date": "2026-12-20"
     },
+    "android-delivery-choice": {
+      "level": "sample",
+      "shows": "Wave 60 Chromium samples exercise Expo opt-in, distributor selection, denied permission, removal and recovery in both themes at phone and desktop widths.",
+      "source": "client/browser/unifiedPushPreferences.mjs",
+      "date": "2026-12-21"
+    },
+    "routine-delivery-controls": {
+      "level": "sample",
+      "shows": "Wave 58 Chromium samples cover delivery pages, run details, pause and resume, limits and draft protection at phone and desktop widths.",
+      "source": "client/browser/routineDeliveries.mjs",
+      "date": "2026-12-21"
+    },
+    "delegated-work-refresh": {
+      "level": "sample",
+      "shows": "Wave 59 Chromium samples cover automatic history refresh, backgrounding, recovery, access loss, final outcomes, read-only cards and preserving the reader’s place.",
+      "source": "client/browser/delegatedWork.mjs",
+      "date": "2026-12-21"
+    },
     "react-rich-chat": {
       "level": "sample",
       "shows": "Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work.",
@@ -617,7 +635,7 @@
     "decide-push-channels": {
       "status": "open",
       "title": "Which push channels do the new apps support?",
-      "detail": "Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. The UnifiedPush client and migration of existing subscriptions remain open.",
+      "detail": "Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. Wave 60 supports installed Android distributors by explicit choice. Migration of existing subscriptions remains open.",
       "sources": [
         "docs/adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md"
       ],
@@ -1912,10 +1930,15 @@
       ],
       "sources": [
         "client/src/Runs.tsx",
-        "client/src/Delegation.tsx"
+        "client/src/Delegation.tsx",
+        "client/src/delegatedProgress.ts",
+        "client/src/delegatedWatch.ts"
       ],
       "tests": [
         "backend/tests/test_delegation.py",
+        "backend/tests/test_delegated_history_watch.py",
+        "client/tests/delegated-progress.test.mjs",
+        "client/tests/delegated-watch.test.mjs",
         "client/tests/rich-chat.test.mjs"
       ],
       "issues": [
@@ -1924,10 +1947,11 @@
           "role": "related"
         }
       ],
-      "gap": "Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.",
+      "gap": "Wave 59 follows running work through authorized history reads. Earlier pages stay still. Native behavior and end-to-end updates with a real provider remain unverified.",
       "package": "chat-cards",
       "evidence": [
-        "react-rich-chat"
+        "react-rich-chat",
+        "delegated-work-refresh"
       ]
     },
     {
@@ -3239,7 +3263,10 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": [
+        "routine-delivery-controls"
+      ],
       "botInventory": [
         "routines.call_advanced_api_only"
       ],
@@ -3248,7 +3275,22 @@
         "ListScheduleDeliveries",
         "SetSpaceRoutineCallLimit"
       ],
+      "actions": [
+        "routineDeliveries",
+        "setRoutineAcceptingCalls",
+        "setRoutineCallLimit"
+      ],
+      "sources": [
+        "client/src/RoutineCalls.tsx",
+        "client/src/SpaceCallLimit.tsx",
+        "client/src/routineCallDetails.ts",
+        "client/src/botRoutinesHandlers.ts",
+        "client/src/botRoutines.ts"
+      ],
       "tests": [
+        "client/tests/routine-call-details.test.mjs",
+        "client/tests/bot-routine-deliveries.test.mjs",
+        "backend/tests/test_schedules_postgres.py",
         "backend/tests/test_routines.py"
       ],
       "issues": [
@@ -3257,7 +3299,7 @@
           "role": "related"
         }
       ],
-      "gap": "Server operations only. The old client had no screen either.",
+      "gap": "Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check.",
       "package": "space-automation"
     },
     {
@@ -5357,10 +5399,13 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "sample",
+      "evidence": [
+        "android-delivery-choice"
+      ],
       "legacySources": [
         "src/Shared/Android/UnifiedPushTransport.cs",
         "src/Shared/Android/AndroidPushRegistration.cs",
@@ -5370,13 +5415,30 @@
         "src/Shared/Android/PushWakeFlow.cs",
         "src/Shared/Android/AndroidPushNotices.cs"
       ],
+      "actions": [
+        "unifiedPushOptions",
+        "enableUnifiedPush"
+      ],
+      "sources": [
+        "client/src/Notifications.tsx",
+        "client/src/androidNotificationPreference.ts",
+        "client/src/push/unified.ts",
+        "client/src/androidUnifiedPush.ts",
+        "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt"
+      ],
+      "tests": [
+        "client/tests/android-notification-preference.test.mjs",
+        "client/tests/unified-push-actions.test.mjs",
+        "client/tests/androidUnifiedPushNative.test.mjs",
+        "client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt"
+      ],
       "issues": [
         {
           "number": 858,
           "role": "related"
         }
       ],
-      "gap": "The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.",
+      "gap": "The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Settings requires turning off the active service before switching. No embedded distributor ships. Delivery with a real distributor on a device remains unverified.",
       "package": "push",
       "decision": "decide-push-channels",
       "platforms": [
