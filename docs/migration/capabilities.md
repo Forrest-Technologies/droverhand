@@ -659,10 +659,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Routine call deliveries, pause and limits.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: The client can read deliveries and change call acceptance and limits. Screen integration is pending.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
+- Tests: [client/tests/bot-routine-deliveries.test.mjs](../../client/tests/bot-routine-deliveries.test.mjs), [backend/tests/test_schedules_postgres.py](../../backend/tests/test_schedules_postgres.py), [backend/tests/test_routines.py](../../backend/tests/test_routines.py)
+- Current source: [client/src/botRoutinesHandlers.ts](../../client/src/botRoutinesHandlers.ts), [client/src/botRoutines.ts](../../client/src/botRoutines.ts)
 - Server operations: `SetScheduleAcceptingCalls`, `ListScheduleDeliveries`, `SetSpaceRoutineCallLimit`
+- Client actions: `routineDeliveries`, `setRoutineAcceptingCalls`, `setRoutineCallLimit`
 - Bot settings: `routines.call_advanced_api_only`
 - Related issues: [#962](https://github.com/Forrest-Technologies/droverhand/issues/962)
 

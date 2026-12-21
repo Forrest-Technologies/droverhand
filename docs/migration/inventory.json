@@ -3248,7 +3248,18 @@
         "ListScheduleDeliveries",
         "SetSpaceRoutineCallLimit"
       ],
+      "actions": [
+        "routineDeliveries",
+        "setRoutineAcceptingCalls",
+        "setRoutineCallLimit"
+      ],
+      "sources": [
+        "client/src/botRoutinesHandlers.ts",
+        "client/src/botRoutines.ts"
+      ],
       "tests": [
+        "client/tests/bot-routine-deliveries.test.mjs",
+        "backend/tests/test_schedules_postgres.py",
         "backend/tests/test_routines.py"
       ],
       "issues": [
@@ -3257,7 +3268,7 @@
           "role": "related"
         }
       ],
-      "gap": "Server operations only. The old client had no screen either.",
+      "gap": "The client can read deliveries and change call acceptance and limits. Screen integration is pending.",
       "package": "space-automation"
     },
     {

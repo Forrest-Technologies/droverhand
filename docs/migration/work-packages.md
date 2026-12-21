@@ -195,7 +195,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
-- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
+- [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. The client can read deliveries and change call acceptance and limits. Screen integration is pending.
 - [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - [Rules for every bot in a space](capabilities.md#spacerules): implemented. Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
