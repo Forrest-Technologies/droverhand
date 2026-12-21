@@ -75,7 +75,7 @@ The sample server is a labeled fixture for this proof. The reduced viewport chec
 
 ## Voice calls
 
-A call starts only when requested. The page uses the signed-in session on the same origin and asks for microphone access after the call is ready. Use HTTPS or localhost. Capture uses ScriptProcessorNode and playback uses scheduled audio buffers. The host offers audio only. Leaving the page ends the call.
+A call starts only when requested. The page uses the signed-in session on the same origin and asks for microphone access after the call is ready. Use HTTPS or localhost. Capture uses ScriptProcessorNode and playback uses scheduled audio buffers. Calls start with audio. When the server authorizes a live avatar and reduced motion is off, choose **Avatar** in the expanded call to see the bot. This never requests camera access. The compact call shows the portrait. Leaving the page ends the call.
 
 The Chromium voice integration proof exercises the same static web build under `backend/drover/http.py`'s content security policy against a disposable same-origin loopback sample API, synthetic RFC 6455 WebSocket voice frames, and Chromium's fake audio capture device only (no real microphone, provider keys, external calls, or Docker):
 
@@ -90,8 +90,16 @@ What the Chromium voice integration proof checks:
 3. Permission denial (`NotAllowedError`) waits until `ready`, shows the browser site-settings sentence, and closes the WebSocket and Web Audio contexts.
 4. Cancelling while connecting closes the WebSocket and speaker without sending `hangup` or prompting for the microphone.
 5. Granted calls stream non-silent 24 kHz mono PCM16 frames from Chromium's fake audio device after `ready`, stay silent while muted without sending a `mute` frame, schedule synthetic bot PCM16 playback with real `AudioContext.currentTime` progress, send `interrupt` with mid-answer `heardMs` on `person_started`, drop stale post-interrupt captions/audio, and reset per-answer `heardMs` on follow-up speech.
-6. No avatar claims: even when `/call/capabilities` answers `{ "videoAvailable": true }`, the browser socket uses `vf=bin&va=1` only, renders no video toggle, never sends `video_on`, and acknowledges synthetic binary avatar frames without switching off audio-only.
+6. When `/call/capabilities` answers `{ "videoAvailable": false }`, the browser socket uses `vf=bin&va=1` only, renders no video toggle, never sends `video_on`, and acknowledges synthetic binary avatar frames without switching off audio-only.
 7. Hanging up and `pagehide` send `hangup`, close the WebSocket, end every `MediaStreamTrack`, close every `AudioContext`, and leave the page ready for another call with zero CSP or page errors.
+
+Run the live avatar proof with the same setup. Set `DROVER_AVATAR_SCREENSHOTS` to a directory to save the sample screens.
+
+```sh
+node client/browser/liveAvatar.mjs
+```
+
+The sample server enables video and sends JPEGs made from bundled character artwork. At 360 and 1280 px in both color schemes the proof checks opt-in, changing pixels, captions, interruption, minimizing and expanding, a stalled picture, a failed decode, recovery, audio fallback, reduced motion and hangup. It checks that the only capture request is for audio. Real provider timing and phone playback still need hardware checks.
 
 ## Recording and read-aloud
 

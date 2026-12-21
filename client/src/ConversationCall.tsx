@@ -9,14 +9,13 @@ import {
     View,
     useWindowDimensions,
 } from 'react-native'
-import type { AppleCallView } from './appleCall'
+import type { PictureState } from './call/avatarCanvas'
+import type { CallAction as Action, CallStatus as Status } from './callHandlers'
 import type { Bot, Request } from './client'
 import { LiveAvatar } from './LiveAvatar'
-import { useTheme } from './theme'
+import { callLayout as layout, useTheme } from './theme'
 import { Button, Face, Icon, T, s } from './ui'
 
-type Status = { available: boolean; videoAvailable: boolean; view: AppleCallView | null }
-type Action = 'startCall' | 'muteCall' | 'videoCall' | 'endCall' | 'callStatus'
 type Props = {
     request: Request
     thread: string
@@ -45,6 +44,7 @@ export default function ConversationCall({ request, thread, bot, header, expand 
     const [error, setError] = useState('')
     const [captions, showCaptions] = useState(true)
     const [reduced, reduce] = useState(true)
+    const [picture, setPicture] = useState<PictureState>('loading')
     const revision = useRef(0)
     const active = useRef(false)
     const focus = useRef<React.ComponentRef<typeof View>>(null)
@@ -55,13 +55,25 @@ export default function ConversationCall({ request, thread, bot, header, expand 
     const compact = mode === 'compact'
     const muted = !!view?.audio.muted
     const video = !!view?.videoRequested
-    const moving = video && status?.videoAvailable && !reduced && view?.face === 'live' && !stopped
+    const canShow = status?.videoAvailable && !reduced
+    const showing = canShow && video && pending !== 'endCall' && pending !== 'videoCall'
+    const moving = showing && view?.face === 'live' && !stopped
+    const visible = moving && (Platform.OS !== 'web' || picture === 'live')
     const state = pending === 'endCall' ? 'Hanging up…' : states[phase]
     const label = muted && phase !== 'muted' && !stopped ? state + ', mic muted' : state
     const inChat = mode === 'chat'
     useEffect(() => {
         if (!inChat && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(label)
     }, [inChat, label])
+
+    function avatarLabel() {
+        if (stopped || phase === 'connecting' || pending === 'endCall') return ''
+        if (!showing) return view?.note || 'Audio only'
+        if (view?.face === 'stalled') return 'Avatar paused. You can keep talking.'
+        if (visible) return 'Live avatar'
+        if (moving && picture === 'failed') return 'Can’t display the avatar. Audio continues.'
+        return 'Starting live avatar…'
+    }
 
     function display(next: typeof mode) {
         setMode(next)
@@ -89,10 +101,13 @@ export default function ConversationCall({ request, thread, bot, header, expand 
     useEffect(() => {
         if (inChat) return
         let current = true
+        const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', (value) => {
+            current = false
+            reduce(value)
+        })
         AccessibilityInfo.isReduceMotionEnabled().then((value) => {
             if (current) reduce(value)
         })
-        const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', reduce)
         return () => {
             current = false
             listener.remove()
@@ -197,7 +212,7 @@ export default function ConversationCall({ request, thread, bot, header, expand 
 
     const name = bot?.name
     const controls = (
-        <View style={[s.row, { justifyContent: 'center', gap: compact ? 0 : 8, flexWrap: 'wrap' }]}>
+        <View style={[s.row, { justifyContent: 'center', gap: compact ? 0 : layout.gap, flexWrap: 'wrap' }]}>
             {!stopped && phase !== 'connecting' && (
                 <>
                     <Button
@@ -221,17 +236,17 @@ export default function ConversationCall({ request, thread, bot, header, expand 
                             </T>
                         )}
                     </Button>
-                    {!compact && status?.videoAvailable && !reduced && (
+                    {!compact && canShow && (
                         <Button
-                            title={video ? 'Turn off video' : 'Turn on video'}
+                            title={video ? 'Hide live avatar' : 'Show live avatar'}
                             active={video}
                             disabled={!!pending}
                             style={[styles.action, { backgroundColor: video ? c.over : c.card }]}
                             press={() => send('videoCall', { on: !video })}
                         >
-                            <Icon name={video ? 'Camera' : 'CameraOff'} color={video ? c.live : c.ink} />
+                            <Icon name="Personal" color={video ? c.live : c.ink} />
                             <T kind="sub" color={c.ink}>
-                                {video ? 'Video off' : 'Video on'}
+                                Avatar
                             </T>
                         </Button>
                     )}
@@ -296,9 +311,10 @@ export default function ConversationCall({ request, thread, bot, header, expand 
             </View>
         )
 
-    const small = height < 500 || fontScale > 1.5
+    const small = height < layout.short || fontScale > 1.5
     const lineHeight = s.body.lineHeight * fontScale
     const captionLines = Math.max(1, Math.floor(height / (small ? 6 : 4) / lineHeight))
+    const avatarStatus = avatarLabel()
     const problem = error || view?.problem
     return (
         <View style={[s.fill, styles.stage]}>
@@ -307,6 +323,11 @@ export default function ConversationCall({ request, thread, bot, header, expand 
                     <T kind="chatName" one>
                         {name}
                     </T>
+                    {!!avatarStatus && (
+                        <View accessibilityLiveRegion="polite">
+                            <T kind="sub" color={visible ? c.live : c.sub}>{avatarStatus}</T>
+                        </View>
+                    )}
                 </View>
                 {!stopped && (
                     <Button ref={focus} title="Minimize call" press={() => display('compact')}>
@@ -319,7 +340,7 @@ export default function ConversationCall({ request, thread, bot, header, expand 
                     <Face
                         bot={bot}
                         full
-                        size={small ? 88 : Math.min(212, width / 2, height / 4)}
+                        size={small ? layout.compactFace : Math.min(layout.face, width / 2, height / 4)}
                         pose={
                             phase === 'speaking'
                                 ? 'Talking'
@@ -330,12 +351,15 @@ export default function ConversationCall({ request, thread, bot, header, expand 
                         working={
                             !stopped &&
                             !reduced &&
-                            !moving &&
+                            !video &&
                             (phase === 'thinking' || phase === 'speaking')
                         }
                     />
                     {moving && (
-                        <LiveAvatar style={[StyleSheet.absoluteFill, { backgroundColor: c.panel }]} />
+                        <LiveAvatar
+                            onPicture={setPicture}
+                            style={[StyleSheet.absoluteFill, Platform.OS !== 'web' && { backgroundColor: c.panel }]}
+                        />
                     )}
                 </View>
                 {statusLine}
@@ -345,11 +369,6 @@ export default function ConversationCall({ request, thread, bot, header, expand 
                             {problem}
                         </T>
                     </View>
-                )}
-                {!!view?.note && !stopped && (
-                    <T center kind="sub">
-                        {view.note}
-                    </T>
                 )}
                 {captions && !!(view?.personWords || view?.botWords) && (
                     <ScrollView
@@ -380,8 +399,15 @@ export default function ConversationCall({ request, thread, bot, header, expand 
 }
 
 const styles = StyleSheet.create({
-    stage: { alignSelf: 'center', width: '100%', maxWidth: 790, padding: 12, gap: 12 },
-    content: { flexGrow: 1, gap: 16, paddingBottom: 8 },
-    portrait: { flexGrow: 1, padding: 12, borderRadius: 18, overflow: 'hidden' },
-    action: { minWidth: 72, paddingHorizontal: 6, paddingVertical: 10, gap: 4 },
+    stage: { ...s.page, padding: layout.inset, gap: layout.inset },
+    content: { flexGrow: 1, gap: layout.space, paddingBottom: layout.gap },
+    portrait: { flexGrow: 1, padding: layout.inset, borderRadius: s.panel.borderRadius, overflow: 'hidden' },
+    action: {
+        flexBasis: layout.actionWidth,
+        flexGrow: 1,
+        maxWidth: layout.actionWidth + layout.space,
+        paddingHorizontal: layout.actionInset,
+        paddingVertical: layout.actionPadding,
+        gap: layout.small,
+    },
 })
