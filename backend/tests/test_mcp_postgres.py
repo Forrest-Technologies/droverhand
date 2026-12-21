@@ -972,6 +972,21 @@ async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scop
                 headers=authorization(owner),
             )
         ).status_code == 204
+        assert (
+            await client.get(
+                f"/api/spaces/{space}/tool-connections/{header_id}/tools",
+                headers=authorization(owner),
+            )
+        ).status_code == 404
+        remaining = await client.get(
+            f"/api/spaces/{space}/tool-connections",
+            headers=authorization(owner),
+        )
+        assert all(item["id"] != str(header_id) for item in remaining.json())
+        assert (
+            await database.fetchval("SELECT status FROM tool_connections WHERE id=$1", header_id)
+            == "disabled"
+        )
 
         shared = await client.post(
             f"/api/spaces/{space}/tool-connections",
@@ -1126,8 +1141,9 @@ async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scop
         )
     assert missing_public_url.status_code == 400
     assert "DROVER_PUBLIC_URL" in missing_public_url.text
-    assert not await database.fetchval(
-        "SELECT EXISTS(SELECT 1 FROM tool_connections WHERE name='Personal tools')"
+    assert (
+        await database.fetchval("SELECT status FROM tool_connections WHERE name='Personal tools'")
+        == "disabled"
     )
 
 
@@ -1612,9 +1628,20 @@ async def test_a_connection_change_closes_the_links_another_process_keeps(
             await worker.list_tools(other)
             assert server.sessions_closed == 2, "a change to trust alone keeps the link"
 
-            # The seed's recorded call would hold the tool back from removal.
-            await database.execute("DELETE FROM tool_calls WHERE id=$1", seed.tool_call)
             assert await connections.remove(seed.space, seed.user, connection)
+            assert (
+                await database.fetchval(
+                    "SELECT status FROM tool_connections WHERE id=$1", connection
+                )
+                == "disabled"
+            )
+            assert (
+                await database.fetchval("SELECT state FROM tools WHERE id=$1", seed.tool)
+                == "missing"
+            )
+            assert await database.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM tool_calls WHERE id=$1)", seed.tool_call
+            )
             await _until(lambda: server.sessions_closed == 3)
             assert [key[0] for key in worker._links] == [other.connection_id]
     finally:
@@ -1657,6 +1684,43 @@ async def test_a_change_that_rolls_back_closes_nothing(
             assert not worker._links
     finally:
         await worker.aclose()
+
+
+async def test_removing_a_used_connection_keeps_its_tool_call_history(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    vault = Vault([b"r" * 32])
+    policy = Policy.resolve(overrides={"AllowPrivateAddresses": "true"})
+    seed = await _seed_execution(database, vault)
+    connection = cast(
+        UUID,
+        await database.fetchval("SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool),
+    )
+    connections = McpConnections(app_pool, vault, policy)
+    assert await connections.remove(seed.space, seed.user, connection)
+    assert (
+        await database.fetchval("SELECT status FROM tool_connections WHERE id=$1", connection)
+        == "disabled"
+    )
+    assert await database.fetchval("SELECT state FROM tools WHERE id=$1", seed.tool) == "missing"
+    assert await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM tool_calls WHERE id=$1)", seed.tool_call
+    )
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM tool_grants WHERE tool_id=$1)", seed.tool
+    )
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM tool_connection_credentials WHERE tool_connection_id=$1)",
+        connection,
+    )
+    assert await connections.list_connections(seed.space, seed.user) == []
+    try:
+        await connections.get(seed.space, seed.user, connection)
+    except LookupError:
+        pass
+    else:
+        raise AssertionError("A removed connection was still readable.")
+    assert not await connections.remove(seed.space, seed.user, connection)
 
 
 # endregion

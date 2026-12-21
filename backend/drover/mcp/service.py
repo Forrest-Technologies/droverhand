@@ -180,7 +180,7 @@ class McpConnections:
     async def get(self, space: UUID, user: UUID, connection_id: UUID) -> dict[str, object]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT * FROM tool_connections WHERE id=$1", connection_id
+                "SELECT * FROM tool_connections WHERE id=$1 AND status<>'disabled'", connection_id
             )
             if row is None:
                 raise LookupError("Tool connection not found.")
@@ -189,7 +189,9 @@ class McpConnections:
 
     async def list_connections(self, space: UUID, user: UUID) -> list[dict[str, object]]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
-            rows = await work.connection.fetch("SELECT * FROM tool_connections ORDER BY name,id")
+            rows = await work.connection.fetch(
+                "SELECT * FROM tool_connections WHERE status<>'disabled' ORDER BY name,id"
+            )
             statuses = await _sign_in_statuses(work, rows, user)
             return [_connection_view(row, statuses.get(row["id"])) for row in rows]
 
@@ -198,7 +200,8 @@ class McpConnections:
     ) -> list[dict[str, object]]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             slug = await work.connection.fetchval(
-                "SELECT slug FROM tool_connections WHERE id=$1", connection_id
+                "SELECT slug FROM tool_connections WHERE id=$1 AND status<>'disabled'",
+                connection_id,
             )
             if not slug:
                 raise LookupError("Tool connection not found.")
@@ -265,7 +268,7 @@ class McpConnections:
             raise McpError("Tool connections are turned off on this server.")
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT * FROM tool_connections WHERE id=$1", connection_id
+                "SELECT * FROM tool_connections WHERE id=$1 AND status<>'disabled'", connection_id
             )
             if row is None:
                 raise LookupError("Tool connection not found.")
@@ -394,7 +397,7 @@ class McpConnections:
                          WHEN $3::text IS NOT NULL AND protocol_mode<>$3 THEN NULL
                          ELSE negotiated_protocol END,
                        protocol_mode=COALESCE($3,protocol_mode)
-                     WHERE id=$1 RETURNING *""",
+                     WHERE id=$1 AND status<>'disabled' RETURNING *""",
                 connection_id,
                 trust,
                 protocol_mode,
@@ -425,7 +428,8 @@ class McpConnections:
             raise ValueError("Give the connection a safe header name and value.")
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT * FROM tool_connections WHERE id=$1 AND auth_kind='header' FOR UPDATE",
+                """SELECT * FROM tool_connections
+                    WHERE id=$1 AND auth_kind='header' AND status<>'disabled' FOR UPDATE""",
                 connection_id,
             )
             if row is None:
@@ -510,7 +514,8 @@ class McpConnections:
     ) -> bool:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             connection = await work.connection.fetchrow(
-                "SELECT oauth FROM tool_connections WHERE id=$1", connection_id
+                "SELECT oauth FROM tool_connections WHERE id=$1 AND status<>'disabled'",
+                connection_id,
             )
             if connection is None:
                 return False
@@ -555,13 +560,22 @@ class McpConnections:
                 [row["id"] for row in tool_ids],
             )
             await work.connection.execute(
-                "DELETE FROM tools WHERE tool_connection_id=$1", connection_id
+                "UPDATE tools SET state='missing' WHERE tool_connection_id=$1", connection_id
             )
             await work.connection.fetchval("SELECT sys.forget_tool_credentials($1)", connection_id)
             await work.connection.execute(
                 "DELETE FROM oauth_flows WHERE tool_connection_id=$1", connection_id
             )
-            await work.connection.execute("DELETE FROM tool_connections WHERE id=$1", connection_id)
+            await work.connection.execute(
+                """UPDATE tool_connections
+                      SET status='disabled',
+                          oauth=CASE
+                            WHEN oauth IS NULL THEN NULL
+                            ELSE oauth - 'clientSecretId'
+                          END
+                    WHERE id=$1""",
+                connection_id,
+            )
             if client_secret_id is not None:
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", client_secret_id)
             await announce_change(work, connection_id)
@@ -605,7 +619,8 @@ class McpConnections:
     ) -> tuple[str, str] | None:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT * FROM tool_connections WHERE id=$1 AND auth_kind='oauth'",
+                """SELECT * FROM tool_connections
+                    WHERE id=$1 AND auth_kind='oauth' AND status<>'disabled'""",
                 connection_id,
             )
             if row is None:
