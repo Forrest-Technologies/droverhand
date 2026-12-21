@@ -129,7 +129,7 @@ jobs:
     environment: android-play-internal
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Obtain a fresh Play token to download the generated APK independently of the upload job.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +166,7 @@ jobs:
     needs: [play-internal, play-apk]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: write # Create the prerelease tag and attach the verified APK and checksum.
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
