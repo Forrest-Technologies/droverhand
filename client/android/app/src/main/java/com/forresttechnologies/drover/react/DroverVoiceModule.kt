@@ -201,13 +201,15 @@ class DroverVoiceModule(
     }
 
     @ReactMethod(isBlockingSynchronousMethod = true)
-    fun showStill() {
+    fun showStill(): Boolean {
         AndroidAvatarStore.shared.showStill()
+        return true
     }
 
     @ReactMethod(isBlockingSynchronousMethod = true)
-    fun showStalled() {
+    fun showStalled(): Boolean {
         AndroidAvatarStore.shared.showStalled()
+        return true
     }
 
     @ReactMethod(isBlockingSynchronousMethod = true)
