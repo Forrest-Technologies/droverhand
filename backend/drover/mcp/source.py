@@ -598,7 +598,8 @@ class _Use:
         seconds = stored.get("expires_in")
         if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
             stored["expires_at"] = (
-                datetime.now(UTC) + timedelta(seconds=float(min(seconds, 31_536_000)))
+                datetime.now(UTC)
+                + timedelta(seconds=float(min(seconds, oauth.MAX_TOKEN_LIFETIME_SECONDS)))
             ).isoformat()
         if own:
             stored["client_id"] = client_id

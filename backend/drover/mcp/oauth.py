@@ -14,6 +14,9 @@ import aiohttp
 
 from drover.providers.transport import SecureTransport
 
+# Some MCP servers issue a long-lived access token and no refresh grant.
+MAX_TOKEN_LIFETIME_SECONDS = 315_360_000
+
 _SCOPE = re.compile(r'(?:^|[\s,])scope=(?:"([^"]*)"|([^,\s]+))', re.IGNORECASE)
 _RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"', re.IGNORECASE)
 _INITIALIZE = {
@@ -289,7 +292,7 @@ async def refresh_tokens(
         not isinstance(seconds, (int, float))
         or isinstance(seconds, bool)
         or seconds <= 0
-        or seconds > 31_536_000
+        or seconds > MAX_TOKEN_LIFETIME_SECONDS
     ):
         raise OAuthRefreshError("The tool sign-in service returned an invalid lifetime.")
     result["expires_at"] = (datetime.now(UTC) + timedelta(seconds=float(seconds))).isoformat()

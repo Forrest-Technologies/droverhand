@@ -28,6 +28,7 @@ from drover.mcp.client import (
     ToolTransport,
 )
 from drover.mcp.names import names as model_names
+from drover.mcp.oauth import MAX_TOKEN_LIFETIME_SECONDS
 from drover.mcp.source import announce_change, forget_connection, tool_sessions
 from drover.policy import Policy
 from drover.providers.transport import outbound_host
@@ -1437,7 +1438,7 @@ def _token_expiry(tokens: dict[str, object]) -> datetime | None:
             not isinstance(seconds, (int, float))
             or isinstance(seconds, bool)
             or seconds <= 0
-            or seconds > 31_536_000
+            or seconds > MAX_TOKEN_LIFETIME_SECONDS
         ):
             raise ValueError("The sign-in tokens have an invalid lifetime.")
         return datetime.now(UTC) + timedelta(seconds=float(seconds))
