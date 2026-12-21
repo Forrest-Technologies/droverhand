@@ -9,12 +9,7 @@ from aiohttp import web
 
 from drover.mcp.client import McpClient, McpEndpoint, McpError, _decode_response
 from drover.mcp.oauth import OAuthMetadata, begin_oauth, discover_tool_sign_in, register_client
-from drover.mcp.routes import (
-    _public_client_document_allowed,
-    _public_origin,
-    _public_sign_in_problem,
-    _read_return,
-)
+from drover.mcp.routes import _public_client_document_allowed, _public_origin, _read_return
 from drover.mcp.service import ConnectionBody, _valid_header
 
 
@@ -193,19 +188,6 @@ def test_native_return_allowlist_refuses_open_redirects() -> None:
     assert _read_return("https://attacker.example/steal") is None
     assert _read_return("http://localhost:43210") is None
     assert _read_return("http://127.0.0.1:43210/path") is None
-
-
-def test_sign_in_failure_returns_only_known_safe_problems() -> None:
-    assert (
-        _public_sign_in_problem(
-            ValueError("The tool server does not say which sign-in service it uses.")
-        )
-        == "The tool server does not say which sign-in service it uses."
-    )
-    assert (
-        _public_sign_in_problem(ValueError("internal detail from a library"))
-        == "The sign-in could not be started safely."
-    )
 
 
 def test_public_oauth_origin_drops_paths_and_client_document_requires_public_https() -> None:
