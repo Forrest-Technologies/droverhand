@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
+import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.responses import Response
@@ -754,3 +756,177 @@ async def test_schedule_page_uses_stable_id_cursor_and_run_once_reports_paused_b
             trial.json()["title"]
             == "Planner is paused, so its routines do not run. Resume it first."
         )
+
+
+async def test_delivery_log_pause_and_space_cap_stay_on_loopback_http(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    member = await _add_person(database, access.space_id, "member")
+    admin = await _add_person(database, access.space_id, "admin")
+    owner = Identity(access.user_id, uuid4(), "stamp")
+    base = f"/api/spaces/{access.space_id}"
+    bot = f"{base}/bots/{bot_id}"
+    secret_marker = secrets.token_hex(16)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+
+    owner_app = _app(app_pool, owner)
+    config = uvicorn.Config(owner_app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    serve = asyncio.create_task(server.serve())
+    try:
+        for _ in range(50):
+            if server.started:
+                break
+            await asyncio.sleep(0.05)
+        assert server.started
+        async with (
+            httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as owner_client,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=_app(app_pool, member)),
+                base_url="https://member.test",
+            ) as member_client,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=_app(app_pool, admin)),
+                base_url="https://admin.test",
+            ) as admin_client,
+        ):
+            assert (
+                await member_client.put(f"{base}/schedules/call-limit", json={"maxCallsPerDay": 9})
+            ).status_code == 404
+            limited = await owner_client.put(
+                f"{base}/schedules/call-limit", json={"maxCallsPerDay": 9}
+            )
+            assert limited.status_code == 204
+            assert limited.content == b""
+            options = await owner_client.get(f"{bot}/schedules/options")
+            assert options.status_code == 200
+            assert options.json()["callsADayCap"] == 500
+
+            created = await owner_client.post(
+                f"{bot}/schedules",
+                json={
+                    "cron": None,
+                    "timeZone": None,
+                    "prompt": "Read the payload.",
+                    "threadMode": "new_thread",
+                    "enabled": True,
+                    "trigger": "call",
+                    "maxCallsPerDay": 4,
+                },
+            )
+            assert created.status_code == 201
+            call_id = UUID(created.json()["id"])
+            call_secret = created.json()["callSecret"]
+            call_path = created.json()["callPath"]
+            assert call_secret and call_path
+            listed = await owner_client.get(f"{bot}/schedules")
+            row = next(item for item in listed.json() if item["id"] == str(call_id))
+            assert row["maxCallsPerDay"] == 4
+            assert row["callsADayCap"] == 4
+            assert row["callSecret"] is None
+
+            accepted = await owner_client.post(
+                call_path,
+                headers={"X-Drover-Secret": call_secret},
+                content=f'{{"secret":"{secret_marker}"}}'.encode(),
+            )
+            assert accepted.status_code == 202
+
+            page = await owner_client.get(f"{bot}/schedules/{call_id}/deliveries")
+            assert page.status_code == 200
+            body = page.json()
+            assert body["retentionDays"] == 7
+            assert body["next"] is None
+            assert len(body["deliveries"]) == 1
+            delivery = body["deliveries"][0]
+            assert delivery["outcome"] == "started"
+            assert delivery["bodyBytes"] > 0
+            dumped = page.text
+            assert secret_marker not in dumped
+            assert call_secret not in dumped
+            assert call_path not in dumped
+            assert "body" not in delivery
+            assert "callSecret" not in delivery
+            assert "callPath" not in delivery
+
+            for index in range(30):
+                await database.execute(
+                    """INSERT INTO routine_deliveries(
+                           id,space_id,schedule_id,received_at,event_kind,delivery_id,outcome,
+                           reason,body_bytes,run_id,repeat_count)
+                       VALUES($1,$2,$3,now() - ($4 * interval '1 second'),'push',$5,'filtered',
+                              NULL,8,NULL,0)""",
+                    uuid4(),
+                    access.space_id,
+                    call_id,
+                    index + 1,
+                    f"page-{index}",
+                )
+            first = await owner_client.get(f"{bot}/schedules/{call_id}/deliveries")
+            assert first.status_code == 200
+            assert len(first.json()["deliveries"]) == 30
+            cursor = first.json()["next"]
+            assert cursor is not None
+            second = await owner_client.get(
+                f"{bot}/schedules/{call_id}/deliveries",
+                params={"before": cursor["receivedAt"], "beforeId": cursor["id"]},
+            )
+            assert second.status_code == 200
+            assert len(second.json()["deliveries"]) == 1
+            assert second.json()["next"] is None
+            half = await owner_client.get(
+                f"{bot}/schedules/{call_id}/deliveries",
+                params={"before": cursor["receivedAt"]},
+            )
+            assert half.status_code == 400
+
+            stopped = await admin_client.put(
+                f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": False}
+            )
+            assert stopped.status_code == 200
+            assert stopped.json()["acceptingCalls"] is False
+            assert stopped.json()["callSecret"] is None
+            denied = await admin_client.put(
+                f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": True}
+            )
+            assert denied.status_code == 404
+            resumed = await owner_client.put(
+                f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": True}
+            )
+            assert resumed.status_code == 200
+            assert resumed.json()["acceptingCalls"] is True
+
+            reset = await owner_client.put(
+                f"{base}/schedules/call-limit", json={"maxCallsPerDay": None}
+            )
+            assert reset.status_code == 204
+            cleared = await owner_client.put(
+                f"{bot}/schedules/{call_id}",
+                json={
+                    "cron": None,
+                    "timeZone": None,
+                    "prompt": "Read the payload.",
+                    "threadMode": "new_thread",
+                    "enabled": True,
+                    "trigger": "call",
+                    "clearMaxCallsPerDay": True,
+                },
+            )
+            assert cleared.status_code == 200
+            assert cleared.json()["maxCallsPerDay"] is None
+            assert cleared.json()["callsADayCap"] == 500
+            assert (
+                await member_client.get(f"{bot}/schedules/{call_id}/deliveries")
+            ).status_code == 404
+            assert (
+                await member_client.put(
+                    f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": False}
+                )
+            ).status_code == 404
+    finally:
+        server.should_exit = True
+        await serve

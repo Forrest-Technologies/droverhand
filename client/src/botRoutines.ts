@@ -100,6 +100,30 @@ export type RoutineRunOnce = { threadId: string; runId: string | null }
 
 export type RoutinePage = { schedules: BotRoutine[]; next: string | null }
 
+/** v1 delivery-log cursor. Pass a page's `next` back as `after`. */
+export type RoutineDeliveryCursor = { receivedAt: string; id: string }
+
+/** One call in the delivery log. The body, secret, and address are never present. */
+export type RoutineDelivery = {
+    id: string
+    receivedAt: string
+    eventKind: string | null
+    deliveryId: string | null
+    outcome: string
+    reason: string | null
+    bodyBytes: number
+    runId: string | null
+    repeatCount: number
+    lastRepeatedAt: string | null
+}
+
+/** v1 `RoutineDeliveryPage`. */
+export type RoutineDeliveryPage = {
+    deliveries: RoutineDelivery[]
+    retentionDays: number
+    next: RoutineDeliveryCursor | null
+}
+
 export type TimeZoneChoice = { id: string; offsetMinutes: number }
 
 export type RevealedSecret = { address: string; secret: string }
@@ -109,13 +133,40 @@ export function botIdOf(args: Record<string, unknown>): string {
 }
 
 export function routineIdOf(args: Record<string, unknown>): string {
-    const value = 'routine' in args ? args.routine : args.schedule
+    const value = 'routineId' in args ? args.routineId : 'routine' in args ? args.routine : args.schedule
     return idOf(value, 'Choose a routine of this bot.')
 }
 
 export function afterOf(args: Record<string, unknown>): string | undefined {
     if (args.after == null || args.after === '') return undefined
     return idOf(args.after, 'Continue from a routine of this space.')
+}
+
+export function deliveryAfterOf(args: Record<string, unknown>): RoutineDeliveryCursor | undefined {
+    if (args.after == null || args.after === '') return undefined
+    return readDeliveryCursor(args.after)
+}
+
+export function acceptingCallsOf(args: Record<string, unknown>): boolean {
+    if (typeof args.acceptingCalls !== 'boolean') {
+        throw new RoutineProblem('Choose whether the routine accepts calls.')
+    }
+    return args.acceptingCalls
+}
+
+export function callsADayOf(args: Record<string, unknown>): number | null {
+    if (!('callsADay' in args)) {
+        throw new RoutineProblem("Set a positive number of calls a day or use the server's limit.")
+    }
+    if (args.callsADay == null) return null
+    if (typeof args.callsADay !== 'number' || !Number.isInteger(args.callsADay) || args.callsADay <= 0) {
+        throw new RoutineProblem("Set a positive number of calls a day or use the server's limit.")
+    }
+    return args.callsADay
+}
+
+export function requireRoutineConfirmed(args: Record<string, unknown>, missing: string): void {
+    if (args.confirmed !== true) throw new RoutineProblem(missing)
 }
 
 export function enabledOf(args: Record<string, unknown>, fallback: boolean): boolean {
@@ -300,6 +351,46 @@ export function readPage(value: unknown): RoutinePage {
     return {
         schedules: readRoutines(record.schedules),
         next: record.next == null ? null : idField(record.next, 'next'),
+    }
+}
+
+export function readDeliveryPage(value: unknown): RoutineDeliveryPage {
+    const record = objectOf(value, 'deliveries')
+    if (!Array.isArray(record.deliveries)) throw unreadable('deliveries')
+    const retentionDays = optionalCount(record.retentionDays, 'retentionDays')
+    if (retentionDays == null) throw unreadable('retentionDays')
+    return {
+        deliveries: record.deliveries.map(readDelivery),
+        retentionDays,
+        next: record.next == null ? null : readDeliveryCursor(record.next),
+    }
+}
+
+export function readDeliveryCursor(value: unknown): RoutineDeliveryCursor {
+    const record = objectOf(value, 'delivery cursor')
+    if (typeof record.receivedAt !== 'string' || !record.receivedAt) throw unreadable('receivedAt')
+    return { receivedAt: record.receivedAt, id: idField(record.id, 'id') }
+}
+
+function readDelivery(value: unknown): RoutineDelivery {
+    const record = objectOf(value, 'delivery')
+    if (typeof record.receivedAt !== 'string' || !record.receivedAt) throw unreadable('receivedAt')
+    if (typeof record.outcome !== 'string' || !record.outcome) throw unreadable('outcome')
+    const bodyBytes = optionalCount(record.bodyBytes, 'bodyBytes')
+    const repeatCount = optionalCount(record.repeatCount, 'repeatCount')
+    if (bodyBytes == null) throw unreadable('bodyBytes')
+    if (repeatCount == null) throw unreadable('repeatCount')
+    return {
+        id: idField(record.id, 'id'),
+        receivedAt: record.receivedAt,
+        eventKind: optionalText(record.eventKind, 'eventKind'),
+        deliveryId: optionalText(record.deliveryId, 'deliveryId'),
+        outcome: record.outcome,
+        reason: optionalText(record.reason, 'reason'),
+        bodyBytes,
+        runId: record.runId == null ? null : idField(record.runId, 'runId'),
+        repeatCount,
+        lastRepeatedAt: optionalText(record.lastRepeatedAt, 'lastRepeatedAt'),
     }
 }
 
