@@ -1,6 +1,6 @@
 # 0025. A live call hands its work to a run
 
-- Status: Proposed in its pull request
+- Status: Superseded in part by 0059
 - Date: 2026-11-27
 - Source: [issue 1063](https://github.com/Forrest-Technologies/droverhand/issues/1063), [03-run-lifecycle.md](../architecture/03-run-lifecycle.md#live-calls)
 
