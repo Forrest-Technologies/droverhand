@@ -13,6 +13,7 @@ import { memoryStore } from '../src/session.ts'
 
 const runId = '33333333-3333-4333-8333-333333333333'
 const otherRun = '44444444-4444-4444-8444-444444444444'
+const botId = '55555555-5555-4555-8555-555555555555'
 const secret = 'private-reply-text-must-not-cross'
 const password = 'correct-horse-battery'
 const token = `ExponentPushToken[${'a'.repeat(22)}]`
@@ -166,6 +167,26 @@ async function serveClient(options = {}) {
         }
         if (url.pathname.startsWith('/api/push/expo/') && req.method === 'DELETE') {
             send(res, 204, '')
+            return
+        }
+        if (req.method === 'GET' && url.pathname === `/api/spaces/space-a/runs/${runId}`) {
+            send(res, 200, {
+                id: runId,
+                threadId: '66666666-6666-4666-8666-666666666666',
+                botId,
+                rootRunId: runId,
+                status: 'running',
+                attempt: 1,
+                lastEventSeq: 1,
+            })
+            return
+        }
+        if (url.pathname === `/api/spaces/space-a/bots/${botId}/notify`) {
+            if (req.method === 'PUT') {
+                send(res, 200, { notifies: payload?.notifies === true })
+                return
+            }
+            send(res, 200, { notifies: options.notifies !== false })
             return
         }
         if (options.route) {
@@ -489,6 +510,125 @@ test('turning notifications off, signing out, and changing space clear native ru
         assert.equal(native.calls.at(-1).method, 'clear')
         await client.signOut()
         assert.equal(native.calls.at(-1).method, 'clear')
+    } finally {
+        await server.close()
+    }
+})
+
+test('a muted bot never shows ongoing status, and unmuting can restore it', async () => {
+    const native = fakeNative()
+    let notifies = false
+    const status = createRunStatus({
+        session: fakeSession(),
+        native: () => native,
+        consented: async () => true,
+        botOf: async () => botId,
+        notifies: async () => notifies,
+    })
+    await status.observe(runId, 'running')
+    assert.deepEqual(native.calls, [])
+    notifies = true
+    await status.botNotifyChanged(botId, true)
+    assert.deepEqual(native.calls, [{ method: 'show', args: [runId, 'running'] }])
+    await status.botNotifyChanged(botId, false)
+    assert.deepEqual(methods(native), ['show', 'clear'])
+})
+
+test('expiry ends the surface and a repeated phase does not revive it', async () => {
+    const native = fakeNative()
+    let expire
+    const status = createRunStatus({
+        session: fakeSession(),
+        native: () => native,
+        consented: async () => true,
+        lifetimeMs: 20,
+        schedule(task) {
+            expire = task
+            return () => {
+                expire = undefined
+            }
+        },
+    })
+    await status.observe(runId, 'running')
+    expire()
+    await status.idle()
+    await status.observe(runId, 'running')
+    assert.deepEqual(methods(native), ['show', 'end'])
+    await status.observe(runId, 'waiting')
+    assert.deepEqual(methods(native), ['show', 'end', 'show'])
+})
+
+test('a wake ends the ongoing surface without exposing payload content', async () => {
+    const native = fakeNative()
+    const status = createRunStatus({
+        session: fakeSession(),
+        native: () => native,
+        consented: async () => true,
+    })
+    await status.observe(runId, 'waiting')
+    await status.pushArrived()
+    await status.observe(runId, 'waiting')
+    assert.deepEqual(methods(native), ['show', 'end'])
+    assert.equal(JSON.stringify(native.calls).includes(secret), false)
+})
+
+test('watching a muted bot never reports native status', async () => {
+    const native = fakeNative()
+    const server = await serveClient({
+        notifies: false,
+        async route(req, res, url) {
+            if (url.pathname === `/api/spaces/space-a/runs/${runId}/events`) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                res.write(frame(1, 'run.started', { status: 'running' }))
+                res.write(frame(2, 'run.completed', { status: 'completed', reason: secret }))
+                res.end()
+                return true
+            }
+            return false
+        },
+    })
+    try {
+        const client = await signedInClient(server, { runStatus: native })
+        await client.enableNotifications()
+        await client.watchRun(runId, new AbortController().signal, () => {})
+        assert.deepEqual(
+            native.calls.filter((call) => call.method === 'show'),
+            [],
+        )
+        assert.equal(JSON.stringify(native.calls).includes(secret), false)
+    } finally {
+        await server.close()
+    }
+})
+
+test('muting the watched bot clears an ongoing surface', async () => {
+    const native = fakeNative()
+    let opened
+    const ready = new Promise((resolve) => {
+        opened = resolve
+    })
+    const server = await serveClient({
+        async route(req, res, url) {
+            if (url.pathname.endsWith(`/runs/${runId}/events`)) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                res.write(frame(1, 'run.started', { status: 'running' }))
+                opened()
+                return true
+            }
+            return false
+        },
+    })
+    try {
+        const client = await signedInClient(server, { runStatus: native })
+        await client.enableNotifications()
+        const watching = new AbortController()
+        const pending = client.watchRun(runId, watching.signal, () => {})
+        await ready
+        await waitFor(() => native.calls.some((call) => call.method === 'show'))
+        await client.botNotify('setBotNotify', { bot: botId, notifies: false })
+        assert.equal(native.calls.at(-1).method, 'clear')
+        watching.abort()
+        await pending.catch(() => {})
     } finally {
         await server.close()
     }

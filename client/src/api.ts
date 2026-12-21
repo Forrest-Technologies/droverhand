@@ -83,7 +83,13 @@ import {
     type WebPushHost,
     type WebPushState,
 } from './push/index.ts'
-import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
+import { isUuid } from './chatCards.ts'
+import {
+    notificationTapDismissed,
+    notificationTapOpens,
+    type NotificationOpen,
+    type NotificationState,
+} from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError, isAbort } from './http.ts'
 import { createRunStatus, usableRunStatusNative, type RunStatusNative } from './runStatus.ts'
@@ -160,6 +166,25 @@ export function createDroverClient(options: DroverClientOptions) {
             } catch {
                 return false
             }
+        },
+        async botOf(runId: string) {
+            if (!session.spaceId || !isUuid(runId)) return undefined
+            try {
+                const result = await session.request(
+                    'GET',
+                    `/api/spaces/${encodeURIComponent(session.spaceId)}/runs/${encodeURIComponent(runId)}`,
+                )
+                const record = result.value
+                if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined
+                const botId = (record as { botId?: unknown }).botId
+                return typeof botId === 'string' && isUuid(botId) ? botId : undefined
+            } catch {
+                return undefined
+            }
+        },
+        async notifies(botId: string) {
+            const setting = await handleBotNotify(scopedHttp(), 'botNotify', { bot: botId })
+            return setting.notifies
         },
     })
     const local = createLocalStore(options.store)
@@ -415,7 +440,12 @@ export function createDroverClient(options: DroverClientOptions) {
         async botNotify(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation
             try {
-                return await handleBotNotify(scopedHttp(), action, args)
+                const setting = await handleBotNotify(scopedHttp(), action, args)
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                if (action === 'setBotNotify' && typeof args.bot === 'string') {
+                    await runStatus.botNotifyChanged(args.bot, setting.notifies)
+                }
+                return setting
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
@@ -604,17 +634,26 @@ export function createDroverClient(options: DroverClientOptions) {
             // Read the device token inside the same owner-bound queue as registration.
             return withNative(await push.sync())
         },
-        async openNotification(data?: unknown): Promise<NotificationOpen> {
+        async openNotification(data?: unknown, action?: unknown): Promise<NotificationOpen> {
+            if (notificationTapDismissed(action) || !notificationTapOpens(action)) {
+                if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
+                return { refreshInbox: false }
+            }
             const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
             if (!push) return { refreshInbox: false }
             const signedIn = Boolean(session.person)
-            if (webPush) return openWebNotification(payload, signedIn)
+            if (webPush) {
+                const opened = await openWebNotification(payload, signedIn)
+                if (opened.refreshInbox) await runStatus.pushArrived()
+                return opened
+            }
             const decision = push.readWake(payload)
             if (!signedIn) return { refreshInbox: false }
             if (!decision.refreshInbox) {
                 if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
                 return { refreshInbox: false }
             }
+            await runStatus.pushArrived()
             if (!session.spaceId) return { refreshInbox: true }
             // The active inbox owns the refresh. Keep the native wake until its read succeeds.
             if (inboxListeners.size) {

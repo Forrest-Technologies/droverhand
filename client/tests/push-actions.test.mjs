@@ -306,6 +306,53 @@ test('resume sync refreshes an opted-in registration and ignores a later account
     }
 })
 
+test('notification actions never send, grant, or follow untrusted targets', async () => {
+    const server = await servePush()
+    try {
+        const store = memoryStore()
+        const push = hostPush()
+        const request = transport(store, push)
+        await request('login', { address: server.origin, email: user.email, password })
+        const scope = { account: user.email, space: 'space-a' }
+        const dismissed = await request('openNotification', {
+            ...scope,
+            action: 'dismiss',
+            data: { kind: 'wake', url: 'https://evil.example/phish', reply: secretText() },
+        })
+        assert.deepEqual(dismissed, { refreshInbox: false })
+        const unknown = await request('openNotification', {
+            ...scope,
+            action: 'grant',
+            data: { kind: 'wake', tool: 'shell', url: 'https://evil.example/phish' },
+        })
+        assert.deepEqual(unknown, { refreshInbox: false })
+        const reviewed = await request('openNotification', {
+            ...scope,
+            action: 'reply',
+            data: {
+                kind: 'wake',
+                url: 'https://evil.example/phish',
+                thread: 'thread-1',
+                reply: secretText(),
+                approve: true,
+            },
+        })
+        assert.equal(reviewed.refreshInbox, true)
+        assert.equal('url' in reviewed, false)
+        assert.equal('reply' in reviewed, false)
+        assert.equal(
+            server.seen.some((item) => item.method === 'POST' && /messages|approve|grant|tools/.test(item.path)),
+            false,
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+function secretText() {
+    return 'private-reply-text-must-not-cross'
+}
+
 test('notification taps refresh the inbox and ignore untrusted targets', async () => {
     const server = await servePush()
     try {

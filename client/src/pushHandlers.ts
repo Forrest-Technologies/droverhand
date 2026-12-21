@@ -24,6 +24,23 @@ export type NotificationOpen = {
     path?: string
 }
 
+/** Actions that may open the app. None of them send, grant, or expose content. */
+const reviewActions = new Set(['open', 'review', 'reply', 'approve', 'deny', 'react'])
+
 export function isPushAction(action: string): action is PushAction {
     return (pushActions as readonly string[]).includes(action)
+}
+
+/**
+ * Notification actions are untrusted. A missing action is a tap. Dismiss and
+ * unknown actions do nothing. Reply, approve, deny, and react only open the
+ * signed-in app through `openNotification`.
+ */
+export function notificationTapOpens(action: unknown): boolean {
+    if (action === undefined || action === null || action === '') return true
+    return typeof action === 'string' && reviewActions.has(action)
+}
+
+export function notificationTapDismissed(action: unknown): boolean {
+    return action === 'dismiss'
 }

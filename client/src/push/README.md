@@ -15,7 +15,7 @@ Preferences calls the first three actions through the workspace request. The hos
 | `disableNotifications` | Turn notifications off | Revokes the installation while the session can still authenticate |
 | `syncNotifications` | After restore, refresh a registration this account already opted into | No-op without consent. Never prompts |
 | `rotateNotifications` | The platform issued a new token | Re-registers only when this origin and user already opted in |
-| `openNotification` | A notification was tapped | `{ refreshInbox: true }` lists the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored |
+| `openNotification` | A notification was tapped | `{ refreshInbox: true }` lists the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored. `action` may be `open`, `review`, `reply`, `approve`, `deny`, `react`, or `dismiss`. Dismiss and unknown actions do nothing. Every other action only opens the signed-in app. None of them send, grant, or expose content |
 
 `resume` and `login` already call restore sync. A cold-start tap stays pending until the first successful authenticated inbox read. An active inbox receives a change signal and refreshes through its existing subscription. Do not open a URL, thread, or other target named by the notification.
 

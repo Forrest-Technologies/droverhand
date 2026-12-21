@@ -396,10 +396,11 @@ async function dispatchPush(
     if (action === 'syncNotifications') return client.syncNotifications()
     if (action === 'rotateNotifications') return client.rotateNotifications()
     if (action === 'openNotification') {
+        // Host workspace only. Payload account, space, URL, thread, and reply text never switch or send.
         if (typeof args.account === 'string' && typeof args.space === 'string') {
             client.useSpace(args.account, args.space)
         }
-        return client.openNotification(args.data)
+        return client.openNotification(args.data, args.action)
     }
     // A stale Preferences request must never switch the active workspace.
     if (args.account !== undefined || args.space !== undefined) {
