@@ -134,14 +134,18 @@ def browser_schema_for(
     pilot_schema: Mapping[str, object] | None,
     *,
     fast_ready: bool,
+    vision: bool = True,
 ) -> dict[str, object]:
     schema = copy.deepcopy(dict(base_schema))
     properties = _object(schema.get("properties"))
     computer = _object(properties.get("computer"))
-    computer["enum"] = list(names)
+    computer["enum"] = list(dict.fromkeys(names))
+    properties.pop("question", None)
+    action = _object(properties.get("action"))
+    enum = action.get("enum")
+    if not vision and isinstance(enum, list) and "screenshot" in enum:
+        enum.remove("screenshot")
     if fast_ready and pilot_schema is not None:
-        action = _object(properties.get("action"))
-        enum = action.get("enum")
         if not isinstance(enum, list):
             enum = []
             action["enum"] = enum

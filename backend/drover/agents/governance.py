@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, cast, runtime_checkable
 
 from agent_framework import (
@@ -65,6 +65,7 @@ class ToolCallDecision:
 class ToolOutcome:
     result: JsonValue
     is_error: bool = False
+    picture: tuple[bytes, str] | None = field(default=None, repr=False)
 
 
 # The model is sent a tool's result itself, and a failure as {"error": reason} (ToolGate.cs,
@@ -78,12 +79,21 @@ ERROR_PROPERTY = "drover_is_error"
 class ToolOutcomes:
     """Whether each of this run's tool results is a failure, by call id (RunContext.WasError)."""
 
-    __slots__ = ("_errors",)
+    __slots__ = ("_errors", "_pictures")
 
     def __init__(self) -> None:
         self._errors: dict[str, bool] = {}
+        self._pictures: dict[str, tuple[bytes, str]] = {}
 
-    def record(self, call_id: str, is_error: bool) -> None:
+    def take_pictures(self) -> dict[str, tuple[bytes, str]]:
+        pictures, self._pictures = self._pictures, {}
+        return pictures
+
+    def record(
+        self, call_id: str, is_error: bool, picture: tuple[bytes, str] | None = None
+    ) -> None:
+        if picture and not is_error:
+            self._pictures[call_id] = picture
         self._errors[call_id] = is_error
 
     def known(self, call_id: str | None) -> bool | None:
@@ -343,9 +353,7 @@ class ToolGate(FunctionMiddleware):
         self._finish(
             context,
             call_id,
-            ToolOutcome(
-                cast("JsonValue", redact_json(outcome.result, self._secrets)), outcome.is_error
-            ),
+            replace(outcome, result=cast("JsonValue", redact_json(outcome.result, self._secrets))),
         )
 
     def _finish(
@@ -353,7 +361,7 @@ class ToolGate(FunctionMiddleware):
     ) -> None:
         """The model is sent the result; whether it failed is recorded beside it (Finish)."""
         if call_id is not None:
-            self.outcomes.record(call_id, outcome.is_error)
+            self.outcomes.record(call_id, outcome.is_error, outcome.picture)
         context.result = model_text(outcome.result)
 
 

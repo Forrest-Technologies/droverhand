@@ -577,3 +577,32 @@ async def test_a_settled_call_is_given_as_its_row_says_and_answered_when_nothing
         ("a", '{"error":"Stopped."}'),
     ]
     assert seen[3].contents[0].additional_properties == {ERROR_PROPERTY: True}
+
+
+async def test_tool_frame_only_reaches_the_next_model_call() -> None:
+    from drover.agents.fitting import FitOptions
+
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("frame", "lookup", arguments={"query": "capture"})],
+            [Content.from_function_call("next", "lookup", arguments={"query": "read"})],
+            [Content.from_text("OK")],
+        ]
+    )
+
+    class Capture(_Governor):
+        async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+            if request.call_id == "frame":
+                return ToolOutcome({"width": 1}, picture=(b"sample", "image/png"))
+            return ToolOutcome({"text": "ok"})
+
+    request = replace(_request(tools=[_tool()]), fit=FitOptions("run-1"))
+    sessions = MemorySessionStore()
+    history = MemoryCanonicalHistory()
+    events = await _collect(AgentRuntime(), request, client, Capture(), sessions, history)
+    assert [
+        [c.uri for m in turn for c in m.contents if c.type == "data"] for turn in client.requests
+    ] == [[], ["data:image/png;base64,c2FtcGxl"], []]
+    assert "c2FtcGxl" not in repr(
+        (events, await sessions.load(request.session_key), await history.load())
+    )

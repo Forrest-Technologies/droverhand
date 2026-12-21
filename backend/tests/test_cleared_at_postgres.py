@@ -284,3 +284,32 @@ async def test_the_reply_quotes_the_latest_reply_to_call_that_names_a_message(
         )
         assert [part["type"] for part in parts] == ["quote", "text"]
         assert parts[0]["message_id"] == await chosen()
+
+
+async def test_ask_rule_only_holds_the_matching_call(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        await database.execute(
+            """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,conditions)
+               VALUES(gen_random_uuid(),$1,$2,'Review UTC',true,0,'before_tool','ask',$3::jsonb)""",
+            world.space,
+            UUID(world.bot),
+            json.dumps([{"kind": "text_contains", "entries": ["UTC"]}]),
+        )
+        world.reply[0] = _script(
+            _calls(("clear", "time_now", {"time_zone": "Europe/Paris"})),
+            _calls(("review", "time_now", {"time_zone": "UTC"})),
+        )
+        run = await world.run(await _thread(world), "Check two time zones")
+        assert (await world.status(run))["status"] == "waiting"
+        calls = await database.fetch(
+            "SELECT model_call_id,status,cleared_at FROM tool_calls WHERE run_id=$1 ORDER BY model_call_id",
+            run,
+        )
+        assert [
+            (row["model_call_id"], row["status"], row["cleared_at"] is not None) for row in calls
+        ] == [("clear", "completed", True), ("review", "pending_approval", False)]
+        await _decide(world, _tool_call_id(run, "review"), True)
+        await _resume(world)
+        assert (await world.status(run))["status"] == "completed"

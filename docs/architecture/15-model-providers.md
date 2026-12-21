@@ -64,6 +64,8 @@ The boundary preserves text, images, reasoning (including opaque protected reaso
 
 **Cache reads and prices.** Input tokens include all input, including cache reads and writes. Cached input is the subset read from the provider's cache. The engine clamps this count to the range from zero to total input. It prices the remainder at the input rate, cache reads at the cached input rate when known (otherwise the input rate), and output at the output rate. Each rate is per million tokens. Missing input or output prices for tokens used leave the cost unknown. Cache writes count as ordinary input, so a provider's write premium is excluded. Venice publishes the read rate in `model_spec.pricing.cache_input.usd` when available.
 
+The Python chat completions and Responses adapters omit root-level `oneOf`, `anyOf`, `allOf` and `not` from function parameters. Nested schemas and the server's original validation rules stay intact. This lets the card tool and paired browser appear together on providers that require a plain object at the root.
+
 Tool definitions are ordered by the name the model sees. The run reads notes in creation order, breaking ties by ID. When space is tight, the most recently changed notes have priority, and those selected still appear in creation order. Saving a note leaves the current run's snapshot intact. On a later run the new note follows the old ones when they all fit. No cache key is shared between runs or sent to compatible servers. Whether a provider reuses a prefix is up to that provider.
 
 | Kind | Auth | Adapter | Phase |

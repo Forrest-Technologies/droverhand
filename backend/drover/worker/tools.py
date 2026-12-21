@@ -25,6 +25,7 @@ from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
+from drover.connectors.browser import valid_command
 from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
@@ -130,8 +131,8 @@ class Grant:
     remote_name: str | None = None
     # The tool connection's display name, as tools_find groups a server's tools.
     connection: str | None = None
-    # A planning pass's call that runs on its grant now but would ask once the pass reads
-    # untrusted text: built as one that can be held, and cleared without a person until then.
+    # The framework must be able to hold a call if its arguments match an Ask rule
+    # or if a planning pass later needs approval. Neither changes the underlying grant.
     later: bool = False
     timed_screen: bool = False
 
@@ -271,6 +272,7 @@ class Governor:
         # starts, with the call's id.
         self.ruled: dict[str, RuleDecision] = {}
         # Browsers the run may use right now, and whether fast computer use is ready for them.
+        self.browser_vision = False
         self.browser_names: tuple[str, ...] = ()
         self.browser_pilot_ready = False
 
@@ -416,12 +418,15 @@ class Governor:
                 continue
             if gate is not None and not gate.offers(tool.name, tool.sensitivity):
                 continue
+            # A private browser session keeps its explicit Allow after a page read.
+            # The extension still enforces its own consent on every job.
+            browser_allowed = tool.name == "local.browser" and row["effect"] == "allow"
             current = effect(
                 tool,
                 row["effect"],
                 level,
                 reviewed=row["reviewed"],
-                force=run["requires_call_approval"] or run["tainted"],
+                force=run["requires_call_approval"] or (run["tainted"] and not browser_allowed),
             )
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
@@ -438,8 +443,8 @@ class Governor:
             grant = Grant(
                 row["id"],
                 tool,
-                "ask" if ask or tool.name == "crew.change" else current,
-                later=later,
+                "ask" if tool.name == "crew.change" else current,
+                later=later or ask,
                 timed_screen=(
                     tool.name
                     in {
@@ -473,7 +478,7 @@ class Governor:
                 force = (
                     run["requires_call_approval"] or run["tainted"] and tool.sensitivity != "Read"
                 )
-                current = "ask" if force or ask else granted
+                current = "ask" if force else granted
                 later = False
                 if gate is not None:
                     current = gate.effect_for(
@@ -484,7 +489,7 @@ class Governor:
                     later = gate.may_ask_later(tool.name, tool.sensitivity)
                 if label in grants:
                     raise ValueError("Duplicate model tool name")
-                grants[label] = Grant(key, tool, current, label, connection, later)
+                grants[label] = Grant(key, tool, current, label, connection, later or ask)
         return grants
 
     async def _gate(self, work: TenantWork, run: asyncpg.Record) -> Gate | None:
@@ -498,7 +503,7 @@ class Governor:
         )
 
     def _schema(self, grant: Grant) -> dict[str, object]:
-        if grant.tool.name != "local.browser":
+        if grant.remote_name or grant.tool.name != "local.browser":
             return grant.tool.inputSchema
         pilot = next(tool for tool in builtins() if tool.name == "local.pilot")
         return browser_schema_for(
@@ -506,6 +511,7 @@ class Governor:
             self.browser_names,
             pilot.inputSchema,
             fast_ready=self.browser_pilot_ready,
+            vision=self.browser_vision,
         )
 
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
@@ -750,11 +756,18 @@ class Governor:
             and verdict.rule is None
             and not consent.scope_of(grant.tool.name)
         ):
-            # Held only because it may ask later (ClearsWithoutAPerson): nothing untrusted read yet.
+            # The live grant allows this call and no rule asks about these arguments.
             return replace(verdict, reuse_consent=True)
         if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
             return verdict
         args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
+        if grant.tool.name == "local.browser" and args.get("action") != "pilot":
+            if not valid_command(args):
+                return ToolCallDecision(
+                    "refuse", "Check the browser action, tab and arguments.", {}
+                )
+            if args.get("action") == "screenshot" and not self.browser_vision:
+                return ToolCallDecision("refuse", "Use read for text and element references.", {})
         computer = await consent.resolve(
             work,
             self.claim.run,
@@ -881,7 +894,7 @@ class Governor:
                 if not target or target.routine or arguments.get("computer") != target.name:
                     raise ValueError("The requested computer changed before approval")
                 details = target.details()
-            elif not grant or grant.effect != "ask":
+            elif not grant or (grant.effect != "ask" and not (grant.later and event.rule)):
                 raise ValueError("Grant changed during approval")
             if await work.connection.fetchval(
                 "SELECT true FROM tool_calls WHERE run_id=$1 AND (model_call_id=$2 OR approval_request_id=$3)",
@@ -1501,9 +1514,7 @@ class Governor:
         db = work.connection
         # RunGovernor.Run and CallServer: a result is redacted, by shape and of the run's key,
         # before it is stored, shown or handed back (session.Redactor.Redact).
-        result = ToolOutcome(
-            cast("JsonValue", redact_json(result.result, self.secrets)), result.is_error
-        )
+        result = replace(result, result=cast("JsonValue", redact_json(result.result, self.secrets)))
         if request.call_id in self.again:
             # A call run outside the model's turn (run again, or a delegation resumed) has its
             # result stored by itself (PostgresChatHistoryProvider.RunAgain). The framework hands

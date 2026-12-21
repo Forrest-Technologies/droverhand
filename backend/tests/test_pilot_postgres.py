@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -29,7 +29,7 @@ from drover.connectors.pilot import (
 )
 from drover.connectors.pilot_plan import PilotPlan, PilotPlanError
 from drover.connectors.previews import ScreenPreviews
-from drover.connectors.service import Connectors
+from drover.connectors.service import Connectors, PairedConnector
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
 from drover.policy import DEFAULT
@@ -371,3 +371,176 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     assert isinstance(stopped, dict) and stopped["reason"] == "person_took_over"
     await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
     assert await authority.check_batch(actions) == "refuse"
+
+
+async def _mobile_browser(app_pool: DatabasePool, space: UUID, owner: UUID) -> PairedConnector:
+    service = Connectors(app_pool, DEFAULT)
+    pairing = await service.create_pairing(space, owner)
+    paired = await service.pair(
+        PairConnectorRequest(code=pairing.code, name="Mobile", platform="browser", version="1.0.8")
+    )
+    await service.update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[],
+            agents=[],
+            version="1.0.8",
+            allowRoutines=False,
+            allowShared=False,
+            browserEnabled=True,
+        ),
+    )
+    return paired
+
+
+@pytest.mark.parametrize("action", ["tabs", "open", "read", "screenshot"])
+async def test_browser_action_round_trip(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, action: str
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from drover.connectors.execution import ConnectorCall, ConnectorExecution
+
+    seed = await _seed(database)
+    args: dict[str, object] = {"action": action, "computer": "Mobile"}
+    if action == "open":
+        args["url"] = "https://example.test/"
+    elif action != "tabs":
+        args["tab"] = 7
+    if action == "screenshot":
+        args["question"] = "Which heading is visible?"
+    await database.execute("UPDATE tools SET name='local.browser' WHERE id=$1", seed.tool)
+    await database.execute(
+        "UPDATE tool_calls SET tool_name='local_browser',arguments=$2::jsonb,status='running' WHERE id=$1",
+        seed.call,
+        json.dumps(args),
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    paired = await _mobile_browser(app_pool, seed.space, seed.owner)
+    broker = ConnectorBroker(app_pool, ScreenPreviews(), DEFAULT)
+    call = ConnectorCall(
+        seed.space,
+        seed.owner,
+        seed.owner,
+        seed.run,
+        seed.thread,
+        seed.bot,
+        seed.call,
+        "local.browser",
+        args,
+        wait_seconds=5,
+    )
+    pending = asyncio.create_task(ConnectorExecution(app_pool, broker).execute(call))
+    job = await broker.claim(paired.identity, wait_seconds=3)
+    assert job and job.kind == "browser"
+    assert job.request == {
+        **{k: v for k, v in args.items() if k not in ("computer", "question")},
+        "bot": "Helper",
+        "botId": str(seed.bot),
+        "run": str(seed.run),
+        "conversation": str(seed.thread),
+    }
+    image = BytesIO()
+    Image.new("RGB", (3, 2)).save(image, format="PNG")
+    frame = image.getvalue() if action == "screenshot" else None
+    await broker.result(
+        paired.identity,
+        job.id,
+        ConnectorJobResultRequest(
+            claimId=job.claimId, result={"cssWidth": 6, "cssHeight": 4}, picture=frame
+        ),
+    )
+    result = await pending
+    assert not result.is_error
+    if frame:
+        assert result.picture == (frame, "image/png")
+        assert result.result == {
+            "computer": "Mobile",
+            "width": 3,
+            "height": 2,
+            "cssWidth": 6,
+            "cssHeight": 4,
+        }
+    else:
+        assert result.picture is None
+
+
+async def test_allowed_browser_does_not_ask_after_its_first_result(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+) -> None:
+    from test_cleared_at_postgres import _script, _thread
+    from test_event_parity_runs_postgres import _calls
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        owner = await database.fetchval(
+            "SELECT user_id FROM memberships WHERE space_id=$1", world.space
+        )
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id,is_direct)
+           SELECT space_id,$1,id,'allow','current',$2,true FROM tools WHERE name='local.browser' AND space_id=$3""",
+            UUID(world.bot),
+            owner,
+            world.space,
+        )
+        paired = await _mobile_browser(app_pool, world.space, owner)
+        broker = ConnectorBroker(app_pool, ScreenPreviews(), DEFAULT)
+        world.reply[0] = _script(
+            _calls(("one", "local_browser", {"computer": "Mobile", "action": "tabs"})),
+            _calls(
+                (
+                    "two",
+                    "local_browser",
+                    {"computer": "Mobile", "action": "open", "url": "https://example.test/"},
+                )
+            ),
+        )
+
+        async def relay() -> list[str]:
+            actions: list[str] = []
+            for _ in range(2):
+                job = await broker.claim(paired.identity, wait_seconds=4)
+                if not job:
+                    break
+                assert isinstance(job.request, dict)
+                actions.append(job.request["action"])
+                await broker.result(
+                    paired.identity,
+                    job.id,
+                    ConnectorJobResultRequest(claimId=job.claimId, result={"tabs": []}),
+                )
+            return actions
+
+        task = asyncio.create_task(relay())
+        try:
+            run = await world.run(await _thread(world), "Open a page in the paired browser")
+            assert (await world.status(run))["status"] == "completed"
+            assert await task == ["tabs", "open"]
+            assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", run)
+            assert not await database.fetchval(
+                "SELECT 1 FROM run_events WHERE run_id=$1 AND type='tool.approval_requested'", run
+            )
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        await database.execute(
+            "UPDATE tool_grants SET effect='ask' WHERE bot_id=$1 AND tool_id IN (SELECT id FROM tools WHERE name='local.browser')",
+            UUID(world.bot),
+        )
+        world.reply[0] = _script(
+            _calls(("three", "local_browser", {"computer": "Mobile", "action": "tabs"}))
+        )
+        asked = await world.run(await _thread(world), "List tabs")
+        assert (await world.status(asked))["status"] == "waiting"
+        assert (
+            await database.fetchval("SELECT status FROM tool_calls WHERE run_id=$1", asked)
+            == "pending_approval"
+        )

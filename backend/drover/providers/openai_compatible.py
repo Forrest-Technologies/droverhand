@@ -305,19 +305,27 @@ def _tools_json(tools: Sequence[object], *, close_tool_objects: bool) -> list[di
     for tool in tools:
         if not isinstance(tool, FunctionTool):
             raise ProviderError("OpenAI-compatible chat supports function tools only.")
+        parameters = function_parameters(tool.parameters())
         values.append(
             {
                 "type": "function",
                 "function": {
                     "name": tool.name,
                     "description": tool.description,
-                    "parameters": _close_objects(tool.parameters())
-                    if close_tool_objects
-                    else tool.parameters(),
+                    "parameters": _close_objects(parameters) if close_tool_objects else parameters,
                 },
             }
         )
     return values
+
+
+def function_parameters(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """Function parameters must be an object without root-level composition.
+
+    Project only the outgoing schema. Nested alternatives (including card rows), the
+    catalog, the argument checks and the tool's own validation stay intact.
+    """
+    return {k: v for k, v in schema.items() if k not in {"oneOf", "anyOf", "allOf", "not"}}
 
 
 def _close_objects(value: object) -> object:
