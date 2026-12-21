@@ -16,6 +16,7 @@ from drover.agents.summary import SummaryAnswer, summarize
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.limits import Selection
 from drover.models.catalog import project
+from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
@@ -189,7 +190,7 @@ class ConversationSummarizer:
                 return None
             price = _object(view.get("price"))
             selection = Selection.create(row["model_connection_id"], row["model"], price)
-            sign_in = row["auth_kind"] == "sign_in"
+            sign_in = uses_sign_in(row)
             config = (
                 None
                 if sign_in

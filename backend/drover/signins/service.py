@@ -18,6 +18,7 @@ import asyncpg
 
 from drover.agents.renewing import RenewingCompatibleClient, RenewingResponsesClient
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.models.connections import SIGN_IN_KINDS
 from drover.policy import Policy
 from drover.providers import (
     OpenAIResponsesClient,
@@ -489,10 +490,11 @@ async def load_signed_in_provider(
             """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label
                  FROM model_connections c
                  JOIN model_connection_credentials s ON s.model_connection_id=c.id
-                WHERE c.id=$1 AND c.auth_kind='sign_in' AND c.status='ready'
+                WHERE c.id=$1 AND c.kind=ANY($3::text[]) AND c.status='ready'
                   AND s.audience_user_id=$2""",
             connection_id,
             user_id,
+            SIGN_IN_KINDS,
         )
         if row is None or (row["status"] == "needs_sign_in" and row["account_label"] is None):
             # A row kept after a sign-out holds no account label: the person is not signed in.
