@@ -5,6 +5,10 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 
+#ifdef DROVER_RUN_WIDGET
+#import "DroverRun-Swift.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -105,6 +109,9 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
   (void)application;
   (void)launchOptions;
+#ifdef DROVER_RUN_WIDGET
+  [DroverRunController.shared clear:^{}];
+#endif
   DroverPushInstallNotificationDelegate();
   return YES;
 }

@@ -16,6 +16,29 @@ The root view is pinned to the keyboard layout guide. Hardware Command+Return an
 
 `index.apple.js` binds `NativeModules.DroverPush` and passes the shared push lifecycle into the live transport. The Expo project UUID comes from `DroverExpoProjectId` in `Info.plist` and is unset on this development host, so push stays unconfigured. The host does not ask for notification permission at launch. A tap records `{ kind }` only; JavaScript refreshes the inbox after sign-in and never opens a payload URL.
 
+## Local run status
+
+The iOS simulator build includes `PlugIns/RunWidget.appex` and the optional
+`NativeModules.DroverRunStatus` bridge. Its promise methods are
+`show(runId, "running" | "waiting")`, `end(runId)` and `clear()`. The host
+keeps one run ID in memory. Only the phase reaches ActivityKit. A tap uses
+the system’s default app launch, with no URL or conversation content. Starting
+requires an active app and enabled Live Activities. There is no permission
+request, push token or remote update channel.
+
+A phase update renews the two-minute deadline. The app dismisses the activity
+when that deadline elapses, another run replaces it, or the matching run ends.
+During suspension WidgetKit can show “Status out of date” until the app runs
+again. Launch and `clear()` remove surviving activities.
+
+Run `./RunStatus/check.sh` for offline lifecycle, privacy and SDK checks.
+The simulator build also checks the extension identity and versions.
+Device, TestFlight and Catalyst builds omit the module, extension and Live
+Activities flag. Signed iOS distribution would need a separate
+`ai.droverhand.client.RunWidget` app ID and provisioning profile, plus
+nested extension signing and verification before the app is signed.
+The release scripts do not accept or install that profile.
+
 ## Sibling hookup
 
 | Issue | Files this host includes when present | What those files must do |

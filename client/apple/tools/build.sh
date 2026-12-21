@@ -51,19 +51,6 @@ if [[ $rid == maccatalyst-arm64 ]]; then
   )
 fi
 
-objects=()
-for source in "${sources[@]}"; do
-  object="$obj/$(basename "$source" .mm).o"
-  xcrun --sdk "$sdkname" clang++ \
-    -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
-    -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
-    -Wno-deprecated-declarations \
-    -I "$apple_root" \
-    "${includes[@]}" \
-    -c "$source" -o "$object"
-  objects+=("$object")
-done
-
 if [[ $rid == maccatalyst-arm64 ]]; then
   app="$out/DroverHand Dev.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
@@ -92,6 +79,26 @@ else
   ditto "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi/ReactNativeDependencies.framework" "$app/Frameworks/ReactNativeDependencies.framework"
   ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Frameworks/hermesvm.framework"
 fi
+
+objects=()
+# Keep the app bridge and extension out of device and Catalyst payloads.
+if [[ $rid == iossimulator-arm64 ]]; then
+  "$apple_root/RunStatus/build.sh" "$app" "$obj"
+  sources+=("$apple_root/RunStatus/DroverRunStatus.mm")
+  includes+=(-I "$obj" -DDROVER_RUN_WIDGET=1)
+  objects+=("$obj/DroverRun.o" "-L$sysroot/usr/lib/swift")
+fi
+for source in "${sources[@]}"; do
+  object="$obj/$(basename "$source" .mm).o"
+  xcrun --sdk "$sdkname" clang++ \
+    -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
+    -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -Wno-deprecated-declarations \
+    -I "$apple_root" \
+    "${includes[@]}" \
+    -c "$source" -o "$object"
+  objects+=("$object")
+done
 
 # Simulator entitlements belong in the simulated executable's Mach-O sections.
 # The ad-hoc host signature must not request restricted macOS entitlements.
@@ -134,6 +141,7 @@ PY
 # This uses no Apple account, certificate, or provisioning profile. Device builds
 # stay unsigned. Catalyst keeps the toolchain linker signature.
 if [[ $rid == iossimulator-arm64 ]]; then
+  codesign --force --sign - --timestamp=none "$app/PlugIns/RunWidget.appex"
   for framework in "$app/Frameworks/"*.framework; do
     codesign --force --sign - --timestamp=none "$framework"
   done
