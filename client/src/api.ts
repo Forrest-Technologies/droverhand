@@ -75,7 +75,14 @@ import {
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
-import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push/index.ts'
+import {
+    createExpoPush,
+    createWebPush,
+    type ExpoPushOptions,
+    type ExpoPushState,
+    type WebPushHost,
+    type WebPushState,
+} from './push/index.ts'
 import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
@@ -119,6 +126,8 @@ export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> 
 export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
     push?: PushHostOptions
+    /** Browser Web Push host. Omit to use the page Push API. Never registers a worker. */
+    webPush?: WebPushHost
     files?: HostFileOperations
     sharing?: ShareHost
     attachmentFetch?: AttachmentFetch
@@ -131,9 +140,11 @@ const pushPermissionNeeded = 'Allow notifications before registering this device
 
 export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
-    const push = options.store && options.mode === 'device'
+    const webPush = options.mode === 'browser' ? createWebPush({ session, host: options.webPush }) : undefined
+    const expoPush = options.store && options.mode === 'device'
         ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
         : undefined
+    const push = webPush ?? expoPush
     const local = createLocalStore(options.store)
     const typing = createChatTyping(options.store)
     const filesGateway = createAttachmentGateway(session, {
@@ -540,6 +551,7 @@ export function createDroverClient(options: DroverClientOptions) {
             const current = await push.state()
             if (session.generation !== generation) throw new Error('The session changed. Try again.')
             if (current.status === 'unconfigured' || current.status === 'signed-out') return withNative(current)
+            if (webPush) return withNative(webPush.enable())
             if (!options.push?.requestPermission) {
                 return withNative({ status: current.status === 'on' ? 'on' : 'off', problem: pushPermissionNeeded })
             }
@@ -570,6 +582,7 @@ export function createDroverClient(options: DroverClientOptions) {
             const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
             if (!push) return { refreshInbox: false }
             const signedIn = Boolean(session.person)
+            if (webPush) return openWebNotification(payload, signedIn)
             const decision = push.readWake(payload)
             if (!signedIn) return { refreshInbox: false }
             if (!decision.refreshInbox) {
@@ -809,13 +822,33 @@ export function createDroverClient(options: DroverClientOptions) {
         },
     }
 
-    async function withNative(result: ExpoPushState | Promise<ExpoPushState>): Promise<NotificationState> {
+    async function withNative(
+        result: ExpoPushState | WebPushState | Promise<ExpoPushState | WebPushState>,
+    ): Promise<NotificationState> {
         const generation = session.generation
         const state = await result
         if (session.generation !== generation) throw new Error('The session changed. Try again.')
         const native = await options.push?.readNativeStatus?.().catch(() => undefined)
         if (session.generation !== generation) throw new Error('The session changed. Try again.')
         return native ? { ...state, available: native.available, permission: native.permission } : state
+    }
+
+    async function openWebNotification(payload: unknown, signedIn: boolean): Promise<NotificationOpen> {
+        if (!webPush || !signedIn) return { refreshInbox: false }
+        const opened = await webPush.open(payload)
+        if (!opened.refreshInbox) return { refreshInbox: false }
+        if (!session.spaceId) return opened.path ? { refreshInbox: true, path: opened.path } : { refreshInbox: true }
+        if (inboxListeners.size) {
+            for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
+            return opened.path ? { refreshInbox: true, path: opened.path } : { refreshInbox: true }
+        }
+        const origin = session.origin
+        const userId = session.person?.userId
+        const threads = await thisListThreads()
+        if (session.origin !== origin || session.person?.userId !== userId) {
+            throw new Error('The session changed. Try again.')
+        }
+        return opened.path ? { refreshInbox: true, threads, path: opened.path } : { refreshInbox: true, threads }
     }
 
     async function thisListThreads() {

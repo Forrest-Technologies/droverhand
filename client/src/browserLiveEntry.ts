@@ -13,6 +13,7 @@ import { createBrowserFileOperations, type BrowserFileHost } from './browserFile
 import type { HostFileOperations } from './attachmentHost.ts'
 import type { CallHostFactory } from './callHandlers.ts'
 import type { Request } from './client.ts'
+import type { WebPushHost } from './push/index.ts'
 import type { SecretStore } from './session.ts'
 import { pageOriginOf } from './sessionScope.ts'
 
@@ -26,6 +27,7 @@ export type BrowserEntryHost = Omit<BrowserFetchHost, 'fetch'> &
         store?: SecretStore
         readCookie?: () => string | null
         readAntiforgery?: (origin: string) => string | null
+        webPush?: WebPushHost
     }
 
 const missingOrigin = 'The browser page origin is unavailable.'
@@ -65,6 +67,7 @@ export function createBrowserEntryTransport(host: BrowserEntryHost = {}): Reques
         }),
         store: host.store ?? browserDraftStore(),
         readAntiforgery: host.readAntiforgery ?? readBrowserAntiforgery({ pageOrigin, readCookie: host.readCookie }),
+        webPush: host.webPush,
     })
 }
 
