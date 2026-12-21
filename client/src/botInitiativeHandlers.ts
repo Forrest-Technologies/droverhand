@@ -58,6 +58,9 @@ export async function handleBotInitiative(
         const zone = encodeURIComponent(timeZoneOf(args))
         const changes = initiativeChangesOf(args)
         const current = readBotInitiative(await call(http, 'GET', `${initiative}?zone=${zone}`))
+        if (args.reviewed && JSON.stringify(args.reviewed) !== JSON.stringify(initiativeBodyOf(current, {}))) {
+            throw new ApiError(409, 'Your settings changed. Reload before editing again.')
+        }
         if (dropsChangeFeed(current, changes)) {
             requireInitiativeConfirmed(args, 'Confirm removing the change feed first.')
         }
@@ -78,11 +81,19 @@ export async function handleBotInitiative(
     if (action === 'changeBotPlanEntry') {
         const edit = planEditOf(args)
         const current = find(readBotPlan(await call(http, 'GET', plan)), entryId)
+        checkEntry(current, args.reviewed)
         return readBotPlanEntry(await call(http, 'PUT', entry, changePlanBodyOf(current, edit)))
     }
     requireInitiativeConfirmed(args, 'Confirm removing this plan entry first.')
+    if (args.reviewed) checkEntry(find(readBotPlan(await call(http, 'GET', plan)), entryId), args.reviewed)
     await call(http, 'DELETE', entry)
     return undefined
+}
+
+function checkEntry(current: BotPlanEntry, reviewed: unknown) {
+    if (reviewed && JSON.stringify(current) !== JSON.stringify(reviewed)) {
+        throw new ApiError(409, 'This entry changed. Reload the plan before editing again.')
+    }
 }
 
 function find(entries: BotPlanEntry[], entryId: string): BotPlanEntry {

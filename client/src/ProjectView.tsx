@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, FlatList, ScrollView, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ActivityIndicator, FlatList, ScrollView, StyleSheet, View } from 'react-native'
 import {
     failure,
     label,
@@ -9,12 +9,13 @@ import {
     type Project,
     type StoredFile,
 } from './client'
-import { Button, Face, Input, Problem, Row, T, s } from './ui'
+import { Button, Face, Icon, Input, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import FilePreview from './FilePreview'
 import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
-import { bytes, projectChanges, projectChatBots } from './project'
+import { Confirmation } from './AutomationControls'
+import { bytes, downloadFile, projectChanges, projectChatBots, removeConfirmed } from './project'
 
 type Props = {
     short: boolean
@@ -24,6 +25,7 @@ type Props = {
     request: Request
     manage: boolean
     back: () => void
+    removed: (name: string) => void
     show: (thread: Thread, crew: Bot[]) => void
 }
 type Section = 'Chats' | 'Files' | 'Details'
@@ -37,6 +39,7 @@ export default function ProjectView({
     request,
     manage,
     back,
+    removed,
     show,
 }: Props) {
     const c = useTheme()
@@ -55,8 +58,17 @@ export default function ProjectView({
         [error, setError] = useState(''),
         [retry, reload] = useState(0)
     const scope = { project: project.id }
+    const [ready, setReady] = useState(false)
+    const [removal, review] = useState<{ project: Project; file?: StoredFile }>()
+    const [downloading, setDownloading] = useState<string>()
+    const [notice, report] = useState('')
+    const active = useRef<AbortController | null>(null)
+    useLayoutEffect(() => () => active.current?.abort(), [request])
+
     useEffect(() => {
         let mounted = true
+        setReady(false)
+        report('')
         setLoading(true)
         setError('')
         Promise.all([
@@ -66,7 +78,9 @@ export default function ProjectView({
             request<FileEntry[]>('projectFiles', scope),
         ])
             .then(([current, bots, list, entries]) => {
+                if (current.id !== project.id) throw new Error('The project changed. Refresh Projects.')
                 if (mounted) {
+                    setReady(true)
                     set(current)
                     setCrew(bots)
                     setThreads(list)
@@ -82,18 +96,81 @@ export default function ProjectView({
         return () => {
             mounted = false
         }
-    }, [retry, project.id])
-    async function work(task: () => Promise<void>) {
-        if (busy || loading) return
+    }, [retry, project.id, request])
+    async function work(task: (signal: AbortSignal) => Promise<void>) {
+        if (active.current || !ready || loading) return
+        const controller = new AbortController()
+        active.current = controller
+        report('')
         setBusy(true)
         setError('')
         try {
-            await task()
+            await task(controller.signal)
         } catch (e) {
-            setError(failure(e))
+            if (!controller.signal.aborted) setError(failure(e))
         } finally {
+            active.current = null
+            setDownloading(undefined)
             setBusy(false)
         }
+    }
+    function download(target: StoredFile) {
+        work(async (signal) => {
+            setDownloading(target.id)
+            const receipt = await downloadFile(request, project.id, target, signal)
+            if (!signal.aborted) report(receipt)
+        })
+    }
+    function confirm() {
+        if (!manage || !removal || removal.project !== item || item.id !== project.id) return
+        const target = removal.file
+        if (target && !files.some((entry) => entry.file === target)) return
+        work(async (signal) => {
+            try {
+                await removeConfirmed(request, project.id, target, signal)
+                if (signal.aborted) return
+                if (!target) return removed(item.name)
+                setFiles((rows) => rows.filter((entry) => entry.file.id !== target.id))
+                report('Removed ' + target.name + '.')
+            } catch (e) {
+                if (!signal.aborted) setError(failure(e) + ' Refresh before trying again.')
+            } finally {
+                review(undefined)
+            }
+        })
+    }
+    function downloadButton(target: StoredFile) {
+        const running = downloading === target.id
+        return (
+            <Button
+                title={(running ? 'Cancel download of ' : 'Download ') + target.name}
+                disabled={busy && !running}
+                press={() => running ? active.current?.abort() : download(target)}
+            >
+                <T color={c.intent}>{running ? 'Cancel download' : 'Download'}</T>
+            </Button>
+        )
+    }
+    const feedback = error ? <Problem text={error} /> : notice ? (
+        <View accessibilityLiveRegion="polite" style={s.panel}>
+            <T lines={2}>{notice}</T>
+        </View>
+    ) : null
+    function removeButton(target?: StoredFile) {
+        const label = target ? 'Remove' : 'Remove project'
+        return (
+            <Button
+                title={target ? 'Remove ' + target.name : label}
+                disabled={busy}
+                style={{ alignSelf: 'flex-start' }}
+                press={() => review({ project: item, file: target })}
+            >
+                <View style={s.row}>
+                    <Icon name="Trash" color={c.error} />
+                    <T color={c.error}>{label}</T>
+                </View>
+            </Button>
+        )
     }
     function upload() {
         work(async () => {
@@ -104,14 +181,16 @@ export default function ProjectView({
     }
     function create() {
         if (!bot || !available.includes(bot) || !name.trim()) return
-        work(async () =>
-            show(await request<Thread>('create', { ...scope, bot: bot.id, name: name.trim() }), crew),
-        )
+        work(async (signal) => {
+            const created = await request<Thread>('create', { ...scope, bot: bot.id, name: name.trim() })
+            if (!signal.aborted) show(created, crew)
+        })
     }
     const patch = draft && projectChanges(item, draft)
     function save() {
         work(async () => {
             const result = await request<Project>('editProject', { ...scope, ...patch })
+            if (result.id !== project.id) throw new Error('The project changed. Refresh Projects.')
             set(result)
             edit(undefined)
         })
@@ -139,7 +218,7 @@ export default function ProjectView({
     )
     useBackAction(question || !!file || !!draft || adding, () => {
         if (question) ask(false)
-        else if (file) preview(undefined)
+        else if (file && !busy) preview(undefined)
         else if (draft || adding) leave()
     })
     if (question)
@@ -157,7 +236,23 @@ export default function ProjectView({
         )
     const title = draft ? 'Edit project' : adding && !short ? 'New chat' : item.name
     if (file)
-        return <FilePreview file={file} {...scope} request={request} close={() => preview(undefined)} />
+        return (
+            <FilePreview
+                file={file}
+                {...scope}
+                request={request}
+                actions={
+                    <>
+                        {downloadButton(file)}
+                        {feedback}
+                    </>
+                }
+                close={() => {
+                    active.current?.abort()
+                    preview(undefined)
+                }}
+            />
+        )
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -188,7 +283,23 @@ export default function ProjectView({
                 )}
             </View>
             <View style={[s.fill, { width: '100%', maxWidth: 746, alignSelf: 'center' }]}>
-                {!!error && <Problem text={error} />}
+                {feedback}
+                {removal && (
+                    <Confirmation
+                        title={'Remove “' + (removal.file?.name ?? item.name) + '”?'}
+                        summary={
+                            removal.file
+                                ? 'This permanently deletes the shared file (' + bytes(removal.file.size) +
+                                  ') from “' + item.name + '” for everyone. Other files and conversations stay.'
+                                : 'Conversations stay in Chats without this project. This permanently deletes all project files and any sandbox secrets saved for this project.'
+                        }
+                        action={removal.file ? 'Remove file' : 'Remove project'}
+                        danger
+                        busy={busy}
+                        cancel={() => review(undefined)}
+                        confirm={confirm}
+                    />
+                )}
                 {draft ? (
                     <FlatList
                         keyboardShouldPersistTaps="handled"
@@ -293,11 +404,15 @@ export default function ProjectView({
                                     key={t}
                                     disabled={busy}
                                     style={{ flex: 1, paddingHorizontal: 4 }}
-                                    press={() => select(t)}
+                                    press={() => {
+                                        report('')
+                                        if (ready) setError('')
+                                        select(t)
+                                    }}
                                 />
                             ))}
                         </View>
-                        {loading ? null : tab === 'Chats' ? (
+                        {!ready || loading ? null : tab === 'Chats' ? (
                             <FlatList
                                 data={threads}
                                 contentContainerStyle={s.inset}
@@ -358,11 +473,34 @@ export default function ProjectView({
                                     ) : undefined
                                 }
                                 renderItem={({ item: { file } }) => (
-                                    <Row
-                                        title={file.name}
-                                        detail={bytes(file.size)}
-                                        press={() => preview(file)}
-                                    />
+                                    <View style={[s.row, {
+                                        flexWrap: 'wrap',
+                                        rowGap: 0,
+                                        justifyContent: 'flex-end',
+                                        borderBottomWidth: StyleSheet.hairlineWidth,
+                                        borderColor: c.line,
+                                    }]}>
+                                        <Button
+                                            title={file.name}
+                                            disabled={busy}
+                                            style={[s.item, { flexGrow: 1, flexBasis: '50%' }]}
+                                            press={() => {
+                                                report('')
+                                                setError('')
+                                                preview(file)
+                                            }}
+                                        >
+                                            <Icon name="File" color={c.sub} />
+                                            <View style={s.fill}>
+                                                <T kind="name" lines={2}>{file.name}</T>
+                                                <T kind="sub">{bytes(file.size)}</T>
+                                            </View>
+                                        </Button>
+                                        <View style={[s.row, { flexWrap: 'wrap', maxWidth: '100%' }]}>
+                                            {downloadButton(file)}
+                                            {manage && removeButton(file)}
+                                        </View>
+                                    </View>
                                 )}
                                 ListEmptyComponent={!error ? <T>No shared files.</T> : undefined}
                             />
@@ -384,6 +522,7 @@ export default function ProjectView({
                                             ? 'Assigned bots are unavailable.'
                                             : 'All active bots can start chats here.')}
                                 </T>
+                                {manage && removeButton()}
                             </ScrollView>
                         )}
                     </>

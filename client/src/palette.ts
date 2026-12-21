@@ -23,7 +23,7 @@ export function builtinThemes() {
     ]
 }
 
-function surfaces(source: ThemeColor, light: boolean, black: boolean) {
+export function surfaces(source: ThemeColor, light: boolean, black: boolean) {
     const base = black ? '#000000' : source['bg-0']
     const panel = black ? source['bg-0'] : source['bg-1']
     const card = black ? source['bg-1'] : source['bg-2']
@@ -40,6 +40,9 @@ function surfaces(source: ThemeColor, light: boolean, black: boolean) {
         intent: source.ember,
         on: source['on-accent'],
         live: source.ion,
+        delegation: source.violet,
+        warning: source.warn,
+        success: source.ok,
         error: source.danger,
         mine: over,
         edge: source['text-2'],

@@ -15,6 +15,14 @@ Two presets ship:
 
 The operator picks a preset with one setting, `DROVER_POLICY`, and may tighten individual rules beyond it. Loosening a rule below the `hosted` preset is not possible while that preset is selected; the server refuses to start and says which rule. Under `self_hosted`, every limit (a number: how many, how much, how deep) is a safe starting value the operator may raise with `Drover__Policy__Rules__<Name>`, never a ceiling on their own server, and `2147483647` raises one to no limit. A locked permission still may not be turned on, except `AllowWrittenRulePatterns`, which a self-hosted operator may turn on; the hosted preset keeps it off.
 
+## Reading status
+
+**Settings → Status** in the shared React client reads the preset and searchable rules from `GET /api/status`.
+Owners and admins can also read `GET /api/spaces/{spaceId}/status`. That report separates space connections
+from server health. The server decides whether to include server rows and reports that choice in
+`serverRowsShown`. The two reads have independent error and retry states. Refreshing never tests a model
+or tool connection.
+
 ## Limits only narrow
 
 The same principle as the bot tree, applied to configuration:

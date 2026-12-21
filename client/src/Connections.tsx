@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
+import GitAccounts from './GitAccounts'
+import PhoneProviders from './PhoneProviders'
+import Extensions from './ExtensionLibrary'
 import ToolServers from './ToolServers'
 import type { ModelInfo } from './catalog'
 import ModelList, { useFavorites } from './ModelList'
@@ -26,7 +29,8 @@ type Props = {
 
 export default function Connections({ request, space, manage, onReady }: Props) {
     const c = useTheme()
-    const [tools, chooseTools] = useState(false)
+    const [section, choose] = useState('Models')
+    const modelsOpen = section === 'Models'
     const [decision, showDecision] = useState(false)
     const [source, select] = useState<Connection>()
     const [entry, show] = useState<ModelInfo>()
@@ -38,7 +42,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     const [problem, report] = useState('')
     const [test, setTest] = useState<TestResult>()
     const [fetched, setFetched] = useState<ModelInfo[]>()
-    const models = useOptions<Connection[]>(request, 'connections', tools ? null : {})
+    const models = useOptions<Connection[]>(request, 'connections', modelsOpen ? {} : null)
     const rows = models.data
     const current = models.data?.find((item) => item.id === source?.id)
     const model = current ?? source
@@ -50,7 +54,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     )
     const entries = fetched ?? catalog.data ?? []
     const favorites = useFavorites(request, source?.id)
-    const canEdit = manage && !tools
+    const canEdit = manage && modelsOpen
     const busy = !!working
 
     function reset() {
@@ -134,7 +138,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     if (editing && model?.kind.endsWith('_signin')) {
         return <ModelSignIn request={request} kind={model.kind} name={model.name} saved={signedIn} cancel={() => edit(false)} />
     }
-    if (editing && !tools && (!model || canEdit)) {
+    if (editing && modelsOpen && (!model || canEdit)) {
         return (
             <ModelConnectionEditor
                 request={request}
@@ -154,21 +158,20 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     }
 
     const tabs = (
-        <View style={[s.row, { padding: s.bar.paddingHorizontal }]}>
-            {[false, true].map((value) => (
-                <Button
-                    key={String(value)}
-                    active={tools === value}
-                    title={value ? 'Tools' : 'Models'}
-                    style={s.fill}
-                    press={() => chooseTools(value)}
-                />
+        <View style={[s.row, { flexWrap: 'wrap', padding: s.bar.paddingHorizontal }]}>
+            {['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Extensions'].map((name) => (
+                <Button key={name} title={name} active={section === name}
+                    style={{ flexGrow: 1 }}
+                    press={() => name === 'Decision model' ? showDecision(true) : choose(name)} />
             ))}
-            <Button title="Decision model" press={() => showDecision(true)} />
         </View>
     )
-    if (tools && !onReady) {
-        return <ToolServers request={request} space={space} manage={manage} tabs={tabs} />
+    if (!onReady) {
+        const props = { request, space, manage, tabs }
+        if (section === 'Tools') return <ToolServers {...props} />
+        if (section === 'Git') return <GitAccounts {...props} />
+        if (section === 'Phone') return <PhoneProviders {...props} />
+        if (section === 'Extensions') return <Extensions {...props} />
     }
 
     if (entry && model && !missing) {

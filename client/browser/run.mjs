@@ -15,7 +15,12 @@ import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
 import { checkModelManagement } from './modelManagement.mjs'
+import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
+import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
+import { checkProjectRemoval } from './projectRemoval.mjs'
+import { checkConversationCards } from './conversationCards.mjs'
+import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
 const speechProof = process.argv.includes('--speech')
@@ -130,6 +135,7 @@ async function main() {
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     await checkNotificationPreference(page)
+    await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
     await checkWaitingRuns(page)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
@@ -137,6 +143,10 @@ async function main() {
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
+    await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
+    await checkServiceConnections(context, origin, checkLayouts)
+    await checkProjectRemoval(owned.browser, origin, await context.storageState())
+    await checkConversationCards(owned.browser, origin, await context.storageState())
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
@@ -303,6 +313,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/themes`) return json(response, 200, [])
     if (url.pathname === `${space}/voice/options`) {
         const empty = { sources: [] }
         return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })

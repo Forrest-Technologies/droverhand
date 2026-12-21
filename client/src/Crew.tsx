@@ -1,3 +1,4 @@
+import Initiative from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
@@ -51,7 +52,7 @@ import Expressions from './Expressions'
 type Props = {
     beforeLeave: Guard
     manage: boolean
-    configuring?: Bot
+    configuring?: { bot: Bot; routine?: string }
     space: string
     role: string
     origin: string
@@ -64,7 +65,7 @@ type Props = {
 }
 type Panel =
     | { view: 'create' }
-    | { view: 'edit' | 'move' | 'tools'; bot: Bot; behavior?: boolean; copied?: boolean; imported?: boolean }
+    | { view: 'edit' | 'move' | 'tools'; bot: Bot; behavior?: boolean; routine?: string; copied?: boolean; imported?: boolean }
 const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     beforeLeave,
@@ -81,7 +82,7 @@ export default function Crew({
     connections,
 }: Props) {
     const [panel, setPanel] = useState<Panel | undefined>(
-        manage && configuring ? { view: 'edit', bot: configuring, behavior: true } : undefined,
+        manage && configuring ? { view: 'edit', ...configuring, behavior: !configuring.routine } : undefined,
     )
     const c = useTheme(),
         { width } = useWindowDimensions()
@@ -256,6 +257,7 @@ export default function Crew({
                                                         Chat
                                                     </T>
                                                 </Button>
+                                                <Initiative bot={b} request={request} />
                                                 <Button title={'Notifications for ' + b.name} press={() => notify(b.id)}>
                                                     <T color={c.sub}>Notifications</T>
                                                 </Button>
@@ -394,11 +396,11 @@ function Profile({
     const [fields, setFields] = useState<Fields>({})
     const [behavior, modify] = useState<Partial<Behavior>>({})
     const [section, select] = useState<Section | undefined>(
-        panel.view === 'edit' && panel.behavior
-            ? bot?.status === 'paused'
-                ? 'team'
-                : 'behavior'
-            : undefined,
+        panel.view === 'edit' && panel.routine
+            ? 'routines'
+            : panel.view === 'edit' && panel.behavior
+              ? bot?.status === 'paused' ? 'team' : 'behavior'
+              : undefined,
     )
     const [sandboxFields, editSandbox] = useState<SandboxFields>({})
     const [staged, stage] = useState<StagedGrants>({})
@@ -1383,6 +1385,7 @@ function Profile({
                         <BotAutomation
                             key={key}
                             section={key}
+                            initialRoutine={key === 'routines' && panel.view === 'edit' ? panel.routine : undefined}
                             guard={automationGuard}
                             role={role}
                             origin={origin}

@@ -1,150 +1,117 @@
-import React, { useState } from 'react'
-import { View } from 'react-native'
-import { type Appearance, type Choice, useTheme } from './theme'
-import { failure, type Request } from './client'
+import React, { useRef, useState } from 'react'
+import { Platform, View } from 'react-native'
+import { useTheme, type Choice } from './theme'
+import type { useAppearance } from './useAppearance'
 import { T, Button, Problem, s } from './ui'
 
-export type StyleProps = {
-    catalog: Choice[]
-    appearance: Appearance
-    saved?: Appearance
-    choose: (value: Appearance) => void
-    committed: (value: Appearance) => void
-    appearanceError: string
-}
 export default function AppearancePanel({
-    catalog,
-    appearance,
-    saved,
-    choose,
-    committed,
-    appearanceError,
-    request,
-}: StyleProps & { request: Request }) {
+    catalog, appearance, saved, choose, save, saving, current, appearanceError, refresh, loading, unavailable, local,
+    account, resetLocal, retryAccount,
+}: ReturnType<typeof useAppearance>) {
     const c = useTheme()
-    const [busy, setBusy] = useState(false),
-        [error, setError] = useState(''),
-        [expanded, expand] = useState(false)
-    const current = catalog.find((t) => t.id === appearance.themeId)
-    const dirty =
-        saved &&
-        (appearance.themeId !== saved.themeId ||
-            appearance.mode !== saved.mode ||
-            appearance.accent !== saved.accent)
-    async function save() {
-        if (busy || !dirty || !current) return
-        setBusy(true)
-        setError('')
-        try {
-            committed(await request<Appearance>('setAppearance', appearance))
-        } catch (e) {
-            setError(failure(e))
-        } finally {
-            setBusy(false)
-        }
+    const [expanded, expand] = useState(false)
+    const opener = useRef<React.ComponentRef<typeof View>>(null)
+    const dirty = saved && (appearance.themeId !== saved.themeId ||
+        appearance.mode !== saved.mode || appearance.accent !== saved.accent)
+    const busy = saving || !saved
+    const extension = current?.source !== undefined
+    const wrap = [s.row, { flexWrap: 'wrap' as const, gap: s.rail.gap }]
+    const extensions = catalog.filter(t => t.source !== undefined)
+    function option(t: Choice) {
+        const mode = appearance.mode === 'black' ? 'black' : c.light ? 'light' : 'dark'
+        const swatch = t.variants[0][mode]
+        const selected = current?.id === t.id
+        return (
+            <Button
+                title={t.source ? t.name + ', ' + t.source : t.name}
+                key={t.id}
+                style={[s.item, { justifyContent: 'flex-start' }]}
+                active={selected}
+                disabled={busy}
+                press={() => {
+                    choose({ ...appearance, themeId: t.id, accent: 'theme' })
+                    expand(false)
+                    if (Platform.OS === 'web') requestAnimationFrame(() => opener.current?.focus())
+                }}
+            >
+                <View style={[s.row, {
+                    backgroundColor: swatch.base, padding: s.bar.paddingVertical,
+                    gap: s.rail.gap, borderRadius: s.button.borderRadius,
+                }]}>
+                    {[swatch.intent, swatch.live, swatch.delegation ?? swatch.ink].map((color, i) => (
+                        <View key={i} style={{
+                            width: s.sub.fontSize, height: s.sub.fontSize,
+                            borderRadius: s.button.borderRadius, backgroundColor: color,
+                        }} />
+                    ))}
+                </View>
+                <View style={s.fill}>
+                    <T kind="name">{t.name}</T>
+                    {!!t.intent && <T kind="sub">{t.intent}</T>}
+                    {!!t.source && <T one kind="sub">{t.source}</T>}
+                </View>
+                {selected && <T color={c.live}>✓</T>}
+            </Button>
+        )
     }
-    const wrap = [s.row, { flexWrap: 'wrap' as const, gap: 5 }]
     return (
         <>
             <T kind="name">Appearance</T>
+            {saved && !account && (
+                <Problem text="Couldn’t read your account theme. You can still save a local extension theme."
+                    retry={dirty || saving ? undefined : retryAccount} />
+            )}
             {!!appearanceError && <Problem text={appearanceError} />}
-            {!current && !!catalog.length && (
+            {!current && !loading && !unavailable && !!catalog.length && (
                 <T kind="sub">This theme isn’t available here. You’re seeing Daybreak.</T>
             )}
             <View style={wrap}>
-                {(['system', 'light', 'dark', 'black'] as const).map((mode) => (
-                    <Button
-                        key={mode}
-                        disabled={busy}
-                        title={mode[0].toUpperCase() + mode.slice(1)}
-                        active={appearance.mode === mode}
-                        press={() => choose({ ...appearance, mode })}
-                    />
+                {(['system', 'light', 'dark', 'black'] as const).map(mode => (
+                    <Button key={mode} disabled={busy} title={mode[0].toUpperCase() + mode.slice(1)}
+                        active={appearance.mode === mode} press={() => choose({ ...appearance, mode })} />
                 ))}
             </View>
             <View style={s.row}>
-                <View style={s.fill}>
+                <View style={s.fill} accessibilityLiveRegion="polite">
                     <T kind="name">Theme</T>
                     <T kind="sub">{current?.name || 'Daybreak'}</T>
+                    {extension && !dirty && local && <T kind="sub">Saved on this device</T>}
                 </View>
-                <Button
-                    title={expanded ? 'Hide themes' : 'Choose theme'}
-                    press={() => expand(!expanded)}
-                />
+                <Button ref={opener} title={expanded ? 'Hide themes' : 'Choose theme'}
+                    disabled={busy} press={() => {
+                        if (!expanded) void refresh()
+                        expand(!expanded)
+                    }} />
             </View>
-            {expanded &&
-                catalog.map((t) => {
-                    const swatch = t.variants[0][c.light ? 'light' : 'dark']
-                    return (
-                        <Button
-                            title={t.name}
-                            key={t.id}
-                            style={[s.row, { justifyContent: 'flex-start' }]}
-                            active={current?.id === t.id}
-                            disabled={busy}
-                            press={() => {
-                                choose({ ...appearance, themeId: t.id, accent: 'theme' })
-                                expand(false)
-                            }}
-                        >
-                            <View
-                                style={[
-                                    s.row,
-                                    {
-                                        backgroundColor: swatch.panel,
-                                        padding: 6,
-                                        gap: 4,
-                                        borderRadius: 8,
-                                    },
-                                ]}
-                            >
-                                {[swatch.intent, swatch.live, swatch.ink].map((color, i) => (
-                                    <View
-                                        key={i}
-                                        style={{
-                                            width: 13,
-                                            height: 13,
-                                            borderRadius: 7,
-                                            backgroundColor: color,
-                                        }}
-                                    />
-                                ))}
-                            </View>
-                            <T>{t.name}</T>
-                        </Button>
-                    )
-                })}
+            {expanded && catalog.filter(t => t.source === undefined).map(option)}
+            {expanded && <T kind="name">From this space’s extensions</T>}
+            {unavailable ? <Problem text="Couldn’t load extension themes. You can still use a built-in theme." retry={() => refresh()} />
+                : expanded && (loading ? <T kind="sub">Loading themes…</T>
+                    : extensions.length ? extensions.map(option) : <T kind="sub">No extension themes available.</T>)}
             {current && current.variants.length > 1 && (
                 <>
                     <T kind="name">Accent</T>
                     <View style={wrap}>
-                        {current.variants.map((v) => (
-                            <Button
-                                title={v.name}
-                                key={v.id}
-                                active={v.id === appearance.accent}
-                                disabled={busy}
-                                press={() => choose({ ...appearance, accent: v.id })}
-                            />
+                        {current.variants.map(v => (
+                            <Button key={v.id} title={v.name} active={v.id === appearance.accent}
+                                disabled={busy} press={() => choose({ ...appearance, accent: v.id })} />
                         ))}
                     </View>
                 </>
             )}
-            {dirty && (
-                <>
-                    <T kind="sub">Preview on this device. Saving updates your account across spaces.</T>
-                    <View style={wrap}>
-                        <Button title="Discard" disabled={busy} press={() => choose(saved)} />
-                        <Button
-                            title={busy ? 'Saving…' : 'Save for account'}
-                            primary
-                            disabled={busy || !current}
-                            press={save}
-                        />
-                    </View>
-                </>
+            {local && account && !expanded && !dirty && (
+                <Button title="Use account theme" disabled={busy} press={resetLocal} />
             )}
-            {!!error && <Problem text={error} />}
+            {dirty && <>
+                <T kind="sub">{!current ? 'Choose an available theme to save this preview.'
+                    : extension ? 'Preview for this space on this device.'
+                    : 'Preview on this device. Saving updates your account across spaces.'}</T>
+                <View style={wrap}>
+                    <Button title="Discard" disabled={busy} press={() => choose(saved)} />
+                    <Button title={saving ? 'Saving…' : extension ? 'Save on this device' : 'Save for account'}
+                        primary disabled={busy || !current || (extension ? loading : !account)} press={save} />
+                </View>
+            </>}
         </>
     )
 }

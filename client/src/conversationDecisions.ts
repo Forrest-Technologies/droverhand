@@ -1,0 +1,129 @@
+import type { Message, Request, Thread } from './client.ts'
+import type { OutreachCard, OutreachFeedback, RuleSuggestion } from './chatCards.ts'
+
+export type Decision =
+    | { action: 'feedback'; feedback: OutreachFeedback | null }
+    | { action: 'dismiss'; stopReminding: boolean }
+    | { action: 'approve'; approve: boolean }
+    | { action: 'open' }
+    | { action: 'decline' }
+    | { action: 'add'; allBots: boolean }
+
+export type DecisionResult =
+    | { thread: Thread }
+    | { suggestion: RuleSuggestion }
+    | { outreach: OutreachCard }
+    | { reload: true }
+
+export function suggestionFor(message: Message, thread: Thread) {
+    const rule = message.suggestion
+    if (
+        message.role === 'user' &&
+        message.owned &&
+        !message.withheld &&
+        rule?.messageId === message.id &&
+        rule.botId === thread.botId
+    )
+        return rule
+}
+
+export function outreachFor(message: Message) {
+    if (message.role === 'assistant' && !message.withheld) return message.outreach
+}
+
+const failures = {
+    feedback: 'Couldn’t save your feedback. Try again.',
+    dismiss: 'Couldn’t dismiss this reminder. Try again.',
+    open: 'Couldn’t open the side chat. Reload the conversation.',
+    approve: 'Couldn’t confirm the decision. Check the draft before trying again.',
+    add: 'Couldn’t add the rule. Review the suggestion and try again.',
+    decline: 'Couldn’t decline the suggestion. Try again.',
+}
+
+export function decisionFailure(intent: Decision, error: unknown) {
+    const status = (error as { status?: number })?.status
+    if (status === 403) return 'You no longer have permission to do that.'
+    if (status === 404 || status === 409) return 'This request has changed. Check the conversation.'
+    return failures[intent.action]
+}
+
+const stale = 'This message has changed. Reload the conversation.'
+
+export async function decide(
+    request: Request,
+    thread: Thread,
+    message: Message,
+    intent: Decision,
+): Promise<DecisionResult> {
+    if (intent.action === 'add' || intent.action === 'decline') {
+        const rule = suggestionFor(message, thread)
+        if (!rule || (rule.status !== 'waiting' && !(rule.status === 'declined' && intent.action === 'add')))
+            throw new Error(stale)
+        const suggestion = await request<RuleSuggestion>('answerRuleSuggestion', {
+            suggestion: rule.id,
+            answer: intent.action === 'add' ? 'yes' : 'no',
+            allBots: intent.action === 'add' && intent.allBots,
+        })
+        if (
+            suggestion.id !== rule.id ||
+            suggestion.messageId !== message.id ||
+            suggestion.botId !== rule.botId ||
+            suggestion.status === 'waiting'
+        )
+            throw new Error(stale)
+        return { suggestion }
+    }
+    const card = outreachFor(message)
+    if (!card || card.state !== 'sent') throw new Error(stale)
+    if (intent.action === 'approve' || intent.action === 'open') {
+        if (card.kind !== 'draft_ready' || card.approval?.state !== 'pending') throw new Error(stale)
+        if (intent.action === 'open') {
+            if (!card.draftThreadId) throw new Error(stale)
+            const draft = await request<Thread>('thread', { thread: card.draftThreadId })
+            if (
+                draft.id !== card.draftThreadId ||
+                draft.botId !== thread.botId ||
+                draft.isMain ||
+                draft.isShared
+            )
+                throw new Error(stale)
+            return { thread: draft }
+        }
+        await request('answer', { call: card.approval.toolCallId, approve: intent.approve })
+        // The decision returns a run. Only message history can confirm the outcome.
+        return { reload: true }
+    }
+    if (intent.action === 'dismiss' && card.kind !== 'open_loop') throw new Error(stale)
+    const target = { thread: thread.id, message: message.id }
+    const outreach =
+        intent.action === 'feedback'
+            ? await request<OutreachCard>('giveOutreachFeedback', { ...target, feedback: intent.feedback })
+            : await request<OutreachCard>('dismissOutreach', {
+                  ...target,
+                  stopReminding: intent.stopReminding,
+              })
+    if (outreach.kind !== card.kind || outreach.draftThreadId !== card.draftThreadId) throw new Error(stale)
+    return { outreach }
+}
+
+// Keep reaction changes and newer history. Outreach writes omit the draft approval.
+export function applyDecision(current: Message, source: Message, result: DecisionResult): Message {
+    if (current.id !== source.id) return current
+    if ('suggestion' in result && current.suggestion === source.suggestion)
+        return { ...current, suggestion: result.suggestion }
+    if ('outreach' in result && current.outreach === source.outreach)
+        return { ...current, outreach: { ...result.outreach, approval: current.outreach?.approval ?? null } }
+    return current
+}
+
+// A notice contains ids only. Keep cards only when the current history still authorizes them.
+export function refreshDecisions(rows: Message[], history: Message[]) {
+    const byId = new Map(history.map((message) => [message.id, message]))
+    return rows.map((row) => {
+        const fresh = byId.get(row.id)
+        const suggestion = fresh?.owned && !fresh.withheld ? fresh.suggestion : undefined
+        const outreach = fresh && outreachFor(fresh)
+        if (!suggestion && !row.suggestion && !outreach && !row.outreach) return row
+        return { ...row, suggestion, outreach }
+    })
+}

@@ -48,6 +48,7 @@ export default function BotAutomation({
     role,
     origin,
     section,
+    initialRoutine,
     dirty,
     busy,
     lock,
@@ -60,6 +61,7 @@ export default function BotAutomation({
     role: string
     origin: string
     section: 'rules' | 'routines'
+    initialRoutine?: string
     dirty: boolean
     busy: boolean
     lock: (value: boolean) => void
@@ -68,7 +70,7 @@ export default function BotAutomation({
     const c = useTheme()
     const rules = section === 'rules'
     const { data, refresh, notice, loading } = useOptions<Item[]>(request, section, { bot })
-    const [selection, select] = useState('')
+    const [selection, select] = useState(initialRoutine ?? '')
     const [editing, edit] = useState<Item | 'new'>()
     const [reviewed, review] = useState<Review>()
     const [error, fail] = useState('')
@@ -230,6 +232,9 @@ export default function BotAutomation({
                     )
                 ) : (
                     <>
+                        {initialRoutine && selection === initialRoutine && !routine && (
+                            <T>That routine is no longer listed. Reload to check for changes.</T>
+                        )}
                         {!rules && paused && <T>Routines won’t run while {name} is paused.</T>}
                         {dirty ? (
                             <T>Save or discard the bot draft before changing {section}.</T>

@@ -11,11 +11,13 @@ export default function FilePreview({
     request,
     project,
     close,
+    actions,
 }: {
     file: StoredFile
     request: Request
     project?: string
     close: () => void
+    actions?: React.ReactNode
 }) {
     const c = useTheme()
     const [contents, set] = useState<Contents>(),
@@ -58,7 +60,10 @@ export default function FilePreview({
                     alignSelf: 'center',
                 }}
             >
-                {error ? (
+                {actions}
+                {error && project ? (
+                    <T>A preview isn’t available. Download the file to open it.</T>
+                ) : error ? (
                     <Problem text={error} retry={() => reload((v) => v + 1)} />
                 ) : contents === undefined ? (
                     <ActivityIndicator color={c.live} />

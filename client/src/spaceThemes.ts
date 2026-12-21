@@ -1,8 +1,8 @@
 // An extension's theme file is untrusted data. This checks it on the device against the closed v1
-// format and gates of docs/architecture/09-design-direction.md. Nothing here applies or keeps a theme.
+// format and gates of docs/architecture/09-design-direction.md. Only validated files become choices.
 
 import { utf8ByteLength } from './botTransfer.ts'
-import { builtinThemes } from './palette.ts'
+import { builtinThemes, surfaces as paletteSurfaces } from './palette.ts'
 import type { SpaceThemeFile } from './view.ts'
 
 type Check<T> = (value: unknown) => value is T
@@ -291,5 +291,24 @@ export function readSpaceThemes(records: readonly SpaceThemeFile[]): SpaceTheme[
         if (!theme || theme.id !== id || taken.has(id)) return []
         taken.add(id)
         return [{ id, name: theme.name, source, file, theme }]
+    })
+}
+
+/** Render the same three palettes and conversation tint that passed the gates above. */
+export function extensionChoices(records: readonly SpaceThemeFile[]) {
+    return readSpaceThemes(records).map(({ id, name, source, theme }) => {
+        const document = theme.surfaces.conversation === 'document'
+        function colors(light: boolean, black = false) {
+            const tokens = paletteSurfaces(theme[light ? 'light' : 'dark'].color, light, black)
+            const mine = document ? tokens.card : mix(tokens.intent, tokens.panel, 0.3)
+            return { ...tokens, document, mine }
+        }
+        return {
+            id, name, source, intent: theme.intent,
+            variants: [{
+                id: 'theme', name: 'Theme color',
+                light: colors(true), dark: colors(false), black: colors(false, true),
+            }],
+        }
     })
 }
