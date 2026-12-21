@@ -10119,6 +10119,10 @@
       "ToolDecisionRequest": {
         "description": "A person's answer to a tool call that waits for approval. The reason is told to the bot when it is denied.",
         "properties": {
+          "approveFor15Minutes": {
+            "description": "For eligible private screen requests only. Reuse this action on this computer within the same run for up to 15 minutes.",
+            "type": "boolean"
+          },
           "approved": {
             "type": "boolean"
           },

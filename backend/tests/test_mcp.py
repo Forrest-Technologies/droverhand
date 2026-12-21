@@ -8,9 +8,15 @@ import pytest
 from aiohttp import web
 
 from drover.mcp.client import McpClient, McpEndpoint, McpError, _decode_response
-from drover.mcp.oauth import OAuthMetadata, begin_oauth, discover_tool_sign_in, register_client
+from drover.mcp.oauth import (
+    MAX_TOKEN_LIFETIME_SECONDS,
+    OAuthMetadata,
+    begin_oauth,
+    discover_tool_sign_in,
+    register_client,
+)
 from drover.mcp.routes import _public_client_document_allowed, _public_origin, _read_return
-from drover.mcp.service import ConnectionBody, _valid_header
+from drover.mcp.service import ConnectionBody, _token_expiry, _valid_header
 
 
 class _Content:
@@ -144,6 +150,13 @@ def test_connection_secrets_are_not_represented() -> None:
     assert _valid_header("Authorization")
     assert not _valid_header("Connection")
     assert not _valid_header("X-Key\r\nHost")
+
+
+def test_oauth_token_lifetime_accepts_a_long_lived_access_token() -> None:
+    expires_at = _token_expiry({"expires_in": MAX_TOKEN_LIFETIME_SECONDS})
+    assert expires_at is not None
+    with pytest.raises(ValueError, match="invalid lifetime"):
+        _token_expiry({"expires_in": MAX_TOKEN_LIFETIME_SECONDS + 1})
 
 
 def test_oauth_attempt_uses_pkce_and_hides_state() -> None:

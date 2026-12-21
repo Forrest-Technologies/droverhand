@@ -1259,6 +1259,7 @@ async def _default_run(program: str, arguments: tuple[str, ...]) -> str | None:
         process = await asyncio.create_subprocess_exec(
             program,
             *arguments,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
