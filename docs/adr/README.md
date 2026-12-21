@@ -39,7 +39,7 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0022](0022-live-line-goes-around-the-frame-in-the-accent.md) | The line of live work goes around its frame, in the person's accent | Proposed in its pull request; superseded by 0030 |
 | [0023](0023-extensions-add-what-a-space-can-pick-up.md) | An extension adds what a space can pick up; a bot is shared as its own file | Proposed in its pull request |
 | [0024](0024-providers-are-compiled-in-adapters.md) | Providers are compiled-in adapters, never loaded at run time | Superseded in part by 0055 and 0058 |
-| [0025](0025-a-call-hands-its-work-to-a-run.md) | A live call hands its work to a run: the bot answers, the voice speaks | Proposed in its pull request |
+| [0025](0025-a-call-hands-its-work-to-a-run.md) | A live call hands its work to a run: the bot answers, the voice speaks | Proposed in its pull request; superseded in part by 0059 |
 | [0026](0026-a-decision-model-may-judge-a-rule.md) | A decision model may judge a rule written as a sentence, and the judgment only narrows | Proposed in its pull request |
 | [0027](0027-bot-messages-return-replies.md) | Bots can request replies within a space | Accepted |
 | [0028](0028-admins-grant-connected-tools-directly.md) | Space admins can grant connected tools directly | Accepted |
@@ -73,3 +73,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0056](0056-the-python-server-writes-its-own-sql-in-the-tenant-scope.md) | The Python server writes its own SQL in the tenant scope, on the schema Drover.Data made | Accepted |
 | [0057](0057-compose-runs-the-python-server-and-upgrades-dotnet-installs.md) | compose.yaml runs the Python server and upgrades a .NET install in place | Accepted |
 | [0058](0058-droverhand-is-react-clients-and-a-python-server.md) | DroverHand is React clients and a Python server | Accepted; supersedes 0001, 0011, 0013, 0015, 0024, and coexistence clauses of 0053 and 0055 |
+| [0059](0059-every-live-model-hands-its-work-to-a-run.md) | Every live model hands its work to a run | Accepted; supersedes in part 0025 |

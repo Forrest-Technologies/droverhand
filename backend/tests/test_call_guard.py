@@ -184,7 +184,8 @@ async def test_realtime_guard_rechecks_original_connection_model_credential_and_
     seen = "The person can see your live face when video is on in this call."
     assert seen not in plan.instructions
     # VoiceService.CallInstructions (VoiceCallWorkTests): who the voice speaks for, then what the
-    # bot is for, then the bot's own instructions, ending with how a spoken reply is given.
+    # bot is for, then how it hands work to the run, ending with how a spoken reply is given.
+    # The bot's own instructions stay with its runs, not the voice.
     await database.execute(
         "UPDATE bots SET name='Inbox Desk',description_for_bots=' Helps triage the inbox. ',"
         "instructions='Answer briefly.' WHERE id=$1",
@@ -196,7 +197,7 @@ async def test_realtime_guard_rechecks_original_connection_model_credential_and_
     assert "\n\nBot description (use this to explain your role):\nHelps triage the inbox." in (
         described
     )
-    assert "\n\nBot instructions:\nAnswer briefly." in described
+    assert "\n\nBot instructions:\nAnswer briefly." not in described
     assert described.endswith(
         "The person is hearing this reply, not reading it. Answer in short plain sentences. "
         "No lists, tables, code or links unless asked."
