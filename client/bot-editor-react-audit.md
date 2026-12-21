@@ -2,9 +2,22 @@
 
 Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and Routines follow-up uses baseline `756f6787` and a separate offline browser check. Thread model overrides and project bot scope were subsequently checked against the merged registrations and offline tests only. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
 
-Reconciled 2026-12-20 against Wave 38 develop `e499b2c`. That pass reads the merged Settings screens, waiting-run controls and registered actions. It does not credit later waves. Space rules and bot defaults have screens. Waiting runs can take over a sandbox snapshot, send input and answer a secret card. A standalone sandbox console is still missing.
+Reconciled 2026-12-20 against Wave 38 develop `e499b2c`. That pass reads the merged Settings screens, waiting-run controls and registered actions. It does not credit later waves. Space rules and bot defaults have screens. Waiting runs can take over a sandbox snapshot, send input and answer a secret card. Wave 38 lacked a standalone sandbox console.
 
 **Original verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The rollback `index.js` entry still uses `pilotRequest`.
+
+### Wave 41 branch verification
+
+The totals and machine-readable rows below retain the merged Wave 38 baseline. The [Crew sandbox sample](browser/sandboxManagement.mjs) exercises four later changes on the integration branch.
+
+| Inventory row | Branch behavior |
+| --- | --- |
+| `sandbox.size_cpu_memory` | Owners and admins choose provider-supported sizes for the next creation. |
+| `sandbox.status_and_git_links` | Crew shows the current status on refresh and the Git access available to the caller. |
+| `secondary.bot_sandbox_console` | Confirm lifecycle changes, run individual commands and control a screen snapshot. Input is non-exclusive. |
+| `secondary.sandbox_secrets` | Manage write-only values, scope, bindings and history. Members see permitted metadata. |
+
+These checks use offline Chromium samples. Native devices and live providers remain unverified.
 
 ## 1. Totals
 

@@ -461,6 +461,18 @@
       "shows": "Wave 40 Chromium samples exercise PDF paging, isolated HTML and fallback, saving, and composer paste and drop at narrow and desktop widths in both themes.",
       "source": "client/browser/fileExperience.mjs",
       "date": "2026-12-20"
+    },
+    "react-rich-chat": {
+      "level": "sample",
+      "shows": "Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work.",
+      "source": "client/browser/richChat.mjs",
+      "date": "2026-12-20"
+    },
+    "react-sandbox-management": {
+      "level": "sample",
+      "shows": "Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets.",
+      "source": "client/browser/sandboxManagement.mjs",
+      "date": "2026-12-20"
     }
   },
   "decisions": {
@@ -1753,12 +1765,13 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
       "legacySources": [
         "src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs"
       ],
       "tests": [
-        "backend/tests/test_cards.py"
+        "backend/tests/test_cards.py",
+        "client/tests/rich-chat.test.mjs"
       ],
       "issues": [
         {
@@ -1770,8 +1783,14 @@
           "role": "related"
         }
       ],
-      "gap": "The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.",
-      "package": "chat-cards"
+      "gap": "Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations.",
+      "package": "chat-cards",
+      "evidence": [
+        "react-rich-chat"
+      ],
+      "sources": [
+        "client/src/AgentCard.tsx"
+      ]
     },
     {
       "id": "chat.delegation",
@@ -1782,7 +1801,7 @@
         "develop": "partial",
         "wave4": "partial"
       },
-      "tested": "offline",
+      "tested": "sample",
       "legacyRoutes": [
         "/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}"
       ],
@@ -1790,10 +1809,12 @@
         "src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs"
       ],
       "sources": [
-        "client/src/Runs.tsx"
+        "client/src/Runs.tsx",
+        "client/src/Delegation.tsx"
       ],
       "tests": [
-        "backend/tests/test_delegation.py"
+        "backend/tests/test_delegation.py",
+        "client/tests/rich-chat.test.mjs"
       ],
       "issues": [
         {
@@ -1801,8 +1822,11 @@
           "role": "related"
         }
       ],
-      "gap": "Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.",
-      "package": "chat-cards"
+      "gap": "Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.",
+      "package": "chat-cards",
+      "evidence": [
+        "react-rich-chat"
+      ]
     },
     {
       "id": "chat.outreach-cards",
@@ -3156,7 +3180,7 @@
         "develop": "preserved",
         "wave4": "preserved"
       },
-      "tested": "offline",
+      "tested": "sample",
       "botInventory": [
         "sandbox.size_cpu_memory"
       ],
@@ -3169,8 +3193,14 @@
           "role": "tracks"
         }
       ],
-      "gap": "Saving keeps the stored size. React neither shows nor changes it.",
-      "package": "sandbox"
+      "gap": "Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.",
+      "package": "sandbox",
+      "evidence": [
+        "react-sandbox-management"
+      ],
+      "sources": [
+        "client/src/SandboxAccess.tsx"
+      ]
     },
     {
       "id": "bots.limits",
@@ -3384,7 +3414,7 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "sample",
       "botInventory": [
         "sandbox.status_and_git_links"
       ],
@@ -3402,8 +3432,20 @@
           "role": "related"
         }
       ],
-      "gap": "Sandbox settings show a status snapshot and Git access summary. There is no continuously updated state or links.",
-      "package": "sandbox"
+      "gap": "Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.",
+      "package": "sandbox",
+      "evidence": [
+        "react-sandbox-management"
+      ],
+      "actions": [
+        "sandboxStatus"
+      ],
+      "sources": [
+        "client/src/SandboxConsole.tsx"
+      ],
+      "tests": [
+        "client/tests/sandbox-management.test.mjs"
+      ]
     },
     {
       "id": "sandbox.console",
@@ -3414,7 +3456,7 @@
         "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
       "botInventory": [
         "secondary.bot_sandbox_console"
       ],
@@ -3432,11 +3474,14 @@
       "actions": [
         "screenStatus",
         "screenFrame",
-        "screenInput"
+        "screenInput",
+        "sandboxCommand",
+        "sandboxPower"
       ],
       "sources": [
         "client/src/screenAccess.ts",
-        "client/src/screenAccessHandlers.ts"
+        "client/src/screenAccessHandlers.ts",
+        "client/src/SandboxConsole.tsx"
       ],
       "legacyRoutes": [
         "/bots/{BotId}/sandbox"
@@ -3447,7 +3492,8 @@
       "tests": [
         "client/tests/screen-access.test.mjs",
         "backend/tests/test_sandbox_execution_postgres.py",
-        "backend/tests/test_sandbox_live_output.py"
+        "backend/tests/test_sandbox_live_output.py",
+        "client/tests/sandbox-management.test.mjs"
       ],
       "issues": [
         {
@@ -3487,8 +3533,11 @@
           "role": "related"
         }
       ],
-      "gap": "Waiting runs can show snapshots and send input. A standalone console is still missing. Takeover does not guarantee exclusive control.",
-      "package": "sandbox"
+      "gap": "Wave 41 adds lifecycle controls, commands and screen input. Commands use request and response. Screen input is non-exclusive.",
+      "package": "sandbox",
+      "evidence": [
+        "react-sandbox-management"
+      ]
     },
     {
       "id": "sandbox.secrets",
@@ -3499,7 +3548,7 @@
         "develop": "missing",
         "wave4": "missing"
       },
-      "tested": "offline",
+      "tested": "sample",
       "botInventory": [
         "secondary.sandbox_secrets"
       ],
@@ -3517,7 +3566,8 @@
       ],
       "tests": [
         "backend/tests/test_sandbox_secrets.py",
-        "backend/tests/test_sandbox_secrets_postgres.py"
+        "backend/tests/test_sandbox_secrets_postgres.py",
+        "client/tests/sandbox-management.test.mjs"
       ],
       "issues": [
         {
@@ -3529,8 +3579,26 @@
           "role": "related"
         }
       ],
-      "gap": "Server operations only. The old client had no screen either.",
-      "package": "sandbox"
+      "gap": "Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.",
+      "package": "sandbox",
+      "evidence": [
+        "react-sandbox-management"
+      ],
+      "actions": [
+        "botSecretNames",
+        "sandboxSecrets",
+        "sandboxVaultRecords",
+        "createSandboxSecret",
+        "rotateSandboxSecret",
+        "changeSandboxScope",
+        "changeSandboxBinding",
+        "describeSandboxSecret",
+        "deleteSandboxSecret",
+        "sandboxSecretHistory"
+      ],
+      "sources": [
+        "client/src/SandboxSecrets.tsx"
+      ]
     },
     {
       "id": "computers.page",

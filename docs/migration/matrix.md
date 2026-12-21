@@ -41,8 +41,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Answer a tool approval](capabilities.md#chatapprovals) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Take over a bot screen and hand it back](capabilities.md#chattakeover) | Implemented | Missing | Partial | Sample in an app | From source, web | None | [computers-page](work-packages.md#computers-page) |
 | [Give a bot a secret on a card](capabilities.md#chatsecret-input) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
-| [Cards a bot shows in the conversation](capabilities.md#chatagent-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
-| [See work handed to another bot and open it](capabilities.md#chatdelegation) | Implemented | Partial | Partial | Offline tests | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
+| [Cards a bot shows in the conversation](capabilities.md#chatagent-cards) | Implemented | Missing | Missing | Sample in an app | No | None | [chat-cards](work-packages.md#chat-cards) |
+| [See work handed to another bot and open it](capabilities.md#chatdelegation) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
@@ -90,7 +90,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Sandbox policy, network, timeout, desktop and tools](capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Offline tests | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
+| [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [first-run](work-packages.md#first-run) |
 | [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Implemented | Running server | From source, web | None | [space-automation](work-packages.md#space-automation) |
@@ -100,9 +100,9 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | Wave 4 | develop | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus) | Implemented | Missing | Missing | None | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
-| [Sandbox console, screen and controls](capabilities.md#sandboxconsole) | Implemented | Missing | Partial | Offline tests | From source, web | None | [sandbox](work-packages.md#sandbox) |
-| [Secrets a sandbox may use](capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Offline tests, server only | No | None | [sandbox](work-packages.md#sandbox) |
+| [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus) | Implemented | Missing | Missing | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
+| [Sandbox console, screen and controls](capabilities.md#sandboxconsole) | Implemented | Missing | Partial | Sample in an app | From source, web | None | [sandbox](work-packages.md#sandbox) |
+| [Secrets a sandbox may use](capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Sample in an app | No | None | [sandbox](work-packages.md#sandbox) |
 
 ## Computers
 

@@ -27,8 +27,8 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Answer a tool approval](../capabilities.md#chatapprovals) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Partial | Partial | Partial | Offline tests |
+| [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | Missing | Missing | Missing | Sample in an app |
+| [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
@@ -59,14 +59,14 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Offline tests |
+| [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Meet the first bot](../capabilities.md#botsonboarding) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | Implemented | Implemented | Implemented | Implemented | Running server |
-| [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
-| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Partial | Partial | Partial | Partial | Offline tests |
-| [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Partial | Partial | Partial | Partial | Sample in an app |
+| [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Approval levels for a space](../capabilities.md#spaceapprovals) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

@@ -244,22 +244,25 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.agent-cards
 
-**Cards a bot shows in the conversation.** .NET: implemented. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Cards a bot shows in the conversation.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
+- Gap: Wave 38 lacked interactive cards. Wave 39 adds all six types with explicit answers and bounded fallback text. Verify against live conversations.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_cards.py](../../backend/tests/test_cards.py)
+- Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
+- Tests: [backend/tests/test_cards.py](../../backend/tests/test_cards.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/AgentCard.tsx](../../client/src/AgentCard.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs)
 - Related issues: [#905](https://github.com/Forrest-Technologies/droverhand/issues/905), [#929](https://github.com/Forrest-Technologies/droverhand/issues/929)
 
 ### chat.delegation
 
-**See work handed to another bot and open it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
+**See work handed to another bot and open it.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
+- Gap: Wave 39 adds handoff navigation and read-only delegated work. Refresh is manual.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx)
+- Evidence, 2026-12-20: Wave 39 Chromium samples cover explicit card answers, sibling cards, recovery and read-only delegated work. [client/browser/richChat.mjs](../../client/browser/richChat.mjs)
+- Tests: [backend/tests/test_delegation.py](../../backend/tests/test_delegation.py), [client/tests/rich-chat.test.mjs](../../client/tests/rich-chat.test.mjs)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Delegation.tsx](../../client/src/Delegation.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs)
 - Old routes: `/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}`
 - Related issues: [#363](https://github.com/Forrest-Technologies/droverhand/issues/363)
@@ -662,11 +665,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.sandbox-size
 
-**Sandbox size.** .NET: implemented. Wave 4: preserved. develop: preserved. Tested: offline tests.
+**Sandbox size.** .NET: implemented. Wave 4: preserved. develop: preserved. Tested: sample in an app.
 
-- Gap: Saving keeps the stored size. React neither shows nor changes it.
+- Gap: Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.
 - Work package: [sandbox](work-packages.md#sandbox)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
 - Tests: [client/tests/bot-sandbox.test.mjs](../../client/tests/bot-sandbox.test.mjs)
+- Current source: [client/src/SandboxAccess.tsx](../../client/src/SandboxAccess.tsx)
 - Bot settings: `sandbox.size_cpu_memory`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 
@@ -731,37 +736,45 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### sandbox.status
 
-**Sandbox state and Git links on a bot.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Sandbox state and Git links on a bot.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Sandbox settings show a status snapshot and Git access summary. There is no continuously updated state or links.
+- Gap: Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.
 - Work package: [sandbox](work-packages.md#sandbox)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/SandboxConsole.tsx](../../client/src/SandboxConsole.tsx)
+- Client actions: `sandboxStatus`
 - Bot settings: `sandbox.status_and_git_links`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 - Related issues: [#664](https://github.com/Forrest-Technologies/droverhand/issues/664), [#665](https://github.com/Forrest-Technologies/droverhand/issues/665)
 
 ### sandbox.console
 
-**Sandbox console, screen and controls.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
+**Sandbox console, screen and controls.** .NET: implemented. Wave 4: missing. develop: partial. Tested: sample in an app.
 
-- Gap: Waiting runs can show snapshots and send input. A standalone console is still missing. Takeover does not guarantee exclusive control.
+- Gap: Wave 41 adds lifecycle controls, commands and screen input. Commands use request and response. Screen input is non-exclusive.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
-- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py), [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts), [client/src/SandboxConsole.tsx](../../client/src/SandboxConsole.tsx)
 - Old source: [src/Drover.Native/Pages/Bots/BotSandboxPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotSandboxPage.cs)
 - Old routes: `/bots/{BotId}/sandbox`
 - Server operations: `GetBotSandbox`, `RunBotSandboxCommand`, `SendBotSandboxInput`, `PauseBotSandbox`, `RebuildBotSandbox`, `RestartBotSandbox`, `ResumeBotSandbox`, `GetBotSandboxScreen`, `TurnOffBotSandbox`
-- Client actions: `screenStatus`, `screenFrame`, `screenInput`
+- Client actions: `screenStatus`, `screenFrame`, `screenInput`, `sandboxCommand`, `sandboxPower`
 - Bot settings: `secondary.bot_sandbox_console`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#650](https://github.com/Forrest-Technologies/droverhand/issues/650), [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#663](https://github.com/Forrest-Technologies/droverhand/issues/663), [#666](https://github.com/Forrest-Technologies/droverhand/issues/666), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667), [#668](https://github.com/Forrest-Technologies/droverhand/issues/668), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669), [#671](https://github.com/Forrest-Technologies/droverhand/issues/671)
 
 ### sandbox.secrets
 
-**Secrets a sandbox may use.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Secrets a sandbox may use.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [backend/tests/test_sandbox_secrets.py](../../backend/tests/test_sandbox_secrets.py), [backend/tests/test_sandbox_secrets_postgres.py](../../backend/tests/test_sandbox_secrets_postgres.py)
+- Evidence, 2026-12-20: Wave 41 Chromium samples cover Crew sandbox settings, commands, lifecycle controls, screen input, Git access and masked secrets. [client/browser/sandboxManagement.mjs](../../client/browser/sandboxManagement.mjs)
+- Tests: [backend/tests/test_sandbox_secrets.py](../../backend/tests/test_sandbox_secrets.py), [backend/tests/test_sandbox_secrets_postgres.py](../../backend/tests/test_sandbox_secrets_postgres.py), [client/tests/sandbox-management.test.mjs](../../client/tests/sandbox-management.test.mjs)
+- Current source: [client/src/SandboxSecrets.tsx](../../client/src/SandboxSecrets.tsx)
 - Server operations: `ListBotSandboxSecretNames`, `ListSandboxSecrets`, `CreateSandboxSecret`, `DeleteSandboxSecret`, `ChangeSandboxSecretBinding`, `ChangeSandboxSecretDescription`, `GetSandboxSecretHistory`, `ChangeSandboxSecretScope`, `RotateSandboxSecret`, `ListSecrets`
+- Client actions: `botSecretNames`, `sandboxSecrets`, `sandboxVaultRecords`, `createSandboxSecret`, `rotateSandboxSecret`, `changeSandboxScope`, `changeSandboxBinding`, `describeSandboxSecret`, `deleteSandboxSecret`, `sandboxSecretHistory`
 - Bot settings: `secondary.sandbox_secrets`
 - Related issues: [#397](https://github.com/Forrest-Technologies/droverhand/issues/397), [#885](https://github.com/Forrest-Technologies/droverhand/issues/885)
 
