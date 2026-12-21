@@ -98,6 +98,12 @@
       "enforcedBy": "BotService, when a bot is removed and its sandbox is retired"
     },
     {
+      "rule": "MaxSandboxTerminalsPerSandbox",
+      "setting": "16",
+      "isEnforced": true,
+      "enforcedBy": "Sandbox terminals, when a person opens a terminal"
+    },
+    {
       "rule": "AllowOpenSandboxNetwork",
       "setting": "true",
       "isEnforced": true,

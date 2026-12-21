@@ -21,7 +21,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 114
+    assert len(overrides) == 115
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -43,6 +43,7 @@ MATRIX = (
     ("MaxSandboxCpu", "No limit", "2"),
     ("MaxSandboxMemoryMb", "No limit", "2048"),
     ("MaxSandboxRetentionDays", "No limit", "14"),
+    ("MaxSandboxTerminalsPerSandbox", "16", "16"),
     ("AllowOpenSandboxNetwork", "true", "false"),
     ("AllowDesktopSandboxes", "true", "false"),
     ("MaxSandboxWatchMinutes", "240", "10"),

@@ -8401,6 +8401,44 @@
         ],
         "type": "object"
       },
+      "SandboxTerminalListItem": {
+        "properties": {
+          "startedAt": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "terminalId",
+          "startedAt"
+        ],
+        "type": "object"
+      },
+      "SandboxTerminalOpenRequest": {
+        "description": "The size of a person's terminal in a bot's sandbox.",
+        "properties": {
+          "columns": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "SandboxTerminalOpened": {
+        "properties": {
+          "terminalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "terminalId"
+        ],
+        "type": "object"
+      },
       "ScheduleAcceptingCallsBody": {
         "properties": {
           "acceptingCalls": {
@@ -14864,6 +14902,191 @@
         "summary": "The secret names a bot's sandbox is given, without values, and where each comes from.",
         "tags": [
           "SandboxSecretEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals": {
+      "get": {
+        "operationId": "ListBotSandboxTerminals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SandboxTerminalListItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SandboxEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "OpenBotSandboxTerminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxTerminalOpenRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxTerminalOpened"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SandboxEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals/{terminalId}": {
+      "delete": {
+        "operationId": "CloseBotSandboxTerminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "terminalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SandboxEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/sandbox/terminals/{terminalId}/stream": {
+      "get": {
+        "operationId": "OpenBotSandboxTerminalStream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "terminalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "description": "Not Found"
+          },
+          "426": {
+            "description": "Upgrade Required"
+          }
+        },
+        "tags": [
+          "SandboxEndpoints"
         ]
       }
     },

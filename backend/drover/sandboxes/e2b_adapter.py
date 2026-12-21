@@ -18,6 +18,7 @@ import json
 import logging
 import random
 import re
+import secrets
 import struct
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
@@ -60,6 +61,9 @@ from drover.sandboxes.protocol import (
     SandboxProviderError,
     SecretPayload,
     Spec,
+    TerminalEvent,
+    TerminalRequest,
+    TerminalSize,
 )
 
 KIND: Final = "e2b"
@@ -655,6 +659,39 @@ class _Started:
     pid: int
 
 
+@dataclass
+class _E2BTerminal:
+    tag: str
+    listeners: list[asyncio.Queue[TerminalEvent | None]]
+    exit_code: int | None = None
+
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+        self.listeners = []
+        self.exit_code = None
+
+
+def terminal_event(message: object, terminal_id: str) -> TerminalEvent | _Started | None:
+    """A process event as a terminal frame, a start, or None."""
+    if not isinstance(message, dict) or not isinstance(event := message.get("event"), dict):
+        raise _malformed()
+    if "start" in event:
+        return _Started(_read_int(event["start"], "pid"))
+    if "data" in event:
+        data = event["data"]
+        if not isinstance(data, dict):
+            raise _malformed()
+        if "pty" in data:
+            piece = _read_bytes(data["pty"])
+            if len(piece) > _MAX_FRAME:
+                raise _malformed()
+            return TerminalEvent("data", terminal_id, piece)
+        return None
+    if "end" in event:
+        return TerminalEvent("exit", terminal_id, exit_code=_read_int(event["end"], "exitCode"))
+    return None
+
+
 def process_event(message: object) -> Output | _Started | None:
     """A process event as an output, a start, or None for one this server does not read."""
     if not isinstance(message, dict) or not isinstance(event := message.get("event"), dict):
@@ -832,7 +869,9 @@ class E2BSandboxProvider:
             cpu_at_create=True,
             memory_at_create=False,
             can_lock_egress=True,
+            terminal=True,
         )
+        self._terminals: dict[tuple[str, str], _E2BTerminal] = {}
 
     async def close(self) -> None:
         if self._session is not None:
@@ -1291,6 +1330,198 @@ class E2BSandboxProvider:
         )
         if exit_code != 0:
             raise _error(E2BFailure.UNAVAILABLE, "The secret could not be confirmed typed.")
+
+    async def open_terminal(
+        self, handle: Handle, request: TerminalRequest
+    ) -> AsyncIterator[TerminalEvent]:
+        if await self._check(handle) != "running":
+            raise _paused()
+        terminal_id = secrets.token_hex(16)
+        tag = f"drover-term-{terminal_id}"
+        process: dict[str, Any] = {
+            "cmd": "/bin/bash",
+            "args": ["-i", "-l"],
+            "envs": {"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+        }
+        if request.working_directory is not None:
+            process["cwd"] = request.working_directory
+        start = json.dumps(
+            {
+                "process": process,
+                "pty": {"size": {"cols": request.size.columns, "rows": request.size.rows}},
+                "tag": tag,
+            },
+            separators=(",", ":"),
+        ).encode()
+        headers = {
+            **self._daemon_headers(handle),
+            "Keepalive-Ping-Interval": "50",
+            "Content-Type": _CONNECT_JSON,
+        }
+        live = _E2BTerminal(tag)
+        self._terminals[(handle.provider_id, terminal_id)] = live
+        started = False
+        try:
+            async with asyncio.timeout(_ANSWER_SECONDS):
+                response = await self._send(
+                    "POST",
+                    self._daemon_url(handle, "process.Process/Start"),
+                    data=frame(start),
+                    headers=headers,
+                    sandbox_plane=True,
+                )
+            async with response:
+                async for message in read_frames(response.content):
+                    event = terminal_event(message, terminal_id)
+                    if isinstance(event, _Started):
+                        if not started:
+                            started = True
+                            yield TerminalEvent("started", terminal_id)
+                        continue
+                    if event is None:
+                        continue
+                    for queue in list(live.listeners):
+                        queue.put_nowait(event)
+                    yield event
+                    if event.kind == "exit":
+                        live.exit_code = event.exit_code
+                        return
+            if not started:
+                raise _error(E2BFailure.UNAVAILABLE, "The sandbox did not start a terminal.")
+        finally:
+            self._terminals.pop((handle.provider_id, terminal_id), None)
+            for queue in live.listeners:
+                queue.put_nowait(None)
+
+    async def attach_terminal(
+        self, handle: Handle, terminal_id: str
+    ) -> AsyncIterator[TerminalEvent]:
+        if await self._check(handle) != "running":
+            raise _paused()
+        live = self._terminals.get((handle.provider_id, terminal_id))
+        tag = f"drover-term-{terminal_id}"
+        if live is not None:
+            yield TerminalEvent("started", terminal_id)
+            queue: asyncio.Queue[TerminalEvent | None] = asyncio.Queue()
+            live.listeners.append(queue)
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield event
+            finally:
+                if queue in live.listeners:
+                    live.listeners.remove(queue)
+            return
+        headers = {
+            **self._daemon_headers(handle),
+            "Keepalive-Ping-Interval": "50",
+            "Content-Type": _CONNECT_JSON,
+        }
+        body = frame(json.dumps({"process": {"tag": tag}}, separators=(",", ":")).encode())
+        try:
+            async with asyncio.timeout(_ANSWER_SECONDS):
+                response = await self._send(
+                    "POST",
+                    self._daemon_url(handle, "process.Process/Connect"),
+                    data=body,
+                    headers=headers,
+                    sandbox_plane=True,
+                )
+        except E2BError as failure:
+            if failure.failure is E2BFailure.NOT_FOUND:
+                raise _error(
+                    E2BFailure.NOT_FOUND, "The terminal or the sandbox is gone."
+                ) from failure
+            raise
+        started = False
+        async with response:
+            async for message in read_frames(response.content):
+                attached = terminal_event(message, terminal_id)
+                if isinstance(attached, _Started):
+                    if not started:
+                        started = True
+                        yield TerminalEvent("started", terminal_id)
+                    continue
+                if attached is None:
+                    continue
+                if not started:
+                    started = True
+                    yield TerminalEvent("started", terminal_id)
+                yield attached
+                if attached.kind == "exit":
+                    return
+        if not started:
+            raise _error(E2BFailure.NOT_FOUND, "The terminal or the sandbox is gone.")
+
+    async def write_terminal(self, handle: Handle, terminal_id: str, data: bytes) -> None:
+        await self._check_running(handle)
+        await self._unary(
+            handle,
+            "process.Process/SendInput",
+            {
+                "process": {"tag": f"drover-term-{terminal_id}"},
+                "input": {"pty": base64.b64encode(data).decode()},
+            },
+        )
+
+    async def resize_terminal(self, handle: Handle, terminal_id: str, size: TerminalSize) -> None:
+        await self._check_running(handle)
+        await self._unary(
+            handle,
+            "process.Process/Update",
+            {
+                "process": {"tag": f"drover-term-{terminal_id}"},
+                "pty": {"size": {"cols": size.columns, "rows": size.rows}},
+            },
+        )
+
+    async def close_terminal(self, handle: Handle, terminal_id: str) -> None:
+        await self._check(handle)
+        try:
+            await self._unary(
+                handle,
+                "process.Process/SendSignal",
+                {
+                    "process": {"tag": f"drover-term-{terminal_id}"},
+                    "signal": "SIGNAL_SIGKILL",
+                },
+            )
+        except E2BError as failure:
+            if failure.failure is not E2BFailure.NOT_FOUND:
+                raise
+
+    async def list_terminals(self, handle: Handle) -> list[str]:
+        await self._check_running(handle)
+        answer = await self._unary_json(handle, "process.Process/List", {})
+        found: list[str] = []
+        processes = answer.get("processes") if isinstance(answer, dict) else None
+        if not isinstance(processes, list):
+            return [
+                terminal_id
+                for provider_id, terminal_id in self._terminals
+                if provider_id == handle.provider_id
+            ]
+        for item in processes:
+            if not isinstance(item, dict):
+                continue
+            tag = item.get("tag")
+            if isinstance(tag, str) and tag.startswith("drover-term-"):
+                found.append(tag.removeprefix("drover-term-"))
+        return found
+
+    async def _unary_json(self, handle: Handle, method: str, body: Mapping[str, Any]) -> Any:
+        async with asyncio.timeout(_ANSWER_SECONDS):
+            response = await self._send(
+                "POST",
+                self._daemon_url(handle, method),
+                json_body=body,
+                headers=self._daemon_headers(handle),
+                sandbox_plane=True,
+            )
+            async with response:
+                return await _read_json(response)
 
     async def _ensure_display(self, handle: Handle) -> None:
         await desktop.ensure_display(

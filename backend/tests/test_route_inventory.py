@@ -241,7 +241,7 @@ async def test_a_stranger_is_refused_before_the_body_is_judged(app_pool: Databas
                     checked += 1
                     if response.status_code != expected:
                         wrong.append((name, method.upper(), path, body, response.status_code))
-    assert checked == 228
+    assert checked == 230
     assert not wrong, wrong
 
 

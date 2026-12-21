@@ -351,6 +351,7 @@ class SandboxRuntime:
                     self._provider.capabilities.pause_keeps_processes if self._provider else True
                 ),
                 "pausedByPersonAt": live["paused_by_person_at"] if live else None,
+                "terminal": bool(self._provider and self._provider.capabilities.terminal),
             }
 
     async def pause(self, bot_id: UUID) -> dict[str, object]:
@@ -1462,6 +1463,22 @@ class SandboxRuntime:
             raise SandboxRefusal(
                 409, "The sandbox provider could not complete the request."
             ) from error
+
+    async def ready_person_sandbox(
+        self, bot_id: UUID, *, create: bool, wake: bool
+    ) -> tuple[asyncpg.Record, Handle]:
+        """The live sandbox a person may use, created or resumed the way a command is."""
+        row, handle = await self._acquire(bot_id, create=create)
+        if row is None or handle is None:
+            raise SandboxRefusal(
+                409, "This bot has no sandbox yet. Run a command in the terminal to start one."
+            )
+        if wake and row["state"] == "paused":
+            handle = await self._wake(row, handle, self._idle_for(row["id"]))
+        return row, handle
+
+    def idle_seconds_for(self, sandbox_id: UUID) -> int:
+        return self._idle_for(sandbox_id)
 
     def _provider_required(self) -> SandboxProvider:
         if self._provider is None:

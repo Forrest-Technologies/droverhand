@@ -25,6 +25,12 @@ class SandboxCommand(BaseModel):
     command: StrictStr = ""
 
 
+class SandboxTerminalOpen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    columns: StrictInt = 120
+    rows: StrictInt = 30
+
+
 class SecretCardRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     toolCallId: UUID
