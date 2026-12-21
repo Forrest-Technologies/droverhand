@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from apple_push_config import catalyst_push_config
 from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
@@ -45,6 +46,9 @@ def inspect_app(
     parsed = parse_macos_version(version)
     paths = inspect_layout(app)
     info = load_plist(paths["info"])
+    push = catalyst_push_config()
+    if info.get("DroverExpoProjectId", "") != push.project_id:
+        fail("Catalyst Expo project does not match the build configuration.")
     identity = info.get("CFBundleIdentifier")
     if identity != MAC_IDENTITY:
         fail(f"Expected bundle identifier {MAC_IDENTITY}, found {identity}")

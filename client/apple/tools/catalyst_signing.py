@@ -32,6 +32,7 @@ from apple_signing import (
 from catalyst_release import (
     CATALYST_SLICE,
     FORBIDDEN_ENTITLEMENTS,
+    MAC_APS,
     MAC_IDENTITY,
     framework_binary,
     inspect_layout,
@@ -64,6 +65,8 @@ def signing_entitlements(profile: dict) -> dict:
         "com.apple.developer.team-identifier": profile_team(profile),
         "keychain-access-groups": [app_id],
     }
+    if MAC_APS in entitlements and profile["Entitlements"].get(MAC_APS) != entitlements[MAC_APS]:
+        fail("Developer ID profile must authorize production Mac push notifications.")
     if any(key in entitlements for key in FORBIDDEN_ENTITLEMENTS):
         fail("Catalyst entitlements must not weaken the hardened runtime.")
     return entitlements

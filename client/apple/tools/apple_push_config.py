@@ -114,6 +114,20 @@ def load_push_config(*, properties: Path | None = None) -> PushConfig:
     project_id = _source_value(file_values, "expoProjectId", ENV_PROJECT)
     aps_environment = _source_value(file_values, "apsEnvironment", ENV_APS)
     profile_value = _source_value(file_values, "provisioningProfile", ENV_PROFILE)
+    return production_config(project_id, aps_environment, profile_value)
+
+
+def catalyst_push_config() -> PushConfig:
+    # The local TestFlight properties may point at an iOS-only profile.
+    # Mac signing checks its own Developer ID profile separately.
+    return production_config(
+        _source_value({}, "expoProjectId", ENV_PROJECT),
+        _source_value({}, "apsEnvironment", ENV_APS),
+        "",
+    )
+
+
+def production_config(project_id: str, aps_environment: str, profile_value: str) -> PushConfig:
     present = [bool(project_id), bool(aps_environment), bool(profile_value)]
     if not any(present):
         return PushConfig(False, "", "", None)
@@ -125,7 +139,7 @@ def load_push_config(*, properties: Path | None = None) -> PushConfig:
     if not project_id_valid(project_id):
         fail("DroverExpoProjectId must be an Expo project UUID.")
     if aps_environment != PRODUCTION_APS:
-        fail("Production TestFlight packaging accepts only aps-environment=production.")
+        fail("Apple release packaging accepts only aps-environment=production.")
     profile_path = Path(profile_value).expanduser() if profile_value else None
     if profile_path is not None and not profile_path.is_file():
         fail(f"Provisioning profile is missing: {profile_path}")

@@ -1215,13 +1215,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.expo
 
-**Push on iPhone and Android through Expo.** .NET: not applicable. Wave 4: implemented. develop: implemented. Tested: offline tests.
+**Push on iPhone, Mac and Android through Expo.** .NET: not applicable. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Gap: Built and tested offline. No signed app has received a real notification, and no push project is configured.
+- Gap: Verify delivery and tap handling on signed iPhone, Mac and Android builds with a configured Expo project.
 - Work package: [push](work-packages.md#push)
-- Mac Catalyst: Missing. Mac builds carry no push entitlement.
+- Mac Catalyst: Partial. Catalyst supports opt-in production signing and Expo registration. Signed delivery is unverified.
 - Evidence, 2026-12-19: Push modules and server delivery have offline tests. No signed app has received a notification. [https://github.com/Forrest-Technologies/droverhand/pull/1865](https://github.com/Forrest-Technologies/droverhand/pull/1865)
-- Tests: [client/tests/push-lifecycle.test.mjs](../../client/tests/push-lifecycle.test.mjs), [client/tests/push-actions.test.mjs](../../client/tests/push-actions.test.mjs), [client/tests/androidPush.test.mjs](../../client/tests/androidPush.test.mjs), [client/tests/notification-preference.test.mjs](../../client/tests/notification-preference.test.mjs), [backend/tests/test_expo_push_postgres.py](../../backend/tests/test_expo_push_postgres.py), [backend/tests/test_expo_push_conformance.py](../../backend/tests/test_expo_push_conformance.py)
+- Tests: [client/tests/push-lifecycle.test.mjs](../../client/tests/push-lifecycle.test.mjs), [client/tests/push-actions.test.mjs](../../client/tests/push-actions.test.mjs), [client/tests/androidPush.test.mjs](../../client/tests/androidPush.test.mjs), [client/apple/tools/test-catalyst-signing.py](../../client/apple/tools/test-catalyst-signing.py), [client/tests/notification-preference.test.mjs](../../client/tests/notification-preference.test.mjs), [backend/tests/test_expo_push_postgres.py](../../backend/tests/test_expo_push_postgres.py), [backend/tests/test_expo_push_conformance.py](../../backend/tests/test_expo_push_conformance.py)
 - Current source: [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/apple/Push/DroverPushModule.mm](../../client/apple/Push/DroverPushModule.mm), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverPushModule.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverPushModule.kt)
 - Server operations: `TurnOnExpoPush`, `TurnOffExpoPush`
 - Client actions: `notifications`, `enableNotifications`, `disableNotifications`, `openNotification`, `rotateNotifications`, `syncNotifications`

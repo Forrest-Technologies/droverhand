@@ -111,7 +111,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Server status and health checks](../capabilities.md#systemstatus) | Implemented | Running server |  |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Sample in an app |  |
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | None |  |
-| [Push on iPhone and Android through Expo](../capabilities.md#pushexpo) | Implemented | Offline tests | Offline tests |
+| [Push on iPhone, Mac and Android through Expo](../capabilities.md#pushexpo) | Implemented | Offline tests | Offline tests |
 | [Android app host](../capabilities.md#hostandroid) | Implemented | Sample in an app | Sample in an app |
 | [Keep a device session in protected storage](../capabilities.md#hostsecure-storage) | Implemented | Sample in an app | Sample in an app |
 | [Notice in the retired Android preview app](../capabilities.md#hostretired-app-notice) | Retired | None | None |

@@ -5333,7 +5333,7 @@
     },
     {
       "id": "push.expo",
-      "title": "Push on iPhone and Android through Expo",
+      "title": "Push on iPhone, Mac and Android through Expo",
       "scope": "host",
       "states": {
         "dotnet": "not_applicable",
@@ -5362,6 +5362,7 @@
         "client/tests/push-lifecycle.test.mjs",
         "client/tests/push-actions.test.mjs",
         "client/tests/androidPush.test.mjs",
+        "client/apple/tools/test-catalyst-signing.py",
         "client/tests/notification-preference.test.mjs",
         "backend/tests/test_expo_push_postgres.py",
         "backend/tests/test_expo_push_conformance.py"
@@ -5385,11 +5386,11 @@
       ],
       "hosts": {
         "catalyst": {
-          "state": "missing",
-          "note": "Mac builds carry no push entitlement."
+          "state": "partial",
+          "note": "Catalyst supports opt-in production signing and Expo registration. Signed delivery is unverified."
         }
       },
-      "gap": "Built and tested offline. No signed app has received a real notification, and no push project is configured.",
+      "gap": "Verify delivery and tap handling on signed iPhone, Mac and Android builds with a configured Expo project.",
       "package": "push",
       "platforms": [
         "ios",

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from apple_push_config import apply_info_plist, catalyst_push_config
 from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
@@ -73,8 +74,13 @@ def parse_macos_version(version: str) -> dict[str, str]:
     }
 
 
+MAC_APS = "com.apple.developer.aps-environment"
+
+
 def planned_entitlements() -> dict:
+    push = catalyst_push_config()
     return {
+        **({MAC_APS: push.aps_environment} if push.configured else {}),
         "com.apple.security.device.audio-input": True,
         "keychain-access-groups": [f"$(AppIdentifierPrefix){MAC_IDENTITY}"],
     }
@@ -94,7 +100,7 @@ def load_plist(path: Path) -> dict:
 
 def write_info_plist(path: Path, version: str) -> dict[str, str]:
     parsed = parse_macos_version(version)
-    source = load_plist(APPLE_ROOT / "Info.production.plist")
+    source = apply_info_plist(load_plist(APPLE_ROOT / "Info.production.plist"), catalyst_push_config())
     source["CFBundleIdentifier"] = MAC_IDENTITY
     source["CFBundleDisplayName"] = DISPLAY_NAME
     source["CFBundleName"] = DISPLAY_NAME

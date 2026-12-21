@@ -2,6 +2,9 @@
 #import "RunStatus/DroverRunStatusNotice.h"
 
 #import <TargetConditionals.h>
+#if TARGET_OS_MACCATALYST
+#import <Security/SecTask.h>
+#endif
 #import <UserNotifications/UserNotifications.h>
 #import <mach-o/dyld.h>
 #import <mach-o/getsect.h>
@@ -135,6 +138,7 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
 }
 @end
 
+#if !TARGET_OS_MACCATALYST
 static NSDictionary *DroverPushExecutableEntitlements(void) {
     const struct mach_header *header = _dyld_get_image_header(0);
     if (header == NULL) {
@@ -153,7 +157,18 @@ static NSDictionary *DroverPushExecutableEntitlements(void) {
     return [plist isKindOfClass:[NSDictionary class]] ? plist : nil;
 }
 
+#endif
 static NSString *DroverPushCurrentApsEnvironment(void) {
+#if TARGET_OS_MACCATALYST
+    // The profile authorizes capabilities the signed app may have omitted.
+    // Read the actual signature so a push-disabled build never prompts.
+    SecTaskRef task = SecTaskCreateFromSelf(NULL);
+    if (!task) return nil;
+    id value = CFBridgingRelease(SecTaskCopyValueForEntitlement(
+        task, CFSTR("com.apple.developer.aps-environment"), NULL));
+    CFRelease(task);
+    return [value isEqual:@"production"] ? @"production" : nil;
+#else
     NSString *profilePath = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
     if (profilePath.length > 0) {
         NSString *fromProfile = DroverPushApsEnvironmentFromProfile([NSData dataWithContentsOfFile:profilePath]);
@@ -162,6 +177,7 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
         }
     }
     return DroverPushApsEnvironmentFromEntitlements(DroverPushExecutableEntitlements());
+#endif
 }
 
 @implementation DroverPushCenter {
