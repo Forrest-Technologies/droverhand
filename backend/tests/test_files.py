@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from drover.files.inspection import clean_name, inspect
-from drover.files.preview import PreviewGrants, native_preview, sanitize_html
+from drover.files.preview import PreviewGrants, native_preview, native_preview_wire, sanitize_html
 from drover.files.settings import FileSettings
 from drover.files.storage import (
     FileTooLargeError,
@@ -180,6 +180,19 @@ def test_native_preview_is_bounded_strict_and_fail_closed() -> None:
     assert native_preview(b"\xff", "text/plain")["refusal"] == "malformed"
     assert native_preview(b"x" * (16 * 1024 + 1), "text/plain")["refusal"] == "tooLarge"
     assert native_preview(b"%PDF-1.7", "application/pdf")["refusal"] == "unsupported"
+
+
+def test_native_preview_wire_maps_refusals_to_frozen_integer_enum() -> None:
+    shown = native_preview(b"hello", "text/plain")
+    assert native_preview_wire(shown)["refusal"] is None
+    assert native_preview_wire(native_preview(b"\x01x", "text/plain"))["refusal"] == 0
+    assert native_preview_wire(native_preview(b"x" * (16 * 1024 + 1), "text/plain"))["refusal"] == 1
+    assert native_preview_wire(native_preview(b"\xff", "text/plain"))["refusal"] == 2
+    nodes = ";".join(f"n{index}" for index in range(32))
+    complex_diagram = native_preview(f"graph TD\n{nodes};overflow".encode(), "text/plain")
+    assert native_preview_wire(complex_diagram)["refusal"] == 3
+    with pytest.raises(ValueError, match="Unknown native preview refusal"):
+        native_preview_wire({**shown, "refusal": "unknown"})
 
 
 def test_file_settings_reject_insecure_limits(tmp_path: Path) -> None:

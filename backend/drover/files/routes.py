@@ -13,7 +13,13 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.files.documents import Documents
-from drover.files.preview import MAX_HTML_BYTES, MAX_IMAGE_BYTES, PreviewGrants, sanitize_html
+from drover.files.preview import (
+    MAX_HTML_BYTES,
+    MAX_IMAGE_BYTES,
+    PreviewGrants,
+    native_preview_wire,
+    sanitize_html,
+)
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.http import Problem
@@ -166,7 +172,7 @@ def file_routes(
             raise Problem(404)
         content = await files.read_bounded(file, MAX_IMAGE_BYTES)
         response.headers["Cache-Control"] = "no-store"
-        return await documents.read(content, files.user)
+        return native_preview_wire(await documents.read(content, files.user))
 
     @router.post("/files/{file_id:uuid}/preview")
     async def mint_preview(

@@ -255,3 +255,38 @@ async def test_html_preview_origin_isolation_revocation_and_missing_origin_fallb
         assert native.json()["markdown"] == _HTML.decode()
         missing = await preview.get("/preview/file", params={"grant": "ab" * 32})
         assert missing.status_code == 404
+
+
+async def test_native_preview_http_refusals_use_the_frozen_integer_contract(
+    tmp_path: Path,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+) -> None:
+    # NativePreviewRefusal on the frozen ASP.NET export is an integer enum:
+    # Unsupported=0, TooLarge=1, Malformed=2, TooComplex=3.
+    owner, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    settings = _settings(tmp_path / "stored", preview=None)
+    app = create_app(app_pool, tickets, file_settings=settings)
+    nodes = ";".join(f"n{index}" for index in range(32))
+    cases = (
+        ("controls.txt", b"\x01x", 0),
+        ("huge.txt", b"x" * (16 * 1024 + 1), 1),
+        ("broken.pdf", b"%PDF-1.7", 2),
+        ("wide.mmd", f"graph TD\n{nodes};overflow".encode(), 3),
+    )
+    async with await _client(app, tickets, owner) as owner_client:
+        prefix = f"/api/spaces/{space}"
+        thread = (await owner_client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        for name, content, refusal in cases:
+            file_id = (await _upload(owner_client, prefix, thread, name, content))["id"]
+            native = await owner_client.get(f"{prefix}/files/{file_id}/native-preview")
+            assert native.status_code == 200
+            assert native.headers["cache-control"] == "no-store"
+            assert native.json() == {
+                "markdown": None,
+                "pages": None,
+                "image": None,
+                "diagram": None,
+                "refusal": refusal,
+            }
