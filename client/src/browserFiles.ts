@@ -26,6 +26,11 @@ const downloadHoldMs = 60_000
 export function createBrowserFileOperations(host: BrowserFileHost = {}): HostFileOperations {
     return {
         async pick(request) {
+            if (request.ticket !== undefined) {
+                const file = transfers.get(request.ticket)
+                transfers.delete(request.ticket)
+                return file && request.purpose === 'attachment' ? browserHandle(file, 'attachment') : { problem: unreadable }
+            }
             const pick = host.pick ?? pickBrowserFile
             const picked = await pick({ purpose: request.purpose })
             if (!picked) return null
@@ -124,7 +129,8 @@ function saveBrowserFile(file: { name: string; contentType: string; bytes: Uint8
     if (!document?.createElement || !BlobCtor || !urls?.createObjectURL) {
         throw new Error(cannotKeep)
     }
-    const blob = new BlobCtor([file.bytes], { type: file.contentType || 'application/octet-stream' })
+    // A downloaded document must never become active content at a blob URL on the app origin.
+    const blob = new BlobCtor([file.bytes], { type: 'application/octet-stream' })
     const href = urls.createObjectURL(blob)
     const link = document.createElement('a') as AnchorLike
     link.href = href
@@ -181,4 +187,47 @@ function abortError(): Error {
     const error = new Error('The upload was cancelled.')
     error.name = 'AbortError'
     return error
+}
+
+type Transfer = { files: ArrayLike<BrowserFile>; types: readonly string[] }
+type TransferEvent = {
+    type: string
+    clipboardData?: Transfer
+    dataTransfer?: Transfer
+    preventDefault(): void
+}
+type ComposerField = {
+    addEventListener(type: string, listener: (event: TransferEvent) => void): void
+    removeEventListener(type: string, listener: (event: TransferEvent) => void): void
+}
+
+let nextTicket = 0
+const transfers = new Map<number, BrowserFile>()
+
+export function composerTransfers(receive: (ticket?: number, problem?: string) => void, field: unknown) {
+    const target = field as ComposerField | null
+    if (!target?.addEventListener) return () => {}
+    const events = ['paste', 'dragover', 'drop']
+    function accept(event: TransferEvent) {
+        const data = event.clipboardData ?? event.dataTransfer
+        if (!data || (!data.files.length && !Array.from(data.types).includes('Files'))) return
+        event.preventDefault()
+        if (event.type === 'dragover') return
+        if (data.files.length > 1) return receive(undefined, 'Attach one file at a time.')
+        const file = data.files[0]
+        if (!file || !file.size) return receive(undefined, 'Choose a nonempty file with Attach file.')
+        // The normal attach action claims the file synchronously. A busy or closed
+        // composer must never leave a pending transfer for a different draft.
+        const ticket = ++nextTicket
+        transfers.set(ticket, file)
+        try {
+            receive(ticket)
+        } finally {
+            transfers.delete(ticket)
+        }
+    }
+    for (const name of events) target.addEventListener(name, accept)
+    return () => {
+        for (const name of events) target.removeEventListener(name, accept)
+    }
 }

@@ -429,7 +429,7 @@ test('detach, preview, download, and html preview follow the file routes', async
     const { handlers } = clientFor(async (url, init) => {
         const body = typeof init.body === 'string' ? init.body : null
         calls.push({ url, method: init.method, body })
-        if (url.endsWith('/native-preview')) return response({ status: 200, body: { image: png } })
+        if (url.endsWith('/native-preview')) return response({ status: 200, bytes: Buffer.from(JSON.stringify({ image: png })) })
         if (url.endsWith('/files/rules')) return response({ status: 200, body: { maxFileBytes: 100 } })
         if (url.includes('?download=true')) {
             return response({
@@ -451,7 +451,7 @@ test('detach, preview, download, and html preview follow the file routes', async
     }, { live: scopeOf(1, space, 'https://chat.example.com') })
     assert.equal(await handlers.handle('detach', { ...screen(), thread, file: fileId }), undefined)
     assert.equal(await handlers.handle('preview', { ...screen(), file: fileId, kind: 'image' }), `data:image/png;base64,${png}`)
-    await assert.rejects(handlers.handle('preview', { ...screen(), file: fileId, project: 'project-1' }), /pilot gateway/)
+    await assert.rejects(handlers.handle('preview', { ...screen(), file: fileId, project: 'project-1' }), /Choose a project of this space/)
     const saved = await handlers.download({ ...screen(), file: fileId })
     assert.equal(saved.name, 'notes a.md')
     assert.equal(saved.disposition, 'attachment')
@@ -515,4 +515,48 @@ test('detach, preview, download, and html preview follow the file routes', async
     })
     capped.handlers.dispose()
     assert.match(calls.find((call) => call.method === 'DELETE').url, /\/files\/33333333-3333-4333-8333-333333333333$/)
+})
+
+test('native PDF pages preserve scans and empty pages', () => {
+    const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const scan = { number: 1, text: '', image }
+    const pages = [scan, { number: '2', text: 'Second page' }, { number: 3, text: '', image: null }]
+    assert.deepEqual(chatPreview({ pages }).pages, [
+        { image: 'data:image/png;base64,' + image, aspectRatio: 1, text: '' },
+        { text: 'Second page' }, { text: '' },
+    ])
+})
+
+test('native preview refusal zero and every other non-null refusal suppress all supplied content', () => {
+    for (const refusal of [0, 1, 2, 3, 'tooLarge', 'tooComplex', 'unsupported', 'malformed', false, '']) {
+        assert.equal(chatPreview({ refusal, pages: [{ number: 1, text: 'Hidden' }] }), null)
+        assert.equal(chatPreview({ refusal, markdown: 'Hidden' }), null)
+        assert.equal(chatPreview({ refusal, image: 'iVBORw0KGgo=' }), null)
+    }
+    assert.deepEqual(chatPreview({ refusal: null, markdown: 'Visible' }), { text: 'Visible', cut: false })
+})
+
+test('native PDF previews reject malformed and oversized page content', () => {
+    const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const scan = { number: 1, text: '', image }
+    const wide = Buffer.from(image, 'base64')
+    wide.writeUInt32BE(4_000_001, 16)
+    for (const value of ['<svg/>', 'https://sample.invalid']) {
+        assert.throws(() => chatPreview({ pages: [{ ...scan, image: value }] }), /could not be read/)
+    }
+    for (const value of [wide.toString('base64'), 'A'.repeat(1400000)]) {
+        assert.equal(chatPreview({ pages: [{ ...scan, image: value }] }), null)
+    }
+    assert.equal(chatPreview({ pages: [{ number: 2, text: 'Wrong page' }] }), null)
+    assert.equal(chatPreview({ pages: [{ number: 1, text: 'x'.repeat(16385) }] }), null)
+    assert.equal(chatPreview({ pages: Array.from({ length: 11 }, (_, i) => ({ number: i + 1, text: '' })) }), null)
+})
+
+test('only the isolated grant endpoint can be framed, with no extras or app-site aliases', () => {
+    const base = 'https://sample.invalid'
+    for (const address of [
+        base + '/other?grant=' + grant, base + '/preview/file?grant=' + grant + '&extra=1',
+        base + '/preview/file?grant=' + grant + '#section', 'https://sub.chat.example.com./preview/file?grant=' + grant,
+        'https://user@sample.invalid/preview/file?grant=' + grant,
+    ]) assert.equal(isolatedPreview('https://chat.example.com', address, grant), null)
 })

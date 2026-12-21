@@ -101,10 +101,9 @@ export const implementedActions = [
     ...typingActions,
     'address',
     'appearance',
-    'attach',
+    ...chatAttachmentActions,
     'bots',
     'createFirstAccount',
-    'detach',
     'draft',
     'history',
     'inbox',
@@ -113,7 +112,6 @@ export const implementedActions = [
     'open',
     'openNotification',
     'parts',
-    'preview',
     'disableNotifications',
     'enableNotifications',
     'notifications',
@@ -196,6 +194,7 @@ async function dispatch(
         return undefined
     }
     const spaceBound = [
+        ...chatAttachmentActions,
         ...toolConnectionWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,

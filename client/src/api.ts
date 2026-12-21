@@ -134,7 +134,7 @@ export function createDroverClient(options: DroverClientOptions) {
         fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
         timeoutMs: options.timeoutMs,
     })
-    const attachments = createAttachmentHandlers(filesGateway)
+    const attachments = createAttachmentHandlers(filesGateway, options.files, options.mode === 'browser')
     const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
     const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {

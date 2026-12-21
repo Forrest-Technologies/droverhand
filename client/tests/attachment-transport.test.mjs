@@ -317,7 +317,7 @@ test('upload refusal, abort, and a space switch stay scoped', async () => {
     }
 })
 
-test('preview of a project file and a download past the cap fail without keeping bytes', async () => {
+test('an invalid project and a download past the cap fail without keeping bytes', async () => {
     const server = await fileServer({ maxFileBytes: 2, download: Buffer.from('abcd') })
     const client = createDroverClient({
         mode: 'device',
@@ -327,7 +327,7 @@ test('preview of a project file and a download past the cap fail without keeping
         client.bind(server.origin)
         await client.signIn(user.email, password)
         client.useSpace(user.email, space)
-        await assert.rejects(client.chatAttachment('preview', { file: fileId, project: 'project-1' }), /pilot gateway/)
+        await assert.rejects(client.chatAttachment('preview', { file: fileId, project: 'project-1' }), /Choose a project of this space/)
         await assert.rejects(client.downloadAttachment(fileId), (error) => {
             assert.equal(error.status, 413)
             assert.equal(error.refusal, 'too_large')
@@ -337,6 +337,32 @@ test('preview of a project file and a download past the cap fail without keeping
             createApiTransport({ mode: 'device', store: memoryStore() })('attach', { account: user.email, space, thread, count: 0 }),
             /Sign in before continuing|Choose an account|Choose a file/,
         )
+    } finally {
+        await server.close()
+    }
+})
+
+test('chat save hands only bounded original bytes to the host and reports a file id to the screen', async () => {
+    const server = await fileServer({ download: Buffer.from([0, 255, 32]) })
+    const args = { account: user.email, space, file: fileId }
+    const saved = []
+    try {
+        const unsupported = await signedIn(server)
+        await assert.rejects(unsupported('saveAttachment', args), /cannot save/)
+        await assert.rejects(unsupported('openHtmlPreview', args), /cannot preview/)
+        assert.equal(server.seen.some(entry => entry.path.includes('/files/')), false)
+        const request = await signedIn(server, {
+            files: { async save(file) { saved.push(file) }, async pick() { assert.fail() } },
+        })
+        assert.deepEqual(await request('saveAttachment', args), { fileId })
+        assert.deepEqual(saved, [{ name: 'notes a.md', contentType: 'text/plain', bytes: new Uint8Array([0, 255, 32]) }])
+        await assert.rejects(request('saveAttachment', { ...args, space: otherSpace }), /another space/)
+        await assert.rejects(request('saveAttachment', { ...args, project: thread }), /cannot save/)
+        const controller = new AbortController()
+        controller.abort()
+        await assert.rejects(request('saveAttachment', { ...args, signal: controller.signal }), /cancelled/)
+        assert.equal(saved.length, 1)
+        assert.deepEqual(await request('preview', { ...args, project: thread }), { text: 'Hello', cut: false })
     } finally {
         await server.close()
     }

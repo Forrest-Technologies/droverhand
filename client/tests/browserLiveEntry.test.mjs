@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { createBrowserEntryTransport, browserDraftStore } from '../src/browserLiveEntry.ts'
 import { createBrowserFetch } from '../src/browserFetch.ts'
 import { readBrowserAntiforgery } from '../src/browserAntiforgery.ts'
-import { browserFileName, createBrowserFileOperations } from '../src/browserFiles.ts'
+import { browserFileName, composerTransfers, createBrowserFileOperations } from '../src/browserFiles.ts'
 import { followRun } from '../src/sse.ts'
 import { refreshKey } from '../src/session.ts'
 
@@ -515,4 +515,36 @@ test('the browser entry does not load the managed gateway', () => {
     assert.doesNotMatch(transport, /NativeModules/)
     assert.doesNotMatch(bridge, /NativeModules/)
     assert.doesNotMatch(bridge, /pilotRequest/)
+})
+
+test('composer tickets are synchronous, single use, and cannot reopen a picker or cross drafts', async () => {
+    const host = createBrowserFileOperations({ pick: async () => assert.fail('unexpected picker') })
+    const field = new EventTarget()
+    const sample = new File(['Sample contents'], 'sample.txt', { type: 'text/plain' })
+    function paste(files) {
+        const event = new Event('paste', { cancelable: true })
+        event.clipboardData = { files, types: files.length ? ['Files'] : ['text/plain'] }
+        return field.dispatchEvent(event)
+    }
+    let ticket, claimed, problem
+    const remove = composerTransfers((id, error) => {
+        problem = error
+        if (id === undefined) return
+        if (ticket) claimed = host.pick({ ticket: id, purpose: 'attachment' })
+        ticket = id
+    }, field)
+    assert.equal(paste([]), true)
+    assert.equal(paste([sample, sample]), false)
+    assert.match(problem, /one file/)
+    assert.equal(paste([sample]), false)
+    assert.ok((await host.pick({ ticket, purpose: 'attachment' })).problem)
+    assert.equal(paste([sample]), false)
+    const handle = await claimed
+    assert.equal(handle.name, sample.name)
+    assert.ok((await host.pick({ ticket, purpose: 'attachment' })).problem)
+    const chunks = await Array.fromAsync(handle.read(new AbortController().signal))
+    assert.equal(Buffer.concat(chunks).toString(), 'Sample contents')
+    handle.release()
+    remove()
+    assert.equal(paste([sample]), true)
 })

@@ -98,6 +98,7 @@ export default function Chat({
     const [messages, setMessages] = useState<Message[]>([]),
         [run, setRun] = useState(thread.activeRunId),
         [activity, setActivity] = useState<Activity>()
+    const attaching = useRef(false)
     const [fileError, fileProblem] = useState(''),
         [percent, progress] = useState<number>()
     const [parts, setParts] = useState<Parts>(empty),
@@ -646,7 +647,7 @@ export default function Chat({
             fileProblem(problem)
             return
         }
-        if (!ready || !draftReady || fileBusy || sending || run) {
+        if (!ready || !draftReady || attaching.current || fileBusy || sending || run || speech.dictating || paused) {
             fileProblem('Wait until the chat is ready, then attach the file again.')
             return
         }
@@ -654,10 +655,11 @@ export default function Chat({
     })
     useEffect(() => {
         if (preview || actionId || options || expandedCall) return
-        return composerTransfers((ticket, problem) => transfer(ticket, problem))
+        return composerTransfers((ticket, problem) => transfer(ticket, problem), composer.current)
     }, [preview, actionId, options, expandedCall, id])
     async function attach(remove?: Attachment, ticket?: number) {
-        if (fileBusy || sending || !draftReady) return
+        if (attaching.current || fileBusy || sending || !draftReady) return
+        attaching.current = true
         setFileBusy(true)
         fileProblem('')
         progress(undefined)
@@ -680,6 +682,7 @@ export default function Chat({
         } catch (e) {
             fileProblem(failure(e))
         } finally {
+            attaching.current = false
             setFileBusy(false)
             progress(undefined)
         }
@@ -921,11 +924,11 @@ export default function Chat({
                             title={'Open ' + f.name}
                             key={f.id}
                             press={() => setPreview(f)}
-                            style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 1 }}
+                            style={[s.row, { justifyContent: 'flex-start', paddingHorizontal: 0 }]}
                         >
-                            <Icon name="File" color={c.live} />
+                            <Icon name="File" color={c.intent} />
                             <View style={{ flexShrink: 1 }}>
-                                <T color={c.live} one>
+                                <T color={c.intent} one>
                                     {f.name}
                                 </T>
                             </View>

@@ -56,5 +56,9 @@ export function palette(value: Appearance, catalog: Choice[], systemLight: boole
         edge: c['text-2'],
     }
 }
+export const previewImageHeight = 690
+// Isolated HTML has its own default ink and cannot inherit the surrounding app theme.
+export const documentSurface = { backgroundColor: day.light.color['bg-1'], height: '65dvh' }
+
 export const Theme = createContext<Colors>(palette(initial, [], false))
 export const useTheme = () => useContext(Theme)
