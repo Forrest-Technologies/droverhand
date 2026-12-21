@@ -8,6 +8,7 @@ from drover.providers.fixed import (
     GeminiClient,
     OpenAIResponsesClient,
     VeniceClient,
+    openai_api_efforts,
 )
 from drover.providers.openai_compatible import (
     ConnectionTest,
@@ -16,6 +17,8 @@ from drover.providers.openai_compatible import (
     ProviderError,
 )
 from drover.providers.transport import OutboundBlockedError, SecureTransport
+
+_OPENAI = "https://api.openai.com/v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +29,15 @@ class ProviderConfig:
     api_key: str | None = field(default=None, repr=False)
     allow_private_network: bool = False
     discovery_max_bytes: int = 8 * 1024 * 1024
+    allowed_efforts: frozenset[str] | None = None
+
+    @property
+    def openai_api(self) -> bool:
+        return self.kind == "openai" or (
+            self.kind == "openai_compatible"
+            and bool(self.api_key)
+            and (self.base_url or "").rstrip("/").lower() in (_OPENAI, "https://api.openai.com")
+        )
 
 
 class ProviderClientFactory:
@@ -39,9 +51,12 @@ class ProviderClientFactory:
         | AnthropicClient
         | GeminiClient
     ):
-        if not config.model.strip():
+        model = config.model.strip()
+        if not model:
             raise ValueError("Provider model is required.")
-        if config.kind == "openai_compatible":
+        efforts = openai_api_efforts(model) if config.openai_api else ()
+        kind = "openai" if efforts else config.kind
+        if kind == "openai_compatible":
             if config.base_url is None:
                 raise ValueError("OpenAI-compatible provider address is required.")
             return OpenAICompatibleChatClient(
@@ -50,29 +65,33 @@ class ProviderClientFactory:
                     allow_private_network=config.allow_private_network,
                     max_json_bytes=config.discovery_max_bytes,
                 ),
-                config.model.strip(),
+                model,
                 config.api_key,
             )
         if not config.api_key:
             raise ValueError("Provider key is required.")
         address = {
-            "openai": "https://api.openai.com/v1",
+            "openai": _OPENAI,
             "venice": "https://api.venice.ai/api/v1",
             "anthropic": "https://api.anthropic.com",
             "gemini": "https://generativelanguage.googleapis.com",
-        }[config.kind]
+        }[kind]
         transport = SecureTransport(
             address,
             allow_private_network=False,
             max_json_bytes=config.discovery_max_bytes,
         )
-        if config.kind == "openai":
-            return OpenAIResponsesClient(transport, config.model.strip(), config.api_key)
+        if kind == "openai":
+            allowed = config.allowed_efforts
+            api_efforts = (
+                tuple(e for e in efforts if allowed is None or e in allowed) if efforts else None
+            )
+            return OpenAIResponsesClient(transport, model, config.api_key, api_efforts=api_efforts)
         if config.kind == "venice":
-            return VeniceClient(transport, config.model.strip(), config.api_key)
+            return VeniceClient(transport, model, config.api_key)
         if config.kind == "anthropic":
-            return AnthropicClient(transport, config.model.strip(), config.api_key)
-        return GeminiClient(transport, config.model.strip(), config.api_key)
+            return AnthropicClient(transport, model, config.api_key)
+        return GeminiClient(transport, model, config.api_key)
 
 
 __all__ = [
@@ -87,4 +106,5 @@ __all__ = [
     "ProviderConfig",
     "ProviderError",
     "VeniceClient",
+    "openai_api_efforts",
 ]
