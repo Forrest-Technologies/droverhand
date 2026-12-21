@@ -99,6 +99,7 @@ def sandbox_routes(
             "maxCpu": max_cpu,
             "maxMemoryMb": max_memory,
             "customSize": can_set_size(capabilities),
+            "terminal": bool(capabilities and capabilities.terminal),
         }
 
     @router.get("")

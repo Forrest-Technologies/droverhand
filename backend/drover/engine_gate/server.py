@@ -25,6 +25,8 @@ _VERSION = re.compile(r"^/v[0-9.]+(?=/)", re.ASCII)
 _NAME = re.compile(r"^name=(drover-[0-9a-f]{32})$", re.ASCII)
 _CONTAINER_EXEC = re.compile(r"^/containers/drover-[0-9a-f]{32}/exec$", re.ASCII)
 _EXEC_START = re.compile(r"^/exec/[0-9a-f]{64}/start$", re.ASCII)
+_EXEC_RESIZE = re.compile(r"^/exec/[0-9a-f]{64}/resize$", re.ASCII)
+_RESIZE_QUERY = re.compile(r"^h=([1-9][0-9]{0,2})&w=([1-9][0-9]{0,2})$", re.ASCII)
 _NETWORK_ACTION = re.compile(r"^/networks/drover-net-[0-9a-f]{32}/(connect|disconnect)$", re.ASCII)
 _RENAME = re.compile(r"^/containers/drover-[0-9a-f]{32}/rename$", re.ASCII)
 # Every call without a body rule that the sandbox adapter makes. Anything else is refused here,
@@ -51,6 +53,7 @@ class Route(Enum):
     CONTAINER_CREATE = "container_create"
     EXEC_CREATE = "exec_create"
     EXEC_START = "exec_start"
+    EXEC_RESIZE = "exec_resize"
     VOLUME_CREATE = "volume_create"
     NETWORK_CREATE = "network_create"
     NETWORK_CONNECT = "network_connect"
@@ -173,6 +176,14 @@ class GateServer:
             return "query" if head.query else bodies.network_connect(body, self._settings)
         if kind is Route.NETWORK_DISCONNECT:
             return "query" if head.query else bodies.network_disconnect(body)
+        if kind is Route.EXEC_RESIZE:
+            match = _RESIZE_QUERY.fullmatch(head.query)
+            if match is None or body:
+                return "exec_resize"
+            rows, columns = int(match.group(1)), int(match.group(2))
+            if not 5 <= rows <= 200 or not 20 <= columns <= 500:
+                return "exec_resize"
+            return None
         if kind is Route.EXEC_START:
             connection = head.header("Connection")
             allowed = (
@@ -207,6 +218,8 @@ def _classify(head: GateHead) -> tuple[Route, str]:
         return Route.NETWORK_CREATE, ""
     if _EXEC_START.fullmatch(path):
         return Route.EXEC_START, ""
+    if _EXEC_RESIZE.fullmatch(path):
+        return Route.EXEC_RESIZE, ""
     action = _NETWORK_ACTION.fullmatch(path)
     if action:
         route = Route.NETWORK_CONNECT if action.group(1) == "connect" else Route.NETWORK_DISCONNECT

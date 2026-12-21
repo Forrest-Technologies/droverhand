@@ -92,6 +92,7 @@ export type SandboxOptions = {
     maxCpu: number | null
     maxMemoryMb: number | null
     customSize: boolean
+    terminal: boolean
 }
 
 export type SandboxStatus = {
@@ -105,6 +106,7 @@ export type SandboxStatus = {
     startFailed: boolean
     pauseKeepsProcesses: boolean
     pausedByPersonAt: string | null
+    terminal: boolean
 }
 
 export type GitAccess = {
@@ -174,6 +176,7 @@ export function readSandboxOptions(value: unknown): SandboxOptions {
         maxCpu: optionalWhole(record, 'maxCpu'),
         maxMemoryMb: optionalWhole(record, 'maxMemoryMb'),
         customSize: record.customSize === true,
+        terminal: record.terminal === true,
     }
 }
 
@@ -190,6 +193,7 @@ export function readSandboxStatus(value: unknown): SandboxStatus {
         startFailed: record.startFailed === true,
         pauseKeepsProcesses: record.pauseKeepsProcesses !== false,
         pausedByPersonAt: optionalText(record, 'pausedByPersonAt'),
+        terminal: record.terminal === true,
     }
 }
 

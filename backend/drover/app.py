@@ -57,6 +57,7 @@ from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
 from drover.sandboxes import SandboxBroker, SandboxProvider, sandbox_routes
 from drover.sandboxes.protocol import SandboxReadiness
+from drover.sandboxes.terminal_routes import sandbox_terminal_routes
 from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
@@ -320,6 +321,7 @@ def create_app(
                 git_commands if git_commands is not None else GitCommands(),
             )
         )
+        app.include_router(sandbox_terminal_routes(auth, pool, vault, sandbox_provider, policy))
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
     app.include_router(memory_routes(auth, pool, tickets, policy))

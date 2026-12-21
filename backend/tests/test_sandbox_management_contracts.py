@@ -43,6 +43,7 @@ _STATUS_KEYS = {
     "hold",
     "pauseKeepsProcesses",
     "pausedByPersonAt",
+    "terminal",
 }
 _COMMAND_KEYS = {
     "exitStatus",
