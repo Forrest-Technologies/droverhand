@@ -9,6 +9,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
+import java.net.URI
+import java.io.DataInputStream
+import java.io.OutputStream
 
 /**
  * Connector client for the `/api/connector/` endpoints on the paired DroverHand server.
@@ -21,8 +24,8 @@ class ConnectorApi(
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val refreshMutex = Mutex()
-    private var accessToken: String? = null
-    private var accessExpiresAtMillis: Long = 0L
+    @Volatile private var accessToken: String? = null
+    @Volatile private var accessExpiresAtMillis: Long = 0L
 
     companion object {
         const val REFRESH_MARGIN_MS: Long = 2 * 60 * 1000L
@@ -104,6 +107,43 @@ class ConnectorApi(
             throw ConnectorRefusedException(
                 title ?: "The server refused this phone's state (${response.code}).",
             )
+        }
+    }
+
+    suspend fun pollCellular(poll: CellularPoll): CellularOffer? {
+        require(origin.startsWith("https://"))
+        val response = send("POST", "/api/connector/cellular/v1/poll", wireJson.encodeToString(poll))
+        if (response.code == 204) return null
+        if (response.code != 200) throw ConnectorRefusedException("SIM call polling failed.")
+        return wireJson.decodeFromString<CellularOffer>(response.body)
+    }
+
+    suspend fun runCellular(
+        offer: CellularOffer,
+        poll: CellularPoll,
+        input: DataInputStream,
+        output: OutputStream,
+        authorized: () -> Boolean,
+        shutdown: () -> Unit,
+    ) {
+        require(origin.startsWith("https://") && ConnectorHttp.check(origin).origin == origin)
+        suspend fun paired(): Boolean {
+            val current = store.load() ?: return false
+            return current.origin == origin && current.connectorId == offer.connectorId && authorized()
+        }
+        check(paired())
+        // Use the token from the just-completed long poll, which already renewed it if needed.
+        // A token refresh rotates the connector stamp. The server checks that stamp every
+        // two seconds and would terminate a healthy call if the job loop rotated it mid-call.
+        refreshMutex.withLock {
+            val token = accessToken ?: throw ConnectorRemovedException()
+            val headers = mapOf(
+                "Authorization" to "Bearer $token",
+                "Drover-Prior-Consent" to if (poll.askBeforeContinuing) "ask" else "confirmed",
+                "Drover-Announce-As-Ai" to if (poll.announceAsAi) "on" else "off",
+            )
+            val uri = URI("wss://" + URI(origin).rawAuthority + "/api/connector/cellular/v1/call")
+            CellularSocket(uri, headers).runCall(wireJson.encodeToString(offer), input, output, ::paired, shutdown)
         }
     }
 

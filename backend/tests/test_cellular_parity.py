@@ -11,6 +11,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -884,3 +885,27 @@ async def test_a_call_that_reaches_its_time_limit_is_cancelled_and_recorded_as_f
     # Cancelled: no goodbye is played and no disconnect is asked of the handset.
     assert rest == []
     assert calls.failed is True and wire.closed
+
+
+async def test_automatic_and_pinned_sim_voice(
+    tmp_path: Path, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.policy import DEFAULT
+    from drover.voice.relay import CellularRelayServer
+
+    world = await _world(database, app_pool)
+    relay = CellularRelayServer(tmp_path / "sim.sock", app_pool, world.queue, policy=DEFAULT)
+    assert await relay._choice(world.context, None) == (world.connection, "gemini-live", "Kore")
+    assert await relay._choice(world.context, "Puck") == (world.connection, "gemini-live", "Puck")
+    selected = {"connection_id": str(world.connection), "model": "gemini-live", "voice": "Aoede"}
+    await database.execute(
+        "UPDATE spaces SET settings=$1::jsonb WHERE id=$2",
+        json.dumps({"voice": {"cellular": selected}}),
+        world.space,
+    )
+    assert await relay._choice(world.context, "Puck") == (world.connection, "gemini-live", "Aoede")
+    await database.execute(
+        "UPDATE model_connections SET status='failed' WHERE id=$1", world.connection
+    )
+    with pytest.raises(PhoneToolError, match="no longer available"):
+        await relay._choice(world.context, None)

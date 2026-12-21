@@ -9,6 +9,7 @@ kotlin {
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.websocket)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.testng)

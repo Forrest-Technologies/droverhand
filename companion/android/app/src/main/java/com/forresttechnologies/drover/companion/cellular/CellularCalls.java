@@ -168,7 +168,7 @@ public final class CellularCalls extends InCallService {
                     Manifest.permission.READ_PHONE_STATE, Manifest.permission.POST_NOTIFICATIONS }, 47);
                 show(activity, "After granting permissions, open cellular setup again.");
             } else if (!Shizuku.pingBinder()) {
-                fail("Start or restart Shizuku locally, then repeat setup.");
+                fail("Companion is waiting for Shizuku. Try setup again. If it still fails, start or restart Shizuku and retry.");
             } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 close();
                 Shizuku.requestPermission(47);
@@ -351,7 +351,7 @@ public final class CellularCalls extends InCallService {
             }
             close();
             trace.add(CallbackSetup.Event.READY);
-            show(activity, "SIM calling is ready. Bots can use the existing phone-call tool.");
+            show(activity, "SIM calling is set up. Keep Companion connected to receive call requests.");
             activity.recreate();
         }
 

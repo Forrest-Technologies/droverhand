@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import rikka.shizuku.Shizuku
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PendingPairConfirmation(
@@ -63,7 +64,7 @@ data class CompanionUiState(
     val notificationsReady: Boolean = false,
     val notificationPermissionDenied: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
-    val shizukuStatus: CellularBridge.ShizukuStatus = CellularBridge.ShizukuStatus.NOT_INSTALLED,
+    val cellularError: String? = null,
     val cellularConfigured: Boolean = false,
     val cellularEnabled: Boolean = false,
     val cellularSetupInProgress: Boolean = false,
@@ -95,7 +96,7 @@ object CompanionRuntime {
     private var loopJob: Job? = null
     private var activeJob: Job? = null
     private var activeApi: ConnectorApi? = null
-    private var connectorGeneration = 0L
+    @Volatile private var connectorGeneration = 0L
     private var statusGeneration = 0L
     private var statusJob: Job? = null
     private var cellularSetupJob: Job? = null
@@ -111,6 +112,10 @@ object CompanionRuntime {
         tokenStore = KeystoreTokenStore(appContext)
         preferences = CompanionPreferences(appContext)
         safTree = SafFolderTree(appContext) { _state.value.settings.offeredFolder }
+
+        // Shizuku can deliver or revoke its binder while the settings screen stays open.
+        Shizuku.addBinderReceivedListener { refreshSystemStatus() }
+        Shizuku.addBinderDeadListener { refreshSystemStatus() }
 
         val loadedSettings = preferences.load()
         _state.update { it.copy(settings = loadedSettings, paused = loadedSettings.paused, simPaused = loadedSettings.simPaused) }
@@ -141,7 +146,6 @@ object CompanionRuntime {
             }
             val screenOn = ScreenService.current() != null
             val listenerOn = NotificationReader.isEnabled(appContext)
-            val shizuku = CellularBridge.status(appContext)
             val notificationsReady = ScreenNotices.notificationsReady(appContext)
             val configured = CellularCalls.isConfigured(appContext)
             val enabled = CellularCalls.isEnabled(appContext)
@@ -153,7 +157,6 @@ object CompanionRuntime {
                     notificationsReady = notificationsReady,
                     notificationPermissionDenied = if (notificationsReady) false else it.notificationPermissionDenied,
                     notificationAccessEnabled = listenerOn,
-                    shizukuStatus = shizuku,
                     cellularConfigured = configured,
                     cellularEnabled = enabled,
                 )
@@ -169,12 +172,13 @@ object CompanionRuntime {
     fun setUpCellular(activity: Activity) {
         if (Build.VERSION.SDK_INT < 36) return
         cellularSetupJob?.cancel()
-        val cleared = _state.value.settings.copy(simPaused = false)
+        val cleared = _state.value.settings.copy(simPaused = false, askBeforeContinuing = true, announceAsAi = true)
         preferences.save(cleared)
         _state.update {
             it.copy(
                 settings = cleared,
                 simPaused = false,
+                cellularError = null,
                 cellularSetupInProgress = true,
             )
         }
@@ -317,6 +321,7 @@ object CompanionRuntime {
         _state.update { it.copy(busy = true, errorMessage = null) }
         scope.launch {
             try {
+                resetCellular()
                 tokenStore.save(pending.credential)
                 _state.update {
                     it.copy(
@@ -372,11 +377,22 @@ object CompanionRuntime {
         }
     }
 
+    private fun resetCellular() {
+        cellularSetupJob?.cancel()
+        CellularCalls.reset(appContext)
+        updateSettings { it.copy(simPaused = false, askBeforeContinuing = true, announceAsAi = true) }
+        _state.update {
+            it.copy(cellularEnabled = false, cellularConfigured = false, cellularSetupInProgress = false,
+                simPaused = false, cellularError = null)
+        }
+    }
+
     fun unpair() {
         val cred = _state.value.credential ?: return
         scope.launch {
             _state.update { it.copy(busy = true) }
             stopConnector()
+            resetCellular()
             ScreenNotices.resetDecisions()
             ScreenNotices.clearConsent(appContext)
             ScreenNotices.clearStatus(appContext)
@@ -547,6 +563,7 @@ object CompanionRuntime {
                 _state.update { it.copy(connectionStatus = status) }
             },
             onRemoved = {
+                resetCellular()
                 tokenStore.delete()
                 ScreenNotices.resetDecisions()
                 ScreenNotices.clearConsent(appContext)
@@ -561,11 +578,25 @@ object CompanionRuntime {
                 }
             },
         )
-        loopJob = scope.launch { loop.run(this) }
+        loopJob = scope.launch {
+            val calls = launch(Dispatchers.IO) {
+                CellularSession(appContext, api, cred, { _state.value }) { error ->
+                    if (generation == connectorGeneration) {
+                        _state.update { it.copy(cellularError = error) }
+                    }
+                }.run()
+            }
+            try {
+                loop.run(this)
+            } finally {
+                calls.cancel()
+            }
+        }
     }
 
     private fun stopConnector() {
         connectorGeneration += 1
+        CellularCalls.stop()
         activeJob?.cancel()
         activeJob = null
         loopJob?.cancel()

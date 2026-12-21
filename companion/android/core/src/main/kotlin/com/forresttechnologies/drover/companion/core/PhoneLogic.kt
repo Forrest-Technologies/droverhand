@@ -58,6 +58,8 @@ data class PhoneSettings(
     val appearance: CompanionAppearance = CompanionAppearance.DARK,
     val paused: Boolean = false,
     val simPaused: Boolean = false,
+    val askBeforeContinuing: Boolean = true,
+    val announceAsAi: Boolean = true,
 ) {
     fun toScreenChoices(): ScreenChoices = ScreenChoices(
         askForEachApp = !fullAuto,

@@ -5124,9 +5124,11 @@
         "src/Drover.Companion/Phone/CellularCheck.cs"
       ],
       "sources": [
-        "companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/CellularBridge.kt"
+        "companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/CellularSession.kt",
+        "companion/android/core/src/main/kotlin/com/forresttechnologies/drover/companion/core/CellularTransport.kt"
       ],
       "tests": [
+        "companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CellularTransportTests.kt",
         "backend/tests/test_cellular_authority.py",
         "backend/tests/test_cellular_parity.py"
       ],
