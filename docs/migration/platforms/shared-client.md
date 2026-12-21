@@ -47,7 +47,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
+| [Bot character, picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Generate a bot picture](../capabilities.md#botspicture-generation) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Retired | Retired | Retired | Offline tests |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

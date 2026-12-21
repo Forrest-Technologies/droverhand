@@ -14,6 +14,7 @@ import { checkToolServers } from './toolServers.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
 import { checkCrewManagement } from './crewManagement.mjs'
+import { checkCharacterDesigner } from './characterDesigner.mjs'
 import { checkModelManagement } from './modelManagement.mjs'
 import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
@@ -147,6 +148,7 @@ async function main() {
     await checkToolServers(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())
+    await checkCharacterDesigner(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
     await checkServiceConnections(context, origin, checkLayouts)

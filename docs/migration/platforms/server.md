@@ -62,7 +62,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 6 | Implemented |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | 3 | Implemented |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | 1 | Implemented |
-| [Bot picture and emoji](../capabilities.md#botslook) | 4 | Implemented |
+| [Bot character, picture and emoji](../capabilities.md#botslook) | 4 | Implemented |
 | [Generate a bot picture](../capabilities.md#botspicture-generation) | 1 | Implemented |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | 6 | Retired |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | 1 | Implemented |

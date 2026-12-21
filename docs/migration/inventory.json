@@ -491,6 +491,12 @@
       "shows": "Share review and outgoing confirmation using a simulated Android port.",
       "source": "client/browser/androidSharing.mjs",
       "date": "2026-12-20"
+    },
+    "character-designer": {
+      "level": "sample",
+      "source": "client/browser/characterDesigner.mjs",
+      "date": "2026-12-20",
+      "shows": "Wave 45 character editing, undo, saving and reload in Crew and chat at 360 and 1280 px in both themes."
     }
   },
   "decisions": {
@@ -2763,7 +2769,7 @@
     },
     {
       "id": "bots.look",
-      "title": "Bot picture and emoji",
+      "title": "Bot character, picture and emoji",
       "scope": "shared",
       "states": {
         "dotnet": "implemented",
@@ -2786,14 +2792,19 @@
         "choosePortrait"
       ],
       "sources": [
-        "client/src/BotProfile.tsx"
+        "client/src/BotProfile.tsx",
+        "client/src/LookEditor.tsx",
+        "client/src/CharacterArt.tsx"
       ],
       "tests": [
         "client/tests/picture-portrait.test.mjs",
-        "backend/tests/test_looks.py"
+        "backend/tests/test_looks.py",
+        "client/tests/character.test.mjs",
+        "backend/tests/test_bots_postgres.py"
       ],
       "evidence": [
-        "audit-sample"
+        "audit-sample",
+        "character-designer"
       ]
     },
     {

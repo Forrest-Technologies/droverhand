@@ -77,7 +77,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Sample in an app |  |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Implemented | Running server |  |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Sample in an app |  |
-| [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Sample in an app |  |
+| [Bot character, picture and emoji](../capabilities.md#botslook) | Implemented | Sample in an app |  |
 | [Generate a bot picture](../capabilities.md#botspicture-generation) | Implemented | Sample in an app |  |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Offline tests |  |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Sample in an app |  |

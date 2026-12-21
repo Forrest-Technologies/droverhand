@@ -541,11 +541,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.look
 
-**Bot picture and emoji.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
+**Bot character, picture and emoji.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
-- Tests: [client/tests/picture-portrait.test.mjs](../../client/tests/picture-portrait.test.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
-- Current source: [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx)
+- Evidence, 2026-12-20: Wave 45 character editing, undo, saving and reload in Crew and chat at 360 and 1280 px in both themes. [client/browser/characterDesigner.mjs](../../client/browser/characterDesigner.mjs)
+- Tests: [client/tests/picture-portrait.test.mjs](../../client/tests/picture-portrait.test.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/character.test.mjs](../../client/tests/character.test.mjs), [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py)
+- Current source: [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx), [client/src/LookEditor.tsx](../../client/src/LookEditor.tsx), [client/src/CharacterArt.tsx](../../client/src/CharacterArt.tsx)
 - Server operations: `UploadBotPicture`, `RemoveBotPicture`, `RemoveUnkeptBotPicture`, `GetBotLookOptions`
 - Client actions: `picture`, `choosePortrait`
 - Bot settings: `look.picture_upload`, `look.avatar_emoji`

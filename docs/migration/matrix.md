@@ -78,7 +78,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Create, pause, move, duplicate and remove a bot](capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Implemented | Running server | From source, web | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Model, limits on output, reasoning, search and fallbacks](capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1846](https://github.com/Forrest-Technologies/droverhand/issues/1846) | None |
-| [Bot picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
+| [Bot character, picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Implemented | Sample in an app | From source, web | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Generated sprite animation](capabilities.md#botssprite-animation) | Implemented | Retired | Retired | Offline tests | No | None | None |
 | [Choose a live avatar for a bot](capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
