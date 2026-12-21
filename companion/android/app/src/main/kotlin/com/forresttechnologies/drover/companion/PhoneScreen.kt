@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -20,6 +21,8 @@ import com.forresttechnologies.drover.companion.core.ConnectorLimits
 import com.forresttechnologies.drover.companion.core.ConnectorRefusalCodes
 import com.forresttechnologies.drover.companion.core.ConnectorRefusedException
 import com.forresttechnologies.drover.companion.core.LocalScreenNotificationsResult
+import com.forresttechnologies.drover.companion.core.PhoneApp
+import com.forresttechnologies.drover.companion.core.PhoneLaunch
 import com.forresttechnologies.drover.companion.core.PhoneGuide
 import com.forresttechnologies.drover.companion.core.PhonePicture
 import com.forresttechnologies.drover.companion.core.PhoneSwipe
@@ -61,8 +64,9 @@ class PhoneScreen(
         val text: String?,
     )
 
-    private val elements = ConcurrentHashMap<String, CachedElement>()
+    private val elements = ConcurrentHashMap<Pair<String, String>, CachedElement>()
     private val lastPictureScale = ConcurrentHashMap<String, PhonePicture.PictureScale>()
+    private var expectedPackage: String? = null
     private val lastScreenshotAt = AtomicLong(0L)
 
     override val displayWidth: Int
@@ -92,24 +96,32 @@ class PhoneScreen(
 
     override suspend fun listWindows(choices: ScreenChoices): List<ScreenWindowInfo> = withContext(Dispatchers.Main) {
         val homePkg = resolveHomePackage()
-        val raw = service.windows ?: emptyList()
-        val mapped = raw.mapNotNull { w ->
+        val expected = expectedPackage
+        expectedPackage = null
+        var current = visibleWindows()
+        for (retry in 1..20) {
+            if (expected == null || current.any { rootOf(it)?.packageName?.toString() == expected }) break
+            delay(50)
+            checkAvailable()
+            current = visibleWindows()
+        }
+        val mapped = current.mapNotNull { w ->
             if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
                 w.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER ||
                 w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
             ) {
                 return@mapNotNull null
             }
-            val root = w.root
+            val root = rootOf(w)
             val pkg = root?.packageName?.toString()
             val label = pkg?.let { appLabelFor(it) }
             val refused = ScreenLimits.isRefused(pkg, label, choices)
-            val isHome = !refused && pkg != null && pkg == homePkg
+            val isHome = !refused && pkg != null && pkg == homePkg && w.type == AccessibilityWindowInfo.TYPE_APPLICATION
             ScreenWindowInfo(
                 id = w.id.toString(),
                 title = if (refused) null else (w.title?.toString() ?: label),
                 app = if (refused) null else label,
-                packageName = pkg,
+                packageName = if (refused) null else pkg,
                 active = w.isActive,
                 usable = !refused,
                 isHome = isHome,
@@ -124,7 +136,7 @@ class PhoneScreen(
             val bounds = Rect().also { window.getBoundsInScreen(it) }
             val scale = PhonePicture.computeScale(RectInt(bounds.left, bounds.top, bounds.right, bounds.bottom))
             lastPictureScale.remove(windowId)
-            val root = window.root ?: throw ConnectorRefusedException("That window has no readable content.")
+            val root = rootOf(window) ?: throw ConnectorRefusedException("That window has no readable content.")
             serializeTree(windowId, root, scale, find)
         }
 
@@ -154,7 +166,7 @@ class PhoneScreen(
 
         val tree = if (window != null) {
             withContext(Dispatchers.Main) {
-                window.root?.let { serializeTree(windowId!!, it, scale, find) }
+                rootOf(window)?.let { serializeTree(windowId!!, it, scale, find) }
             }
         } else {
             null
@@ -170,7 +182,9 @@ class PhoneScreen(
             )
         }
 
+        checkCapture(windowId, choices, crop)
         val bytes = captureScreenshot(scale, quality)
+        checkCapture(windowId, choices, crop)
         if (windowId != null && !isPaused && !isLocked) lastPictureScale[windowId] = scale
         val mediaType = if (quality != null) "image/jpeg" else "image/png"
         return ScreenLookResult(
@@ -183,12 +197,39 @@ class PhoneScreen(
         )
     }
 
+    private suspend fun checkCapture(windowId: String?, choices: ScreenChoices, crop: RectInt) =
+        withContext(Dispatchers.Main) {
+            checkAvailable()
+            val target = windowId?.let { requireAllowedWindow(it, choices) }
+            if (target != null && Rect().also { target.getBoundsInScreen(it) }.toRectInt() != crop) {
+                throw ConnectorRefusedException("The window moved. Look again.")
+            }
+            // The display capture includes overlays even when cropped to an application.
+            val windows = service.windows ?: throw ConnectorRefusedException(PhoneGuide.BAD_PICTURE_SENTENCE)
+            for (other in windows) {
+                if (target != null && other.layer <= target.layer) continue
+                if (other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+                val bounds = Rect().also { other.getBoundsInScreen(it) }
+                if (!bounds.intersects(crop.left, crop.top, crop.right, crop.bottom)) continue
+                if (other.type != AccessibilityWindowInfo.TYPE_APPLICATION && !other.isActive) continue
+                val pkg = other.root?.packageName?.toString()
+                if (ScreenLimits.isRefused(pkg, pkg?.let { appLabelFor(it) }, choices)) {
+                    throw ConnectorRefusedException("A protected window is visible. Read the app's tree instead.")
+                }
+            }
+        }
+
     private fun pictureForPoint(windowId: String, bounds: RectInt, x: Int, y: Int): Pair<Int, Int> {
         val scale = lastPictureScale[windowId]
         if (scale == null || scale.crop != bounds || x !in 0 until scale.pictureWidth || y !in 0 until scale.pictureHeight) {
             throw ConnectorRefusedException("Look at the window again before touching a point.")
         }
         return PhonePicture.onDisplay(x, y, scale)
+    }
+
+    fun clearTargets() {
+        elements.clear()
+        lastPictureScale.clear()
     }
 
     override suspend fun clearPicture(windowId: String) {
@@ -207,17 +248,18 @@ class PhoneScreen(
         val (displayX, displayY) = withContext(Dispatchers.Main) {
             val window = requireAllowedWindow(windowId, choices)
             if (element != null) {
-                val cached = elements[element]
+                val cached = elements[windowId to element]
                 if (cached == null || cached.windowId != windowId) {
                     throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
                 }
+                val target = rootOf(window)?.let { findNodeNear(it, cached) }
+                    ?: throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
                 if (button == "left" && !doubleClick) {
-                    val root = window.root
-                    val target = root?.let { findNodeNear(it, cached) }
-                    if (target != null && performClickableAction(target)) {
+                    if (performClickableAction(target)) {
                         return@withContext Int.MIN_VALUE to Int.MIN_VALUE
                     }
                 }
+                ensurePointNotCovered(window.id, cached.bounds.centerX, cached.bounds.centerY)
                 cached.bounds.centerX to cached.bounds.centerY
             } else {
                 val px = x ?: throw ConnectorRefusedException("An element id or x, y point is needed.")
@@ -234,6 +276,9 @@ class PhoneScreen(
         dispatchTap(displayX.toFloat(), displayY.toFloat(), durationMs)
         if (doubleClick) {
             delay(100L)
+            withContext(Dispatchers.Main) {
+                ensurePointNotCovered(requireAllowedWindow(windowId, choices).id, displayX, displayY)
+            }
             dispatchTap(displayX.toFloat(), displayY.toFloat(), 60L)
         }
         return if (button == "right") "Long-pressed at $displayX,$displayY." else "Tapped at $displayX,$displayY."
@@ -246,9 +291,9 @@ class PhoneScreen(
         choices: ScreenChoices,
     ): String = withContext(Dispatchers.Main) {
         val window = requireAllowedWindow(windowId, choices)
-        val root = window.root ?: throw ConnectorRefusedException("That window has no readable content.")
+        val root = rootOf(window) ?: throw ConnectorRefusedException("That window has no readable content.")
         val target = if (element != null) {
-            val cached = elements[element]
+            val cached = elements[windowId to element]
             if (cached == null || cached.windowId != windowId) {
                 throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
             }
@@ -278,24 +323,34 @@ class PhoneScreen(
 
     override suspend fun key(windowId: String?, keyName: String, choices: ScreenChoices): String =
         withContext(Dispatchers.Main) {
+            checkAvailable()
             when (keyName) {
                 "super" -> {
-                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) {
+                        throw ConnectorRefusedException("Android refused the navigation action.")
+                    }
+                    expectedPackage = resolveHomePackage()
                     "Pressed Home."
                 }
                 "escape" -> {
-                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) {
+                        throw ConnectorRefusedException("Android refused the navigation action.")
+                    }
                     "Pressed Back."
                 }
                 "menu" -> {
-                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) {
+                        throw ConnectorRefusedException("Android refused the navigation action.")
+                    }
                     "Opened Recents."
                 }
                 "enter" -> {
                     val window = windowId?.let { requireAllowedWindow(it, choices) }
-                    val focused = window?.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    val focused = window?.let { rootOf(it) }?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                     if (focused != null && !focused.isPassword) {
-                        focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                        if (!focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                            throw ConnectorRefusedException("That field did not accept Enter.")
+                        }
                         "Pressed Enter."
                     } else {
                         throw ConnectorRefusedException("No focused field to press Enter in.")
@@ -303,7 +358,7 @@ class PhoneScreen(
                 }
                 "backspace" -> {
                     val window = windowId?.let { requireAllowedWindow(it, choices) }
-                    val focused = window?.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    val focused = window?.let { rootOf(it) }?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                     if (focused != null && focused.isEditable && !focused.isPassword) {
                         val current = focused.text?.toString().orEmpty()
                         if (current.isNotEmpty()) {
@@ -313,7 +368,9 @@ class PhoneScreen(
                                     current.dropLast(1),
                                 )
                             }
-                            focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                            if (!focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                                throw ConnectorRefusedException("That field did not accept Backspace.")
+                            }
                         }
                         "Pressed Backspace."
                     } else {
@@ -348,6 +405,32 @@ class PhoneScreen(
             } else {
                 null
             }
+            if (element != null) {
+                val cached = elements[windowId to element]?.takeIf { it.windowId == windowId }
+                    ?: throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
+                var node = rootOf(window)?.let { findNodeNear(it, cached) }
+                while (node != null && !node.isScrollable) node = node.parent
+                val scrollable = node ?: throw ConnectorRefusedException("That element cannot scroll.")
+                val action = when (direction) {
+                    "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+                    "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+                    "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+                    else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+                }
+                val id = when {
+                    action in scrollable.actionList -> action.id
+                    direction == "up" || direction == "left" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    else -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                }
+                repeat(clicks) {
+                    checkAvailable()
+                    if (!scrollable.performAction(id)) {
+                        if (it == 0) throw ConnectorRefusedException("That element could not scroll further.")
+                        return@withContext null
+                    }
+                }
+                return@withContext null
+            }
             PhoneSwipe.compute(
                 displayWidth = displayWidth,
                 displayHeight = displayHeight,
@@ -356,8 +439,11 @@ class PhoneScreen(
                 clicks = clicks,
                 anchorX = anchor?.first,
                 anchorY = anchor?.second,
-            )
-        }
+            ).also {
+                ensurePointNotCovered(window.id, it.startX, it.startY)
+                ensurePointNotCovered(window.id, it.endX, it.endY)
+            }
+        } ?: return "Scrolled $direction."
         dispatchSwipe(swipe.startX.toFloat(), swipe.startY.toFloat(), swipe.endX.toFloat(), swipe.endY.toFloat())
         return "Scrolled $direction."
     }
@@ -387,7 +473,7 @@ class PhoneScreen(
                     val py = point.y
                     val base = when {
                         point.element != null -> {
-                            val cached = elements[point.element]
+                            val cached = elements[windowId to point.element]
                             if (cached == null || cached.windowId != windowId) {
                                 throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
                             }
@@ -464,39 +550,51 @@ class PhoneScreen(
         return "Touched ${prepared.size} finger${if (prepared.size == 1) "" else "s"}."
     }
 
-    override suspend fun open(target: String, choices: ScreenChoices): String = withContext(Dispatchers.Main) {
-        val trimmed = target.trim()
-        if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            service.startActivity(intent)
-            return@withContext "Opened link $trimmed."
-        }
+    override suspend fun prepareOpen(launch: PhoneLaunch, choices: ScreenChoices): suspend () -> String {
         val pm = service.packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launchIntent, 0)
-        val lower = trimmed.lowercase()
-        val match = apps.firstOrNull { it.activityInfo.packageName.equals(trimmed, ignoreCase = true) }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().equals(trimmed, ignoreCase = true) }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase().startsWith(lower) }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase().contains(lower) }
-            ?: throw ConnectorRefusedException("No launchable app matched \"$trimmed\".")
-
-        val pkg = match.activityInfo.packageName
-        val label = match.loadLabel(pm).toString()
-        val limit = ScreenLimits.limitFor(pkg, label)
-        if (ScreenLimits.isRefused(pkg, label, choices)) {
-            throw ConnectorRefusedException(ScreenLimits.refusalSentence(limit, label))
+        val pkg: String
+        val start: Intent
+        if (launch.isLink) {
+            val view = Intent(Intent.ACTION_VIEW, Uri.parse(launch.target)).addCategory(Intent.CATEGORY_BROWSABLE)
+            pkg = pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+                ?: throw ConnectorRefusedException("No app can open that web link.")
+            if (pkg == "android") throw ConnectorRefusedException("Choose a default browser on the phone first.")
+            start = view.setPackage(pkg)
+        } else {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = pm.queryIntentActivities(launcher, 0).flatMap { entry ->
+                val info = entry.activityInfo
+                listOf(
+                    PhoneApp(entry.loadLabel(pm).toString(), info.packageName, info.name),
+                    PhoneApp(info.applicationInfo.loadLabel(pm).toString(), info.packageName),
+                )
+            }
+            val chosen = launch.namedApp(apps)
+            pkg = chosen.packageName
+            start = chosen.activity?.let { launcher.setClassName(pkg, it) }
+                ?: pm.getLaunchIntentForPackage(pkg)
+                ?: throw ConnectorRefusedException("Android could not start that app.")
         }
-        val start = pm.getLaunchIntentForPackage(pkg)
-            ?: throw ConnectorRefusedException("Android could not start $label.")
-        start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        service.startActivity(start)
-        "Opened $label."
+        val label = appLabelFor(pkg)
+        fun checkTarget(settings: ScreenChoices) {
+            if (ScreenLimits.isRefused(pkg, label, settings)) {
+                throw ConnectorRefusedException(ScreenLimits.refusalSentence(ScreenLimits.limitFor(pkg, label), label))
+            }
+        }
+        checkTarget(choices)
+        return {
+            withContext(Dispatchers.Main) {
+                checkAvailable()
+                checkTarget(CompanionRuntime.state.value.settings.toScreenChoices())
+                service.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                expectedPackage = pkg
+                "Opened $label."
+            }
+        }
     }
 
     override suspend fun writeClipboard(text: String): String = withContext(Dispatchers.Main) {
+        checkAvailable()
         val cm = service.getSystemService(ClipboardManager::class.java)
             ?: throw ConnectorRefusedException("Clipboard service is unavailable.")
         cm.setPrimaryClip(ClipData.newPlainText("DroverHand", text))
@@ -504,6 +602,7 @@ class PhoneScreen(
     }
 
     override suspend fun readNotifications(choices: ScreenChoices): LocalScreenNotificationsResult {
+        checkAvailable()
         val reader = NotificationReader.current()
             ?: throw ConnectorRefusedException(PhoneGuide.NOTIFICATION_ACCESS_SENTENCE)
         val raw = reader.snapshot()
@@ -512,12 +611,27 @@ class PhoneScreen(
         }
     }
 
+    private fun checkAvailable() {
+        if (isPaused) throw ConnectorRefusedException(PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+        if (isLocked) throw ConnectorRefusedException(PhoneGuide.LOCKED_GUIDE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
+    }
+
+    private fun visibleWindows(): List<AccessibilityWindowInfo> {
+        val windows = service.windows.orEmpty()
+        val active = service.rootInActiveWindow?.window
+        return if (active != null && windows.none { it.id == active.id }) windows + active else windows
+    }
+
+    private fun rootOf(window: AccessibilityWindowInfo): AccessibilityNodeInfo? =
+        window.root ?: service.rootInActiveWindow?.takeIf { it.windowId == window.id }
+
     private fun requireAllowedWindow(windowId: String, choices: ScreenChoices): AccessibilityWindowInfo {
+        checkAvailable()
         val id = windowId.toIntOrNull()
             ?: throw ConnectorRefusedException("Invalid window id: $windowId.")
-        val window = (service.windows ?: emptyList()).firstOrNull { it.id == id }
+        val window = visibleWindows().firstOrNull { it.id == id }
             ?: throw ConnectorRefusedException("That window is no longer on the screen. List windows again.")
-        val pkg = window.root?.packageName?.toString()
+        val pkg = rootOf(window)?.packageName?.toString()
         val label = pkg?.let { appLabelFor(it) }
         val limit = ScreenLimits.limitFor(pkg, label)
         if (ScreenLimits.isRefused(pkg, label, choices)) {
@@ -527,8 +641,11 @@ class PhoneScreen(
     }
 
     private fun ensurePointNotCovered(targetWindowId: Int, displayX: Int, displayY: Int) {
-        val windows = service.windows ?: return
-        val target = windows.firstOrNull { it.id == targetWindowId } ?: return
+        val windows = visibleWindows()
+        val target = windows.firstOrNull { it.id == targetWindowId }
+            ?: throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
+        val bounds = Rect().also { target.getBoundsInScreen(it) }
+        if (!bounds.contains(displayX, displayY)) throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
         val targetLayer = target.layer
         for (other in windows) {
             if (other.id == targetWindowId) continue
@@ -553,7 +670,7 @@ class PhoneScreen(
         var counter = 0
 
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (counter >= ConnectorLimits.MAX_TREE_NODES) return
+            if (counter >= ConnectorLimits.MAX_TREE_NODES || depth > 80) return
             val rect = Rect().also { node.getBoundsInScreen(it) }
             val r = rect.toRectInt()
             if (r.width > 0 && r.height > 0) {
@@ -571,7 +688,7 @@ class PhoneScreen(
                 if (text != null || actionable) {
                     counter++
                     val id = "e$counter"
-                    elements[id] = CachedElement(
+                    elements[windowId to id] = CachedElement(
                         windowId = windowId,
                         bounds = r,
                         password = node.isPassword,
@@ -601,7 +718,7 @@ class PhoneScreen(
             }
         }
         visit(root, 0)
-        return lines.joinToString("\n")
+        return lines.joinToString("\n").take(ConnectorLimits.MAX_TREE_CHARACTERS)
     }
 
     private fun findNodeNear(root: AccessibilityNodeInfo, cached: CachedElement): AccessibilityNodeInfo? {
@@ -610,7 +727,10 @@ class PhoneScreen(
         while (stack.isNotEmpty()) {
             val node = stack.removeFirst()
             val r = Rect().also { node.getBoundsInScreen(it) }.toRectInt()
-            if (r == cached.bounds) {
+            if (r == cached.bounds && node.viewIdResourceName == cached.viewId &&
+                node.isPassword == cached.password && node.isEditable == cached.editable &&
+                node.isClickable == cached.clickable
+            ) {
                 return node
             }
             for (i in 0 until node.childCount) {
@@ -717,6 +837,7 @@ class PhoneScreen(
     private suspend fun dispatchGestureSuspend(gesture: GestureDescription) {
         val done = CompletableDeferred<Boolean>()
         val started = withContext(Dispatchers.Main) {
+            checkAvailable()
             service.dispatchGesture(
                 gesture,
                 object : AccessibilityService.GestureResultCallback() {
@@ -737,7 +858,8 @@ class PhoneScreen(
 
     private fun resolveHomePackage(): String? {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        return service.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+        return service.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            ?.takeUnless { it == "android" }
     }
 
     private fun appLabelFor(packageName: String): String = try {

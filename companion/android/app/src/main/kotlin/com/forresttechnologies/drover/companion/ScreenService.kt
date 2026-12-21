@@ -85,6 +85,7 @@ class ScreenService : AccessibilityService() {
     }
 
     private fun isPhysicalTouch(event: MotionEvent): Boolean {
+        if (event.deviceId <= 0) return false
         val device = InputDevice.getDevice(event.deviceId) ?: return false
         if (device.isVirtual) return false
         return event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) ||

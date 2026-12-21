@@ -95,6 +95,7 @@ jobs:
         run: |
           if gh release view companion >/dev/null 2>&1; then
             gh release upload companion release/* --clobber
+            gh release edit companion --title "DroverHand Companion $VERSION"
           else
             gh release create companion release/* --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "DroverHand Companion $VERSION" \

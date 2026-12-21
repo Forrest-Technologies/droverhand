@@ -75,7 +75,7 @@ interface ScreenDriver {
         y: Int?,
         choices: ScreenChoices,
     ): String
-    suspend fun open(target: String, choices: ScreenChoices): String
+    suspend fun prepareOpen(launch: PhoneLaunch, choices: ScreenChoices): suspend () -> String
     suspend fun writeClipboard(text: String): String
     suspend fun readNotifications(choices: ScreenChoices): LocalScreenNotificationsResult
 
@@ -149,14 +149,19 @@ class CompanionJobRouter(
         val conversationId = req.str("conversation").orEmpty()
         val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
 
-        if (kind != "screen_windows" && kind != "screen_notifications") {
+        val open = if (kind == "screen_open") {
+            val launch = PhoneLaunch.parse(req.str("app") ?: req.str("target"), req.str("link") ?: req.str("url"))
+            driver.prepareOpen(launch, choices)
+        } else null
+
+        if (kind != "screen_windows") {
             val allowed = hasConsent(driver, choices, conversationId, botName)
             if (!allowed) {
                 return FolderTreeJobs.error("You did not allow $botName to use ${driver.phoneName}.")
             }
             if (driver.isPaused) return FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
             if (driver.isLocked) return FolderTreeJobs.error(PhoneGuide.LOCKED_GUIDE_SENTENCE)
-            onControl()
+            if (kind != "screen_notifications") onControl()
         }
 
         return when (kind) {
@@ -177,7 +182,8 @@ class CompanionJobRouter(
             "screen_look" -> {
                 val windowId = req.str("window")
                 val treeOnly = req.bool("treeOnly") ?: req.bool("tree_only") ?: false
-                val maxSide = req.int("side") ?: ConnectorLimits.DEFAULT_PICTURE_SIDE
+                val maxSide = (req.int("side") ?: ConnectorLimits.DEFAULT_PICTURE_SIDE)
+                    .coerceIn(ConnectorLimits.MIN_PICTURE_SIDE, ConnectorLimits.MAX_PICTURE_SIDE)
                 val quality = req.int("quality")
                 val res = driver.look(windowId, treeOnly, req.str("find"), maxSide, quality, choices)
                 LocalJobOutcome(
@@ -197,6 +203,9 @@ class CompanionJobRouter(
                 if (button == "middle") {
                     throw ConnectorRefusedException("A phone has no middle mouse button.")
                 }
+                if (button !in setOf("left", "right") || (req.str("element") != null && (req.int("x") != null || req.int("y") != null))) {
+                    throw ConnectorRefusedException(PhoneGuide.INCOMPLETE_SENTENCE)
+                }
                 val summary = driver.click(
                     windowId = windowId,
                     element = req.str("element"),
@@ -206,16 +215,19 @@ class CompanionJobRouter(
                     doubleClick = req.bool("double") ?: false,
                     choices = choices,
                 )
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                actionOutcome(true, summary)
             }
             "screen_type" -> {
                 val windowId = req.str("window") ?: throw ConnectorRefusedException("A window id is needed.")
                 val text = req.str("text") ?: throw ConnectorRefusedException("Text is needed.")
+                if (text.isEmpty() || text.length > ConnectorLimits.MAX_TYPED_CHARACTERS) {
+                    throw ConnectorRefusedException(PhoneGuide.INCOMPLETE_SENTENCE)
+                }
                 if (ScreenLimits.isRefusedText(text, choices)) {
                     throw ConnectorRefusedException("That text looks like a private key and will not be typed.")
                 }
                 val summary = driver.type(windowId, req.str("element"), text, choices)
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                actionOutcome(true, summary)
             }
             "screen_key" -> {
                 if (req.containsKey("repeat")) {
@@ -224,12 +236,20 @@ class CompanionJobRouter(
                 val keys = req.strList("keys").ifEmpty { listOfNotNull(req.str("key")) }
                 val keyName = PhoneKeys.normalize(keys).getOrThrow()
                 val summary = driver.key(req.str("window"), keyName, choices)
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                actionOutcome(true, summary)
             }
             "screen_scroll" -> {
                 val windowId = req.str("window") ?: throw ConnectorRefusedException("A window id is needed.")
                 val direction = req.str("direction") ?: throw ConnectorRefusedException("A direction is needed.")
-                val clicks = req.int("clicks") ?: 3
+                val clicks = req.int("amount") ?: req.int("clicks") ?: 3
+                if (clicks !in 1..ConnectorLimits.MAX_SCROLL_CLICKS || direction !in setOf("up", "down", "left", "right")) {
+                    throw ConnectorRefusedException("Give a scroll direction and an amount from 1 to 20.")
+                }
+                if ((req.int("x") == null) != (req.int("y") == null) ||
+                    (req.str("element") != null && req.int("x") != null)
+                ) {
+                    throw ConnectorRefusedException(PhoneGuide.INCOMPLETE_SENTENCE)
+                }
                 val summary = driver.scroll(
                     windowId = windowId,
                     direction = direction,
@@ -239,18 +259,16 @@ class CompanionJobRouter(
                     y = req.int("y"),
                     choices = choices,
                 )
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                actionOutcome(true, summary)
             }
             "screen_open" -> {
-                val target = req.str("app") ?: req.str("target") ?: req.str("url")
-                    ?: throw ConnectorRefusedException("An app name or link is needed.")
-                val summary = driver.open(target, choices)
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                val summary = requireNotNull(open).invoke()
+                actionOutcome(true, summary)
             }
             "screen_clipboard_write" -> {
                 val text = req.str("text") ?: throw ConnectorRefusedException("Text is needed.")
                 val summary = driver.writeClipboard(text)
-                okJson(buildJsonObject { put("ok", true); put("summary", summary) })
+                actionOutcome(true, summary)
             }
             "screen_notifications" -> {
                 val result = driver.readNotifications(choices)
@@ -766,10 +784,9 @@ class CompanionJobRouter(
             result = buildJsonObject {
                 put("done", done)
                 put("ok", done)
-                if (!done) {
-                    if (note != null) put("note", note)
-                    if (reason != null) put("reason", reason)
-                }
+                if (note != null) put("note", note)
+                if (done && note != null) put("summary", note)
+                if (!done && reason != null) put("reason", reason)
             },
             isError = false,
         )

@@ -20,6 +20,10 @@ class ScreenActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             ScreenNotices.ACTION_PAUSE -> CompanionRuntime.setPaused(true)
             ScreenNotices.ACTION_RESUME -> CompanionRuntime.setPaused(false)
+            ScreenNotices.ACTION_DISMISS -> {
+                val id = intent.getStringExtra(ScreenNotices.EXTRA_CONVERSATION_ID) ?: return
+                ScreenNotices.dismiss(id)
+            }
             ScreenNotices.ACTION_CONSENT_ALLOW -> {
                 val id = intent.getStringExtra(ScreenNotices.EXTRA_CONVERSATION_ID) ?: return
                 ScreenNotices.resolveConsent(context, id, allowed = true)
@@ -45,6 +49,7 @@ object ScreenNotices {
 
     const val ACTION_PAUSE = "com.forresttechnologies.drover.companion.ACTION_PAUSE"
     const val ACTION_RESUME = "com.forresttechnologies.drover.companion.ACTION_RESUME"
+    const val ACTION_DISMISS = "com.forresttechnologies.drover.companion.ACTION_DISMISS"
     const val ACTION_CONSENT_ALLOW = "com.forresttechnologies.drover.companion.ACTION_CONSENT_ALLOW"
     const val ACTION_CONSENT_DENY = "com.forresttechnologies.drover.companion.ACTION_CONSENT_DENY"
     const val EXTRA_CONVERSATION_ID = "conversation_id"
@@ -169,12 +174,20 @@ object ScreenNotices {
                     .putExtra(EXTRA_CONVERSATION_ID, conversationId),
                 PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+            val dismissIntent = PendingIntent.getBroadcast(
+                context,
+                12,
+                Intent(context, ScreenActionReceiver::class.java)
+                    .setAction(ACTION_DISMISS)
+                    .putExtra(EXTRA_CONVERSATION_ID, conversationId),
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
             val notice = NotificationCompat.Builder(context, CHANNEL_CONSENT)
                 .setSmallIcon(R.drawable.droverhand_monochrome)
                 .setContentTitle("$botName needs your yes to use $phoneName.")
                 .setContentText("Allow lasts for this conversation. Don't allow stops it.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setOngoing(true)
+                .setDeleteIntent(dismissIntent)
                 .setTimeoutAfter(60_000L)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .addAction(0, "Allow", allowIntent)
@@ -186,6 +199,11 @@ object ScreenNotices {
             pending.remove(conversationId, deferred)
             manager.cancel(NOTIFICATION_CONSENT_ID)
         }
+    }
+
+    fun dismiss(conversationId: String) {
+        // Swiping away a request declines this action only. A later action can ask again.
+        pending.remove(conversationId)?.complete(false)
     }
 
     fun resolveConsent(context: Context, conversationId: String, allowed: Boolean) {

@@ -1069,3 +1069,64 @@ async def test_admin_can_hand_back_only_visible_screen_and_notifies_run_owner(
         )
         == 1
     )
+
+
+@pytest.mark.parametrize("tree_only", [True, False])
+async def test_screen_look_delivers_pixels_only_for_picture_requests(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, tree_only: bool
+) -> None:
+    seed = await _seed(database)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tools SET name='local.look' WHERE id=$1", seed.tool)
+    await database.execute(
+        "UPDATE tool_calls SET status='running',tool_name='local_look' WHERE id=$1", seed.call
+    )
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+           audience_user_id,approved_by,scope) VALUES($1,$2,$3,$4,$5,$5,'screen')""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+    )
+    call = ConnectorCall(
+        seed.space,
+        seed.owner,
+        seed.owner,
+        seed.run,
+        seed.thread,
+        seed.bot,
+        seed.call,
+        "local.look",
+        {"window": "7", "treeOnly": tree_only},
+    )
+    pending = asyncio.create_task(ConnectorExecution(app_pool, broker).execute(call))
+    assignment = await broker.claim(paired.identity, wait_seconds=5)
+    assert assignment is not None
+    assert assignment.kind == ("screen_tree" if tree_only else "screen_look")
+    assert isinstance(assignment.request, dict)
+    assert assignment.request["conversation"] == seed.thread.hex
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    await broker.result(
+        paired.identity,
+        assignment.id,
+        ConnectorJobResultRequest(
+            claimId=assignment.claimId,
+            result={"window": "7", "tree": "Mail", "width": 1, "height": 1},
+            picture=png,
+        ),
+    )
+    outcome = await pending
+    assert not outcome.is_error
+    assert outcome.picture == (None if tree_only else (png, "image/png"))
+    assert isinstance(outcome.result, dict) and outcome.result["tree"] == "Mail"
+    assert "picture" not in outcome.result

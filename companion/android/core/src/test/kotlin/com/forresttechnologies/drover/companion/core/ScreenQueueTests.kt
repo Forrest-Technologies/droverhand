@@ -154,9 +154,9 @@ class ScreenQueueTests {
             return "Touched."
         }
 
-        override suspend fun open(target: String, choices: ScreenChoices): String {
-            actions += "open:$target"
-            return "Opened."
+        override suspend fun prepareOpen(launch: PhoneLaunch, choices: ScreenChoices): suspend () -> String = {
+            actions += "open:${launch.target}"
+            "Opened."
         }
 
         override suspend fun writeClipboard(text: String): String = "Copied."
@@ -259,6 +259,58 @@ class ScreenQueueTests {
             assertEquals(harness.controlStarts, 0)
             assertTrue(harness.screen.actions.isEmpty())
         }
+    }
+
+    @Test
+    fun conversationOwnsTargetsUntilReleaseOrTwoMinutesOfInactivity() {
+        var time = 0L
+        val session = PhoneSession { time }
+        assertTrue(session.begin(TALK))
+        time += 90_000
+        session.finish(TALK)
+        time += 119_999
+        assertFalse(session.available("other"))
+        assertFalse(session.begin(TALK))
+        time += 120_000
+        assertTrue(session.begin("other"))
+        session.release()
+        assertTrue(session.begin(TALK))
+    }
+
+    @Test
+    fun launchResolvesExactIconsAndPackagesAndNeverPicksBetweenApps() {
+        val apps = listOf(
+            PhoneApp("Mail", "one.mail", "Inbox"),
+            PhoneApp("Mail", "one.mail"),
+            PhoneApp("Mail Plus", "two.mail"),
+        )
+        assertEquals(PhoneLaunch.parse("mail", null).namedApp(apps).activity, "Inbox")
+        assertEquals(PhoneLaunch.parse("two.mail", null).namedApp(apps), apps.last())
+        assertTrue(runCatching { PhoneLaunch.parse("mai", null).namedApp(apps) }.isFailure)
+        assertTrue(runCatching { PhoneLaunch.parse("Mail", "https://example.org") }.isFailure)
+        for (link in listOf("file:///path", "intent://example.org", "https://", "http://bad address")) {
+            assertTrue(runCatching { PhoneLaunch.parse(null, link) }.isFailure)
+        }
+    }
+
+    @Test
+    fun openLinkAndScrollUseServerFieldNamesAndReportCompletion() = runTest {
+        val harness = Harness()
+        suspend fun send(kind: String, fields: String) = harness.router.execute(
+            ConnectorJobAssignment(
+                "job", "claim", kind,
+                ConnectorApi.wireJson.parseToJsonElement("""{"conversation":"$TALK","bot":"Helper",$fields}"""),
+            ),
+        )
+        assertTrue(send("screen_open", """"link":"file:///path"""").isError)
+        assertEquals(harness.screen.consentCalls, 0)
+        val result = send("screen_open", """"link":"https://example.org"""")
+        assertTrue(json(result).getValue("done").jsonPrimitive.booleanOrNull == true)
+        assertEquals(harness.screen.actions.single(), "open:https://example.org")
+        assertFalse(send("screen_scroll", """"window":"7","direction":"down","amount":6""").isError)
+        assertTrue(harness.screen.actions.last().startsWith("scroll:down:6:"))
+        assertTrue(send("screen_scroll", """"window":"7","direction":"down","amount":21""").isError)
+        assertEquals(harness.screen.actions.size, 2)
     }
 
     private suspend fun runQueue(

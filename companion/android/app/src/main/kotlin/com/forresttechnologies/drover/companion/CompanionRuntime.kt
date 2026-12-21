@@ -22,6 +22,7 @@ import com.forresttechnologies.drover.companion.core.ConnectorTokenStore
 import com.forresttechnologies.drover.companion.core.FolderTreeJobs
 import com.forresttechnologies.drover.companion.core.FolderTreePath
 import com.forresttechnologies.drover.companion.core.OfferedFolder
+import com.forresttechnologies.drover.companion.core.PhoneSession
 import com.forresttechnologies.drover.companion.core.PhoneSettings
 import com.forresttechnologies.drover.companion.core.ScreenDriver
 import com.forresttechnologies.drover.companion.cellular.CellularCalls
@@ -108,6 +109,7 @@ object CompanionRuntime {
     private var statusJob: Job? = null
     private var cellularSetupJob: Job? = null
     private val stateMutex = Mutex()
+    private val screenSession = PhoneSession()
     private val pairingDecision = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(CompanionUiState())
@@ -271,6 +273,8 @@ object CompanionRuntime {
 
     fun setPaused(paused: Boolean) {
         if (paused) {
+            _state.update { it.copy(paused = true) }
+            screenSession.release()
             activeJob?.cancel()
             activeJob = null
             if (::appContext.isInitialized) ScreenNotices.clearConsent(appContext)
@@ -515,6 +519,9 @@ object CompanionRuntime {
                 val svc = ScreenService.current()
                 val generationStillCurrent = { generation == connectorGeneration }
                 val screenJob = job.kind.startsWith("screen_")
+                val conversation = if (screenJob) {
+                    job.request?.jsonObject?.get("conversation")?.jsonPrimitive?.content.orEmpty()
+                } else ""
                 val observed = svc?.phoneScreen?.let { driver ->
                     object : ScreenDriver by driver {
                         override suspend fun requestConversationConsent(
@@ -536,6 +543,7 @@ object CompanionRuntime {
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                     onControl = {
                         if (!generationStillCurrent() || isPaused()) throw CancellationException()
+                        if (screenSession.begin(conversation)) svc?.phoneScreen?.clearTargets()
                         val label = "A bot is using this screen."
                         _state.update { it.copy(activeBotLabel = label) }
                         ScreenNotices.showStatus(appContext, isPaused(), label)
@@ -547,7 +555,11 @@ object CompanionRuntime {
                     // The heartbeat owns this work too. A cancelled claim must not outlive its prompt.
                     val running = async(start = CoroutineStart.LAZY) {
                         ScreenNotices.ensureChannels(appContext)
-                        if (!ScreenNotices.notificationsReady(appContext)) {
+                        if (job.unattended || job.shared || conversation.isBlank()) {
+                            FolderTreeJobs.error(PhoneGuide.INCOMPLETE_SENTENCE)
+                        } else if (!screenSession.available(conversation)) {
+                            FolderTreeJobs.error("Another conversation is using the phone. Wait two minutes or pause and resume.")
+                        } else if (!ScreenNotices.notificationsReady(appContext)) {
                             refreshSystemStatus()
                             FolderTreeJobs.error("Turn on screen status and permission notifications for DroverHand Companion.")
                         } else {
@@ -565,6 +577,7 @@ object CompanionRuntime {
                         if (activeJob === running) {
                             activeJob = null
                             if (generationStillCurrent()) {
+                                if (_state.value.activeBotLabel != null) screenSession.finish(conversation)
                                 _state.update { it.copy(activeBotLabel = null, consentPending = false) }
                                 // Restore Resume even if Android dismissed the ongoing notification.
                                 ScreenNotices.showStatus(appContext, isPaused(), null, requestedWhilePaused = true)
@@ -610,6 +623,7 @@ object CompanionRuntime {
 
     private fun stopConnector() {
         connectorGeneration += 1
+        screenSession.release()
         CellularCalls.stop()
         activeJob?.cancel()
         activeJob = null
@@ -625,21 +639,18 @@ object CompanionRuntime {
         try {
             val response = ConnectorHttp.request(
                 "GET",
-                "https://api.github.com/repos/${CompanionUpdates.REPOSITORY}/releases?per_page=10",
+                "https://api.github.com/repos/${CompanionUpdates.REPOSITORY}/releases/tags/companion",
             )
             if (!response.isSuccessful) return@withContext
-            val releases = ConnectorApi.wireJson.parseToJsonElement(response.body).jsonArray.mapNotNull { entry ->
-                val obj = entry.jsonObject
-                val tag = obj["tag_name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                val assets = obj["assets"]?.jsonArray ?: return@mapNotNull null
-                CompanionUpdates.Release(
-                    tag = tag,
-                    draft = obj["draft"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
-                    prerelease = obj["prerelease"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
-                    assetNames = assets.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content },
-                )
-            }
-            CompanionUpdates.select(releases, BuildConfig.VERSION_NAME)?.let { update ->
+            val obj = ConnectorApi.wireJson.parseToJsonElement(response.body).jsonObject
+            val release = CompanionUpdates.Release(
+                tag = obj.getValue("tag_name").jsonPrimitive.content,
+                draft = obj.getValue("draft").jsonPrimitive.content.toBooleanStrict(),
+                prerelease = obj.getValue("prerelease").jsonPrimitive.content.toBooleanStrict(),
+                assetNames = obj.getValue("assets").jsonArray.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content },
+                title = obj["name"]?.jsonPrimitive?.content,
+            )
+            CompanionUpdates.select(listOf(release), BuildConfig.VERSION_NAME)?.let { update ->
                 _state.update { it.copy(updateAvailable = update) }
             }
         } catch (_: Exception) {

@@ -195,6 +195,13 @@ class CompanionCoreTests {
             "https://github.com/Forrest-Technologies/droverhand/releases/download/android-v0.1.3001/droverhand-companion.apk",
         )
         assertNull(CompanionUpdates.select(listOf(newer), currentVersion = "0.1.3001"))
+        val fixed = newer.copy(tag = "companion", title = "DroverHand Companion 0.1.45")
+        assertEquals(
+            CompanionUpdates.select(listOf(fixed), "0.1.44")?.downloadUrl,
+            "https://github.com/Forrest-Technologies/droverhand/releases/download/companion/droverhand-companion.apk",
+        )
+        assertNull(CompanionUpdates.select(listOf(fixed), "0.1.45"))
+        assertNull(CompanionUpdates.select(listOf(fixed.copy(draft = true)), "0.1.44"))
     }
 
     @Test
