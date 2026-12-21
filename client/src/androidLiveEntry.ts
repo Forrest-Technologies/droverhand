@@ -23,6 +23,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     call?: CallHostFactory
     socket?: AndroidSocketNative
     liveScreenConnect?: LiveScreenConnect
+    terminalNative?: import('./sandboxTerminalTransport.ts').SandboxTerminalNative | null
 }
 
 export type AndroidStreamingNative = {
@@ -84,6 +85,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         speech: host.speech,
         liveScreenConnect: host.liveScreenConnect,
         liveScreenSocket: host.socket,
+        terminalNative: host.terminalNative,
     })
 }
 

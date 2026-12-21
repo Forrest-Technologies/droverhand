@@ -542,7 +542,7 @@
     },
     "react-sandbox-live": {
       "level": "sample",
-      "shows": "Wave 57 Chromium sample covers the terminal and live screen with simulated streams at 360 and 1280 px in light and dark. A separate loopback WebSocket test receives a PNG and takes control through sandboxLiveScreen. Terminal dispatch is pending. No live sandbox, provider or device.",
+      "shows": "Wave 57 Chromium sample covers the terminal and live screen with simulated streams at 360 and 1280 px in light and dark. A separate loopback WebSocket test receives a PNG and takes control through sandboxLiveScreen. A loopback terminal test covers signed-in input and resizing. No live sandbox, provider or device.",
       "source": "client/browser/sandboxLive.mjs",
       "date": "2026-12-21"
     }
@@ -3607,6 +3607,7 @@
       ],
       "actions": [
         "sandboxLiveScreen",
+        "sandboxTerminal",
         "screenStatus",
         "screenFrame",
         "screenInput",
@@ -3683,7 +3684,7 @@
           "role": "related"
         }
       ],
-      "gap": "Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The client registers sandboxLiveScreen. Terminal dispatch is pending. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build.",
+      "gap": "Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The signed-in client registers sandboxLiveScreen and sandboxTerminal. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build.",
       "package": "sandbox",
       "evidence": [
         "react-sandbox-management",

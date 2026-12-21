@@ -22,6 +22,7 @@ import {
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
 import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
+import { createSandboxTerminals, type SandboxTerminalNative } from './sandboxTerminalTransport.ts'
 import { handleBotModelFallbacks } from './botModelFallbacksHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
@@ -152,6 +153,8 @@ export type DroverClientOptions = ClientOptions & {
     /** Device live-screen socket. Browser uses the page WebSocket and its cookies. */
     liveScreenConnect?: LiveScreenConnect
     liveScreenSocket?: LiveScreenSocketNative
+    /** Authenticated device socket for a sandbox terminal. Omit to discover `DroverSocket`. */
+    terminalNative?: SandboxTerminalNative | null
 }
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
@@ -212,6 +215,11 @@ export function createDroverClient(options: DroverClientOptions) {
     const attachments = createAttachmentHandlers(filesGateway, options.files, options.mode === 'browser')
     const screen = createScreenAccess(session, filesGateway)
     const liveScreen = createSandboxLiveScreen(session, options.liveScreenConnect, options.liveScreenSocket)
+    const terminals = createSandboxTerminals({
+        session,
+        native: options.terminalNative,
+        timeoutMs: options.timeoutMs,
+    })
     const pictures = createPictureHandlers(filesGateway, options.files)
     const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {
         stage: (scope, botId, picture) => pictures.stagePortrait(scope, botId, picture),
@@ -234,6 +242,7 @@ export function createDroverClient(options: DroverClientOptions) {
         controls?.stop()
         controls?.call(false)
         calls.close()
+        terminals.closeAll()
     })
 
     function spacePath(rest = ''): string {
@@ -310,6 +319,29 @@ export function createDroverClient(options: DroverClientOptions) {
         async botSandbox(action: string, args: Record<string, unknown>) {
             if (action === 'saveSandbox') return saveWithPortrait(action, args)
             return handleBotSandbox(scopedHttp(), action, args)
+        },
+        async sandboxTerminal(args: Record<string, unknown>) {
+            const check = holdSession()
+            if (typeof args.onData !== 'function' || typeof args.onClose !== 'function') {
+                throw new Error('The terminal could not be opened.')
+            }
+            const signal = args.signal
+            if (!signal || typeof signal !== 'object' || typeof (signal as AbortSignal).aborted !== 'boolean') {
+                throw new Error('The terminal could not be opened.')
+            }
+            const opened = await terminals.open({
+                bot: typeof args.bot === 'string' ? args.bot : '',
+                onData: args.onData as (text: string) => void,
+                onClose: args.onClose as (problem?: string) => void,
+                signal: signal as AbortSignal,
+            })
+            try {
+                check()
+            } catch (error) {
+                opened.close()
+                throw error
+            }
+            return opened
         },
         async botModelFallbacks(action: string, args: Record<string, unknown>) {
             return handleBotModelFallbacks(scopedHttp(), action, args)

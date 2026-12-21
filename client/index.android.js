@@ -68,6 +68,7 @@ const request = createAndroidEntryTransport({
               })
             : undefined,
     socket: socketModule,
+    terminalNative: socketModule ?? null,
 })
 configureTransport(request)
 if (live) {

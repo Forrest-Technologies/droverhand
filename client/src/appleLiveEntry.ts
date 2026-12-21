@@ -36,6 +36,7 @@ export type AppleEntryHost = {
     call?: CallHostFactory
     liveScreenConnect?: LiveScreenConnect
     liveScreenSocket?: LiveScreenSocketNative
+    terminalNative?: import('./sandboxTerminalTransport.ts').SandboxTerminalNative | null
 }
 
 const unavailable = 'Apple streaming HTTP is unavailable on this host.'
@@ -62,6 +63,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         speech: host.speech,
         liveScreenConnect: host.liveScreenConnect,
         liveScreenSocket: host.liveScreenSocket ?? appleSocketNative(),
+        terminalNative: host.terminalNative === undefined ? appleSocketNative() : host.terminalNative,
     })
 }
 

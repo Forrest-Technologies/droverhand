@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The client registers sandboxLiveScreen. Terminal dispatch is pending. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The signed-in client registers sandboxLiveScreen and sandboxTerminal. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.
 
 Check before closing:
