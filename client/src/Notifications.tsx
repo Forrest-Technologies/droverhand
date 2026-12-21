@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
 import type { Request } from './client'
 import {
     notificationActions,
@@ -12,6 +12,7 @@ import type { NotificationState } from './pushHandlers'
 import { useTheme } from './theme'
 import { Button, Row, T, s } from './ui'
 
+const host = Platform.OS === 'web' ? 'web' : 'device'
 const progress = {
     notifications: 'Checking notifications…',
     enableNotifications: 'Turning notifications on…',
@@ -24,16 +25,19 @@ export default function Notifications({ request }: { request: Request }) {
     const [result, setResult] = useState<NotificationPreference>()
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
+    const dismiss = useRef<React.ComponentRef<typeof View>>(null)
 
     async function run(action: NotificationAction) {
         if (busy.current) return
         busy.current = true
+        // The action button leaves the tab order while the request is pending.
+        if (host === 'web') dismiss.current?.focus()
         setPending(action)
         try {
             const state = await request<NotificationState>(action)
-            setResult(notificationPreference(state, action))
+            setResult(notificationPreference(state, action, host))
         } catch (error) {
-            setResult(notificationFailure(action, error))
+            setResult(notificationFailure(action, error, host))
         } finally {
             setPending(undefined)
             busy.current = false
@@ -50,7 +54,11 @@ export default function Notifications({ request }: { request: Request }) {
     const enable = action === 'enableNotifications'
     return (
         <>
-            <Row title="Notifications" detail="Your account on this device" press={open} />
+            <Row
+                title="Notifications"
+                detail={host === 'web' ? 'Your account in this browser' : 'Your account on this device'}
+                press={open}
+            />
             {visible && (
                 <Modal
                     visible
@@ -69,6 +77,7 @@ export default function Notifications({ request }: { request: Request }) {
                                 style={[
                                     s.panel,
                                     s.dialog,
+                                    host === 'web' && s.inset,
                                     { backgroundColor: c.panel, borderColor: c.line },
                                 ]}
                             >
@@ -76,19 +85,14 @@ export default function Notifications({ request }: { request: Request }) {
                                     <View style={s.fill}>
                                         <T kind="title">Notifications</T>
                                     </View>
-                                    <Button title="Close notifications" icon="×" press={close} />
+                                    <Button ref={dismiss} title="Close notifications" icon="×" press={close} />
                                 </View>
                                 <View accessibilityLiveRegion="polite" style={s.group}>
                                     <T kind="name" color={!pending && result?.error ? c.error : c.ink}>
                                         {pending ? progress[pending] : result?.title}
                                     </T>
                                     {!pending && <T>{result?.detail}</T>}
-                                    {!pending && enable && (
-                                        <T kind="sub">
-                                            The push service receives a device identifier and an alert
-                                            without message text.
-                                        </T>
-                                    )}
+                                    {!pending && result?.note && <T kind="sub">{result.note}</T>}
                                 </View>
                                 {!pending && action && (
                                     <Button
