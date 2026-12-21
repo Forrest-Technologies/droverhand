@@ -17,8 +17,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Create the first account on a new server](capabilities.md#accessfirst-run-setup) | Implemented | Missing | Implemented | Running server | From source, web | None | [first-run](work-packages.md#first-run) |
 | [Sign in, restore a session and sign out](capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
-| [Create an account where registration is open](capabilities.md#accessregistration) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
-| [Change a password or use a reset code](capabilities.md#accesspassword) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
+| [Create an account where registration is open](capabilities.md#accessregistration) | Missing | Missing | Missing | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
+| [Change a password or use a reset code](capabilities.md#accesspassword) | Missing | Missing | Missing | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
 | [Choose a server on a device](capabilities.md#accessserver-choice) | Implemented | Partial | Partial | Sample in an app | No | None | [accounts](work-packages.md#accounts) |
 | [Switch between spaces](capabilities.md#accessspaces) | Missing | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Sign-ins made by the .NET server](capabilities.md#accesslegacy-sign-ins) | Implemented | Retired | Retired | Offline tests | No | None | None |
@@ -45,7 +45,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [See work handed to another bot and open it](capabilities.md#chatdelegation) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
-| [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
+| [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [settings-status](work-packages.md#settings-status) |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Partial | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 | [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Implemented | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 
@@ -57,8 +57,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Preview a file and save it to the device](capabilities.md#filespreview-save) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [files-projects](work-packages.md#files-projects) |
 | [Files exchanged with a bot](capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Paste or drop a file into the composer](capabilities.md#filespaste-drop) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
-| [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
-| [Share a file through the system sheet](capabilities.md#filesshare-out) | Implemented | Missing | Missing | None | No | None | [sharing](work-packages.md#sharing) |
+| [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
+| [Share a file through the system sheet](capabilities.md#filesshare-out) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
 
 ## Projects
 
@@ -157,7 +157,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Usage by bot and the costliest runs](capabilities.md#systemusage) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Implemented | Running server | From source, web | None | [settings-status](work-packages.md#settings-status) |
-| [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | None | No | None | [settings-status](work-packages.md#settings-status) |
+| [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | Sample in an app | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Navigation
 

@@ -42,22 +42,28 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.registration
 
-**Create an account where registration is open.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Create an account where registration is open.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either, so this is new work, not a regression.
+- Gap: Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
 - Server operations: `GetRegistrationStatus`, `Register`
+- Client actions: `registrationStatus`, `register`
 - Related issues: [#583](https://github.com/Forrest-Technologies/droverhand/issues/583), [#517](https://github.com/Forrest-Technologies/droverhand/issues/517)
 
 ### access.password
 
-**Change a password or use a reset code.** .NET: missing. Wave 4: missing. develop: missing. Tested: offline tests, server only.
+**Change a password or use a reset code.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Server operations only. The old client had no screen either.
+- Gap: Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
 - Work package: [accounts](work-packages.md#accounts)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Evidence, 2026-12-20: Open registration, password changes and reset codes with sample responses. [client/browser/accountAccess.mjs](../../client/browser/accountAccess.mjs)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/account-access.test.mjs](../../client/tests/account-access.test.mjs)
+- Current source: [client/src/AccountForms.tsx](../../client/src/AccountForms.tsx)
 - Server operations: `ChangePassword`, `ResetPassword`
+- Client actions: `changePassword`, `resetPassword`
 - Related issues: [#584](https://github.com/Forrest-Technologies/droverhand/issues/584)
 
 ### access.server-choice
@@ -298,11 +304,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.display-preferences
 
-**Conversation display preferences.** .NET: implemented. Wave 4: partial. develop: partial. Tested: offline tests.
+**Conversation display preferences.** .NET: implemented. Wave 4: partial. develop: partial. Tested: sample in an app.
 
-- Gap: Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
+- Gap: Wave 43 adds send shortcut and status preferences. Check hardware keyboards on devices.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [client/tests/chat-typing.test.mjs](../../client/tests/chat-typing.test.mjs), [client/tests/typing.test.mjs](../../client/tests/typing.test.mjs)
+- Evidence, 2026-12-20: About, bundled notices, keyboard shortcuts and conversation status in the browser sample. [client/browser/aboutPreferences.mjs](../../client/browser/aboutPreferences.mjs)
+- Tests: [client/tests/chat-typing.test.mjs](../../client/tests/chat-typing.test.mjs), [client/tests/typing.test.mjs](../../client/tests/typing.test.mjs), [client/tests/about-preferences.test.mjs](../../client/tests/about-preferences.test.mjs)
 - Current source: [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ConversationDisplaySettings.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ConversationDisplaySettings.cs), [src/Drover.Presentation/ViewModels/Chat/SendShortcut.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SendShortcut.cs)
 - Client actions: `typing`
@@ -386,22 +393,28 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### files.share-in
 
-**Send content into DroverHand from another app.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
+**Send content into DroverHand from another app.** .NET: partial. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
+- Gap: Wave 44 adds Android share review and draft insertion. Verify intent delivery on a device. Other hosts remain open.
 - Work package: [sharing](work-packages.md#sharing)
 - iOS: Missing. Never existed on iOS (#617).
 - Web: Missing. Never existed in the browser (#608).
+- Evidence, 2026-12-20: Share review and outgoing confirmation using a simulated Android port. [client/browser/androidSharing.mjs](../../client/browser/androidSharing.mjs)
+- Tests: [client/tests/androidSharing.test.mjs](../../client/tests/androidSharing.test.mjs)
+- Current source: [client/src/ShareReview.tsx](../../client/src/ShareReview.tsx)
 - Old source: [src/Drover.Native/Pages/ShareToPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ShareToPage.cs), [src/Drover.Native/Platforms/Android/MainActivity.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/MainActivity.cs), [src/Shared/Android/AndroidShares.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidShares.cs)
 - Old routes: `/share`
 - Related issues: [#608](https://github.com/Forrest-Technologies/droverhand/issues/608), [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#834](https://github.com/Forrest-Technologies/droverhand/issues/834), [#835](https://github.com/Forrest-Technologies/droverhand/issues/835)
 
 ### files.share-out
 
-**Share a file through the system sheet.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Share a file through the system sheet.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
+- Gap: Wave 44 adds Android sharing. Verify the chooser on a device. Other hosts retain file saving.
 - Work package: [sharing](work-packages.md#sharing)
+- Evidence, 2026-12-20: Share review and outgoing confirmation using a simulated Android port. [client/browser/androidSharing.mjs](../../client/browser/androidSharing.mjs)
+- Tests: [client/tests/androidSharing.test.mjs](../../client/tests/androidSharing.test.mjs)
+- Current source: [client/src/ShareFile.tsx](../../client/src/ShareFile.tsx)
 - Old source: [src/Drover.Native/Platforms/Android/ShareSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/ShareSheet.cs)
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617)
 
@@ -1076,10 +1089,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.about
 
-**About, version and licenses in the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**About, version and licenses in the app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
+- Gap: Wave 43 adds build details and notices. Verify notices in installed release builds.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: About, bundled notices, keyboard shortcuts and conversation status in the browser sample. [client/browser/aboutPreferences.mjs](../../client/browser/aboutPreferences.mjs)
+- Tests: [client/tests/about-preferences.test.mjs](../../client/tests/about-preferences.test.mjs)
+- Current source: [client/src/About.tsx](../../client/src/About.tsx)
 - Old source: [src/Drover.Native/Session/AboutDrover.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Session/AboutDrover.cs), [src/Drover.Presentation/ViewModels/AboutViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/AboutViewModel.cs)
 - Related issues: [#619](https://github.com/Forrest-Technologies/droverhand/issues/619)
 

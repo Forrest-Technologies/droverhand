@@ -715,6 +715,9 @@ async function handleApi(request, response, url, fixture) {
         json(response, 200, sessionBody(fixture))
         return
     }
+    if (url.pathname === '/api/register' && request.method === 'GET') {
+        return json(response, 200, { termsVersion: 'sample' })
+    }
     if (url.pathname === '/api/setup') {
         json(response, 404, {})
         return
@@ -746,6 +749,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/themes` && request.method === 'GET') return json(response, 200, [])
     if (url.pathname === `${space}/voice/options` && request.method === 'GET') {
         const empty = { sources: [] }
         return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })

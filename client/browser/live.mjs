@@ -286,6 +286,7 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     const runStreams = []
     const projectUploads = []
     const closedSetup = new Set()
+    const closedRegistration = new Set()
     let allowSignIn401 = false
     let allowSession401 = true
     let reloading = false
@@ -303,6 +304,7 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
                 url.pathname.endsWith('/stream') ||
                 url.pathname.endsWith('/events') ||
                 closedSetup.has(req) ||
+                closedRegistration.has(req) ||
                 (req.method() === 'GET' && url.pathname === '/api/account/appearance'))
         ) {
             return
@@ -363,6 +365,10 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
             })
         }
         if (res.status() >= 400) {
+            if (res.status() === 404 && res.request().method() === 'GET' && url.pathname === '/api/register') {
+                closedRegistration.add(res.request())
+                return
+            }
             // Bootstrap has already created the owner. Closed setup returns an empty 404,
             // which Chromium can also report as an aborted body read.
             if (res.status() === 404 && res.request().method() === 'GET' && url.pathname === '/api/setup') {
@@ -612,6 +618,7 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     check((await page.getByRole('button', { name: 'Sign in' }).count()) === 1, 'reload after sign-out stays signed out', 1)
     evidence.push('verified sign-out cleared __Host-Drover.Session and reload stayed signed out')
 
+    check(closedRegistration.size > 0, 'server reports public registration closed', true)
     check(closedSetup.size > 0, 'existing server reports first-account setup closed', true)
     if (failures.length > 0) {
         matrix.push({ step: 'zero unexpected browser errors, CSP violations, or HTTP failures', ok: false })

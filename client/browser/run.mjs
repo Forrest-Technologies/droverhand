@@ -23,6 +23,8 @@ import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
 import { checkRichChat } from './richChat.mjs'
+import { checkAccountAccess } from './accountAccess.mjs'
+import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
@@ -153,6 +155,8 @@ async function main() {
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     await checkRichChat(owned.browser, origin, await context.storageState())
+    await checkAccountAccess(owned.browser, origin)
+    await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
@@ -284,6 +288,9 @@ async function handleApi(request, response, url, fixture) {
         }
         json(response, 200, sessionBody(fixture))
         return
+    }
+    if (url.pathname === '/api/register' && request.method === 'GET') {
+        return json(response, 200, { termsVersion: 'sample' })
     }
     const setup = url.pathname === '/api/setup'
     if (setup && !fixture.state.setupCode) return json(response, 404, {})

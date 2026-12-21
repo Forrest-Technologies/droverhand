@@ -79,8 +79,8 @@ Tracking: None. Related: [#514](https://github.com/Forrest-Technologies/droverha
 
 **Accounts and server choice.** A person can register where allowed, change or reset a password, and learn that an address is wrong before typing a password.
 
-- [Create an account where registration is open](capabilities.md#accessregistration): missing. Server operations only. The old client had no screen either, so this is new work, not a regression.
-- [Change a password or use a reset code](capabilities.md#accesspassword): missing. Server operations only. The old client had no screen either.
+- [Create an account where registration is open](capabilities.md#accessregistration): missing. Wave 42 adds registration. The server supplies a terms version without a link. Live registration remains unchecked.
+- [Change a password or use a reset code](capabilities.md#accesspassword): missing. Wave 42 adds password changes and reset codes. Live recovery remains unchecked.
 - [Choose a server on a device](capabilities.md#accessserver-choice): partial. The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.
 
 Check before closing:
@@ -252,8 +252,8 @@ Tracking: None. Related: [#617](https://github.com/Forrest-Technologies/droverha
 **Paste, drop and share.** Content reaches a conversation by paste, drop or a system share, and a file can leave by the share sheet.
 
 - [Paste or drop a file into the composer](capabilities.md#filespaste-drop): missing. Wave 38 lacked composer transfers. Wave 40 adds browser paste and drop on the branch. Native hosts still use the picker.
-- [Send content into DroverHand from another app](capabilities.md#filesshare-in): missing. The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.
-- [Share a file through the system sheet](capabilities.md#filesshare-out): missing. No host offers the system share sheet. The old sheet was Android only; other systems saved the file.
+- [Send content into DroverHand from another app](capabilities.md#filesshare-in): missing. Wave 44 adds Android share review and draft insertion. Verify intent delivery on a device. Other hosts remain open.
+- [Share a file through the system sheet](capabilities.md#filesshare-out): missing. Wave 44 adds Android sharing. Verify the chooser on a device. Other hosts retain file saving.
 
 Check before closing:
 
@@ -350,10 +350,10 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
-- [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
+- [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Wave 43 adds send shortcut and status preferences. Check hardware keyboards on devices.
 - [Themes added by an extension](capabilities.md#accountextension-themes): partial. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart.
 - [Server status and health checks](capabilities.md#systemstatus): implemented. Check the rendered policy and health reports against a running server and on native devices.
-- [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
+- [About, version and licenses in the app](capabilities.md#systemabout): missing. Wave 43 adds build details and notices. Verify notices in installed release builds.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)
 

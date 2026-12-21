@@ -8,8 +8,8 @@ One implementation serves every host. A cell shows the state on that host on dev
 | --- | --- | --- | --- | --- | --- |
 | [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Implemented | Running server |
-| [Create an account where registration is open](../capabilities.md#accessregistration) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Change a password or use a reset code](../capabilities.md#accesspassword) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Create an account where registration is open](../capabilities.md#accessregistration) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Change a password or use a reset code](../capabilities.md#accesspassword) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Choose a server on a device](../capabilities.md#accessserver-choice) | Not applicable | Partial | Partial | Partial | Sample in an app |
 | [Switch between spaces](../capabilities.md#accessspaces) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Sign-ins made by the .NET server](../capabilities.md#accesslegacy-sign-ins) | Retired | Retired | Retired | Retired | Offline tests |
@@ -31,7 +31,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
+| [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Read a reply aloud](../capabilities.md#chatread-aloud) | Partial | Partial | Partial | Partial | Running server |
 | [Dictate a message](../capabilities.md#chatdictation) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
@@ -86,7 +86,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | Partial | Partial | Partial | Partial | Running server |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Server status and health checks](../capabilities.md#systemstatus) | Implemented | Implemented | Implemented | Implemented | Running server |
-| [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | None |
+| [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | Retired | Retired | Retired | None |
