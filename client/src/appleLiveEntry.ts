@@ -3,7 +3,10 @@ import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import type { PushHostOptions } from './api.ts'
+import { appleSocketNative } from './appleCallSocket.ts'
 import type { CallHostFactory } from './callHandlers.ts'
+import type { LiveScreenConnect } from './sandboxLiveScreen.ts'
+import type { LiveScreenSocketNative } from './liveScreenSocket.ts'
 import type { Request } from './client.ts'
 import type { FetchLike } from './http.ts'
 import type { SecretStore } from './session.ts'
@@ -31,6 +34,8 @@ export type AppleEntryHost = {
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
+    liveScreenConnect?: LiveScreenConnect
+    liveScreenSocket?: LiveScreenSocketNative
 }
 
 const unavailable = 'Apple streaming HTTP is unavailable on this host.'
@@ -55,6 +60,8 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
+        liveScreenConnect: host.liveScreenConnect,
+        liveScreenSocket: host.liveScreenSocket ?? appleSocketNative(),
     })
 }
 

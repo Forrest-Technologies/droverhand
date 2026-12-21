@@ -4,8 +4,10 @@ import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import { createAndroidFixtureTransport, type AndroidFixtureHost } from './androidFixtureTransport.ts'
 import type { PushHostOptions } from './api.ts'
+import type { AndroidSocketNative } from './androidCallSocket.ts'
 import type { CallHostFactory } from './callHandlers.ts'
 import type { Request } from './client.ts'
+import type { LiveScreenConnect } from './sandboxLiveScreen.ts'
 import type { FetchLike, FetchResponse } from './http.ts'
 import type { SecretStore } from './session.ts'
 
@@ -19,6 +21,8 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
+    socket?: AndroidSocketNative
+    liveScreenConnect?: LiveScreenConnect
 }
 
 export type AndroidStreamingNative = {
@@ -78,6 +82,8 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,
+        liveScreenConnect: host.liveScreenConnect,
+        liveScreenSocket: host.socket,
     })
 }
 

@@ -48,6 +48,9 @@ import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
 import { createScreenAccess } from './screenAccessHandlers.ts'
+import { createSandboxLiveScreen } from './sandboxLiveScreenHandlers.ts'
+import type { LiveScreenConnect } from './sandboxLiveScreen.ts'
+import type { LiveScreenSocketNative } from './liveScreenSocket.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
 import { handleTurnActions } from './turnActionHandlers.ts'
@@ -146,6 +149,9 @@ export type DroverClientOptions = ClientOptions & {
     call?: CallHostFactory
     /** Optional native active-run surface. Omit to read `DroverRunStatus` when the host provides it. */
     runStatus?: RunStatusNative | null
+    /** Device live-screen socket. Browser uses the page WebSocket and its cookies. */
+    liveScreenConnect?: LiveScreenConnect
+    liveScreenSocket?: LiveScreenSocketNative
 }
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
@@ -205,6 +211,7 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const attachments = createAttachmentHandlers(filesGateway, options.files, options.mode === 'browser')
     const screen = createScreenAccess(session, filesGateway)
+    const liveScreen = createSandboxLiveScreen(session, options.liveScreenConnect, options.liveScreenSocket)
     const pictures = createPictureHandlers(filesGateway, options.files)
     const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {
         stage: (scope, botId, picture) => pictures.stagePortrait(scope, botId, picture),
@@ -519,6 +526,9 @@ export function createDroverClient(options: DroverClientOptions) {
             if (action === 'screenStatus') return screen.status(args)
             if (action === 'screenFrame') return screen.frame(args)
             return screen.input(args)
+        },
+        sandboxLiveScreen(args: Record<string, unknown>) {
+            return liveScreen.open(args)
         },
         async threadAction(action: string, args: Record<string, unknown>) {
             return handleThread(scopedHttp(), action, args)
