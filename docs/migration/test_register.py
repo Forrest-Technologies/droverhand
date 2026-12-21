@@ -36,12 +36,12 @@ class RegisterTest(unittest.TestCase):
             self.assertEqual(label, register.TESTED[item["tested"]])
 
     def test_a_gap_needs_a_package_and_an_explanation(self):
-        del capability(self.inventory, "git.connections")["gap"]
-        self.assertReports("git.connections: a missing capability needs a gap", self.problems())
+        del capability(self.inventory, "chat.agent-cards")["gap"]
+        self.assertReports("chat.agent-cards: a missing capability needs a gap", self.problems())
 
     def test_retired_needs_a_settled_decision(self):
         item = capability(self.inventory, "connector.browser-extension")
-        item["states"]["wave4"] = "retired"
+        item["states"]["develop"] = "retired"
         self.assertReports("connector.browser-extension: retired needs a settled decision", self.problems())
 
     def test_a_test_level_needs_evidence_at_that_level(self):
@@ -106,6 +106,18 @@ class RegisterTest(unittest.TestCase):
 
     def test_pages_do_not_depend_on_the_working_directory(self):
         self.assertEqual(register.ROOT, Path(register.__file__).resolve().parents[2])
+
+    def test_develop_is_the_current_baseline_and_wave4_stays_historical(self):
+        pages = register.render(self.inventory, self.issues)
+        matrix = pages[register.HERE / "matrix.md"]
+        coverage = pages[register.HERE / "coverage.md"]
+        self.assertIn("| Capability | .NET | Wave 4 | develop |", matrix)
+        self.assertNotIn("| Capability | .NET | develop | Wave 4 |", matrix)
+        self.assertIn("## What develop changes since Wave 4", coverage)
+        self.assertNotIn("## What Wave 4 changes", coverage)
+        self.assertEqual(self.inventory["refs"]["develop"]["commit"], "e499b2c28b1110475577b2908647d827064ed532")
+        self.assertEqual(self.inventory["refs"]["dotnet"]["name"], "dotnet-final")
+        self.assertEqual(self.inventory["refs"]["wave4"]["commit"], "d64fb3dda88ed273c07876124fa5a15a98243a54")
 
 
 if __name__ == "__main__":

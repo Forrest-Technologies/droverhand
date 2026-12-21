@@ -4,61 +4,60 @@
 
 ## States
 
-| State | .NET | develop | Wave 4 |
+| State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
-| Implemented | 113 | 50 | 52 |
-| Partial | 5 | 19 | 18 |
+| Implemented | 113 | 52 | 75 |
+| Partial | 5 | 18 | 22 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 56 | 55 |
+| Missing | 6 | 55 | 28 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
 132 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+Wave 4 is the historical React preview. develop is the current baseline.
 
-## What Wave 4 changes
+## What develop changes since Wave 4
 
-| Capability | develop | Wave 4 |
+| Capability | Wave 4 | develop |
 | --- | --- | --- |
-| [Grant tools, set approvals and review changed tools](capabilities.md#botstools) | Partial | Implemented |
-| [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Partial | Implemented |
-| [Publish the Companion](capabilities.md#releasecompanion-apk) | Partial | Missing |
-| [iPhone app on TestFlight](capabilities.md#releaseios-testflight) | Missing | Partial |
-| [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Missing | Partial |
+| [Create the first account on a new server](capabilities.md#accessfirst-run-setup) | Missing | Implemented |
+| [Take over a bot screen and hand it back](capabilities.md#chattakeover) | Missing | Partial |
+| [Give a bot a secret on a card](capabilities.md#chatsecret-input) | Missing | Implemented |
+| [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Missing | Implemented |
+| [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Missing | Implemented |
+| [Read a reply aloud](capabilities.md#chatread-aloud) | Missing | Partial |
+| [Dictate a message](capabilities.md#chatdictation) | Missing | Implemented |
+| [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | Missing | Implemented |
+| [Import a bot from a file and export one](capabilities.md#botsimport-export) | Missing | Implemented |
+| [Generate a bot picture](capabilities.md#botspicture-generation) | Missing | Implemented |
+| [Meet the first bot](capabilities.md#botsonboarding) | Missing | Implemented |
+| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Missing | Implemented |
+| [Choose when a bot notifies you](capabilities.md#botsnotify) | Missing | Implemented |
+| [Sandbox console, screen and controls](capabilities.md#sandboxconsole) | Missing | Partial |
+| [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections) | Missing | Implemented |
+| [Rules for every bot in a space](capabilities.md#spacerules) | Missing | Implemented |
+| [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Missing | Implemented |
+| [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Missing | Implemented |
+| [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Missing | Implemented |
+| [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Implemented |
+| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Missing | Implemented |
+| [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Missing | Implemented |
+| [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Missing | Implemented |
+| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Missing | Implemented |
+| [Themes added by an extension](capabilities.md#accountextension-themes) | Missing | Partial |
+| [Server status and health checks](capabilities.md#systemstatus) | Missing | Implemented |
+| [Publish the Companion](capabilities.md#releasecompanion-apk) | Missing | Partial |
+| [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Partial | Implemented |
 
 ## In the old product and missing now
 
-- [Create the first account on a new server](capabilities.md#accessfirst-run-setup)
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover)
-- [Give a bot a secret on a card](capabilities.md#chatsecret-input)
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards)
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards)
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions)
-- [Read a reply aloud](capabilities.md#chatread-aloud)
-- [Dictate a message](capabilities.md#chatdictation)
 - [Paste or drop a file into the composer](capabilities.md#filespaste-drop)
 - [Send content into DroverHand from another app](capabilities.md#filesshare-in)
 - [Share a file through the system sheet](capabilities.md#filesshare-out)
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval)
-- [Import a bot from a file and export one](capabilities.md#botsimport-export)
-- [Generate a bot picture](capabilities.md#botspicture-generation)
-- [Meet the first bot](capabilities.md#botsonboarding)
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative)
-- [Choose when a bot notifies you](capabilities.md#botsnotify)
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus)
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole)
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage)
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections)
-- [Rules for every bot in a space](capabilities.md#spacerules)
-- [All routines in a space, and turning off your own](capabilities.md#spaceroutines)
-- [Defaults for new and existing bots](capabilities.md#spacebot-defaults)
-- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars)
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings)
-- [Decision model and fast computer use](capabilities.md#modelsdecision-model)
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone)
-- [Import, connect and remove extensions](capabilities.md#toolsextensions)
-- [Themes added by an extension](capabilities.md#accountextension-themes)
-- [Server status and health checks](capabilities.md#systemstatus)
 - [About, version and licenses in the app](capabilities.md#systemabout)
 - [Open a screen from an address](capabilities.md#navdeep-links)
 - [Web push in the browser](capabilities.md#pushweb)
@@ -70,7 +69,6 @@
 - [drover-connector program: folders and commands](capabilities.md#connectorcli)
 - [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
 - [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension)
-- [Publish the Companion](capabilities.md#releasecompanion-apk)
 - [Android app as a direct download](capabilities.md#releaseandroid-apk)
 - [Windows installer](capabilities.md#releasewindows-installer)
 - [Linux AppImage](capabilities.md#releaselinux-appimage)
@@ -85,15 +83,14 @@ These are new work, not regressions.
 - [Change a password or use a reset code](capabilities.md#accesspassword)
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries)
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets)
-- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks)
 
 ## Test levels
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 27 |
-| Offline tests | 46 |
-| Sample in an app | 36 |
+| None | 26 |
+| Offline tests | 42 |
+| Sample in an app | 41 |
 | Running server | 23 |
 | Physical device | 0 |
 | Real service | 0 |
@@ -181,7 +178,7 @@ These are new work, not regressions.
 
 ## Issues cited
 
-Read from GitHub on 2026-12-19. GitHub has the current state.
+Read from GitHub on 2026-12-20. GitHub has the current state.
 
 | Issue | Title | State | Role |
 | --- | --- | --- | --- |

@@ -53,4 +53,4 @@ Removing the gap does not close the issue. An issue closes when its own acceptan
 
 - Read the [decisions](decisions.md) that are still open.
 - Name in the release notes every gap that a person moving from the old app will meet. [Coverage](coverage.md#in-the-old-product-and-missing-now) lists them.
-- Set `released` on the platform only after someone installed the published build.
+- Set `released` on the platform to Preview only after a published build exists. Record whether anyone installed it. A later `develop` commit is not in that build until a newer preview ships.

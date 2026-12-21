@@ -39,10 +39,10 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
-- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Verify Wave 32 samples on native devices and key management with live avatar services.
-- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
-- [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
+- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): implemented. Verify samples on native devices and key management with live avatar services.
+- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Searchable presets and personal sign-in are on develop. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
+- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): implemented. Verify favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
+- [Decision model and fast computer use](capabilities.md#modelsdecision-model): implemented. Settings are under Connections. Verify with a live provider and paired computer.
 
 Check before closing:
 
@@ -61,8 +61,8 @@ Tracking: None. Related: [#52](https://github.com/Forrest-Technologies/droverhan
 
 **First-run setup.** A new owner goes from an empty server to a first reply without leaving React.
 
-- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
-- [Meet the first bot](capabilities.md#botsonboarding): missing. Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
+- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): implemented. The account screen is on develop. Verify the rendered flow against an empty Python deployment and on devices.
+- [Meet the first bot](capabilities.md#botsonboarding): implemented. The first-bot guide is on develop. Verify the rendered flow with a live model and on devices.
 
 Check before closing:
 
@@ -99,9 +99,9 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
-- [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. Verify provider tests and cellular voice with a live phone service and on devices.
-- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. Verify native file selection and connections to a live extension service.
+- [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. The shared editor is on develop. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
+- [Phone provider and cellular voice settings](capabilities.md#toolsphone): implemented. Verify provider tests and cellular voice with a live phone service and on devices.
+- [Import, connect and remove extensions](capabilities.md#toolsextensions): implemented. Verify native file selection and connections to a live extension service.
 
 Check before closing:
 
@@ -119,7 +119,7 @@ Tracking: None. Related: [#241](https://github.com/Forrest-Technologies/droverha
 
 **Git connections.** A person connects a Git account by sign-in or token and picks repositories and bots.
 
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. Verify sign-in and repository permissions with live Git accounts and on native devices.
+- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): implemented. Verify sign-in and repository permissions with live Git accounts and on native devices.
 
 Check before closing:
 
@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Saving keeps the stored size. React neither shows nor changes it.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. React shows sandbox settings, not whether the machine runs.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Waiting runs can show snapshots and send input. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Server operations only. The old client had no screen either.
 
 Check before closing:
@@ -155,7 +155,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Runs can take over from a snapshot and hand the screen back. Live streaming, exclusive control and device verification remain open.
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
 
 Check before closing:
@@ -173,11 +173,11 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 **Conversation cards.** Every message part a bot can send has a readable result, and every request for input can be answered.
 
-- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
+- [Give a bot a secret on a card](capabilities.md#chatsecret-input): implemented. Runs can answer a masked secret card. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
+- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): implemented. Verify feedback, dismissal and draft decisions with a running worker and on native devices.
+- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): implemented. Verify suggestion visibility across member accounts and real streamed runs on native devices.
 
 Check before closing:
 
@@ -196,11 +196,11 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
-- [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
-- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. Verify paging and member turn-off with multiple live accounts and on native devices.
-- [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
-- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): implemented. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
+- [Rules for every bot in a space](capabilities.md#spacerules): implemented. Rules for all bots are in Settings. Verify live edits and recovery after conflicting updates.
+- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): implemented. Verify paging and member turn-off with multiple live accounts and on native devices.
+- [Defaults for new and existing bots](capabilities.md#spacebot-defaults): implemented. Bot defaults and impact previews are in Settings. Verify live changes and conflict recovery.
+- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): implemented. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 
 Check before closing:
 
@@ -219,8 +219,8 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
-- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. Verify native file selection and saving with the Wave 31 Crew controls.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
+- [Import a bot from a file and export one](capabilities.md#botsimport-export): implemented. Verify native file selection and saving with the Crew controls.
+- [Generate a bot picture](capabilities.md#botspicture-generation): implemented. Verify portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 
 Check before closing:
 
@@ -236,7 +236,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
 - [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
+- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): implemented. Verify file saving and cancellation on native devices and exercise the project controls against a live server.
 
 Check before closing:
 
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
-- [Dictate a message](capabilities.md#chatdictation): missing. Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
+- [Read a reply aloud](capabilities.md#chatread-aloud): partial. Verify playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- [Dictate a message](capabilities.md#chatdictation): implemented. Verify draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 
 Check before closing:
 
@@ -307,7 +307,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
-- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
+- [Choose when a bot notifies you](capabilities.md#botsnotify): implemented. A personal toggle is on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
@@ -351,8 +351,8 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
-- [Themes added by an extension](capabilities.md#accountextension-themes): missing. Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
-- [Server status and health checks](capabilities.md#systemstatus): missing. Check the rendered policy and health reports against a running server and on native devices.
+- [Themes added by an extension](capabilities.md#accountextension-themes): partial. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults. Verify Appearance against a running server and native storage on restart.
+- [Server status and health checks](capabilities.md#systemstatus): implemented. Check the rendered policy and health reports against a running server and on native devices.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)
@@ -403,7 +403,7 @@ Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861
 
 - [Phone calls through the person's own SIM](capabilities.md#callscellular): partial. The bridge is ported but switched off by default. It has not run on a phone with the new app.
 - [Companion checks on a physical phone](capabilities.md#companiondevice-proof): missing. The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.
-- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
+- [Publish the Companion](capabilities.md#releasecompanion-apk): partial. The workflow signed the Kotlin APK on develop at e499b2c and uploaded signed-companion-apk. The artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
 
 Check before closing:
 
@@ -419,7 +419,7 @@ Tracking: [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748
 
 **Distribution license reviews.** Each open review is approved, or its component is replaced.
 
-- [License reviews that block app distribution](capabilities.md#releaselicense-gates): partial. Android has six open reviews. Apple has four, and the Mac one more. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only.
+- [License reviews that block app distribution](capabilities.md#releaselicense-gates): partial. pending-reviews.json still lists six Android reviews and four Apple reviews. Preview approvals let Play, TestFlight and the Mac prerelease proceed. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only.
 
 Decide first: [Approve or replace each component under review](decisions.md#decide-license-gates)
 
@@ -435,7 +435,7 @@ Tracking: None. Related: [#1836](https://github.com/Forrest-Technologies/droverh
 
 **Android release.** A signed React app reaches testers.
 
-- [Android app on Google Play internal testing](capabilities.md#releaseandroid-play): partial. On develop the upload workflow failed in all three runs while installing the Android SDK. Wave 4 corrects the package name and stops earlier while six license reviews are open. The corrected workflow has not run. No React app is on Play, and the in-app update prompt is gone.
+- [Android app on Google Play internal testing](capabilities.md#releaseandroid-play): partial. Play internal testing received a signed React bundle from earlier develop commits, including 6f3329c. The e499b2c upload failed while fetching Maven packages after HTTP 429. Nobody has recorded installing the Play build on a phone, and the in-app update prompt is gone.
 - [Android app as a direct download](capabilities.md#releaseandroid-apk): missing. The newest APK on the releases page is the old client. The new app has another identity, so it installs beside the old one. No workflow publishes a React APK.
 
 Decide first: [How do people move from the old Android app?](decisions.md#decide-android-identity)
@@ -453,9 +453,9 @@ Tracking: [#1641](https://github.com/Forrest-Technologies/droverhand/issues/1641
 
 **iPhone and Mac releases.** Signed apps reach TestFlight and the releases page.
 
-- [Keep a device session in protected storage](capabilities.md#hostsecure-storage): implemented. On the Mac a session persists only in a signed build. None has been made.
-- [iPhone app on TestFlight](capabilities.md#releaseios-testflight): partial. Wave 4 adds the workflow and signing scripts. They have never signed or uploaded. Four license reviews, the approval settings, the App ID and the pinned Hermes download are open.
-- [Mac app as a notarized download](capabilities.md#releasemac-dmg): partial. Same workflow as iOS, with an extra Mac review and a missing Mac profile. The last published Mac app is the old client.
+- [Keep a device session in protected storage](capabilities.md#hostsecure-storage): implemented. Signed Mac previews exist. Session persistence after quit on a clean Mac is not recorded.
+- [iPhone app on TestFlight](capabilities.md#releaseios-testflight): partial. The apple-preview workflow signed an IPA and uploaded it to TestFlight from 6f3329c. Tester install is not recorded. The e499b2c run is waiting for environment approval. pending-reviews.json still lists four Apple reviews.
+- [Mac app as a notarized download](capabilities.md#releasemac-dmg): implemented. A signed and notarized Mac preview is published, newest macos-v0.1.0-preview.109 from 6f3329c. Nobody has recorded installing it on a clean Mac. The e499b2c apple-preview run is waiting for approval, so Wave 38 is not in that download.
 
 Check before closing:
 

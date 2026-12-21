@@ -4,6 +4,8 @@ This register compares the old .NET product with the React clients and the Pytho
 
 It is a dated audit, not a tracker. [GitHub Issues](https://github.com/Forrest-Technologies/droverhand/issues) hold status and ownership. If this page and an issue disagree, trust the issue and correct the register.
 
+The current baseline is `develop` at the Wave 38 merge. Wave 4 stays in the matrix as a historical snapshot. `dotnet-final` stays the old-product reference. Implementation, verification and release stay separate: a screen can exist while a device check or a published build is still missing.
+
 ## Start here
 
 | I want to | Open |
@@ -83,7 +85,7 @@ python3 -B docs/migration/test_register.py
 - Bot editor states come from the [React audit](../../client/bot-editor-react-audit.md). Entries marked `from_audit` follow it, so change the audit first.
 - `check` fails on a new v1 operation, client action, bot setting or screen that nobody mapped.
 
-Before a new audit, run `python3 -B docs/migration/register.py drift origin/develop` to list capabilities whose files changed. Then update the commits in `refs`, the audit date and the states, and run `check --history`. That check needs full Git history and the `dotnet-final` tag.
+Before a new audit, run `python3 -B docs/migration/register.py drift origin/develop` to list capabilities whose files changed. Then update the commits in `refs`, the audit date and the states, and run `check --history`. That check needs full Git history and the `dotnet-final` tag. Wave 4 bot states follow the audit at the Wave 4 commit. Current `develop` states follow the code; `from_audit` follows the working-tree bot editor audit.
 
 `python3 -B docs/migration/register.py issues` compares cited issues with GitHub. Add `--write` to refresh the saved titles and states. It only reads GitHub.
 

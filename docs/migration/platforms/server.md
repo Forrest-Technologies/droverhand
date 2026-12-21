@@ -30,7 +30,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 
 | Capability | Operations | React client |
 | --- | --- | --- |
-| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | 2 | Missing |
+| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | 2 | Implemented |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | 6 | Implemented |
 | [Create an account where registration is open](../capabilities.md#accessregistration) | 2 | Missing |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | 2 | Missing |
@@ -45,25 +45,25 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | 2 | Implemented |
 | [Follow tools, runs and their detail](../capabilities.md#chatactivity) | 3 | Implemented |
 | [Answer a tool approval](../capabilities.md#chatapprovals) | 1 | Implemented |
-| [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | 3 | Missing |
-| [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | 2 | Missing |
-| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | 2 | Missing |
-| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | 1 | Missing |
-| [Read a reply aloud](../capabilities.md#chatread-aloud) | 1 | Missing |
-| [Dictate a message](../capabilities.md#chatdictation) | 1 | Missing |
+| [Take over a bot screen and hand it back](../capabilities.md#chattakeover) | 3 | Partial |
+| [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | 2 | Implemented |
+| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | 2 | Implemented |
+| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | 1 | Implemented |
+| [Read a reply aloud](../capabilities.md#chatread-aloud) | 1 | Partial |
+| [Dictate a message](../capabilities.md#chatdictation) | 1 | Implemented |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | 4 | Implemented |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | 4 | Partial |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | 1 | Implemented |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | 6 | Implemented |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | 2 | Implemented |
-| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | 3 | Missing |
+| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | 3 | Implemented |
 | [See the crew and its tree](../capabilities.md#botslist) | 2 | Implemented |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | 2 | Implemented |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 6 | Implemented |
-| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | 3 | Missing |
+| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | 3 | Implemented |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | 1 | Implemented |
 | [Bot picture and emoji](../capabilities.md#botslook) | 4 | Implemented |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | 1 | Missing |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | 1 | Implemented |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | 6 | Retired |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | 1 | Implemented |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | 2 | Implemented |
@@ -74,29 +74,29 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | 1 | Implemented |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 7 | Missing |
-| [Choose when a bot notifies you](../capabilities.md#botsnotify) | 2 | Missing |
-| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | 9 | Missing |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 7 | Implemented |
+| [Choose when a bot notifies you](../capabilities.md#botsnotify) | 2 | Implemented |
+| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | 9 | Partial |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | 10 | Missing |
 | [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | 4 | Missing |
-| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | 9 | Missing |
+| [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | 9 | Implemented |
 | [Approval levels for a space](../capabilities.md#spaceapprovals) | 2 | Implemented |
 | [Shared instructions and reply style](../capabilities.md#spaceinstructions) | 4 | Implemented |
-| [Rules for every bot in a space](../capabilities.md#spacerules) | 5 | Missing |
-| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | 3 | Missing |
-| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | 5 | Missing |
-| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | 8 | Missing |
-| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | 2 | Missing |
+| [Rules for every bot in a space](../capabilities.md#spacerules) | 5 | Implemented |
+| [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | 3 | Implemented |
+| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | 5 | Implemented |
+| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | 8 | Implemented |
+| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | 2 | Implemented |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
-| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Missing |
-| [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Missing |
+| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
+| [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 10 | Partial |
-| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Missing |
-| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Missing |
+| [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Implemented |
+| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | 2 | Implemented |
-| [Themes added by an extension](../capabilities.md#accountextension-themes) | 1 | Missing |
+| [Themes added by an extension](../capabilities.md#accountextension-themes) | 1 | Partial |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | 3 | Implemented |
-| [Server status and health checks](../capabilities.md#systemstatus) | 2 | Missing |
+| [Server status and health checks](../capabilities.md#systemstatus) | 2 | Implemented |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | 2 | Partial |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | 4 | Partial |
 | [Web push in the browser](../capabilities.md#pushweb) | 7 | Missing |
