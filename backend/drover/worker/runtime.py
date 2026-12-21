@@ -31,6 +31,7 @@ from drover.decisions.service import Decisions
 from drover.files.settings import FileSettings
 from drover.limits import Selection
 from drover.models.catalog import project
+from drover.models.connections import SIGN_IN_KINDS, uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
@@ -127,13 +128,14 @@ async def run_secret(work: TenantWork, claim: Claim, vault: Vault) -> str | None
              FROM threads t JOIN bots b ON b.id=t.bot_id
              JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
              LEFT JOIN model_connection_credentials k
-               ON c.auth_kind='sign_in' AND k.model_connection_id=c.id AND k.audience_user_id=$3
-             JOIN secrets s ON s.id=CASE c.auth_kind WHEN 'api_key' THEN c.secret_id
-                                                     WHEN 'sign_in' THEN k.secret_id END
+               ON (c.auth_kind='sign_in' OR c.kind=ANY($4::text[])) AND k.model_connection_id=c.id AND k.audience_user_id=$3
+             JOIN secrets s ON s.id=CASE WHEN c.kind=ANY($4::text[]) OR c.auth_kind='sign_in' THEN k.secret_id
+                                        WHEN c.auth_kind='api_key' THEN c.secret_id END
             WHERE t.id=$1 AND b.id=$2""",
         claim.thread,
         claim.bot,
         claim.user,
+        SIGN_IN_KINDS,
     )
     if row is None:
         return None
@@ -349,11 +351,12 @@ class Runtime:
                 raise Refused(*THREAD_NOT_VISIBLE)
             if not row["connected"] or not self.policy.offers(row["kind"]):
                 raise Refused(*MODEL_UNAVAILABLE)
-            if row["auth_kind"] == "sign_in":
+            personal = uses_sign_in(row)
+            if personal:
                 await require_sign_in(work, claim, row["id"], row["name"], row["bot_name"])
             config = (
                 None
-                if row["auth_kind"] == "sign_in"
+                if personal
                 else await provider_config(
                     work, claim.space, row, self.vault, row["chosen_model"], self.policy
                 )

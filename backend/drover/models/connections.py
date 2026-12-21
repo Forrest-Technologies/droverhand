@@ -23,6 +23,15 @@ _KINDS: list[dict[str, object]] = json.loads(
 _API = {k["kind"]: k for k in _KINDS if not k["signIn"]}
 
 
+# The previous server left auth_kind at api_key for personal plans. The catalog
+# identifies those providers even when a connection predates the Python server.
+SIGN_IN_KINDS = tuple(str(k["kind"]) for k in _KINDS if k["signIn"])
+
+
+def uses_sign_in(row: asyncpg.Record) -> bool:
+    return row["auth_kind"] == "sign_in" or row["kind"] in SIGN_IN_KINDS
+
+
 class NewConnection(BaseModel):
     name: str
     kind: str
@@ -98,7 +107,7 @@ def _address(value: str | None) -> str:
 def _view(row: asyncpg.Record) -> dict[str, object]:
     balance = json.loads(row["balance"] or "{}") or {}
     signin = None
-    if row["auth_kind"] == "sign_in":
+    if uses_sign_in(row):
         status = row.get("own_status")
         label = row.get("account_label")
         state = "none" if status is None else "active"

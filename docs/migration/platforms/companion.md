@@ -12,7 +12,7 @@ Kotlin Android app. A signed Kotlin APK is a workflow artifact. It is not on the
 | --- | --- | --- | --- |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | Partial | The bridge is ported but switched off by default. It has not run on a phone with the new app. | [companion](../work-packages.md#companion) |
 | [Companion checks on a physical phone](../capabilities.md#companiondevice-proof) | Missing | The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone. | [companion](../work-packages.md#companion) |
-| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Partial | The workflow signed the Kotlin APK on develop at e499b2c and uploaded signed-companion-apk. The artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone. | [companion](../work-packages.md#companion) |
+| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Partial | The workflow targets a single release for the signed APK and Chromium ZIP. Verify both published assets and installation on a phone. The new ai.droverhand.client.companion package installs alongside the retired .NET Companion. | [companion](../work-packages.md#companion) |
 
 ## Everything else
 

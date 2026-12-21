@@ -116,8 +116,14 @@
     },
     "companion-artifact": {
       "level": "offline",
-      "shows": "The workflow builds, tests, lints, signs and verifies the companion APK and uploads signed-companion-apk. It ran on e499b2c. The artifact is not attached to a GitHub release.",
-      "source": ".github/workflows/android-companion-release.yml",
+      "shows": "The workflow built, tested, signed, and verified the Android companion APK at run 50689682307 and uploaded signed-companion-apk. That run used the old package com.forresttechnologies.droverhand.companion and published no release.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50689682307",
+      "date": "2026-12-20"
+    },
+    "chromium-source": {
+      "level": "offline",
+      "shows": "The Manifest V3 extension and its unit, packaging and browser checks are restored under src/Drover.Chromium. The Companion release workflow packages droverhand-chromium.zip. Pairing against the Python server remains unverified.",
+      "source": "src/Drover.Chromium",
       "date": "2026-12-20"
     },
     "develop-ci": {
@@ -564,18 +570,6 @@
         "Extend the ported connector program",
         "Give each desktop host the job",
         "Retire desktop screen use in an ADR"
-      ]
-    },
-    "decide-browser-extension": {
-      "status": "open",
-      "title": "Restore or retire the Chromium extension?",
-      "detail": "ADR 0049 still stands, and its source is gone. Removing it was a side effect, not a recorded choice.",
-      "sources": [
-        "docs/adr/0049-a-browser-pairs-as-a-connector.md"
-      ],
-      "options": [
-        "Restore the JavaScript source from dotnet-final",
-        "Retire it with an ADR"
       ]
     },
     "decide-push-channels": {
@@ -5740,12 +5734,15 @@
       "scope": "connector",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Drover.Chromium"
+      ],
+      "evidence": [
+        "chromium-source"
       ],
       "issues": [
         {
@@ -5757,9 +5754,11 @@
           "role": "related"
         }
       ],
-      "gap": "The extension source was removed with the Uno client. ADR 0049 still describes it and no decision retires it. Old packages remain on the releases page.",
+      "gap": "The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.",
       "package": "connector",
-      "decision": "decide-browser-extension"
+      "sources": [
+        "docs/adr/0049-a-browser-pairs-as-a-connector.md"
+      ]
     },
     {
       "id": "companion.pairing",
@@ -5959,7 +5958,7 @@
           "role": "tracks"
         }
       ],
-      "gap": "The workflow signed the Kotlin APK on develop at e499b2c and uploaded signed-companion-apk. The artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.",
+      "gap": "The workflow targets a single release for the signed APK and Chromium ZIP. Verify both published assets and installation on a phone. The new ai.droverhand.client.companion package installs alongside the retired .NET Companion.",
       "package": "companion"
     },
     {

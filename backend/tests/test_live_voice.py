@@ -557,6 +557,48 @@ async def test_audio_is_framed_straight_into_the_same_json_both_wires_sent_befor
     }
 
 
+async def test_realtime_wires_report_handed_over_work_as_a_labeled_update() -> None:
+    from drover.voice.call_work import WORK_UPDATE_PREFIX
+
+    realtime = _Frames()
+    await OpenAIRealtimeWire(None, realtime).report("call_1", "The room is 21 degrees.")  # type: ignore[arg-type]
+    assert [json.loads(frame) for frame in realtime.sent] == [
+        {
+            "type": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": WORK_UPDATE_PREFIX + "The room is 21 degrees."}
+                ],
+            },
+        },
+        {"type": "response.create"},
+    ]
+
+    gemini = GeminiRealtimeWire(None, None)  # type: ignore[arg-type]
+    sent: list[Mapping[str, object]] = []
+
+    async def send_native(value: Mapping[str, object]) -> None:
+        sent.append(value)
+
+    gemini._send_native = send_native  # type: ignore[method-assign]
+    await gemini.report("call_2", "The room is 21 degrees.")
+    assert sent == [
+        {
+            "clientContent": {
+                "turns": [
+                    {
+                        "role": "user",
+                        "parts": [{"text": WORK_UPDATE_PREFIX + "The room is 21 degrees."}],
+                    }
+                ],
+                "turnComplete": True,
+            }
+        }
+    ]
+
+
 def test_a_reply_is_made_plain_for_speech() -> None:
     assert plain("Two things are **waiting**.") == "Two things are waiting."
     assert plain("See [the docs](https://example.test/a) or https://example.test/b") == (

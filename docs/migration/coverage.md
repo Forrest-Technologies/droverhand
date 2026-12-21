@@ -7,9 +7,9 @@
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
 | Implemented | 113 | 52 | 75 |
-| Partial | 5 | 18 | 22 |
+| Partial | 5 | 18 | 23 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 55 | 28 |
+| Missing | 6 | 55 | 27 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -47,6 +47,7 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Import, connect and remove extensions](capabilities.md#toolsextensions) | Missing | Implemented |
 | [Themes added by an extension](capabilities.md#accountextension-themes) | Missing | Partial |
 | [Server status and health checks](capabilities.md#systemstatus) | Missing | Implemented |
+| [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Missing | Partial |
 | [Publish the Companion](capabilities.md#releasecompanion-apk) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Partial | Implemented |
 
@@ -68,7 +69,6 @@ Wave 4 is the historical React preview. develop is the current baseline.
 - [Linux desktop app](capabilities.md#hostlinux)
 - [drover-connector program: folders and commands](capabilities.md#connectorcli)
 - [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
-- [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension)
 - [Android app as a direct download](capabilities.md#releaseandroid-apk)
 - [Windows installer](capabilities.md#releasewindows-installer)
 - [Linux AppImage](capabilities.md#releaselinux-appimage)
@@ -88,8 +88,8 @@ These are new work, not regressions.
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 21 |
-| Offline tests | 33 |
+| None | 20 |
+| Offline tests | 34 |
 | Sample in an app | 55 |
 | Running server | 23 |
 | Physical device | 0 |
