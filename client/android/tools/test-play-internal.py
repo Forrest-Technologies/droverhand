@@ -365,6 +365,54 @@ class ScriptBehaviourTest(unittest.TestCase):
         self.assertIn(":app:bundleRelease :app:assembleRelease", output)
         self.assertNotIn(self.PASSWORD, output)
 
+    def gradle_failure(self, reason, retry_code=9):
+        stub = self.android / "gradlew"
+        original = stub.read_bytes()
+        self.addCleanup(stub.write_bytes, original)
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'echo "gradle-stub-reached $*"\n'
+            'echo "$TEST_GRADLE_FAILURE" >&2\n'
+            'if [[ "$*" == *"-Pdrover.centralMirror=true"* ]]; then exit "$TEST_RETRY_CODE"; fi\n'
+            'exit 7\n'
+        )
+        return self.run_script(TEST_GRADLE_FAILURE=reason, TEST_RETRY_CODE=str(retry_code))
+
+    def test_maven_throttle_retries_the_same_build_once_and_propagates_failure(self):
+        code, output = self.gradle_failure(
+            "Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.9/asm-9.9.pom'. "
+            "Received status code 429 from server: Too Many Requests"
+        )
+        attempts = [line for line in output.splitlines() if line.startswith("gradle-stub-reached")]
+        self.assertEqual(code, 9, output)
+        self.assertEqual(len(attempts), 2)
+        self.assertNotIn("centralMirror", attempts[0])
+        self.assertIn("-Pdrover.centralMirror=true", attempts[1])
+        for attempt in attempts:
+            self.assertIn(":app:bundleRelease :app:assembleRelease", attempt)
+            self.assertIn("-Pdrover.versionCode=12", attempt)
+        self.assertNotIn(self.PASSWORD, output)
+
+    def test_a_successful_retry_still_has_to_pass_bundle_verification(self):
+        code, output = self.gradle_failure(
+            "Could not HEAD 'https://repo.maven.apache.org/maven2/example.jar'. "
+            "Received status code 429 from server: Too Many Requests",
+            retry_code=0,
+        )
+        self.assertEqual(output.count("gradle-stub-reached"), 2)
+        self.assertNotEqual(code, 0)
+        self.assertIn("Release package was not found", output)
+
+    def test_other_download_failures_do_not_switch_repositories(self):
+        for reason in (
+            "Could not GET 'https://repo.maven.apache.org/maven2/x'. Received status code 404",
+            "Could not GET 'https://dl.google.com/x'. Received status code 429",
+        ):
+            with self.subTest(reason=reason):
+                code, output = self.gradle_failure(reason)
+                self.assertEqual(code, 7)
+                self.assertEqual(output.count("gradle-stub-reached"), 1)
+
     def test_missing_push_configuration_fails_before_gradle(self):
         env = {name: None for name in PUSH_NAMES}
         code, output = self.run_script(**env)

@@ -7,7 +7,11 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenCentral()
+        mavenCentral {
+            if (providers.gradleProperty("drover.centralMirror").orNull == "true") {
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
         gradlePluginPortal()
     }
 }
@@ -23,6 +27,9 @@ dependencyResolutionManagement {
             }
         }
         mavenCentral {
+            if (providers.gradleProperty("drover.centralMirror").orNull == "true") {
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
             content {
                 excludeGroup("org.webkit")
             }
