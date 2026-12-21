@@ -349,6 +349,119 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
         )
 
 
+async def test_oauth_callback_stores_a_long_lived_access_token(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    vault = Vault([b"l" * 32])
+    service = McpConnections(app_pool, vault, DEFAULT)
+    created = await service.create(
+        space,
+        owner.user_id,
+        ConnectionBody(
+            name="LongLived",
+            url="https://tools.example.test/mcp",
+            authKind="oauth",
+            clientId="long-lived-client",
+            issuer="https://login.example.test",
+        ),
+    )
+    connection = cast(UUID, created.connection["id"])
+
+    async def discover(
+        mcp_url: str,
+        *,
+        pinned_issuer: str | None,
+        allow_private_network: bool,
+        challenge: str | None = None,
+    ) -> SignInDiscovery:
+        del mcp_url, pinned_issuer, allow_private_network, challenge
+        return SignInDiscovery(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+            ),
+            "https://tools.example.test/mcp",
+            "read write",
+        )
+
+    async def exchange(*args: object, **kwargs: object) -> dict[str, object]:
+        del args, kwargs
+        return {
+            "access_token": "synthetic-access",
+            "token_type": "Bearer",
+            "expires_in": 315_360_000,
+        }
+
+    async def refresh(
+        self: McpConnections, space_id: UUID, user_id: UUID, connection_id: UUID
+    ) -> McpRefresh:
+        del self, space_id, user_id, connection_id
+        return McpRefresh({}, (), None)
+
+    monkeypatch.setattr("drover.mcp.routes.discover_tool_sign_in", discover)
+    monkeypatch.setattr("drover.mcp.routes.exchange_code", exchange)
+    monkeypatch.setattr(McpConnections, "refresh", refresh)
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+
+    def authorization(identity: object) -> dict[str, str]:
+        from drover.accounts.credentials import Identity
+
+        return {"authorization": "Bearer " + tickets.issue("access", cast(Identity, identity))}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        begin = await client.post(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            json={"returnTo": "com.forresttechnologies.drover.client"},
+            headers=authorization(owner),
+        )
+        state = parse_qs(urlsplit(begin.json()["authorizationUrl"]).query)["state"][0]
+        callback = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": state, "code": "long-lived-code"},
+            follow_redirects=False,
+        )
+        ticket = parse_qs(urlsplit(callback.headers["location"]).query)["ticket"][0]
+        finished = await client.post(
+            "/api/tool-sign-ins/finish",
+            json={"ticket": ticket},
+            headers=authorization(owner),
+        )
+        assert finished.json() == {
+            "connected": True,
+            "spaceId": str(space),
+            "connectionId": str(connection),
+        }
+        expires_at = await database.fetchval(
+            "SELECT expires_at FROM tool_connection_credentials WHERE tool_connection_id=$1",
+            connection,
+        )
+        assert expires_at is not None
+
+
 async def test_shared_oauth_rechecks_admin_and_signout_during_exchange(
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
