@@ -229,7 +229,7 @@ function Login({
         }} />
     )
     const ok = !!address.trim() && !!email.trim() && !!password && !busy
-    // Focus can precede the keyboard resizing the safe area, or follow it via Next.
+    // The keyboard can resize the viewport before the account options move or wrap.
     function revealSubmit() {
         if (passwordInput.current?.isFocused()) form.current?.scrollToEnd({ animated: false })
     }
@@ -260,6 +260,7 @@ function Login({
             <ScrollView
                 ref={form}
                 onLayout={revealSubmit}
+                onContentSizeChange={revealSubmit}
                 contentContainerStyle={{
                     flexGrow: 1,
                     justifyContent: 'center',
