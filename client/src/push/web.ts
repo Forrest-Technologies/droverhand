@@ -17,7 +17,7 @@ export type WebPushState = {
     status: WebPushStatus
     problem: string | null
     available: boolean
-    permission: WebPushPermission
+    permission: Exclude<WebPushPermission, 'default'> | 'undetermined'
 }
 
 export type WebPushSession = {
@@ -47,6 +47,8 @@ const missingWorker = 'This browser cannot turn notifications on yet.'
 export function createWebPush(options: WebPushOptions) {
     const host = options.host ?? createBrowserWebPushHost()
     let chain = Promise.resolve()
+    // Prepare the public key when opening Settings so enable can keep the browser gesture.
+    let prepared: { owner: PushOwner; key: Uint8Array } | null = null
 
     function run<T>(work: () => Promise<T>): Promise<T> {
         const owner = ownerNow()
@@ -72,9 +74,10 @@ export function createWebPush(options: WebPushOptions) {
         }
     }
 
-    function permission(): WebPushPermission {
+    function permission(): WebPushState['permission'] {
         if (host.needsHomeScreen() || !host.supported()) return 'unavailable'
-        return host.permission()
+        const value = host.permission()
+        return value === 'default' ? 'undetermined' : value
     }
 
     async function availability(): Promise<{ available: boolean; problem: string | null }> {
@@ -122,9 +125,9 @@ export function createWebPush(options: WebPushOptions) {
             const result = await options.session.request('GET', '/api/push/key')
             const value = result.value
             if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(unconfigured)
-            const record = value as { publicKey?: unknown; problem?: unknown }
+            const record = value as { publicKey?: unknown }
             if (typeof record.publicKey !== 'string' || !record.publicKey) {
-                throw new Error(typeof record.problem === 'string' && record.problem ? record.problem : unconfigured)
+                throw new Error(unconfigured)
             }
             return decodeBase64Url(record.publicKey)
         } catch (error) {
@@ -228,19 +231,41 @@ export function createWebPush(options: WebPushOptions) {
 
     return {
         state(): Promise<WebPushState> {
-            return run(() => stateNow())
+            return run(async () => {
+                prepared = null
+                const owner = ownerNow()
+                const state = await stateNow()
+                if (!owner || state.status !== 'off' || state.permission === 'denied') return state
+                try {
+                    const key = await publicKey()
+                    requireOwner(owner)
+                    prepared = { owner, key }
+                    return state
+                } catch (error) {
+                    if (!(error instanceof Error) || error.message !== unconfigured) throw error
+                    return { ...state, status: 'unconfigured', available: false, problem: unconfigured }
+                }
+            })
         },
         /** Records consent, asks for permission, then registers. Never called at launch. */
         enable(): Promise<WebPushState> {
             return run(async () => {
-                const ready = await availability()
-                if (!ready.available) return stateNow(ready.problem)
                 const owner = ownerNow()
                 if (!owner) return stateNow(signedOut)
+                const prior = prepared
+                prepared = null
+                let key: Uint8Array
+                if (prior && prior.owner.origin === owner.origin && prior.owner.userId === owner.userId) {
+                    key = prior.key
+                } else {
+                    const ready = await availability()
+                    if (!ready.available) return stateNow(ready.problem)
+                    key = await publicKey()
+                    requireOwner(owner)
+                }
                 const granted = await host.requestPermission()
                 requireOwner(owner)
                 if (granted !== 'granted') return stateNow(granted === 'denied' ? blocked : refused)
-                const key = await publicKey()
                 const registration = await currentRegistration()
                 const previous = await host.consent.endpoint(owner)
                 const existing = await registration.getSubscription()
@@ -250,6 +275,7 @@ export function createWebPush(options: WebPushOptions) {
                     await existing.unsubscribe().catch(() => false)
                 }
                 const subscription = await subscribe(registration, key)
+                requireOwner(owner)
                 await register(owner, subscription, previous && previous !== subscription.endpoint ? previous : null)
                 return stateNow()
             })
@@ -265,6 +291,7 @@ export function createWebPush(options: WebPushOptions) {
          * Forgets consent for that origin and user even when the server cannot be reached.
          */
         leave(): Promise<void> {
+            prepared = null
             return run(async () => {
                 const owner = ownerNow()
                 try {

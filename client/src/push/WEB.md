@@ -1,10 +1,10 @@
 # Browser Web Push
 
-Opt-in Web Push for the shared browser client. Native Expo registration is unchanged. This slice does not register a service worker, change the browser build, or host `/service-worker.js`. Wave 47 registers one worker at `/service-worker.js` and includes [`client/browser/pushWorker.js`](../../browser/pushWorker.js).
+Opt-in Web Push for the shared browser client. Native Expo registration is unchanged. The browser entry registers one worker at `/service-worker.js` and includes [`client/browser/pushWorker.js`](../../browser/pushWorker.js).
 
-The shared browser transport owns the lifecycle. Astra UI uses the existing notification actions. Do not import this module through `src/transport.ts`.
+The shared browser transport owns the lifecycle. The screen uses the existing notification actions. Do not import this module through `src/transport.ts`.
 
-## Actions for Astra UI
+## Notification actions
 
 Settings → Notifications already calls these actions. Opening the dialog and **Check again** only read status. Only **Turn on notifications** may ask the browser for permission. Launch, sign-in, restore, `notifications`, and `syncNotifications` never prompt and never subscribe a person who has not opted in.
 
@@ -26,13 +26,13 @@ Settings → Notifications already calls these actions. Opening the dialog and *
 - `off`: this origin and user have not opted in, or the server does not hold this browser
 - `on`: this origin and user opted in and the server will wake this browser
 
-`permission` is `granted`, `denied`, `default`, or `unavailable`. `available` is false when this browser cannot subscribe.
+`permission` is `granted`, `denied`, `undetermined`, or `unavailable`. `available` is false when this browser cannot subscribe.
 
 A failed enable leaves status `off`. Secrets never appear in the result, an error, or a log line.
 
 ## Host wiring
 
-`createDroverClient({ mode: 'browser' })` creates the adapter. Pass `webPush` only in tests. The default host reads `navigator.serviceWorker.getRegistration()` and never calls `register`. Until Wave 47 registers `/service-worker.js`, status stays `unconfigured` and no permission prompt appears.
+`createDroverClient({ mode: 'browser' })` creates the adapter. Pass `webPush` only in tests. The default host reads `navigator.serviceWorker.getRegistration()` and never calls `register`. Until the page registers `/service-worker.js`, status stays `unconfigured` and no permission prompt appears.
 
 ```ts
 import { createWebPush, createBrowserWebPushHost } from './push/index.ts'
@@ -84,11 +84,3 @@ On `notificationclick` it ignores `data.url` and every other target. It opens a 
 4. The address is same-origin `/chats/{threadId}` with no query or hash
 
 Otherwise it focuses an existing same-origin window and does not navigate.
-
-## What this slice does not do
-
-- No Notifications UI copy or layout
-- No service worker registration or browser build change
-- No backend static hosting change
-- No migration register update
-- No real push delivery

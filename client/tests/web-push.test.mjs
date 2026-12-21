@@ -298,7 +298,7 @@ test('status and restore sync never prompt or register before consent', async ()
     }
 })
 
-test('enable asks for permission first and stays off when permission is refused', async () => {
+test('enable checks permission before subscribing and stays off when permission is refused', async () => {
     const server = await servePush()
     try {
         const denied = fakeHost({ deny: true })
@@ -341,7 +341,8 @@ test('missing worker, home screen, and an unconfigured server fail closed withou
         const host = fakeHost()
         const three = await signedIn(server, host)
         await assert.rejects(() => three.push.enable(), /public HTTPS address|cannot turn notifications on/)
-        assert.equal((await three.push.state()).status, 'off')
+        assert.equal((await three.push.state()).status, 'unconfigured')
+        assert.equal(host.state.prompts, 0)
         assert.equal(server.devices.size, 0)
     } finally {
         await server.close()

@@ -1,3 +1,4 @@
+import { notificationPreference } from '../src/notificationPreference.ts'
 import { createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -222,6 +223,8 @@ test('browser notification actions use web push and never prompt before enable',
         const status = await request('notifications', scope)
         assert.equal(status.status, 'off')
         assert.equal(status.available, true)
+        assert.equal(status.permission, 'undetermined')
+        assert.equal(notificationPreference(status, 'notifications', 'web').action, 'enableNotifications')
         assert.equal(host.state.prompts, 0)
         assert.equal((await request('syncNotifications')).status, 'off')
         const enabled = await request('enableNotifications', scope)
