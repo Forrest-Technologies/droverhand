@@ -178,7 +178,8 @@ def status_routes(
             rows.extend(_connection(item, tool=False) for item in models)
             if policy.enabled("AllowToolConnections"):
                 tools = await db.fetch(
-                    "SELECT name,status,last_listed_at AS checked FROM tool_connections ORDER BY name,id"
+                    """SELECT name,status,last_listed_at AS checked FROM tool_connections
+                        WHERE status<>'disabled' ORDER BY name,id"""
                 )
                 rows.extend(_connection(item, tool=True) for item in tools)
         return {"serverRowsShown": server, "rows": rows}
