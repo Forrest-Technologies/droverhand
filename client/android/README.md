@@ -101,6 +101,12 @@ The `android-play-internal` workflow runs automatically on every push to `develo
 
 The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. A run that the preflight stops still uses up its number. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app. Automatic runs and the manual default use `completed`. The upload discards the Play edit if the internal track already has an equal or higher version code. Keep the Play environment restricted to reviewed deployment branches.
 
+### Public Android prerelease
+
+After a successful push to `develop` reaches Play Internal, anyone can download `droverhand-play-<code>.apk` and its SHA-256 checksum from [GitHub Releases](https://github.com/Forrest-Technologies/droverhand/releases). Choose the matching `android-play-v0.1.0-internal.<code>` tag. This universal APK is signed by Google Play. Installing it directly does not enroll you in the Play test. Manual workflow runs do not create public prereleases.
+
+The workflow checks the Play certificate, package name and version code before publishing. If Play is still generating the APK or GitHub publishing fails, use **Re-run failed jobs** on that run to keep the same version code. The original bundle and locally signed APK stay out of GitHub Releases.
+
 ### Build it locally
 
 Requirements are those under Prerequisites, plus Python 3.9 or newer and `keytool` and `jarsigner` from the JDK. On Windows, run it from Git Bash with `JAVA_HOME` set. Inputs come only from environment variables or two gitignored files. Copy the examples and fill them in:
@@ -119,7 +125,7 @@ The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk` 
 
 ## Private Google Play internal testing
 
-The React client uses `ai.droverhand.client` in Google Play Console. The existing public listing uses `com.forresttechnologies.drover.client`. [The Android distribution decisions](audit/REMAINING-DECISIONS.md) track the reviews required before the React client can be distributed.
+The React client uses `ai.droverhand.client` in Google Play Console. The existing public listing uses `com.forresttechnologies.drover.client`. The [distribution policy](../../docs/architecture/05-dependencies.md#android-play-internal) covers both the private Play track and the public GitHub preview.
 
 Set the Play Store icon under **Grow users → Store presence → Main store listing** using the [512 × 512 DroverHand app icon](../../assets/brandkit/02-app-icons/square/app-512.png). Android bundles already include the launcher icon from the brand kit.
 
