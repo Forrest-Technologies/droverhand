@@ -37,7 +37,7 @@ from drover.providers.failures import (
     refusal_reason,
     venice_reset,
 )
-from drover.providers.fixed import FixedProviderClient, Plan, VeniceClient
+from drover.providers.fixed import FixedProviderClient, Plan, VeniceClient, plan_default_effort
 from drover.providers.transport import SecureTransport
 
 _KEY = "test-key-not-a-secret"
@@ -1213,3 +1213,51 @@ async def test_reasoning_error_after_output_never_replays_the_stream() -> None:
     )
     await _failure("responses", [], stream=True, script=script)
     assert script.paths == ["/responses"]
+
+
+def test_plan_defaults_respect_refresh_and_operator_restrictions() -> None:
+    model = "gpt-6.2-sol"
+    assert plan_default_effort(model, {}) == "low"
+    assert plan_default_effort("gpt-6-sol", {}) == "medium"
+    assert plan_default_effort("unknown", {}) is None
+    assert plan_default_effort(model, {"reasoning": False}) is None
+    assert plan_default_effort(model, {"reasoning_efforts": ["high"]}) is None
+    assert plan_default_effort(model, {"reasoning_efforts": []}) is None
+    assert (
+        plan_default_effort(
+            model, {"default_reasoning_effort": "medium", "reasoning_efforts": ["LOW", "Medium"]}
+        )
+        == "medium"
+    )
+
+
+@pytest.mark.parametrize("plan", ["code", "browser"])
+@pytest.mark.parametrize(("chosen", "expected"), [("high", {"effort": "low"}), ("low", None)])
+async def test_plan_retries_a_refused_level_with_a_distinct_default_once(
+    plan: Plan, chosen: str, expected: dict[str, str] | None
+) -> None:
+    refusal = _Answer(
+        400, {"error": {"type": "invalid_request_error", "param": "reasoning_effort"}}
+    )
+    success = _Answer(events=[{"type": "response.completed", "response": {}}])
+    script = _Script([refusal, success])
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            plan=plan,
+            default_effort="low",
+        ) as client,
+    ):
+        for _ in range(2):
+            await client.get_response(
+                [Message(role="user", contents=[Content.from_text("Hello")])],
+                options=InferenceOptions(reasoning_effort=chosen),
+            )
+    first, retry, later = script.bodies
+    assert first.pop("reasoning") == {"summary": "auto", "effort": chosen}
+    assert retry == later
+    assert retry.pop("reasoning", None) == expected
+    assert retry == first

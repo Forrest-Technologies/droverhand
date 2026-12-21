@@ -144,6 +144,7 @@ def discovery_routes(
                         detected[model_info.model_id] = {
                             "reasoning": bool(levels),
                             "reasoning_efforts": levels,
+                            "default_reasoning_effort": model_info.default_reasoning_effort,
                         }
                 success = True
                 if test:
