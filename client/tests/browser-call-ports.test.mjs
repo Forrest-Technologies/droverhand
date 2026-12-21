@@ -216,7 +216,7 @@ test('classifyMediaError maps browser DOMException names to contract capture sta
     assert.equal(classifyMediaError(new Error('unexpected')), 'failed')
 })
 
-test('createBrowserCallPorts never prompts or allocates audio up front and never promises an avatar', () => {
+test('createBrowserCallPorts never prompts or allocates audio up front and withholds a face until authorized', () => {
     let mediaCalls = 0
     let contextCalls = 0
     const ports = createBrowserCallPorts({
@@ -241,7 +241,7 @@ test('createBrowserCallPorts never prompts or allocates audio up front and never
     ports.avatar.showLive(Uint8Array.from([0xff, 0xd8, 0xff]), { answer: 1, audioMs: 40 })
     assert.equal(ports.avatar.face, 'still')
     ports.avatar.showStalled()
-    assert.equal(ports.avatar.face, 'still')
+    assert.equal(ports.avatar.face, 'stalled')
     ports.close()
     ports.close()
 })

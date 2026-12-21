@@ -14,11 +14,18 @@ export type BrowserCallClock = {
     every(milliseconds: number, tick: (elapsed: number) => void): () => void
 }
 
+export type BrowserCallCapabilities = {
+    liveFace?: boolean
+    policyAllowsAvatar?: boolean
+}
+
 export type BrowserCallOptions = {
     session: Session
     pageOrigin: string
     threadId: string
     audio?: BrowserAudioHost
+    capabilities?: BrowserCallCapabilities
+    askVideo?: boolean
     fetch: ProbeFetch
     connect?: CallConnect
     webSocket?: BrowserWebSocketConstructor
@@ -35,17 +42,20 @@ export type BrowserCall = {
     start(): Promise<void>
     view(): BrowserCallView
     mute(muted: boolean): void
+    setVideo(on: boolean): void
     hangup(): void
     close(): void
 }
 
 /**
  * One browser live voice call. Probe, same-origin socket, and Web Audio capture/playback
- * stay behind the shared call session. The browser host stays voice-only with no avatar promise.
+ * stay behind the shared call session. Live faces stay off unless capabilities authorize them.
  */
 export function createBrowserCall(options: BrowserCallOptions): BrowserCall {
     if (options.session.mode !== 'browser') throw new Error('A browser call requires a browser session.')
     const pageOrigin = parseOrigin(options.pageOrigin)
+    const liveFace = options.capabilities?.liveFace === true
+    const policyAllowsAvatar = options.capabilities?.policyAllowsAvatar === true
     let ports: BrowserCallPorts | null = null
     let scope: SessionCallScope | null = null
     let call: LiveCall | null = null
@@ -82,7 +92,11 @@ export function createBrowserCall(options: BrowserCallOptions): BrowserCall {
         if (scope.origin !== pageOrigin) {
             throw new Error('The browser stays on this server.')
         }
-        ports = createBrowserCallPorts(options.audio)
+        ports = createBrowserCallPorts({
+            ...options.audio,
+            offersVideo: liveFace,
+            policyAllowsAvatar,
+        })
         const connect =
             options.connect ??
             createBrowserCallConnect({
@@ -91,7 +105,7 @@ export function createBrowserCall(options: BrowserCallOptions): BrowserCall {
             })
         const live = createLiveCall({
             scope,
-            askVideo: false,
+            askVideo: options.askVideo === true && liveFace && policyAllowsAvatar,
             fetch: options.fetch,
             connect,
             microphone: ports.microphone,
@@ -115,6 +129,7 @@ export function createBrowserCall(options: BrowserCallOptions): BrowserCall {
                         return
                     }
                     live.advance(elapsed)
+                    ports?.avatar.tick()
                 })
                 try {
                     await live.start()
@@ -127,10 +142,14 @@ export function createBrowserCall(options: BrowserCallOptions): BrowserCall {
                 }
             },
             view() {
-                return { ...live.view(), face: 'still' }
+                const seen = live.view()
+                return { ...seen, face: ports?.avatar.face ?? seen.face }
             },
             mute(muted: boolean) {
                 if (!closed) live.mute(muted)
+            },
+            setVideo(on: boolean) {
+                if (!closed) live.setVideo(on)
             },
             hangup() {
                 if (!closed) live.hangup()

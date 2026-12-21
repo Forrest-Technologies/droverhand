@@ -16,7 +16,7 @@ export type AndroidVoiceEvent =
     | { type: 'played'; playedMs: number }
     | { type: 'interruption'; began: boolean; canResume: boolean }
 
-/** Native methods exported by the Android `DroverVoice` module. Voice-only: no avatar methods. */
+/** Native methods exported by the Android `DroverVoice` module. */
 export type AndroidVoiceNative = {
     snapshot(): Promise<AndroidVoiceSnapshot>
     playedMs(): number
@@ -28,6 +28,9 @@ export type AndroidVoiceNative = {
     openSpeaker(): Promise<void>
     openMicrophone(): Promise<string>
     decodeSpeech?(audioBase64: string, contentType: string): Promise<string>
+    showStill?(): void
+    showStalled?(): void
+    showLive?(jpegBase64: string, answer: number | null, audioMs: number | null): boolean
     subscribe?(listener: (event: AndroidVoiceEvent) => void): () => void
 }
 
@@ -42,6 +45,9 @@ export type AndroidVoiceNativeModule = {
     openSpeaker?: () => Promise<void>
     openMicrophone?: () => Promise<string>
     decodeSpeech?: (audioBase64: string, contentType: string) => Promise<string>
+    showStill?: () => void
+    showStalled?: () => void
+    showLive?: (jpegBase64: string, answer: number | null, audioMs: number | null) => boolean
 }
 
 export type AndroidVoiceEmitter = {
@@ -120,6 +126,19 @@ export function bindAndroidVoiceNative(
             if (!module.decodeSpeech) throw new Error('Android speech decode is unavailable on this host.')
             return await module.decodeSpeech(audioBase64, contentType)
         },
+        ...(typeof module.showLive === 'function'
+            ? {
+                  showStill() {
+                      module.showStill?.()
+                  },
+                  showStalled() {
+                      module.showStalled?.()
+                  },
+                  showLive(jpegBase64: string, answer: number | null, audioMs: number | null) {
+                      return module.showLive?.(jpegBase64, answer, audioMs) === true
+                  },
+              }
+            : {}),
         subscribe(listener) {
             if (!emitter) return () => {}
             const capture = emitter.addListener('droverVoiceCapture', (body) => {

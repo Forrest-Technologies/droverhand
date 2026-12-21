@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Native Android voice capture and playback bridge (#1848).
  * Constructing or initializing this module never prompts for microphone permission and never
  * opens AudioRecord, AudioTrack, or communication mode. Only [requestMicrophone] asks for
- * RECORD_AUDIO after an explicit call start. No live-avatar methods or claims live here.
+ * RECORD_AUDIO after an explicit call start. Live-avatar JPEGs are decoded into
+ * [AndroidAvatarStore] for the registered [DroverLiveAvatar] view.
  */
 @ReactModule(name = DroverVoiceModule.NAME)
 class DroverVoiceModule(
@@ -62,6 +63,7 @@ class DroverVoiceModule(
     override fun invalidate() {
         reactContext.removeLifecycleEventListener(this)
         engine.closeAll()
+        AndroidAvatarStore.shared.showStill()
         controlExecutor.shutdownNow()
         decodeExecutor.shutdownNow()
         super.invalidate()
@@ -77,6 +79,7 @@ class DroverVoiceModule(
 
     override fun onHostDestroy() {
         engine.closeAll()
+        AndroidAvatarStore.shared.showStill()
     }
 
     @ReactMethod
@@ -195,6 +198,28 @@ class DroverVoiceModule(
         controlExecutor.execute {
             engine.closeMicrophone()
         }
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun showStill() {
+        AndroidAvatarStore.shared.showStill()
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun showStalled() {
+        AndroidAvatarStore.shared.showStalled()
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun showLive(jpegBase64: String?, answer: Double?, audioMs: Double?): Boolean {
+        if (jpegBase64.isNullOrEmpty()) return false
+        val jpeg = try {
+            Base64.decode(jpegBase64, Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        // Timing is applied by the shared host before this decode. The store keeps the picture.
+        return AndroidAvatarStore.shared.showLiveJpeg(jpeg)
     }
 
     @ReactMethod

@@ -1,10 +1,12 @@
 package com.forresttechnologies.drover.react
 
 import com.facebook.react.BaseReactPackage
+import com.facebook.react.bridge.ModuleSpec
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import javax.inject.Provider
 
 class DroverPackage(
     private val secureStorage: SecureStorageStore,
@@ -22,6 +24,15 @@ class DroverPackage(
             DroverVoiceModule.NAME -> DroverVoiceModule(reactContext)
             else -> null
         }
+
+    override fun getViewManagers(reactContext: ReactApplicationContext): List<ModuleSpec> =
+        listOf(
+            ModuleSpec.viewManagerSpec(
+                object : Provider<DroverLiveAvatarManager> {
+                    override fun get(): DroverLiveAvatarManager = DroverLiveAvatarManager()
+                },
+            ),
+        )
 
     override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider {
         mapOf(
