@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Pending as Progress } from './Feedback'
+import { focusControl, Pending as Progress } from './Feedback'
 import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot } from './client'
 import { Button, Face, Problem, T, s } from './ui'
@@ -93,6 +93,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
         [page, loaded] = useState<Page>(),
         [rev, refresh] = useState(0)
     const [error, problem] = useState('')
+    const restoreWaiting = React.useRef(false)
     const [waiting, calls] = useState<Pending>(),
         [call, answer] = useState<Call>()
     useEffect(() => {
@@ -158,6 +159,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                         }}
                         close={back}
                         settled={() => {
+                            restoreWaiting.current = call.kind === 'takeover'
                             answer(undefined)
                             stack([])
                             reload()
@@ -188,6 +190,12 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                                     <Button
                                         title={name}
                                         key={name}
+                                        ref={node => {
+                                            if (node && restoreWaiting.current && name === 'Waiting for me') {
+                                                restoreWaiting.current = false
+                                                focusControl(node)
+                                            }
+                                        }}
                                         active={filter === name}
                                         press={() => {
                                             change(name)

@@ -95,6 +95,8 @@ export type SandboxOptions = {
 }
 
 export type SandboxStatus = {
+    terminal?: boolean
+    screenStream?: boolean
     available: boolean
     hasSandbox: boolean
     state: string
@@ -183,6 +185,8 @@ export function readSandboxStatus(value: unknown): SandboxStatus {
         available: bool(record, 'available'),
         hasSandbox: bool(record, 'hasSandbox'),
         state: text(record, 'state'),
+        ...(typeof record.terminal === 'boolean' && { terminal: record.terminal }),
+        ...(typeof record.screenStream === 'boolean' && { screenStream: record.screenStream }),
         lastUsedAt: optionalText(record, 'lastUsedAt'),
         desktop: bool(record, 'desktop'),
         botWorking: bool(record, 'botWorking'),
