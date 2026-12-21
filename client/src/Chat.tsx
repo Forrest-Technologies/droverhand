@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
 import {
@@ -138,6 +139,11 @@ export default function Chat({
     const [refusals, setRefusals] = useState(new Map<string, string>())
     const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
     const [actionId, setActionId] = useState<string>()
+    const returnAction = useRef<string | undefined>(undefined)
+    function closeActions() {
+        returnAction.current = actionId
+        setActionId(undefined)
+    }
     const [replyId, returnTo] = useState<string>()
     const [match, setMatch] = useState(focus),
         [draftReady, setDraftReady] = useState(false)
@@ -915,12 +921,31 @@ export default function Chat({
                         <Icon name={readingAloud ? 'Stop' : 'Speaker'} color={readingAloud ? c.live : c.sub} />
                     </SpeechButton>
                 )}
-                <Button
-                    title="Message actions"
-                    disabled={sending || fileBusy}
-                    press={() => setActionId(m.id)}
-                    icon="…"
-                />
+                <View {...(Platform.OS === 'web' && !sending && !fileBusy ? {
+                    onContextMenu: (event: { preventDefault(): void }) => {
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                    onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
+                        if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                } : {})}>
+                    <Button
+                        ref={node => {
+                            if (node && returnAction.current === m.id) {
+                                returnAction.current = undefined
+                                if (Platform.OS === 'web') node.focus()
+                            }
+                        }}
+                        title="Message actions"
+                        disabled={sending || fileBusy}
+                        press={() => setActionId(m.id)}
+                        hold={() => setActionId(m.id)}
+                        icon="…"
+                    />
+                </View>
             </View>
         )
         return (
@@ -1186,7 +1211,7 @@ export default function Chat({
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview || !!selected, () => {
         if (preview) setPreview(undefined)
-        else if (selected) setActionId(undefined)
+        else if (selected) closeActions()
     })
     if (preview) return (
         <FilePreview
@@ -1202,7 +1227,7 @@ export default function Chat({
                 message={selected}
                 {...{ removed, forked, messages, run, request }}
                 thread={id}
-                close={() => setActionId(undefined)}
+                close={closeActions}
                 replace={(item) => {
                     setMessages((rows) => rows.map((v) => (v.id === item.id ? item : v)))
                     setActionId(undefined)
@@ -1290,7 +1315,7 @@ export default function Chat({
                     { width: '100%', maxWidth, alignSelf: 'center' },
                 ]}
             >
-                {loading && <ActivityIndicator color={c.live} />}
+                {loading && <Pending>{ready ? 'Updating conversation…' : 'Loading conversation…'}</Pending>}
                 {ready && (
                     <FlatList
                         {...scrolling}

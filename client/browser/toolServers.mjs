@@ -32,6 +32,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     let reviews = 0
     let signIns = 0
     let reads = 0
+    const refreshing = Promise.withResolvers()
     let refreshes = 0
     const loading = Promise.withResolvers()
     await page.route('**/model-connections', (route) => route.fulfill({ json: [] }))
@@ -68,6 +69,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
         }
         if (method === 'POST' && path.endsWith('/refresh')) {
             refreshes++
+            if (refreshes === 3) await refreshing.promise
             server.status = 'ready'
             server.lastListedAt = new Date().toISOString()
             if (refreshes > 1) tools = [first, second]
@@ -167,10 +169,24 @@ export async function checkToolServers(context, origin, checkLayouts) {
     await checkLayouts(page, text('Needs review'))
     await field('Search tools').fill('unknown')
     await button('No matches. Clear search').press('Enter')
+    await field('Search tools').fill('search')
+    await button('Refresh tools').click()
+    await text('Discovering tools…').waitFor()
+    assert.equal(await button('Sample search').isEnabled(), false)
+    assert.equal(await field('Search tools').inputValue(), 'search')
+    refreshing.resolve()
+    await text('Tools updated. Manage bot access in Crew.').waitFor()
+    assert.equal(await field('Search tools').inputValue(), 'search')
+    await field('Search tools').fill('')
     for (let i = 0; i < 2; i++) {
         await button('Sample search').click()
         await text('Previous sample description').waitFor()
         await button('Accept change').press('Enter')
+        await page.getByRole('dialog').getByText('Accept for every bot in this space?').waitFor()
+        if (!i) {
+            await page.keyboard.press('Escape')
+            await button('Accept change').press('Space')
+        }
         await button('Confirm for all bots').click()
         if (!i) await page.getByRole('alert').waitFor()
     }
@@ -182,7 +198,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     await button('Confirm removal').press('Space')
     await text('No tool servers connected').waitFor()
     assert.equal(removals, 1)
-    assert.equal(refreshes, 2)
+    assert.equal(refreshes, 3)
 
     await button('Add tool server').press('Space')
     await field('Connection name').fill(name)

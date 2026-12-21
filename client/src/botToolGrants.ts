@@ -230,14 +230,15 @@ export function readListedTool(value: unknown): ListedTool {
     return listed
 }
 
-export function readConnectionTools(value: unknown): { id: string; definitionHash: string; inputSchema: string | null }[] {
+export function readConnectionTools(value: unknown): { id: string; definitionHash: string; inputSchema: string | null; reviewed: ToolSnapshot | null }[] {
     if (!Array.isArray(value)) throw unreadable('tools')
     return value.map((item) => {
         const record = objectOf(item, 'tool')
         return {
             id: text(record, 'id'),
             definitionHash: typeof record.definitionHash === 'string' ? record.definitionHash : '',
-            inputSchema: typeof record.inputSchema === 'string' ? record.inputSchema : null,
+            inputSchema: schemaText(record.inputSchema) || null,
+            reviewed: record.reviewed == null ? null : readSnapshot(record.reviewed),
         }
     })
 }
@@ -269,12 +270,17 @@ export function refuseReview(tool: ListedTool, shownHash: string, connectionId: 
     return review
 }
 
+function schemaText(value: unknown): string {
+    if (typeof value === 'string') return value
+    return value && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : ''
+}
+
 function readSnapshot(value: unknown): ToolSnapshot {
     const record = objectOf(value, 'reviewed')
     return {
         title: typeof record.title === 'string' ? record.title : null,
         description: typeof record.description === 'string' ? record.description : '',
-        inputSchema: typeof record.inputSchema === 'string' ? record.inputSchema : '',
+        inputSchema: schemaText(record.inputSchema),
     }
 }
 

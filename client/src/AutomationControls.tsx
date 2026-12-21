@@ -1,7 +1,8 @@
+import { Pending } from './Feedback'
 import React, { useState } from 'react'
-import { Modal, ScrollView, View } from 'react-native'
+import { Modal, SafeAreaView, ScrollView, View, useWindowDimensions } from 'react-native'
 import { Button, Icon, Input, Problem, T, s } from './ui'
-import { useTheme } from './theme'
+import { feedback, useTheme } from './theme'
 import { Choices, type Option } from './EditorChoices'
 import { useEditorExit, type Guard } from './useEditorExit'
 import type { Request } from './client'
@@ -47,6 +48,7 @@ export function useDraftExit({ guard, busy, cancel }: EditorProps, dirty: boolea
 }
 
 type ConfirmationProps = Omit<Review, 'save'> & {
+    children?: React.ReactNode
     confirm: () => void
     cancel: () => void
     busy: boolean
@@ -54,6 +56,7 @@ type ConfirmationProps = Omit<Review, 'save'> & {
 }
 
 export function Confirmation(props: ConfirmationProps) {
+    const c = useTheme()
     return (
         <Modal
             accessibilityLabel={props.title}
@@ -62,7 +65,9 @@ export function Confirmation(props: ConfirmationProps) {
                 if (!props.busy) props.cancel()
             }}
         >
-            <ConfirmationBody {...props} />
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                <ConfirmationBody {...props} />
+            </SafeAreaView>
         </Modal>
     )
 }
@@ -76,35 +81,36 @@ export function ConfirmationBody({
     cancel,
     busy,
     error,
+    children,
 }: ConfirmationProps) {
     const c = useTheme()
+    const { height, fontScale } = useWindowDimensions()
+    const pinned = !!children && height / fontScale >= feedback.footerRoom
+    const controls = (
+        <View style={s.group}>
+            {!!error && <Problem text={error} />}
+            {busy && <Pending focus slow="Wait for confirmation before trying again.">Waiting for the server…</Pending>}
+            <View style={actions}>
+                <Button title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'} disabled={busy} press={cancel} />
+                <Button title={action} primary={!danger} disabled={busy} press={confirm}>
+                    {danger ? <T color={c.error} kind="name">{action}</T> : undefined}
+                </Button>
+            </View>
+        </View>
+    )
     return (
-        <ScrollView
-            contentInsetAdjustmentBehavior="automatic"
-            style={{ backgroundColor: c.base }}
-            contentContainerStyle={[s.page, { flexGrow: 1, justifyContent: 'center' }]}
-        >
-            <View accessibilityViewIsModal style={s.group}>
+        <View accessibilityViewIsModal style={[s.fill, { backgroundColor: c.base }]}>
+            <ScrollView contentInsetAdjustmentBehavior="automatic"
+                contentContainerStyle={[s.page, !pinned && { flexGrow: 1, justifyContent: 'center' }]}>
                 <T kind="title">{title}</T>
                 <T>{summary}</T>
-                {!!error && <Problem text={error} />}
-                <View style={actions}>
-                    <Button
-                        title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'}
-                        disabled={busy}
-                        press={cancel}
-                    />
-                    <Button title={action} primary={!danger} disabled={busy} press={confirm}>
-                        {danger ? (
-                            <T color={c.error} kind="name">
-                                {action}
-                            </T>
-                        ) : undefined}
-                    </Button>
-                </View>
-                {busy && <T kind="sub">Waiting for the server…</T>}
-            </View>
-        </ScrollView>
+                {children}
+                {!pinned && controls}
+            </ScrollView>
+            {pinned && <View style={[s.page, { borderTopColor: c.line, borderTopWidth: s.bar.borderBottomWidth }]}>
+                {controls}
+            </View>}
+        </View>
     )
 }
 
@@ -136,6 +142,7 @@ export function Pick({
             <Button
                 title={title + ', ' + label}
                 style={[s.item, { backgroundColor: c.card }]}
+                expanded={expanded}
                 press={() => expand(!expanded)}
             >
                 <View style={s.fill}>

@@ -1,7 +1,7 @@
+import { Pending } from './Feedback'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
     AppState,
-    ActivityIndicator,
     FlatList,
     Platform,
     SafeAreaView,
@@ -154,8 +154,10 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
                 {busy ? (
                     <View style={[s.fill, s.center]}>
-                        <ActivityIndicator color={c.intent} />
-                        <T>Opening DroverHand…</T>
+                        <View accessible accessibilityRole="image" accessibilityLabel="Opening DroverHand…">
+                            <Face full size={entryMarkSize} />
+                        </View>
+                        <Pending slow="Still waiting for the server to open DroverHand." />
                     </View>
                 ) : !person && serverStep === 'connect' ? (
                     <Connect initial={address} error={error} setError={setError} connected={server => {
@@ -340,6 +342,7 @@ function Login({
                         />
                     </View>
                     {!!error && <Problem text={error} />}
+                    {busy && <Pending />}
                     <Button
                         primary
                         title={busy ? 'Signing in…' : 'Sign in'}
@@ -475,7 +478,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const serial = React.useRef(0)
     const [change, setChange] = useState(() => changes([]))
     const readNumber = React.useRef(0)
-    function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false) {
+    const [operation, describe] = useState('')
+    function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false, label = '') {
+        describe(label)
         const mine = ++serial.current
         setError('')
         setLoading(true)
@@ -704,7 +709,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             )
             return
         }
-        work<Thread>(() => request('open', { bot: b.id }), show)
+        work<Thread>(() => request('open', { bot: b.id }), show, false, 'Opening chat…')
     }
     function side(b: Bot, mode: RecordsTab = 'Chats', replace = false) {
         visit(recordsPath(b.id, mode), replace)
@@ -1004,7 +1009,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             <ChatDisplay {...display} />
             <AppearancePanel {...styles} />
             <About />
-            <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
+            <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
@@ -1040,7 +1045,11 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         </View>
                     )}
                     <View style={s.fill}>
-                        {loading && <ActivityIndicator accessibilityLabel="Loading" color={c.intent} />}
+                        {loading && (
+                            <View accessibilityLabel="Loading" style={s.center}>
+                                <Pending>{operation || (creating ? 'Creating…' : 'Loading ' + tab.toLowerCase() + '…')}</Pending>
+                            </View>
+                        )}
                         {!!error && <Problem text={error} />}
                         {passwordReset && (
                             <View style={s.row} accessibilityLiveRegion="polite">

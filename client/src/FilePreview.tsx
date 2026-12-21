@@ -1,11 +1,12 @@
+import { Pending } from './Feedback'
 import React, { useState, useEffect, useRef } from 'react'
-import { Image, Platform, ScrollView, View } from 'react-native'
+import { AccessibilityInfo, Animated, Easing, Image, Platform, ScrollView, View } from 'react-native'
 import type { Request, StoredFile } from './client'
 import type { NativePreview, PdfPage } from './attachmentBounds'
 import HtmlPreview from './HtmlPreview'
 import { bytes } from './project'
 import { Button, Problem, T, s } from './ui'
-import { previewImageHeight, useTheme } from './theme'
+import { editor, feedback, previewImageHeight, useTheme } from './theme'
 
 type Props = {
     file: StoredFile
@@ -116,7 +117,7 @@ function Viewer({ file, request, project, close, actions }: Props) {
                 ) : error ? (
                     <Problem text="Couldn’t load the preview. Try again or save the file." retry={() => reload(v => v + 1)} />
                 ) : contents === undefined ? (
-                    <T kind="sub">Loading preview…</T>
+                    <Pending>Loading preview…</Pending>
                 ) : !contents ? (
                     <T>{file.contentType === 'application/pdf'
                         ? 'This PDF can’t be previewed. Save the file to open it.'
@@ -139,19 +140,70 @@ function Viewer({ file, request, project, close, actions }: Props) {
 
 function Pdf({ pages }: { pages: PdfPage[] }) {
     const [index, change] = useState(0)
+    const start = useRef<{ x: number; y: number } | null>(null)
+    const offset = useRef(new Animated.Value(0)).current
+    const reduced = useRef(true)
+    useEffect(() => {
+        let initial = true
+        function update(reduce: boolean) {
+            initial = false
+            reduced.current = reduce
+            if (reduce) offset.setValue(0)
+        }
+        const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', update)
+        AccessibilityInfo.isReduceMotionEnabled().then(value => { if (initial) update(value) })
+        return () => {
+            initial = false
+            listener.remove()
+            offset.stopAnimation()
+        }
+    }, [offset])
+    function turn(direction: number) {
+        const next = index + direction
+        if (next < 0 || next >= pages.length) return
+        change(next)
+        if (reduced.current) return
+        offset.setValue(direction * editor.gap)
+        Animated.timing(offset, {
+            toValue: 0,
+            duration: feedback.step,
+            easing: Easing.bezier(...feedback.curve),
+            useNativeDriver: Platform.OS !== 'web',
+        }).start()
+    }
     const page = pages[index]
     const label = 'Page ' + (index + 1) + ' of ' + pages.length
     return (
         <>
             <View style={s.row}>
                 {pages.length > 1 && (
-                    <Button title="Previous page" icon="‹" disabled={!index} press={() => change(index - 1)} />
+                    <Button title="Previous page" icon="‹" disabled={!index} press={() => turn(-1)} />
                 )}
-                <View accessibilityLiveRegion="polite" style={s.fill}>
-                    <T kind="sub" center>{label}</T>
+                <View style={[s.fill, s.center, { minHeight: editor.target,
+                    ...(Platform.OS === 'web' && { touchAction: 'pan-y pinch-zoom' }),
+                }]} accessibilityLiveRegion="polite"
+                    onTouchStart={({ nativeEvent: event }) => {
+                        const touch = event.touches[0]
+                        start.current = event.touches.length === 1 ? { x: touch.pageX, y: touch.pageY } : null
+                    }}
+                    onTouchCancel={() => { start.current = null }}
+                    onTouchEnd={({ nativeEvent: event }) => {
+                        const from = start.current
+                        start.current = null
+                        const touch = event.changedTouches[0]
+                        if (!from || !touch || event.touches.length) return
+                        const dx = touch.pageX - from.x
+                        const dy = touch.pageY - from.y
+                        if (Math.abs(dx) >= feedback.swipe && Math.abs(dx) > feedback.directionBias * Math.abs(dy))
+                            turn(dx < 0 ? 1 : -1)
+                    }}>
+                    <Animated.View style={{ transform: [{ translateX: offset }] }}>
+                        <T kind="name" center>{label}</T>
+                    </Animated.View>
+                    {pages.length > 1 && Platform.OS !== 'web' && <T kind="sub" center>Swipe here to turn</T>}
                 </View>
                 {pages.length > 1 && (
-                    <Button title="Next page" icon="›" disabled={index === pages.length - 1} press={() => change(index + 1)} />
+                    <Button title="Next page" icon="›" disabled={index === pages.length - 1} press={() => turn(1)} />
                 )}
             </View>
             {page.image && <Picture key={index} uri={page.image} label={label} aspectRatio={page.aspectRatio} />}

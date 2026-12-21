@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { failure, type Request } from './client'
@@ -8,9 +9,12 @@ import { useTheme } from './theme'
 export function useOptions<T>(request: Request, action: string, args: Record<string, string> | null) {
     const key = args && JSON.stringify(args)
     const [attempt, retry] = useState(0)
-    const [result, set] = useState<{ key: string; value?: T; error?: string }>()
+    const [result, set] = useState<{
+        key: string; request: Request; action: string; value?: T; error?: string; previous?: T
+    }>()
+    const match = result?.key === key && result?.action === action && result.request === request ? result : undefined
     const refresh = () => {
-        set(undefined)
+        set(match?.value === undefined ? undefined : { key: match.key, request, action, previous: match.value })
         retry((n) => n + 1)
     }
     useEffect(() => {
@@ -18,25 +22,26 @@ export function useOptions<T>(request: Request, action: string, args: Record<str
         let current = true
         request<T>(action, JSON.parse(key)).then(
             (value) => {
-                if (current) set({ key, value })
+                if (current) set({ key, request, action, value })
             },
             (error) => {
-                if (current) set({ key, error: failure(error) })
+                if (current) set({ key, request, action, error: failure(error) })
             },
         )
         return () => {
             current = false
         }
     }, [key, action, request, attempt])
-    const match = result?.key === key ? result : undefined
+    const loading = !!key && (!match || match.previous !== undefined)
     return {
         data: match?.value,
-        loading: !!key && !match,
+        previous: match?.previous,
+        loading,
         refresh,
         notice: match?.error ? (
             <Problem text={match.error} retry={refresh} />
-        ) : key && !match ? (
-            <T kind="sub">Loading choices…</T>
+        ) : loading ? (
+            <Pending>Loading choices…</Pending>
         ) : null,
     }
 }

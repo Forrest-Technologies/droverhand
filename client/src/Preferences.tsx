@@ -1,6 +1,7 @@
+import { Pending } from './Feedback'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { ActivityIndicator, Alert, Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
+import { Alert, Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request } from './client'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
@@ -182,7 +183,7 @@ function SettingsEditor({
                     <Problem text={error} retry={waiting ? () => refresh((n) => n + 1) : undefined} />
                 ) : (
                     waiting && (
-                        <ActivityIndicator accessibilityLabel="Loading settings" color={c.intent} />
+                        <Pending>Loading settings…</Pending>
                     )
                 )}
                 <ScrollView

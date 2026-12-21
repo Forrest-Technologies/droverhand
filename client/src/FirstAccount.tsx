@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useRef, useState } from 'react'
 import { ScrollView, TextInput, View } from 'react-native'
 import { ServerChoice } from './ServerChoice'
@@ -152,6 +153,7 @@ export default function FirstAccount({ server, requiresCode, changeServer, enter
                 />
             </View>
             {!!error && <Problem text={error} />}
+            {busy && <Pending />}
             <Button primary title={busy ? 'Creating account…' : 'Create account'} disabled={busy || !valid} press={create} />
             <Button title="Sign in instead" disabled={busy} press={() => signIn(false)} />
         </ScrollView>

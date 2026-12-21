@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { modelLimit, nameLimit } from './botDefinition'
@@ -170,6 +171,7 @@ export default function FirstBot({ request, space, later, started }: Props) {
                 </>
             )}
             {!!error && <Problem text={error} />}
+            {busy && <Pending />}
             <Button
                 primary
                 title={bot ? (busy ? 'Opening chat…' : 'Open chat') : (busy ? 'Creating bot…' : 'Create bot')}

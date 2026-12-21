@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useState } from 'react'
 import { View } from 'react-native'
 import type { OutreachCard, OutreachFeedback, RuleSuggestion } from './chatCards'
@@ -17,12 +18,7 @@ const action = { maxWidth: '100%' as const }
 
 function Response({ busy, error }: Controls) {
     const c = useTheme()
-    if (busy)
-        return (
-            <View accessibilityLiveRegion="polite">
-                <T kind="sub">{busy}</T>
-            </View>
-        )
+    if (busy) return <Pending>{busy}</Pending>
     if (error)
         return (
             <View accessibilityRole="alert">
@@ -71,16 +67,16 @@ export function Outreach({ card, ...controls }: Controls & { card: OutreachCard 
                     {draft.state === 'pending' && (
                         <View style={row}>
                             <Button
-                                title="Approve once"
-                                disabled={disabled}
-                                style={[action, { backgroundColor: c.over }]}
-                                press={() => choose({ action: 'approve', approve: true })}
-                            />
-                            <Button
                                 title="Deny"
                                 disabled={disabled}
                                 style={action}
                                 press={() => choose({ action: 'approve', approve: false })}
+                            />
+                            <Button
+                                title="Approve once"
+                                disabled={disabled}
+                                style={[action, { backgroundColor: c.over }]}
+                                press={() => choose({ action: 'approve', approve: true })}
                             />
                             {card.draftThreadId && (
                                 <Button

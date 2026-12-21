@@ -51,3 +51,10 @@ export function groupOptions(group: ToolGroup) {
         return { choice, disabled, changes, active: !disabled && changes.length === 0 }
     })
 }
+
+export function changeSummary(changes: { grant: GrantWord }[]) {
+    return (['allow', 'ask', 'off'] as const).flatMap((grant) => {
+        const count = changes.filter((change) => change.grant === grant).length
+        return count ? [groupLabels[grant] + ' ' + count] : []
+    }).join(', ')
+}

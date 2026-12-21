@@ -131,6 +131,7 @@ async function check(page, origin, width, colorScheme) {
     assert.equal(accountWrites, 2)
 
     const loading = Promise.withResolvers()
+    const refreshing = Promise.withResolvers()
     let healthReads = 0
     let policyReads = 0
     await page.route('**/api/status', route => {
@@ -142,7 +143,7 @@ async function check(page, origin, width, colorScheme) {
         }] } })
     })
     await page.route('**/spaces/*/status', async route => {
-        healthReads++
+        if (++healthReads === 3) await refreshing.promise
         await loading.promise
         if (healthReads === 1) return route.fulfill({ status: 503, json: {} })
         if (healthReads === 2) return route.fulfill({ json: { serverRowsShown: false, rows: [] } })
@@ -161,6 +162,10 @@ async function check(page, origin, width, colorScheme) {
     await fit('No checks reported.')
     await fit('Server policy hides server health checks in this space.')
     await act('Refresh status')
+    await fit('Refreshing saved checks…')
+    await fit('Server policy hides server health checks in this space.')
+    assert.ok(await button('Refresh status').isDisabled())
+    refreshing.resolve()
     await fit('Sample database')
     await fit('Problem')
     await fit('Check the saved key.')

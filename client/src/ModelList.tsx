@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useMemo, useRef, useState } from 'react'
 import { FlatList, View } from 'react-native'
 import { failure, type Request } from './client'
@@ -44,7 +45,7 @@ export function useFavorites(request: Request, connection?: string) {
         space.refresh()
     }
     const notice = space.loading ? (
-        <T kind="sub">Loading favorites…</T>
+        <Pending>Loading favorites…</Pending>
     ) : space.notice ? (
         <View>
             <T>Couldn’t load favorites.</T>
@@ -147,6 +148,7 @@ export default function ModelList({
                     <View style={s.row}>
                         <View style={s.fill}>
                             <Row
+                                wrap
                                 title={item.displayName || item.model}
                                 detail={
                                     duplicates.has(item.displayName)
@@ -169,11 +171,14 @@ export default function ModelList({
                 !items.length ? (
                     empty
                 ) : (
-                    <T>
-                        {query.trim()
+                    <View style={s.group}>
+                        <T>{query.trim()
                             ? 'No matches. Try a different search.'
                             : 'No favorites here yet. Turn off the filter and star a model.'}
-                    </T>
+                        </T>
+                        {query.trim() ? <Button title="Clear search" press={() => search('')} />
+                            : <Button title="Show all models" press={() => filter(false)} />}
+                    </View>
                 )
             }
         />

@@ -1,3 +1,4 @@
+import { Pending } from './Feedback'
 import React, { useState } from 'react'
 import { View } from 'react-native'
 import type { Request } from './client'
@@ -9,7 +10,8 @@ import { Button, Input, T, s } from './ui'
 export default function SystemStatus({ request, manage }: { request: Request; manage: boolean }) {
     const policy = useOptions<PolicyStatus>(request, 'policyStatus', {})
     const health = useOptions<StatusReport>(request, 'spaceStatus', manage ? {} : null)
-    const report = health.data
+    const report = health.data ?? health.previous
+    const rules = policy.data ?? policy.previous
     const [query, search] = useState('')
     return (
         <>
@@ -25,16 +27,16 @@ export default function SystemStatus({ request, manage }: { request: Request; ma
                         if (manage) health.refresh()
                     }} />
             </View>
-            {manage && (health.loading ? <T>Loading health checks…</T>
-                : report ? <>
+            {manage && health.loading && <Pending>{report ? 'Refreshing saved checks…' : 'Loading health checks…'}</Pending>}
+            {manage && (report ? <>
                     <Checks title="Space connections" rows={report.rows.filter(row => row.area === 'space')} />
                     {report.serverRowsShown
                         ? <Checks title="Server health" rows={report.rows.filter(row => row.area === 'server')} />
                         : <T kind="sub">Server policy hides server health checks in this space.</T>}
-                </> : health.notice)}
+                </> : !health.loading && health.notice)}
             <T kind="chatName">Server policy</T>
-            {policy.loading ? <T>Loading server policy…</T>
-                : policy.data ? <Rules policy={policy.data} {...{ query, search }} /> : policy.notice}
+            {policy.loading && <Pending>{rules ? 'Refreshing saved policy…' : 'Loading server policy…'}</Pending>}
+            {rules ? <Rules policy={rules} {...{ query, search }} /> : !policy.loading && policy.notice}
         </>
     )
 }

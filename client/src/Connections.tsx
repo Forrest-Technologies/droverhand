@@ -1,6 +1,7 @@
+import { Pending } from './Feedback'
 import { connections, type ConnectionTab } from './screenRoutes'
 import React, { useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, View } from 'react-native'
+import { FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
 import GitAccounts from './GitAccounts'
 import PhoneProviders from './PhoneProviders'
@@ -254,9 +255,9 @@ export default function Connections({ request, space, manage, section = 'Models'
             <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                 {!source && !onReady && !busy && tabs}
                 {busy ? (
-                    <View style={[s.inset, s.center]} accessibilityLiveRegion="polite">
-                        <ActivityIndicator color={c.live} />
-                        <T>{working}</T>
+                    <View style={s.inset}>
+                        <Pending focus>{working}</Pending>
+                        {!!model && <T kind="sub">{friendly(model.status)} — last saved status</T>}
                     </View>
                 ) : missing ? (
                     <View style={s.inset}>
@@ -264,7 +265,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                     </View>
                 ) : !source && models.loading ? (
                     <View style={s.inset}>
-                        <T>Loading connections…</T>
+                        <Pending>Loading connections…</Pending>
                     </View>
                 ) : !source ? (
                     models.notice ?? (
@@ -330,7 +331,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                                             </View>
                                         )}
                                         {models.loading ? (
-                                            <T kind="sub">Checking saved connections…</T>
+                                            <Pending>Checking saved connections…</Pending>
                                         ) : models.notice}
                                         {!!problem && <Problem text={problem} />}
                                         {personal && !confirm && (
@@ -358,7 +359,7 @@ export default function Connections({ request, space, manage, section = 'Models'
                             </View>
                         }
                         empty={catalog.loading && !fetched ? (
-                            <T>Loading saved models…</T>
+                            <Pending>Loading saved models…</Pending>
                         ) : catalog.notice ?? (
                             <T>No models are saved in this catalog.</T>
                         )}

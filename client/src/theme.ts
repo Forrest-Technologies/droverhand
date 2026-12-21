@@ -91,3 +91,12 @@ export const editor = {
     profile: 56, preview: 116, largePreview: 176, stage: 224, option: 52, swatch: 32, eyeSample: 64, target: 44,
     familyWidth: 68, tabWidth: 88, line: 2,
 }
+
+export const feedback = {
+    slow: 4000,
+    step: 120,
+    curve: [0.2, 0.8, 0.2, 1] as const,
+    swipe: 44,
+    directionBias: 2,
+    footerRoom: 400,
+}

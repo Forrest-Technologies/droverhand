@@ -1,3 +1,4 @@
+import { checkToolAccess } from './toolAccess.mjs'
 // Loopback proof for Crew, including real file picker, download and staged portrait upload.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -177,6 +178,7 @@ async function checkCrew(page, origin, width) {
     }
     await open()
     await fit('Sample Scout')
+    await checkToolAccess(page, space, bot, { act, alternate, button, dialog, fit })
     await act('Notifications for ' + bot.name)
     await fit('Checking your preference…')
     loading.resolve()

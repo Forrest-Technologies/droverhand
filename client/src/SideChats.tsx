@@ -1,7 +1,8 @@
+import { Pending } from './Feedback'
 import type { RecordsTab } from './screenRoutes'
 import Initiative from './Initiative'
 import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, FlatList, View } from 'react-native'
+import { FlatList, View } from 'react-native'
 import { failure, label, type Request, type Thread, type Bot } from './client'
 import { stateOf, removable, type SidePage } from './chatIndex'
 import { ordered } from './outbox'
@@ -199,7 +200,7 @@ export default function SideChats({
                                     retry={!page ? () => setHistory([...history]) : undefined}
                                 />
                             )}
-                            {!page && !error && <ActivityIndicator color={c.live} />}
+                            {!page && !error && <Pending>Loading side chats…</Pending>}
                         </>
                     }
                     ListEmptyComponent={
