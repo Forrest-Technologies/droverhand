@@ -23,23 +23,26 @@ async def take(
     user: UUID,
     sandbox: UUID,
     session: UUID,
+    viewer: UUID,
 ) -> None:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         held = await work.connection.fetchval(
             """INSERT INTO sandbox_screen_controls
-                 (space_id,sandbox_id,user_id,session_id,taken_at,expires_at)
-               VALUES($1,$2,$3,$4,now(),now()+make_interval(secs=>$5))
+                 (space_id,sandbox_id,user_id,session_id,viewer_id,taken_at,expires_at)
+               VALUES($1,$2,$3,$4,$5,now(),now()+make_interval(secs=>$6))
                ON CONFLICT (space_id, sandbox_id) DO UPDATE
                  SET user_id=EXCLUDED.user_id, session_id=EXCLUDED.session_id,
-                     taken_at=now(), expires_at=EXCLUDED.expires_at
+                     viewer_id=EXCLUDED.viewer_id, taken_at=now(),
+                     expires_at=EXCLUDED.expires_at
                  WHERE sandbox_screen_controls.expires_at <= now()
                     OR (sandbox_screen_controls.user_id=EXCLUDED.user_id
-                        AND sandbox_screen_controls.session_id=EXCLUDED.session_id)
-               RETURNING user_id""",
+                        AND sandbox_screen_controls.viewer_id=EXCLUDED.viewer_id)
+               RETURNING viewer_id""",
             space,
             sandbox,
             user,
             session,
+            viewer,
             LEASE_SECONDS,
         )
         await work.commit()
@@ -52,15 +55,15 @@ async def release(
     space: UUID,
     user: UUID,
     sandbox: UUID,
-    session: UUID,
+    viewer: UUID,
 ) -> None:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         await work.connection.execute(
             """DELETE FROM sandbox_screen_controls
-               WHERE sandbox_id=$1 AND user_id=$2 AND session_id=$3""",
+               WHERE sandbox_id=$1 AND user_id=$2 AND viewer_id=$3""",
             sandbox,
             user,
-            session,
+            viewer,
         )
         await work.commit()
 
@@ -70,17 +73,17 @@ async def renew(
     space: UUID,
     user: UUID,
     sandbox: UUID,
-    session: UUID,
+    viewer: UUID,
 ) -> bool:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         updated = await work.connection.fetchval(
             """UPDATE sandbox_screen_controls
                SET expires_at=now()+make_interval(secs=>$4)
-               WHERE sandbox_id=$1 AND user_id=$2 AND session_id=$3 AND expires_at > now()
-               RETURNING user_id""",
+               WHERE sandbox_id=$1 AND user_id=$2 AND viewer_id=$3 AND expires_at > now()
+               RETURNING viewer_id""",
             sandbox,
             user,
-            session,
+            viewer,
             LEASE_SECONDS,
         )
         await work.commit()
@@ -92,15 +95,15 @@ async def holds(
     space: UUID,
     user: UUID,
     sandbox: UUID,
-    session: UUID,
+    viewer: UUID,
 ) -> bool:
     async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
         found = await work.connection.fetchval(
             """SELECT true FROM sandbox_screen_controls
-               WHERE sandbox_id=$1 AND user_id=$2 AND session_id=$3 AND expires_at > now()""",
+               WHERE sandbox_id=$1 AND user_id=$2 AND viewer_id=$3 AND expires_at > now()""",
             sandbox,
             user,
-            session,
+            viewer,
         )
         await work.commit()
     return bool(found)

@@ -635,6 +635,7 @@ class SandboxRuntime:
         *,
         operator: bool = False,
         session: UUID | None = None,
+        viewer: UUID | None = None,
     ) -> None:
         """One desktop action. A person's (``operator``) passes the held-button rules of its
         screen under the sandbox's gate; a bot's first lets go of what a person holds there."""
@@ -647,6 +648,7 @@ class SandboxRuntime:
             )
         async with sandbox_operation(self._pool, self._space, row["id"]):
             if before is not None:
+                await self._require_screen_viewer(row, viewer)
                 owner = PointerOwner(self._user, session or _NO_SESSION)
                 try:
                     await self._operator_input(bot_id, body, action, row, handle, before, owner)
@@ -762,6 +764,25 @@ class SandboxRuntime:
             holds.lifted(self._space, sandbox, button)
         else:
             await send(action)
+
+    async def _require_screen_viewer(self, row: asyncpg.Record, viewer: UUID | None) -> None:
+        """Snapshot input cannot name a viewer, so a live lease refuses it. Stream input
+        must be the socket that holds the unexpired lease."""
+        from drover.sandboxes.screen_control import HELD, NOT_HELD
+
+        async with self._scope().begin() as work:
+            holder = await work.connection.fetchval(
+                """SELECT viewer_id FROM sandbox_screen_controls
+                   WHERE sandbox_id=$1 AND expires_at > now()""",
+                row["id"],
+            )
+            await work.commit()
+        if holder is None:
+            if viewer is not None:
+                raise SandboxRefusal(409, NOT_HELD)
+            return
+        if viewer is None or holder != viewer:
+            raise SandboxRefusal(409, HELD)
 
     async def _still_allowed(self, bot_id: UUID, sandbox: UUID) -> ControlState:
         """Whether the person still may, read with the gate held. When they may not, every
@@ -1829,7 +1850,8 @@ async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
     # Runs expose the reservation across the space. Tool calls are audience-private.
     # release_screen changes the reason atomically with the last answer.
     return await work.connection.fetchrow(
-        """SELECT s.*,h.hold_run,h.hold_user,h.hold_since,c.user_id AS control_user
+        """SELECT s.*,h.hold_run,h.hold_user,h.hold_since,c.user_id AS control_user,
+                  c.viewer_id AS control_viewer
            FROM sandboxes s
            LEFT JOIN LATERAL (
              SELECT r.root_run_id AS hold_run,r.principal_user_id AS hold_user,
