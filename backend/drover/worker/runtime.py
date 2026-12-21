@@ -142,7 +142,8 @@ async def run_secret(work: TenantWork, claim: Claim, vault: Vault) -> str | None
         )
         if row["kind"] != "oauth_tokens":
             return value
-        token = json.loads(value).get("access_token")
+        tokens = json.loads(value)
+        token = tokens.get("access_token", tokens.get("accessToken"))
     except (ValueError, AttributeError):
         return None
     return token if isinstance(token, str) else None

@@ -13,6 +13,7 @@ from drover.models.catalog import project
 from drover.models.connections import _view
 from drover.policy import Policy
 from drover.providers import ProviderClientFactory, ProviderConfig, ProviderError
+from drover.signins import load_signed_in_provider
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -107,29 +108,39 @@ def discovery_routes(
             )
             if not original:
                 raise Problem(404)
+            model = original["default_model"] or "discovery"
+            personal = original["auth_kind"] == "sign_in"
+            config = None
+            if not personal:
+                try:
+                    config = await provider_config(work, space, original, vault, model, policy)
+                except (ValueError, ProviderError):
+                    pass
+        if config is not None or personal:
             try:
-                config = await provider_config(
-                    work, space, original, vault, original["default_model"] or "discovery", policy
-                )
-            except (ValueError, ProviderError):
-                config = None
-        if config is not None:
-            try:
-                async with ProviderClientFactory.create(config) as client:
-                    models = await client.list_models()
-                    if len(models) > policy.limit("MaxModelsPerConnection"):
-                        rejected = True
-                        raise ProviderError("Model list exceeds deployment policy.")
-                    names = list(
-                        dict.fromkeys(
-                            m.model_id
-                            for m in models
-                            if 0 < len(m.model_id) <= 200 and "\0" not in m.model_id
-                        )
+                if config is not None:
+                    async with ProviderClientFactory.create(config) as client:
+                        models = await client.list_models()
+                else:
+                    if vault is None or not policy.offers(original["kind"]):
+                        raise ProviderError("Unavailable model connection.")
+                    async with await load_signed_in_provider(
+                        pool, vault, policy, space, identity.user_id, connection, model
+                    ) as signed_in:
+                        models = await signed_in.list_models()
+                if len(models) > policy.limit("MaxModelsPerConnection"):
+                    rejected = True
+                    raise ProviderError("Model list exceeds deployment policy.")
+                names = list(
+                    dict.fromkeys(
+                        m.model_id
+                        for m in models
+                        if 0 < len(m.model_id) <= 200 and "\0" not in m.model_id
                     )
-                    success = True
-                    if test:
-                        message = f"Connected. The endpoint lists {len(models)} models."
+                )
+                success = True
+                if test:
+                    message = f"Connected. The endpoint lists {len(models)} models."
             except (ValueError, OSError, ProviderError):
                 success = False
         if rejected:
@@ -186,14 +197,18 @@ def discovery_routes(
                 "message": message,
             }
             if test:
-                if current["status"] != "disabled":
+                if not personal and current["status"] != "disabled":
                     await db.execute(
                         "UPDATE model_connections SET last_checked_at=now(),status=$2 WHERE id=$1",
                         connection,
                         "ready" if success else "failed",
                     )
                 changed = await db.fetchrow(
-                    "SELECT * FROM model_connections WHERE id=$1", connection
+                    """SELECT c.*,s.status own_status,s.account_label FROM model_connections c
+                       LEFT JOIN model_connection_credentials s
+                       ON s.model_connection_id=c.id AND s.audience_user_id=$2 WHERE c.id=$1""",
+                    connection,
+                    identity.user_id,
                 )
                 if not changed:
                     raise Problem(404)

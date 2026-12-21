@@ -506,6 +506,7 @@ class _Model:
 async def _serving(model: _Model) -> AsyncIterator[str]:
     app = web.Application()
     app.router.add_post("/responses", model.responses)
+    app.router.add_post("/codex/responses", model.responses)
     app.router.add_post("/chat/completions", model.completions)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -790,3 +791,99 @@ async def test_a_sign_in_that_ends_partway_is_the_runs_error() -> None:
         "sign_in_ended",
         "Your Grok sign-in has ended. Sign in again.",
     )
+
+
+async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cryptography.fernet import Fernet
+    from test_files_postgres import _client, _seed
+
+    from drover.accounts.credentials import Tickets
+    from drover.app import create_app
+    from drover.signins import service
+
+    owner, member, space, _ = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, vault=vault)
+    attempt = _Attempt(
+        attempt_id=uuid4(),
+        space_id=space,
+        user_id=owner.user_id,
+        kind="openai_signin",
+        address="https://auth.openai.com/codex/device",
+        redirect_uri=None,
+        wait="poll",
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        state="state",
+        nonce="nonce",
+        verifier="verifier",
+    )
+    connection = await ModelSignIns(app_pool, vault, DEFAULT)._store(
+        attempt, OAuthTokens(secrets.token_urlsafe())
+    )
+    secret = await database.fetchval(
+        "SELECT secret_id FROM model_connection_credentials WHERE model_connection_id=$1",
+        connection,
+    )
+    access = secrets.token_urlsafe()
+    old = json.dumps(
+        {
+            "accessToken": access,
+            "refreshToken": secrets.token_urlsafe(),
+            "expiresAt": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            "accountLabel": "Person",
+            "details": {"flow": "code", "account_id": "account-1"},
+        }
+    )
+    await database.execute(
+        "UPDATE secrets SET ciphertext=$1 WHERE id=$2",
+        vault.seal(space, secret, owner.user_id, "oauth_tokens", old),
+        secret,
+    )
+    model = _Model()
+    async with _serving(model) as origin:
+        client = await load_signed_in_provider(
+            app_pool, vault, DEFAULT, space, owner.user_id, connection, "example"
+        )
+        await _aim(client, origin)
+        async with client:
+            reply = await client.get_response(_HELLO)
+            assert reply.text == "Hi."
+        assert model.keys == [access]
+
+    async def catalog(request: web.Request) -> web.Response:
+        assert request.headers["chatgpt-account-id"] == "account-1"
+        assert request.headers["Authorization"] == f"Bearer {access}"
+        assert request.query["client_version"]
+        return web.json_response({"models": [{"slug": "example", "visibility": "list"}]})
+
+    server = web.Application()
+    server.router.add_get("/codex/models", catalog)
+    runner = web.AppRunner(server)
+    await runner.setup()
+    try:
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        origin = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        monkeypatch.setattr(
+            service,
+            "SecureTransport",
+            lambda *args, **kwargs: SecureTransport(origin, allow_private_network=True),
+        )
+        async with await _client(app, tickets, owner) as http:
+            result = await http.post(
+                f"/api/spaces/{space}/model-connections/{connection}/models/refresh"
+            )
+            assert result.status_code == 200
+            assert result.json()["succeeded"]
+            assert result.json()["models"][0]["model"] == "example"
+    finally:
+        await runner.cleanup()
+    with pytest.raises(ProviderError):
+        await load_signed_in_provider(
+            app_pool, vault, DEFAULT, space, member.user_id, connection, "example"
+        )
