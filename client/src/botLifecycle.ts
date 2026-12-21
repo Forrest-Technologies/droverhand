@@ -37,6 +37,7 @@ export function toCrewBot(bot: BotDefinition): Bot {
         model: bot.model,
     }
     if (bot.parentBotId) projected.parentBotId = bot.parentBotId
+    if (bot.avatar.character) projected.character = bot.avatar.character
     if (bot.avatar.emoji) projected.emoji = bot.avatar.emoji
     if (bot.avatar.fileId) projected.fileId = bot.avatar.fileId
     if (bot.avatar.sheetFileId) projected.sheetFileId = bot.avatar.sheetFileId

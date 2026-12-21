@@ -1,3 +1,4 @@
+import { readCharacter } from './character.ts'
 // Contract v1 bot file import/export validation, allowlists, bounds, and projections.
 // Matches backend/drover/bots/transfer.py and contracts/openapi/v1.json.
 // Credentials, grants, sandbox, limits, rules, schedules, voice, and memory never travel.
@@ -307,6 +308,8 @@ export function readImportedBot(value: unknown): Bot {
     if (typeof parent === 'string' && parent) bot.parentBotId = parent
     if (isPlainObject(value.avatar)) {
         const avatar = value.avatar
+        const character = readCharacter(avatar.character)
+        if (character) bot.character = character
         if (typeof avatar.emoji === 'string' && avatar.emoji) bot.emoji = avatar.emoji
         if (typeof avatar.fileId === 'string' && isNonZeroUuid(avatar.fileId)) bot.fileId = avatar.fileId
         if (typeof avatar.sheetFileId === 'string' && isNonZeroUuid(avatar.sheetFileId)) {

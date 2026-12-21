@@ -103,9 +103,9 @@ Use a frame where it separates content or clarifies an interactive boundary. A p
 
 Every bot is a head with a visor: one band of light where a face would be. The visor is dark at rest and lit while the bot works, which is "light means live" made into a character.
 
-- Built from parts stored as data: six heads, six visors, six tops, six marks, a tilt, and the hue. The same bot always gets the same character.
+- Keep the original drawing until a person chooses a look. The shared editor pairs a live preview with four families (Beacon, Fox, Orbit and Sprout), six shell colors, a resting expression and head tilt. Recognizable silhouettes and a dark visor carry the same identity from a full Crew portrait down to the head in chat. Color choices have names and a check mark.
 - The visor is the state: dark at rest, a slow breath when thinking, steady when writing, a bright bar sweeping across when a tool runs, a pale red when failed. Each state is also said in words.
-- A configured live avatar appears in the expanded voice call. The still picture or seeded character stands in the compact call and everywhere outside the call.
+- A configured live avatar appears in the expanded voice call. The still picture or drawn character stands in the compact call and everywhere outside the call.
 - Below 24 px the top and the mark drop out; the head and visor remain.
 - In a conversation the bot speaks from its character. The reader can follow the theme or choose a document layout with unframed replies or bubbles in Appearance. By default in Front Office, both sides speak in bubbles: a person's on the right in a tint of their intent, a bot's on the left on the card surface, under its head at 24 px and its name, and the head in the conversation header scales with the available space. In Night Yard the bot’s 48 px head stands beside its document on a faceted plate. In a narrow pane the 32 px head moves beside the name above the document. The plate takes the live color while the bot is thinking or writing.
 - The crew is how a person gets around. The first column is the bot hierarchy, each bot under the one that manages it, and choosing a bot opens its one main conversation. A person talks to a bot, not to a thread. A side chat with the same bot is the exception: it opens beside the main conversation and never replaces it. The conversation's running summary opens in that same place.
@@ -127,7 +127,7 @@ Durations 120, 220, and 420 ms, one easing curve. Activity indicators stop when 
 
 In Appearance, the background can follow the theme, stay plain, show dots, grid or ruled lines, or gently fade the dots or grid. Only the last two choices animate. A cycle takes ten breath durations. Reduced motion always keeps the pattern still.
 
-A live avatar follows the bot’s spoken audio during a call. With reduced motion enabled, the call shows the still picture or seeded character.
+A live avatar follows the bot’s spoken audio during a call. With reduced motion enabled, the call shows the still picture or drawn character.
 
 ### The live edge
 

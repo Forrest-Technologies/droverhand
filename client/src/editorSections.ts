@@ -3,7 +3,7 @@
 export const sections = {
     profile: ['Profile', 'bot identity name handle purpose description'],
     instructions: ['Instructions', 'reply style writing ignore shared space'],
-    look: ['Look', 'generate picture image character symbol portrait expressions'],
+    look: ['Look', 'generate picture image character symbol portrait expressions family color colour tilt eyes beacon fox sprout orbit randomize'],
     voice: ['Voice', 'speak read aloud calls live speech dictation space defaults'],
     avatar: ['Live avatar', 'face video calls simli talking still'],
     model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
@@ -30,3 +30,12 @@ export function findSections(query: string, summaries: Summaries) {
         return words.every((word) => text.includes(word))
     })
 }
+
+// Each setting stays one selection away. Search ignores group boundaries.
+export const groups = [
+    ['Conversation', ['instructions', 'model', 'behavior']],
+    ['Calls and speech', ['voice', 'avatar']],
+    ['Work and access', ['tools', 'sandbox', 'approvals', 'team']],
+    ['Automation', ['rules', 'routines']],
+    ['Advanced', ['fallbacks', 'limits', 'runs', 'compaction']],
+] as const satisfies readonly [string, readonly Section[]][]

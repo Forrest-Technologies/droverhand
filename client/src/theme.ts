@@ -71,3 +71,22 @@ export const cardLayout = {
     line: 1,
     focus: 2,
 }
+
+// Stable identity pigments across modes. Text and selection use the active theme.
+export const shell = {
+    amber: { light: '#ffe796', mid: '#ffb342', deep: '#ed6b26' },
+    coral: { light: '#ffd2ad', mid: '#ff8861', deep: '#d74645' },
+    rose: { light: '#ffc4ed', mid: '#fa83c8', deep: '#c63c82' },
+    iris: { light: '#e1cdff', mid: '#b394ff', deep: '#754bda' },
+    sky: { light: '#b4f5ff', mid: '#56d8ff', deep: '#247cd8' },
+    jade: { light: '#baffd9', mid: '#4dddb1', deep: '#098779' },
+}
+export const enamel = {
+    visor: '#111e38', bevel: '#304464', shine: '#ffffff', leaf: '#52dbaa', vein: '#128675',
+}
+export const editor = {
+    maxWidth: 1040, split: 576, navigation: 344, railRatio: 0.43,
+    hairline: 1, small: 4, gap: 8, inset: 12, space: 16, icon: 20, compact: 16,
+    profile: 56, preview: 116, largePreview: 176, stage: 224, option: 52, swatch: 32, eyeSample: 64, target: 44,
+    familyWidth: 68, tabWidth: 88, line: 2,
+}

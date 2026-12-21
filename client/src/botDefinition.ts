@@ -1,3 +1,4 @@
+import { readCharacter, type Character } from './character.ts'
 // Contract v1 bot definition: read BotDetail, edit a draft, and build UpdateBotRequest / CreateBotRequest.
 // A null request field keeps the stored value. A nested object replaces that object, so it is sent only when
 // this draft changed it, and then it carries the loaded fallbacks, note limits, sandbox size, and judged-check limit.
@@ -99,6 +100,7 @@ export type SpriteFrame = {
 export type SpriteSheet = { frameWidth: number; frameHeight: number; states: Record<string, SpriteFrame[]> }
 
 export type Avatar = {
+    character?: Character | null
     emoji: string | null
     fileId: string | null
     sheetFileId: string | null
@@ -191,7 +193,7 @@ export type RunLimitCeilings = {
     maxJudgedChecks?: number | null
 }
 export type SandboxSettingsEdit = Partial<SandboxSettings>
-export type AvatarEdit = Partial<Pick<Avatar, 'emoji' | 'fileId' | 'sheetFileId' | 'sheet'>>
+export type AvatarEdit = Partial<Pick<Avatar, 'character' | 'emoji' | 'fileId' | 'sheetFileId' | 'sheet'>>
 export type VoiceEdit = Partial<{ speak: VoiceChoice | null; live: VoiceChoice | null }>
 
 export type DefinitionEdits = {
@@ -678,6 +680,7 @@ export function toCrewDefinition(draft: Draft) {
     return {
         ...bot,
         followsName: !bot.handleChosen && followsHandle(bot.handle, bot.name),
+        character: bot.avatar.character ?? undefined,
         emoji: bot.avatar.emoji ?? undefined,
         fileId: bot.avatar.fileId ?? undefined,
         sheetFileId: bot.avatar.sheetFileId ?? undefined,
@@ -1003,11 +1006,10 @@ function mergeSandbox(saved: SandboxSettings, edit: SandboxSettingsEdit): Sandbo
 
 function mergeAvatar(saved: Avatar, edit: AvatarEdit): Avatar {
     return {
+        ...saved,
+        ...('character' in edit && { character: edit.character }),
         emoji: 'emoji' in edit ? (edit.emoji == null || edit.emoji.trim() === '' ? null : edit.emoji) : saved.emoji,
         fileId: 'fileId' in edit ? edit.fileId ?? null : saved.fileId,
-        sheetFileId: saved.sheetFileId,
-        sheet: saved.sheet,
-        liveFace: saved.liveFace,
     }
 }
 
@@ -1118,7 +1120,9 @@ function made(handle: string, from: string): boolean {
 
 function readAvatar(value: unknown): Avatar {
     const record = objectOf(value, 'avatar')
+    const character = readCharacter(record.character)
     return {
+        ...(character && { character }),
         emoji: optionalText(record, 'emoji'),
         fileId: optionalText(record, 'fileId'),
         sheetFileId: optionalText(record, 'sheetFileId'),

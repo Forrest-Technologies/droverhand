@@ -25,6 +25,7 @@ export type Bot = {
     status: string
     model: string
     purpose?: string
+    character?: import('./character.ts').Character
     emoji?: string
     parentBotId?: string
     fileId?: string

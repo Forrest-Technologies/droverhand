@@ -225,6 +225,7 @@ async function checkCrew(page, origin, width) {
     assert.deepEqual(JSON.parse(await readFile(await saved.path())), exported)
     if (width === 360) await act('Back to profile')
     await section('Look')
+    await act('Picture')
     await act('Generate a picture')
     await fit('Only owners and admins of this space can generate bot pictures.')
     await act('Try again')

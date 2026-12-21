@@ -500,3 +500,45 @@ async def test_production_http_bot_editor_routes_match_contracts(
         assert (await owner_client.get(f"{root}/{missing}/definition")).status_code == 404
         assert (await owner_client.get(f"{root}/{missing}/tools")).status_code == 404
         assert (await member_client.get(f"{root}/{missing}/initiative")).status_code == 404
+
+
+async def test_character_survives_legacy_edits_and_reloads_in_crew(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    root = f"/api/spaces/{seed.space_id}/bots"
+
+    def client_for(user: UUID) -> httpx.AsyncClient:
+        app = _app(app_pool, Identity(user, uuid4(), "stamp"))
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test")
+
+    async with client_for(seed.owner_id) as owner, client_for(seed.member_id) as member:
+        created = await owner.post(root, json={"name": "Scout", "instructions": "Report."})
+        assert created.status_code == 201
+        assert "character" not in created.json()["avatar"]
+        path = f"{root}/{created.json()['id']}/definition"
+        look = {"family": "fox", "color": "jade", "expression": "wink", "tilt": "left"}
+        avatar = {"emoji": None, "fileId": None, "character": look}
+        assert (await member.put(path, json={"avatar": avatar})).status_code == 403
+        for field in [*look, "unexpected"]:
+            invalid = {**avatar, "character": {**look, field: "unknown"}}
+            assert (await owner.put(path, json={"avatar": invalid})).status_code == 400
+
+        changed = await owner.put(path, json={"avatar": avatar, "talkingAvatarId": "face2"})
+        assert changed.status_code == 200
+        assert changed.json()["avatar"]["character"] == look
+        await owner.put(path, json={"instructions": "Write a report."})
+        legacy = await owner.put(path, json={"avatar": {"fileId": None, "emoji": "S"}})
+        assert legacy.status_code == 200
+        assert legacy.json()["avatar"]["liveFace"]
+        assert legacy.json()["talkingAvatarId"] == "face2"
+        assert (await owner.get(path)).json()["avatar"]["character"] == look
+        rows = (await member.get(root)).json()
+        assert next(row for row in rows if row["id"] == created.json()["id"])["avatar"] == {
+            **legacy.json()["avatar"],
+            "character": look,
+            "emoji": "S",
+        }
+        reset = await owner.put(path, json={"avatar": {**avatar, "character": None}})
+        assert reset.status_code == 200
+        assert "character" not in (await owner.get(path)).json()["avatar"]
