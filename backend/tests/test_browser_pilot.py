@@ -76,6 +76,15 @@ def test_browser_provider_schema_adds_pilot_and_computer_names_only_when_ready()
     assert "pilot" not in not_ready_properties["action"]["enum"]
     assert "plan" not in not_ready_properties
     assert not_ready_properties["computer"]["enum"] == ["Mobile15"]
+    text_only = browser_schema_for(
+        base, ("Mobile15", "Mobile15"), pilot, fast_ready=True, vision=False
+    )
+    text_properties = cast(dict[str, Any], text_only["properties"])
+    assert text_properties["computer"]["enum"] == ["Mobile15"]
+    assert "screenshot" not in text_properties["action"]["enum"]
+    assert "read" in text_properties["action"]["enum"]
+    assert "question" not in text_properties
+    assert "screenshot" in properties["action"]["enum"]
 
 
 def test_browser_plan_schema_is_a_copy() -> None:
@@ -335,6 +344,13 @@ async def test_execution_never_sends_a_raw_browser_plan_to_a_connector() -> None
         cast(Any, SimpleNamespace(bot_name="Helper")),
     )
     assert "plan" not in normal and normal["bot"] == "Helper"
+    from dataclasses import replace
+
+    root, thread = uuid4(), uuid4()
+    delegated = replace(call, arguments={"action": "tabs"}, root_run=root, root_thread=thread)
+    payload = ConnectorExecution._request(delegated, cast(Any, SimpleNamespace(bot_name="Helper")))
+    assert payload["conversation"] == str(thread) and payload["run"] == str(root)
+    assert payload["botId"] == str(call.bot_id)
 
 
 def test_browser_tool_scope_is_screen_and_browser_only() -> None:
@@ -380,3 +396,30 @@ async def test_prepare_browser_pilot_checks_policy_attendance_and_plan_before_da
         await prepare_browser_pilot(
             cast(Any, _Work()), context, invalid, Policy.resolve("self_hosted")
         )
+
+
+def test_browser_commands_validate_targets_and_reject_identity_overrides() -> None:
+    from drover.connectors.browser import valid_command
+
+    for args in (
+        {"action": "tabs"},
+        {"action": "open", "url": "https://example.test"},
+        {"action": "type", "tab": 1, "element": "e1", "text": "laptops"},
+        {"action": "click", "tab": 1, "x": 0, "y": 50},
+        {"action": "key", "tab": 1, "keys": ["Enter"]},
+        {"action": "read", "tab": 1, "offset": 10},
+    ):
+        assert valid_command(args)
+    for invalid in (
+        {"action": "open", "url": "file:///sample"},
+        {"action": "navigate", "url": "https://user@example.test", "tab": 1},
+        {"action": "unknown", "tab": 1},
+        {"action": "read"},
+        {"action": "click", "tab": 1, "x": 0},
+        {"action": "drag", "tab": 1, "element": "e1"},
+        {"action": "handoff", "tab": 1, "find": "Address", "text": "sample"},
+        {"action": "scroll", "tab": 1, "direction": "down", "amount": 10001},
+        {"action": "tabs", "botId": "other"},
+        {"action": "tabs", "steps": []},
+    ):
+        assert not valid_command(invalid)

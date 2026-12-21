@@ -84,6 +84,8 @@ class PilotContext:
     attempt: int
     unattended: bool = False
     shared: bool = False
+    root_thread: UUID | None = None
+    root_run: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1603,8 +1605,8 @@ class _BrokerTransport:
                 "tab": _tab(window),
                 "bot": computer.bot_name,
                 "botId": str(context.bot),
-                "conversation": str(context.thread),
-                "run": str(context.run),
+                "conversation": str(context.root_thread or context.thread),
+                "run": str(context.root_run or context.run),
             }
             kind = "browser"
         else:
@@ -1733,8 +1735,8 @@ class _BrokerTransport:
                 "tab": _tab(window),
                 "bot": computer.bot_name,
                 "botId": str(context.bot),
-                "conversation": str(context.thread),
-                "run": str(context.run),
+                "conversation": str(context.root_thread or context.thread),
+                "run": str(context.root_run or context.run),
                 "steps": steps,
                 "picture": bool(picture),
                 "side": 1024,

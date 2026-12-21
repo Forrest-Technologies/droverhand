@@ -371,3 +371,96 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     assert isinstance(stopped, dict) and stopped["reason"] == "person_took_over"
     await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
     assert await authority.check_batch(actions) == "refuse"
+
+
+@pytest.mark.parametrize("action", ["tabs", "open", "read", "screenshot"])
+async def test_browser_action_round_trip(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, action: str
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from drover.connectors.execution import ConnectorCall, ConnectorExecution
+
+    seed = await _seed(database)
+    args: dict[str, object] = {"action": action, "computer": "Mobile"}
+    if action == "open":
+        args["url"] = "https://example.test/"
+    elif action != "tabs":
+        args["tab"] = 7
+    if action == "screenshot":
+        args["question"] = "Which heading is visible?"
+    await database.execute("UPDATE tools SET name='local.browser' WHERE id=$1", seed.tool)
+    await database.execute(
+        "UPDATE tool_calls SET tool_name='local_browser',arguments=$2::jsonb,status='running' WHERE id=$1",
+        seed.call,
+        json.dumps(args),
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    service = Connectors(app_pool, DEFAULT)
+    pairing = await service.create_pairing(seed.space, seed.owner)
+    paired = await service.pair(
+        PairConnectorRequest(code=pairing.code, name="Mobile", platform="browser", version="1.0.8")
+    )
+    await service.update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[],
+            agents=[],
+            version="1.0.8",
+            allowRoutines=False,
+            allowShared=False,
+            browserEnabled=True,
+        ),
+    )
+    broker = ConnectorBroker(app_pool, ScreenPreviews(), DEFAULT)
+    call = ConnectorCall(
+        seed.space,
+        seed.owner,
+        seed.owner,
+        seed.run,
+        seed.thread,
+        seed.bot,
+        seed.call,
+        "local.browser",
+        args,
+        wait_seconds=5,
+    )
+    pending = asyncio.create_task(ConnectorExecution(app_pool, broker).execute(call))
+    job = await broker.claim(paired.identity, wait_seconds=3)
+    assert job and job.kind == "browser"
+    assert job.request == {
+        **{k: v for k, v in args.items() if k not in ("computer", "question")},
+        "bot": "Helper",
+        "botId": str(seed.bot),
+        "run": str(seed.run),
+        "conversation": str(seed.thread),
+    }
+    image = BytesIO()
+    Image.new("RGB", (3, 2)).save(image, format="PNG")
+    frame = image.getvalue() if action == "screenshot" else None
+    await broker.result(
+        paired.identity,
+        job.id,
+        ConnectorJobResultRequest(
+            claimId=job.claimId, result={"cssWidth": 6, "cssHeight": 4}, picture=frame
+        ),
+    )
+    result = await pending
+    assert not result.is_error
+    if frame:
+        assert result.picture == (frame, "image/png")
+        assert result.result == {
+            "computer": "Mobile",
+            "width": 3,
+            "height": 2,
+            "cssWidth": 6,
+            "cssHeight": 4,
+        }
+    else:
+        assert result.picture is None

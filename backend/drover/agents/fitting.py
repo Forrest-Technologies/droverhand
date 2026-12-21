@@ -474,15 +474,29 @@ class RequestShaper(ChatMiddleware):
             if self.cache_observed is False
             else shaped
         )
+        # Spilled results are not a shortened request: only folding and fitting are.
+        changed = any(a is not b for a, b in zip(shaped, messages, strict=True))
+
         estimates = [self._size(message) for message in messages]
+        # Only this outgoing copy sees the frames. Keep them out of history and the size cache.
+        pictures = self.outcomes.take_pictures() if self.outcomes else {}
+        if pictures:
+            frames = [
+                Content.from_data(*pictures.pop(part.call_id))
+                for message in messages
+                for part in message.contents
+                if part.type == "function_result" and part.call_id and part.call_id in pictures
+            ]
+            if frames:
+                attachment = Message(role="user", contents=frames)
+                messages = [*messages, attachment]
+                estimates.append(message_tokens(attachment))
         raw = (
             sum(estimates)
             + self._tool_size(tools)
             + text_tokens(len(str(options.get("instructions") or "")))
         )
         reserve = _int(options.get("max_tokens")) or self.options.output_tokens or _DEFAULT_RESERVE
-        # Spilled results are not a shortened request: only folding and fitting are.
-        changed = any(a is not b for a, b in zip(shaped, messages, strict=True))
 
         def prepare(refused: int | None) -> int:
             """MeteredModelClient.Prepare: fit to the context, or to 0.8 of a refused request."""

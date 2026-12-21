@@ -326,3 +326,53 @@ def _picture() -> bytes:
     output = BytesIO()
     Image.new("RGB", (2, 3), "blue").save(output, "PNG")
     return output.getvalue()
+
+
+@pytest.mark.parametrize("fast", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+def test_browser_and_desktop_tools_have_compatible_function_parameters(
+    fast: bool, stream: bool
+) -> None:
+    from test_sandbox_execution_postgres import ScriptedProvider
+
+    from drover.agents.governance import ToolDefinition, build_tools
+    from drover.catalog import builtins, model_name
+    from drover.policy import DEFAULT
+    from drover.providers.fixed import _responses_body
+    from drover.providers.openai_compatible import _request_body
+    from drover.sandboxes import sandbox_tools
+    from drover.worker.browser_pilot import browser_schema_for
+
+    catalog = {t.name: t for t in (*builtins(), *sandbox_tools(ScriptedProvider(), DEFAULT))}
+    browser = browser_schema_for(
+        catalog["local.browser"].inputSchema,
+        ("Mobile",),
+        catalog["local.pilot"].inputSchema,
+        fast_ready=fast,
+    )
+    definitions = [
+        ToolDefinition(
+            name,
+            model_name(name),
+            tool.description,
+            browser if name == "local.browser" else tool.inputSchema,
+        )
+        for name, tool in sorted(catalog.items())
+        if name.startswith(("computer.", "conversation.")) or name == "local.browser"
+    ]
+    body = _request_body(
+        "test", [], {"tools": build_tools(definitions)}, stream=stream, close_tool_objects=False
+    )
+    functions = [item["function"] for item in cast(list[dict[str, Any]], body["tools"])]
+    responses = _responses_body("test", [], {"tools": build_tools(definitions)}, stream=stream)
+    assert responses["tools"] == [{"type": "function", **function} for function in functions]
+    assert functions[10]["name"] == "conversation_show"
+    assert functions[11]["name"] == "local_browser"
+    for function in functions:
+        schema = function["parameters"]
+        assert schema["type"] == "object"
+        assert not {"oneOf", "allOf", "anyOf", "not"} & schema.keys(), function["name"]
+    assert functions[11]["parameters"] == browser
+    card = catalog["conversation.show"].inputSchema
+    assert "oneOf" in card
+    assert functions[10]["parameters"]["properties"] == card["properties"]

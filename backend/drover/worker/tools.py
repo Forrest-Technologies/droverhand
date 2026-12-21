@@ -25,6 +25,7 @@ from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
+from drover.connectors.browser import valid_command
 from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
@@ -271,6 +272,7 @@ class Governor:
         # starts, with the call's id.
         self.ruled: dict[str, RuleDecision] = {}
         # Browsers the run may use right now, and whether fast computer use is ready for them.
+        self.browser_vision = False
         self.browser_names: tuple[str, ...] = ()
         self.browser_pilot_ready = False
 
@@ -498,7 +500,7 @@ class Governor:
         )
 
     def _schema(self, grant: Grant) -> dict[str, object]:
-        if grant.tool.name != "local.browser":
+        if grant.remote_name or grant.tool.name != "local.browser":
             return grant.tool.inputSchema
         pilot = next(tool for tool in builtins() if tool.name == "local.pilot")
         return browser_schema_for(
@@ -506,6 +508,7 @@ class Governor:
             self.browser_names,
             pilot.inputSchema,
             fast_ready=self.browser_pilot_ready,
+            vision=self.browser_vision,
         )
 
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
@@ -755,6 +758,13 @@ class Governor:
         if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
             return verdict
         args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
+        if grant.tool.name == "local.browser" and args.get("action") != "pilot":
+            if not valid_command(args):
+                return ToolCallDecision(
+                    "refuse", "Check the browser action, tab and arguments.", {}
+                )
+            if args.get("action") == "screenshot" and not self.browser_vision:
+                return ToolCallDecision("refuse", "Use read for text and element references.", {})
         computer = await consent.resolve(
             work,
             self.claim.run,
@@ -1501,9 +1511,7 @@ class Governor:
         db = work.connection
         # RunGovernor.Run and CallServer: a result is redacted, by shape and of the run's key,
         # before it is stored, shown or handed back (session.Redactor.Redact).
-        result = ToolOutcome(
-            cast("JsonValue", redact_json(result.result, self.secrets)), result.is_error
-        )
+        result = replace(result, result=cast("JsonValue", redact_json(result.result, self.secrets)))
         if request.call_id in self.again:
             # A call run outside the model's turn (run again, or a delegation resumed) has its
             # result stored by itself (PostgresChatHistoryProvider.RunAgain). The framework hands

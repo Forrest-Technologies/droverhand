@@ -10,7 +10,9 @@ import asyncpg
 from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.connectors.broker import ConnectorBroker, JobResult
+from drover.connectors.browser import valid_command
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.files.model_images import fit_image
 
 _KINDS = {
     "local.browser": "browser",
@@ -54,6 +56,8 @@ class ConnectorCall:
     unattended: bool = False
     shared: bool = False
     wait_seconds: float = 120.0
+    root_thread: UUID | None = None
+    root_run: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +82,8 @@ class ConnectorExecution:
             call.arguments.get("action") == "pilot" or "plan" in call.arguments
         ):
             return self._error("Fast browser plans run on the server.")
+        if call.tool_name == "local.browser" and not valid_command(call.arguments):
+            return self._error("Check the browser action, tab and arguments.")
         kind = _KINDS.get(call.tool_name)
         if kind is None:
             return self._error("This is not a supported local computer call.")
@@ -105,6 +111,28 @@ class ConnectorExecution:
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
         self.answered = True
+        if (
+            call.tool_name == "local.browser"
+            and call.arguments.get("action") == "screenshot"
+            and not result.is_error
+        ):
+            fitted = await fit_image(result.picture) if result.picture else None
+            if not fitted:
+                return self._error(
+                    "No usable screenshot arrived. Use read on this tab.", computer.name
+                )
+            data, media, width, height = fitted
+            viewport = result.result if isinstance(result.result, dict) else {}
+            return ToolOutcome(
+                {
+                    "computer": computer.name,
+                    "width": width,
+                    "height": height,
+                    "cssWidth": viewport.get("cssWidth"),
+                    "cssHeight": viewport.get("cssHeight"),
+                },
+                picture=(data, media),
+            )
         return self._outcome(call.tool_name, computer, result)
 
     async def _choose(self, call: ConnectorCall) -> _Computer | str:
@@ -198,11 +226,15 @@ class ConnectorExecution:
             if arguments.get("action") == "pilot" or "plan" in arguments:
                 raise ValueError("A raw browser plan cannot be sent to a browser.")
             return {
-                **{key: value for key, value in arguments.items() if key != "plan"},
+                **{
+                    key: value
+                    for key, value in arguments.items()
+                    if key not in ("plan", "question")
+                },
                 "bot": computer.bot_name,
                 "botId": str(call.bot_id),
-                "conversation": str(call.thread_id),
-                "run": str(call.run_id),
+                "conversation": str(call.root_thread or call.thread_id),
+                "run": str(call.root_run or call.run_id),
             }
         if call.tool_name in _SCREEN_TOOLS:
             return {

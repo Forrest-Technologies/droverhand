@@ -54,6 +54,7 @@ from drover.providers.openai_compatible import (
     ModelInfo,
     OpenAICompatibleChatClient,
     ProviderError,
+    function_parameters,
 )
 from drover.providers.resilience import CircuitBreaker, breaker_for
 from drover.providers.transport import SecureTransport
@@ -629,7 +630,14 @@ def _responses_body(
         body["max_output_tokens"] = options["max_tokens"]
     tools = _function_tools(options)
     if tools:
-        body["tools"] = [{"type": "function", **tool["function"]} for tool in tools]
+        body["tools"] = [
+            {
+                "type": "function",
+                **tool["function"],
+                "parameters": function_parameters(tool["function"]["parameters"]),
+            }
+            for tool in tools
+        ]
     form = _responses_format(options.get("response_format"))
     if form is not None:
         body["text"] = {"format": form}

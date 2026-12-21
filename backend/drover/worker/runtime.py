@@ -325,6 +325,7 @@ class Runtime:
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
+                b.sandbox_settings->>'screenReader' AS screen_reader,
                 b.name AS bot_name,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
                 t.origin AS thread_origin,b.initiative_allowed,t.audience_user_id thread_audience,
                 b.status='active' AS bot_active,m.user_id IS NOT NULL AS visible,
@@ -530,13 +531,16 @@ class Runtime:
             )
             return opened
 
+        governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()
         if any(tool.name == CARD_MODEL_NAME and not tool.defined_by_server for tool in tools):
             # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(CARD_RUN_GUIDANCE)]))
-        if any(tool.name == "local_browser" for tool in tools):
+        if any(tool.name == "local_browser" and not tool.defined_by_server for tool in tools):
             guidance = BROWSER_RUN_GUIDANCE
+            if not governor.browser_vision:
+                guidance += " Screenshots are unavailable in this run. Use read with find."
             if governor.browser_pilot_ready:
                 guidance = f"{guidance}\n\n{BROWSER_PILOT_RUN_GUIDANCE}"
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))

@@ -240,7 +240,7 @@ class Remote:
         if tool.name in LOCAL:
             await c.lock(work)
             root = await work.connection.fetchrow(
-                """SELECT r.trigger,h.audience_user_id FROM runs r JOIN threads h ON h.id=r.thread_id
+                """SELECT r.trigger,r.thread_id,h.audience_user_id FROM runs r JOIN threads h ON h.id=r.thread_id
                    WHERE r.id=$1 AND r.principal_user_id=$2""",
                 c.root or c.run,
                 c.user,
@@ -268,6 +268,8 @@ class Remote:
                     c.attempt,
                     unattended=root["trigger"] != "message",
                     shared=root["audience_user_id"] != c.user,
+                    root_thread=root["thread_id"],
+                    root_run=c.root or c.run,
                 )
                 if tool.name == "local.pilot":
                     plan = await pilot.prepare(work, context, request.arguments)
@@ -288,6 +290,8 @@ class Remote:
                 request.arguments,
                 unattended=root["trigger"] != "message",
                 shared=root["audience_user_id"] != c.user,
+                root_thread=root["thread_id"],
+                root_run=c.root or c.run,
             )
 
             async def dispatch() -> ToolOutcome:
