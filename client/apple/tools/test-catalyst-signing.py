@@ -9,8 +9,10 @@ import shutil
 import sys
 import tarfile
 import unittest
+import uuid
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -78,6 +80,27 @@ class CatalystSigningTest(SigningCase):
         return [call for call in self.calls("xcrun") if call[:2] == ["notarytool", "submit"]]
 
     # Signing
+
+    def test_mac_push_checks_project_profile_and_signed_entitlement(self):
+        project = str(uuid.uuid4())
+        push = {"DROVER_APPLE_EXPO_PROJECT_ID": project, "DROVER_APPLE_APS_ENVIRONMENT": "production"}
+        key = "com.apple.developer.aps-environment"
+        with patch.dict("os.environ", push):
+            self.write_candidate()
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["DroverExpoProjectId"], project)
+        self.assert_not_signed("Expo project does not match")
+        self.write_profile(entitlements={"aps-environment": "production"})
+        self.assert_not_signed("production Mac push", **push)
+        self.write_profile(entitlements={key: "development"})
+        self.assert_not_signed("production Mac push", **push)
+        self.write_profile(entitlements={key: "production"})
+        self.assert_passes(self.sign(**push))
+        with tarfile.open(self.signed) as image:
+            with image.extractfile("./DroverHand.app/Contents/_CodeSignature/CodeResources") as seal:
+                entitlements = json.load(seal)["entitlements"]
+        self.assertEqual(entitlements[key], "production")
+        self.assertNotIn("aps-environment", entitlements)
 
     def test_signs_inside_out_with_the_hardened_runtime(self):
         self.assert_passes(self.sign())

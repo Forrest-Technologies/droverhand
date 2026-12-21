@@ -79,7 +79,7 @@ Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file>
 
 ### Push
 
-Push stays off until the repository variable `DROVER_APPLE_EXPO_PROJECT_ID` holds the Expo project UUID. Set it as a repository variable, because the unsigned build has no environment. The iOS profile must then carry production push, or signing stops. A malformed value fails the first job. The Expo project also needs an Apple push key for `ai.droverhand.client`.
+Push stays off until the repository variable `DROVER_APPLE_EXPO_PROJECT_ID` holds the Expo project UUID. Set it as a repository variable, because the unsigned build has no environment. The iOS profile must then carry production push, and the Developer ID profile must allow production `com.apple.developer.aps-environment` for Catalyst. Each signing job checks its own profile. A malformed value fails the first job. The Expo project also needs an Apple push key for `ai.droverhand.client`.
 
 ## Check it safely
 

@@ -28,7 +28,9 @@ The direct token exchange depends on the SDK wire format. Recheck it on SDK upgr
 
 - Simulator entitlements stay the Keychain group only. Adding `aps-environment` would change signing.
 - Device builds stay unsigned and carry no provisioning profile.
-- Mac Catalyst builds stay without push entitlements.
+- Mac Catalyst development builds stay without push entitlements. For a release, set both `DROVER_APPLE_EXPO_PROJECT_ID` and `DROVER_APPLE_APS_ENVIRONMENT=production` throughout packaging, signing and verification. Catalyst ignores the local TestFlight properties file. The Developer ID profile must authorize `com.apple.developer.aps-environment` in production. The app checks its signed entitlement at runtime.
+
+To verify a signed Mac build, use a server with `AllowExpoPush` enabled. Turn on notifications in Settings, allow the system request and trigger a notification from another session while the app is in the background. Check that tapping the notification refreshes the signed-in inbox. Repeat with the app closed. Turn notifications off and confirm that further pushes stop. Local run notices are separate.
 
 Until a later signed build carries the Push Notifications capability, `available` is false and permission is not requested. The app still builds and runs.
 

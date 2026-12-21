@@ -109,6 +109,6 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | None |  |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Implemented | Sample in an app | Sample in an app |
 | [See a live avatar during a call](../capabilities.md#callslive-avatar) | Implemented | Sample in an app | Sample in an app |
-| [Push on iPhone and Android through Expo](../capabilities.md#pushexpo) | Implemented | Offline tests | Offline tests |
+| [Push on iPhone, Mac and Android through Expo](../capabilities.md#pushexpo) | Implemented | Offline tests | Offline tests |
 | [iPhone and iPad app host](../capabilities.md#hostios) | Implemented | Sample in an app | Sample in an app |
 | [Keep a device session in protected storage](../capabilities.md#hostsecure-storage) | Implemented | Sample in an app | Sample in an app |
