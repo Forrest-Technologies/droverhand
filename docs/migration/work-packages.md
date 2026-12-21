@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. Wave 41 adds manual status refresh and Git access details. Continuous updates remain open.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The screens call sandboxTerminal and sandboxLiveScreen, which createApiTransport does not register yet. Browser checks used simulated streams. Real providers, devices and live transport remain open. This work is not in a published build.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): partial. Wave 41 adds lifecycle controls, commands and screen input. Wave 57 adds an interactive terminal and live screen with exclusive takeover, and falls back to commands and snapshots. The client registers sandboxLiveScreen. Terminal dispatch is pending. Browser checks used simulated streams. Real providers, devices and end-to-end streaming remain open. This work is not in a published build.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Wave 41 adds masked secret management. Verify secret rotation and binding with a real sandbox.
 
 Check before closing:
@@ -155,7 +155,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Wave 57 adds a live screen on waiting runs, with snapshot fallback. The screen calls sandboxLiveScreen, which createApiTransport does not register yet. Browser checks used a simulated stream. Exclusive control against a live sandbox, real providers and devices remain open. This work is not in a published build.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): partial. Wave 57 adds a live screen on waiting runs, with snapshot fallback. The signed-in client opens sandboxLiveScreen and waits for server readiness. Browser checks used a simulated stream. Exclusive control against a live sandbox, real providers and devices remain open. This work is not in a published build.
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. Missing at the Wave 38 baseline. Wave 37 has since merged. The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
 
 Check before closing:

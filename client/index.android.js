@@ -67,6 +67,7 @@ const request = createAndroidEntryTransport({
                   connect: createAndroidCallConnect(socketModule),
               })
             : undefined,
+    socket: socketModule,
 })
 configureTransport(request)
 if (live) {

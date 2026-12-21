@@ -25,11 +25,11 @@ The totals and machine-readable rows below retain the merged Wave 38 baseline. T
 
 | Inventory row | Branch behavior |
 | --- | --- |
-| `secondary.bot_sandbox_console` | Wave 57 adds an interactive terminal and a live screen with confirmed takeover and handback. Unsupported providers keep the command form and snapshot path. The screens call `sandboxTerminal` and `sandboxLiveScreen`. Those actions are not registered on `createApiTransport` yet, so a live host still fails closed for the streams. The [sandbox live sample](browser/sandboxLive.mjs) used simulated streams. |
+| `secondary.bot_sandbox_console` | Wave 57 adds an interactive terminal and a live screen with confirmed takeover and handback. Unsupported providers keep the command form and snapshot path. The screens call `sandboxTerminal` and `sandboxLiveScreen`. The signed-in client registers `sandboxLiveScreen`. Terminal dispatch is pending. The [sandbox live sample](browser/sandboxLive.mjs) used simulated streams. |
 
 Look rows for live avatar identity are unchanged. Wave 55 adds call renderers, which sit outside this editor audit. Appearance is not a bot-editor inventory row.
 
-These checks use offline tests and Chromium samples. Real sandbox providers, live avatar providers, physical devices and live screen transport remain unverified. Terminal client dispatch is still integrating.
+These checks use offline tests and Chromium samples. Real sandbox providers, live avatar providers, physical devices and end-to-end streaming remain unverified. A loopback WebSocket test checks PNG delivery and control. Terminal client dispatch is still integrating.
 
 ## 1. Totals
 
@@ -213,7 +213,7 @@ At Wave 38 develop `e499b2c`, Settings mounts [Bot defaults](src/BotDefaultsSett
 
 ### Waves 55–57 sandbox console
 
-On this branch, Crew opens [SandboxConsole](src/SandboxConsole.tsx) with [SandboxTerminal](src/SandboxTerminal.tsx) and [LiveSandboxScreen](src/LiveSandboxScreen.tsx). Waiting runs can open the same live screen and fall back to the snapshot. The Wave 38 machine-readable row stays `partial` because `sandboxTerminal` and `sandboxLiveScreen` are still unregistered, live transport is still integrating, and no real provider or device check is on record.
+On this branch, Crew opens [SandboxConsole](src/SandboxConsole.tsx) with [SandboxTerminal](src/SandboxTerminal.tsx) and [LiveSandboxScreen](src/LiveSandboxScreen.tsx). Waiting runs can open the same live screen and fall back to the snapshot. The Wave 38 machine-readable row stays `partial` while terminal dispatch and real provider and device checks remain open.
 
 ## 6. Verification limits
 

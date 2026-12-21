@@ -31,6 +31,7 @@ import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
 import { screenAccessActions } from './screenAccessHandlers.ts'
+import { sandboxLiveScreenActions } from './sandboxLiveScreenHandlers.ts'
 import { conversationModelActions } from './conversationModelHandlers.ts'
 import { threadActions } from './threadHandlers.ts'
 import { turnActions } from './turnActionHandlers.ts'
@@ -84,6 +85,7 @@ export const implementedActions = [
     ...runDetailActions,
     ...waitingResponseActions,
     ...screenAccessActions,
+    ...sandboxLiveScreenActions,
     ...conversationModelActions,
     ...threadActions,
     ...turnActions,
@@ -224,6 +226,7 @@ async function dispatch(
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
+        ...sandboxLiveScreenActions,
         ...sandboxManagementActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
@@ -298,6 +301,7 @@ async function dispatch(
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
     if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)
+    if (action === 'sandboxLiveScreen') return client.sandboxLiveScreen(args)
     if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
     if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (turnActions.some((name) => name === action)) return client.turnAction(action, args)

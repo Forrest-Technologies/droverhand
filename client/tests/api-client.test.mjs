@@ -497,6 +497,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botTransferActions,
         ...waitingResponseActions,
         ...screenAccessActions,
+        'sandboxLiveScreen',
         ...sandboxManagementActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
