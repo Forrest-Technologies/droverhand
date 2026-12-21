@@ -25,7 +25,7 @@ from drover.providers import (
     ProviderError,
 )
 from drover.providers.failures import ProviderFailure
-from drover.providers.fixed import plan_default_effort, plan_efforts
+from drover.providers.fixed import plan_default_effort
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
 from drover.providers.transport import SecureTransport
 from drover.signins.protocols import (
@@ -592,8 +592,7 @@ async def load_signed_in_provider(
             current.access_token,
         )
     if kind == "openai_signin":
-        facts = json.loads(row["model_facts"] or "{}")
-        default_effort = plan_default_effort(model, facts)
+        default_effort = plan_default_effort(model, json.loads(row["model_facts"] or "{}"))
         if current.details.get("flow") == "code":
             account = current.details.get("account_id")
             if account is None:
@@ -612,7 +611,6 @@ async def load_signed_in_provider(
                 },
                 plan="code",
                 default_effort=default_effort,
-                allowed_efforts=plan_efforts(facts),
             )
         return RenewingResponsesClient(
             token,
@@ -621,7 +619,6 @@ async def load_signed_in_provider(
             current.access_token,
             plan="browser",
             default_effort=default_effort,
-            allowed_efforts=plan_efforts(facts),
         )
     if kind == "anthropic_signin":
         settings = _runner_settings()

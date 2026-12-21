@@ -376,6 +376,18 @@ class Runtime:
             if not isinstance(price, dict):
                 raise TypeError("Invalid model price")
             capabilities = catalog_view.get("capabilities", {})
+            if config and config.openai_api and isinstance(capabilities, dict):
+                overrides = catalog_view.get("operatorSet")
+                if isinstance(overrides, list) and (
+                    "reasoningEfforts" in overrides
+                    or ("reasoning" in overrides and not capabilities.get("reasoning"))
+                ):
+                    config = replace(
+                        config,
+                        allowed_efforts=frozenset(
+                            level.lower() for level in capabilities["reasoningEfforts"]
+                        ),
+                    )
             model_reads_images = (
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )

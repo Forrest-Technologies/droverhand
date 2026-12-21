@@ -19,7 +19,6 @@ import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 
-from drover.agents.governance import ToolDefinition, build_tools
 from drover.agents.runtime import InferenceOptions
 from drover.providers import (
     AnthropicClient,
@@ -1264,93 +1263,143 @@ async def test_plan_retries_a_refused_level_with_a_distinct_default_once(
     assert retry == first
 
 
-@pytest.mark.parametrize("plan", ["code", "browser"])
-@pytest.mark.parametrize("hint", [True, False])
-async def test_plan_recovers_when_default_and_omission_are_both_invalid(
-    plan: Plan, hint: bool
+@pytest.mark.parametrize("compatible", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("chosen", [None, "none", "minimal", "high"])
+async def test_api_key_sol_uses_responses_with_explicit_supported_effort_and_tools(
+    monkeypatch: pytest.MonkeyPatch, compatible: bool, stream: bool, chosen: str | None
 ) -> None:
-    error = {"param": "reasoning_effort", "type": "invalid_request_error"}
-    if hint:
-        error["message"] = f"{_PRIVATE}. Supported values are: 'medium' and 'high'."
-    refusal = _Answer(400, {"error": error})
-    success = _Answer(
-        events=[
-            {"type": "response.output_text.delta", "delta": "ok"},
-            {"type": "response.completed", "response": {}},
-        ]
-    )
-    script = _Script([refusal] * (1 if hint else 2) + [success])
-    async with (
-        _server(script) as origin,
-        OpenAIResponsesClient(
-            SecureTransport(origin, allow_private_network=True),
-            "gpt-6.2-sol",
-            _KEY,
-            plan=plan,
-            default_effort="low",
-        ) as client,
-    ):
-        tools = build_tools(
-            [
-                ToolDefinition(
-                    "local.browser",
-                    "local_browser",
-                    "Use the browser",
-                    {"type": "object", "properties": {}},
-                )
+    from drover.agents.governance import ToolDefinition, build_tools
+    from drover.providers import ProviderClientFactory, ProviderConfig
+
+    success = (
+        _Answer(
+            events=[
+                {"type": "response.output_text.delta", "delta": "ok"},
+                {"type": "response.completed", "response": {}},
             ]
         )
-        for _ in range(2):
-            response = await client.get_response(
-                [Message(role="user", contents=[Content.from_text("Try now")])],
-                options=InferenceOptions(tools=tools),
+        if stream
+        else _Answer(
+            body={
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]
+            }
+        )
+    )
+    script = _Script([success])
+    async with _server(script) as origin:
+
+        def redirect(address: str, **kwargs: object) -> SecureTransport:
+            assert address.rstrip("/") == "https://api.openai.com/v1"
+            return SecureTransport(origin, allow_private_network=True)
+
+        monkeypatch.setattr("drover.providers.SecureTransport", redirect)
+        config = ProviderConfig(
+            "openai_compatible" if compatible else "openai",
+            "gpt-6.2-sol",
+            "https://api.openai.com/v1/" if compatible else None,
+            _KEY,
+        )
+        async with ProviderClientFactory.create(config) as client:
+            assert isinstance(client, OpenAIResponsesClient)
+            tools = build_tools(
+                [
+                    ToolDefinition(
+                        "local.browser",
+                        "local_browser",
+                        "Use the browser",
+                        {"type": "object", "properties": {}},
+                    )
+                ]
             )
-            assert response.text == "ok"
-    first, *intermediate, recovered, later = script.bodies
-    assert first.pop("reasoning") == {"summary": "auto", "effort": "low"}
-    assert first["tools"]
-    assert intermediate == ([] if hint else [first])
-    assert recovered == later == {**first, "reasoning": {"effort": "medium"}}
+            opts = InferenceOptions(tools=tools)
+            if chosen is not None:
+                opts["reasoning_effort"] = chosen
+            prompt = [Message(role="user", contents=[Content.from_text("Try now")])]
+            if stream:
+                replies = client.get_response(prompt, stream=True, options=opts)
+                assert "".join([update.text async for update in replies]) == "ok"
+            else:
+                assert (await client.get_response(prompt, options=opts)).text == "ok"
+    assert script.paths == ["/responses"]
+    (body,) = script.bodies
+    assert body["tools"][0]["name"] == "local_browser"
+    assert body["reasoning"]["effort"] == ("high" if chosen == "high" else "medium")
+    assert "reasoning_effort" not in body
 
 
-async def test_effort_exhaustion_reports_only_safe_attempts() -> None:
-    error = {"param": "reasoning_effort", "type": "invalid_request_error", "message": _PRIVATE}
-    script = _Script([_Answer(400, {"error": error})])
-    async with (
-        _server(script) as origin,
-        OpenAIResponsesClient(
-            SecureTransport(origin, allow_private_network=True),
-            "gpt-6.2-sol",
-            _KEY,
-            plan="code",
-            default_effort="low",
-        ) as client,
-    ):
-        with pytest.raises(ProviderFailure) as raised:
-            await _ask(client, stream=True)
-    assert len(script.bodies) == 3
-    assert "low, omitted, medium" in str(raised.value)
-    assert "device" in str(raised.value)
-    _clean(raised.value, _KEY, _PRIVATE)
+async def test_api_key_effort_rejection_uses_low_then_remembers_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from drover.providers import ProviderClientFactory, ProviderConfig
+
+    refusal = _Answer(
+        400,
+        {
+            "error": {
+                "type": "invalid_request_error",
+                "param": "reasoning_effort",
+                "message": _PRIVATE,
+            }
+        },
+    )
+    script = _Script(
+        [
+            refusal,
+            _Answer(
+                events=[
+                    {"type": "response.output_text.delta", "delta": "ok"},
+                    {"type": "response.completed", "response": {}},
+                ]
+            ),
+        ]
+    )
+    async with _server(script) as origin:
+        monkeypatch.setattr(
+            "drover.providers.SecureTransport",
+            lambda *a, **kw: SecureTransport(origin, allow_private_network=True),
+        )
+        async with ProviderClientFactory.create(
+            ProviderConfig("openai", "gpt-6.2-sol", api_key=_KEY)
+        ) as client:
+            assert isinstance(client, OpenAIResponsesClient)
+            assert await _ask(client, stream=True) == "ok"
+            assert await _ask(client, stream=True) == "ok"
+    first, retry, later = script.bodies
+    assert first.pop("reasoning")["effort"] == "medium"
+    assert retry == later == {**first, "reasoning": {"effort": "low"}}
 
 
-@pytest.mark.parametrize("hints", [[], ["medium", "high", _PRIVATE]])
-async def test_effort_recovery_never_overrides_effective_catalog(hints: list[str]) -> None:
-    error = {"param": "reasoning_effort", "supported_values": hints}
-    script = _Script([_Answer(400, {"error": error})])
-    async with (
-        _server(script) as origin,
-        OpenAIResponsesClient(
-            SecureTransport(origin, allow_private_network=True),
-            "gpt-6.2-sol",
-            _KEY,
-            plan="code",
-            default_effort="low",
-            allowed_efforts=frozenset({"low"}),
-        ) as client,
-    ):
-        with pytest.raises(ProviderFailure) as raised:
-            await _ask(client, stream=True)
-    assert len(script.bodies) == 2
-    assert "reasoning" not in script.bodies[-1]
-    _clean(raised.value, _PRIVATE)
+async def test_api_key_reports_rejected_levels_without_provider_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from drover.providers import ProviderClientFactory, ProviderConfig
+
+    script = _Script(
+        [
+            _Answer(
+                400,
+                {
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "reasoning_effort",
+                        "message": _PRIVATE,
+                    }
+                },
+            )
+        ]
+    )
+    async with _server(script) as origin:
+        monkeypatch.setattr(
+            "drover.providers.SecureTransport",
+            lambda *a, **kw: SecureTransport(origin, allow_private_network=True),
+        )
+        async with ProviderClientFactory.create(
+            ProviderConfig("openai", "gpt-6.2-sol", api_key=_KEY)
+        ) as client:
+            assert isinstance(client, OpenAIResponsesClient)
+            with pytest.raises(ProviderFailure) as raised:
+                await _ask(client, stream=True)
+    assert script.paths == ["/responses", "/responses"]
+    assert "medium, low" in str(raised.value)
+    _clean(raised.value, _PRIVATE, _KEY)

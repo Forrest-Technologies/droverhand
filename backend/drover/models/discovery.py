@@ -12,7 +12,12 @@ from drover.http import Problem
 from drover.models.catalog import project
 from drover.models.connections import _view, uses_sign_in
 from drover.policy import Policy
-from drover.providers import ProviderClientFactory, ProviderConfig, ProviderError
+from drover.providers import (
+    ProviderClientFactory,
+    ProviderConfig,
+    ProviderError,
+    openai_api_efforts,
+)
 from drover.signins import load_signed_in_provider
 from drover.spaces import require_space
 from drover.vault import Vault
@@ -140,7 +145,10 @@ def discovery_routes(
                     )
                 )
                 for model_info in models:
-                    if (levels := model_info.reasoning_efforts) is not None:
+                    levels = model_info.reasoning_efforts
+                    if config and config.openai_api:
+                        levels = openai_api_efforts(model_info.model_id) or levels
+                    if levels is not None:
                         detected[model_info.model_id] = {
                             "reasoning": bool(levels),
                             "reasoning_efforts": levels,
