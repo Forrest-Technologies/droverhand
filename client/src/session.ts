@@ -1,3 +1,4 @@
+import { registrationStatus, type PasswordChange, type PasswordReset, type Registration } from './accountAccess.ts'
 import type { SetupStatus } from './client.ts'
 import { cookieJar, type CookieJar } from './cookies.ts'
 import { ApiError, openHttp, sendHttp, type FetchLike, type HttpResult } from './http.ts'
@@ -253,9 +254,9 @@ export function createSession(options: ClientOptions) {
             fetch: fetchImpl,
             timeoutMs,
         })
-        for (const cookie of result.cookies) jar.store(current, cookie)
         if (!pin) changed(current)
         if (stamp) checkHold(stamp)
+        for (const cookie of result.cookies) jar.store(current, cookie)
         return result
     }
 
@@ -346,14 +347,16 @@ export function createSession(options: ClientOptions) {
     }
 
     /** Sends credentials to a route that answers with a signed-in session and its cookies. */
-    async function authenticate(path: '/api/sign-in' | '/api/setup', credentials: object): Promise<WireSession> {
+    async function authenticate(path: '/api/sign-in' | '/api/setup' | '/api/register', credentials: object): Promise<WireSession> {
         if (!origin) throw new Error('Choose a server first.')
         const current = origin
         authEpoch += 1
         const stamp = authEpoch
         await issue(current)
         changed(current)
-        const result = await raw('POST', current, path, credentials, true)
+        if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
+        const result = await raw('POST', current, path, credentials, true, false, true)
+        if (path === '/api/register' && result.status !== 201) throw new Error('Registration was not confirmed.')
         changed(current)
         if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
         const signed = readSession(result.value)
@@ -494,6 +497,60 @@ export function createSession(options: ClientOptions) {
                 if (error instanceof ApiError && error.status === 404) return { open: false, requiresCode: false }
                 throw error
             }
+        },
+        async registrationStatus(address: string) {
+            const target = allowedOrigin(address)
+            try {
+                const result = await sendHttp({
+                    origin: target, path: '/api/register', method: 'GET',
+                    credentials: 'omit', fetch: fetchImpl, timeoutMs,
+                })
+                if (result.status !== 200) throw new Error('Registration status was not confirmed.')
+                return registrationStatus(result.value)
+            } catch (error) {
+                if (error instanceof ApiError && error.status === 404) return null
+                throw error
+            }
+        },
+        async register(address: string, body: Registration) {
+            if (person) throw new Error('Sign out before registering.')
+            bindOrigin(address)
+            return authenticate('/api/register', body)
+        },
+        async resetPassword(address: string, body: PasswordReset) {
+            if (person) throw new Error('Sign out before resetting a password.')
+            bindOrigin(address)
+            if (!origin) throw new Error('Choose a server first.')
+            const current = origin
+            const stamp = ++authEpoch
+            await issue(current)
+            if (stamp !== authEpoch) throw new Error('The session changed.')
+            const result = await raw('POST', current, '/api/password-reset', body, true, false, true)
+            if (result.status !== 204 || stamp !== authEpoch) throw new Error('Reset was not confirmed.')
+            // The code has been consumed. Attempt one sign-in on the same origin.
+            return authenticate('/api/sign-in', { email: body.email, password: body.newPassword }).catch(() => null)
+        },
+        async changePassword(body: PasswordChange) {
+            if (!origin || !person || !spaceId) throw new Error('Sign in before changing your password.')
+            const current = origin
+            const stamp = holdNow()
+            try {
+                const result = await raw('POST', current, '/api/account/password', body, false, false, true)
+                if (result.status !== 204) throw new Error('Password change was not confirmed.')
+            } catch (error) {
+                checkHold(stamp)
+                throw error
+            }
+            // The new security stamp invalidates the old bearer and refresh ticket.
+            // Exchange the renewed cookie once, keeping it in memory if exchange fails.
+            if (options.mode === 'device') {
+                authEpoch++
+                const exchanged = await exchange(current)
+                checkHold(stamp)
+                if (exchanged) jar.clear(current)
+                person.sessionOnly = !exchanged || volatile.has(current)
+            }
+            return { sessionOnly: person.sessionOnly }
         },
         async signIn(email: string, password: string): Promise<WireSession> {
             if (!email.trim() || !password) throw new Error('Enter an email and a password.')

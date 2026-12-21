@@ -1,5 +1,6 @@
 import { answerBody, validId } from './agentCards.ts'
 import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
+import type { Registration, PasswordReset, PasswordChange } from './accountAccess.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
 import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
@@ -508,6 +509,14 @@ export function createDroverClient(options: DroverClientOptions) {
             return result
         },
         origin: () => session.address(),
+        registrationStatus: (address: string) => session.registrationStatus(address),
+        register: (address: string, body: Registration) => enter(() => session.register(address, body)),
+        async resetPassword(address: string, body: PasswordReset) {
+            const signed = await session.resetPassword(address, body)
+            if (signed && push) await push.sync().catch(() => {})
+            return signed ? projectPerson(signed) : null
+        },
+        changePassword: (body: PasswordChange) => session.changePassword(body),
         setupStatus: (address: string) => session.setupStatus(address),
         signIn: (email: string, password: string) => enter(() => session.signIn(email, password)),
         createFirstAccount: (email: string, displayName: string, password: string, setupCode: string | null) =>

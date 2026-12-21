@@ -41,6 +41,7 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import Connections from './Connections'
 import Computers from './Computers'
+import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
@@ -74,6 +75,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
     const [space, setSpace] = useState<Space>()
+    const [passwordReset, setPasswordReset] = useState(false)
     const [setup, setSetup] = useState<SetupStatus>()
     async function checkSetup(server: string, manual: boolean) {
         setBusy(true)
@@ -89,7 +91,8 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
             setBusy(false)
         }
     }
-    function enter(account: Person) {
+    function enter(account: Person, reset = false) {
+        setPasswordReset(reset)
         setPerson(account)
         setSpace(account.spaces[0])
         setError('')
@@ -110,8 +113,9 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
             .catch((e) => setError(failure(e)))
             .finally(() => setBusy(false))
     }, [])
-    async function logout() {
+    async function logout(message = '') {
         await call('logout')
+        setError(message)
         setSetup(closedSetup)
         setSpace(undefined)
         setPerson(undefined)
@@ -123,7 +127,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         <ThemedWorkspace
             key={JSON.stringify([address, person.account, space.id])}
             firstRun={!!setup?.open && space === person.spaces[0]}
-            {...{ space, person, setSpace, logout, address, catalog, scheme }}
+            {...{ space, person, setSpace, logout, address, catalog, scheme, passwordReset, setPasswordReset }}
         />
     )
     return (
@@ -180,7 +184,7 @@ function Login({
     checkSetup?: () => void
     address: string
     setAddress: (t: string) => void
-    enter: (p: Person) => void
+    enter: (p: Person, reset?: boolean) => void
     error: string
     setError: (s: string) => void
 }) {
@@ -194,6 +198,27 @@ function Login({
     const [email, setEmail] = useState(''),
         [password, setPassword] = useState(''),
         [busy, setBusy] = useState(false)
+    const [entry, setEntry] = useState<AccountEntry>()
+    const [editingServer, setEditingServer] = useState(false)
+    const [notice, setNotice] = useState('')
+    if (entry) return (
+        <AccountForm {...entry} initialEmail={email} enter={enter} back={(resetEmail) => {
+            if (resetEmail) {
+                setEmail(resetEmail)
+                setNotice('Password changed. Sign in with your new password.')
+            }
+            setEntry(undefined)
+        }} />
+    )
+    const options = (
+        <AccountOptions address={address} editing={editingServer} disabled={busy} open={next => {
+            setPassword('')
+            setError('')
+            setNotice('')
+            setAddress(next.server)
+            setEntry(next)
+        }} />
+    )
     const ok = !!address.trim() && !!email.trim() && !!password && !busy
     // Focus can precede the keyboard resizing the safe area, or follow it via Next.
     function revealSubmit() {
@@ -201,6 +226,7 @@ function Login({
     }
     async function login() {
         if (!ok) return
+        setNotice('')
         setError('')
         setBusy(true)
         try {
@@ -270,6 +296,8 @@ function Login({
                                 autoCorrect={false}
                                 autoCapitalize="none"
                                 value={address}
+                                onFocus={() => setEditingServer(true)}
+                                onBlur={() => setEditingServer(false)}
                                 onChangeText={setAddress}
                                 editable={!busy}
                             />
@@ -282,6 +310,8 @@ function Login({
                             press={checkSetup}
                         />
                     )}
+                    {short && options}
+                    {!!notice && <View accessibilityLiveRegion="polite"><T color={c.success}>{notice}</T></View>}
                     <View style={{ gap: 6 }}>
                         <T kind="name">Email</T>
                         <Input
@@ -321,6 +351,7 @@ function Login({
                         disabled={!ok}
                         press={login}
                     />
+                    {!short && options}
                     <T kind="sub" center color={c.sub}>
                         Only sign in to a server you trust.
                     </T>
@@ -335,7 +366,9 @@ type WorkspaceProps = {
     person: Person
     space: Space
     setSpace: (v: Space) => void
-    logout: () => Promise<void>
+    logout: (message?: string) => Promise<void>
+    passwordReset: boolean
+    setPasswordReset: (value: boolean) => void
     address: string
 }
 function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
@@ -369,7 +402,7 @@ function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
     )
 }
 
-function Workspace({ firstRun, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
+function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
     request: Request
     styles: ReturnType<typeof useAppearance>
 }) {
@@ -788,6 +821,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
             <T one kind="mono">
                 {address}
             </T>
+            <ChangePassword request={request} account={person.account} logout={logout} />
             <T kind="name">Current space</T>
             {person.spaces.map((v) => (
                 <Row
@@ -861,6 +895,12 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                     <View style={s.fill}>
                         {loading && <ActivityIndicator accessibilityLabel="Loading" color={c.intent} />}
                         {!!error && <Problem text={error} />}
+                        {passwordReset && (
+                            <View style={s.row} accessibilityLiveRegion="polite">
+                                <View style={s.fill}><T center color={c.success}>Password changed.</T></View>
+                                <Button title="Dismiss password confirmation" icon="×" press={() => setPasswordReset(false)} />
+                            </View>
+                        )}
                         {warn && !creating && (
                             <View
                                 style={[

@@ -1,4 +1,5 @@
 import { sandboxManagementActions } from './sandboxManagementHandlers.ts'
+import { accountProblem, passwordChange, passwordReset, registration } from './accountAccess.ts'
 import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
@@ -106,6 +107,10 @@ export const implementedActions = [
     ...chatAttachmentActions,
     'bots',
     'createFirstAccount',
+    'registrationStatus',
+    'register',
+    'resetPassword',
+    'changePassword',
     'draft',
     'history',
     'inbox',
@@ -168,6 +173,13 @@ async function dispatch(
         await client.bindForAuth(address, email)
         return client.signIn(email, password)
     }
+    if (action === 'registrationStatus' || action === 'register' || action === 'resetPassword') {
+        const server = text(args, 'server', 'Choose a server first.')
+        const result = action === 'registrationStatus' ? client.registrationStatus(server)
+            : action === 'register' ? client.register(server, registration(args))
+            : client.resetPassword(server, passwordReset(args))
+        return result.catch(error => { throw accountProblem(action, error) })
+    }
     if (action === 'setupStatus') return client.setupStatus(text(args, 'server', 'Choose a server first.'))
     if (action === 'createFirstAccount') {
         const server = text(args, 'server', 'Choose a server first.')
@@ -226,6 +238,7 @@ async function dispatch(
         'deviceTheme',
         'spaceFallbacks',
         'saveSpaceFallbacks',
+        'changePassword',
     ]
     const richChat = (action === 'send' && 'answer' in args) ||
         ((action === 'history' || action === 'activity') && args.delegated === true)
@@ -237,6 +250,9 @@ async function dispatch(
     }
     if (action === 'spaceStatus') return client.systemStatus(action, args)
     scope(client, args)
+    if (action === 'changePassword') {
+        return client.changePassword(passwordChange(args)).catch(error => { throw accountProblem(action, error) })
+    }
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
