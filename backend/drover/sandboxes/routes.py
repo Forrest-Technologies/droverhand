@@ -20,6 +20,7 @@ from drover.sandboxes.contracts import (
 from drover.sandboxes.holds import HOLDS
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.sandboxes.sizes import can_set_size, limit_or_none, offered_sizes
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -77,31 +78,9 @@ def sandbox_routes(
             if (capabilities is None or network in capabilities.networks)
             and (network != "open" or policy.enabled("AllowOpenSandboxNetwork"))
         ]
-        max_cpu = _limit_or_none(policy.values["MaxSandboxCpu"])
-        max_memory = _limit_or_none(policy.values["MaxSandboxMemoryMb"])
-        sizes = []
-        if capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create):
-            for name, label, cpu, memory in (
-                ("small", "Small", 1, 1024),
-                ("standard", "Standard", 2, 2048),
-                ("large", "Large", 4, 8192),
-            ):
-                if (max_cpu is None or cpu <= max_cpu) and (
-                    max_memory is None or memory <= max_memory
-                ):
-                    parts = []
-                    if capabilities.cpu_at_create:
-                        parts.append("1 core" if cpu == 1 else f"{cpu} cores")
-                    if capabilities.memory_at_create:
-                        parts.append(f"{memory // 1024} GB")
-                    sizes.append(
-                        {
-                            "name": name,
-                            "label": f"{label} ({', '.join(parts)})",
-                            "cpu": cpu,
-                            "memoryMb": memory if capabilities.memory_at_create else None,
-                        }
-                    )
+        max_cpu = limit_or_none(policy.values["MaxSandboxCpu"])
+        max_memory = limit_or_none(policy.values["MaxSandboxMemoryMb"])
+        sizes = offered_sizes(capabilities, policy)
         return {
             "available": provider is not None,
             "openNetwork": "open" in networks,
@@ -115,9 +94,7 @@ def sandbox_routes(
             "sizes": sizes,
             "maxCpu": max_cpu,
             "maxMemoryMb": max_memory,
-            "customSize": bool(
-                capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create)
-            ),
+            "customSize": can_set_size(capabilities),
         }
 
     @router.get("")
@@ -224,10 +201,6 @@ def sandbox_routes(
         )
 
     return router
-
-
-def _limit_or_none(value: str) -> int | None:
-    return None if value == "No limit" else int(value)
 
 
 def _problem(error: SandboxRefusal) -> Problem:

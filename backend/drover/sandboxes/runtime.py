@@ -1298,7 +1298,11 @@ class SandboxRuntime:
             1, min(idle_minutes, _limit(self._policy.values["MaxSandboxIdleMinutes"]))
         )
         cpu = settings.get("cpu") if provider.capabilities.cpu_at_create else None
-        memory = settings.get("memoryMb") if provider.capabilities.memory_at_create else None
+        memory = (
+            settings.get("memoryMb", settings.get("memory_mb"))
+            if provider.capabilities.memory_at_create
+            else None
+        )
         size = settings.get("size")
         named = {
             "small": (1, 1024),
