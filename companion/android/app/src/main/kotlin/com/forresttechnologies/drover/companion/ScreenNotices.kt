@@ -20,6 +20,10 @@ class ScreenActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             ScreenNotices.ACTION_PAUSE -> CompanionRuntime.setPaused(true)
             ScreenNotices.ACTION_RESUME -> CompanionRuntime.setPaused(false)
+            ScreenNotices.ACTION_DISMISS -> {
+                val id = intent.getStringExtra(ScreenNotices.EXTRA_CONVERSATION_ID) ?: return
+                ScreenNotices.dismiss(id)
+            }
             ScreenNotices.ACTION_CONSENT_ALLOW -> {
                 val id = intent.getStringExtra(ScreenNotices.EXTRA_CONVERSATION_ID) ?: return
                 ScreenNotices.resolveConsent(context, id, allowed = true)
@@ -41,9 +45,11 @@ object ScreenNotices {
     private const val CHANNEL_CONSENT = "drover_companion_consent"
     private const val NOTIFICATION_STATUS_ID = 4101
     private const val NOTIFICATION_CONSENT_ID = 4102
+    private const val NOTIFICATION_RESUME_ID = 4103
 
     const val ACTION_PAUSE = "com.forresttechnologies.drover.companion.ACTION_PAUSE"
     const val ACTION_RESUME = "com.forresttechnologies.drover.companion.ACTION_RESUME"
+    const val ACTION_DISMISS = "com.forresttechnologies.drover.companion.ACTION_DISMISS"
     const val ACTION_CONSENT_ALLOW = "com.forresttechnologies.drover.companion.ACTION_CONSENT_ALLOW"
     const val ACTION_CONSENT_DENY = "com.forresttechnologies.drover.companion.ACTION_CONSENT_DENY"
     const val EXTRA_CONVERSATION_ID = "conversation_id"
@@ -83,11 +89,16 @@ object ScreenNotices {
         }
         val status = manager.getNotificationChannel(CHANNEL_STATUS)?.importance
         val consent = manager.getNotificationChannel(CHANNEL_CONSENT)?.importance
-        return status != NotificationManager.IMPORTANCE_NONE &&
-            consent != NotificationManager.IMPORTANCE_NONE
+        return status != null && status != NotificationManager.IMPORTANCE_NONE &&
+            consent != null && consent != NotificationManager.IMPORTANCE_NONE
     }
 
-    fun showStatus(context: Context, paused: Boolean, activeLabel: String?) {
+    fun showStatus(
+        context: Context,
+        paused: Boolean,
+        activeLabel: String?,
+        requestedWhilePaused: Boolean = false,
+    ) {
         ensureChannels(context)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val openIntent = PendingIntent.getActivity(
@@ -109,7 +120,12 @@ object ScreenNotices {
             !activeLabel.isNullOrBlank() -> activeLabel
             else -> "Bots you allow can use this screen."
         }
-        val notification: Notification = NotificationCompat.Builder(context, CHANNEL_STATUS)
+        val reminder = paused && requestedWhilePaused
+        val channel = if (reminder) CHANNEL_CONSENT else CHANNEL_STATUS
+        val notification: Notification = NotificationCompat.Builder(context, channel)
+            .apply {
+                if (reminder) setContentText("A bot requested access. Resume, then ask it to try again.")
+            }
             .setSmallIcon(R.drawable.droverhand_monochrome)
             .setContentTitle(title)
             .setContentIntent(openIntent)
@@ -117,13 +133,17 @@ object ScreenNotices {
             .setOnlyAlertOnce(true)
             .addAction(0, if (paused) "Resume" else "Stop", actionIntent)
             .build()
-        manager.notify(NOTIFICATION_STATUS_ID, notification)
+        manager.cancel(if (reminder) NOTIFICATION_STATUS_ID else NOTIFICATION_RESUME_ID)
+        manager.notify(if (reminder) NOTIFICATION_RESUME_ID else NOTIFICATION_STATUS_ID, notification)
     }
 
     fun clearStatus(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.cancel(NOTIFICATION_STATUS_ID)
+        manager.cancel(NOTIFICATION_RESUME_ID)
     }
+
+    fun decision(conversationId: String): Boolean? = decisions[conversationId]
 
     suspend fun requestConsent(
         context: Context,
@@ -131,46 +151,59 @@ object ScreenNotices {
         botName: String,
         phoneName: String,
     ): Boolean {
-        val key = conversationId.ifBlank { "default" }
-        decisions[key]?.let { return it }
-
-        val deferred = pending.computeIfAbsent(key) { CompletableDeferred() }
+        if (conversationId.isBlank()) return false
+        decisions[conversationId]?.let { return it }
         ensureChannels(context)
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager != null) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val deferred = CompletableDeferred<Boolean>()
+        if (pending.putIfAbsent(conversationId, deferred) != null) return false
+        return try {
             val allowIntent = PendingIntent.getBroadcast(
                 context,
                 10,
                 Intent(context, ScreenActionReceiver::class.java)
                     .setAction(ACTION_CONSENT_ALLOW)
-                    .putExtra(EXTRA_CONVERSATION_ID, key),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    .putExtra(EXTRA_CONVERSATION_ID, conversationId),
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val denyIntent = PendingIntent.getBroadcast(
                 context,
                 11,
                 Intent(context, ScreenActionReceiver::class.java)
                     .setAction(ACTION_CONSENT_DENY)
-                    .putExtra(EXTRA_CONVERSATION_ID, key),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    .putExtra(EXTRA_CONVERSATION_ID, conversationId),
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val dismissIntent = PendingIntent.getBroadcast(
+                context,
+                12,
+                Intent(context, ScreenActionReceiver::class.java)
+                    .setAction(ACTION_DISMISS)
+                    .putExtra(EXTRA_CONVERSATION_ID, conversationId),
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val notice = NotificationCompat.Builder(context, CHANNEL_CONSENT)
                 .setSmallIcon(R.drawable.droverhand_monochrome)
                 .setContentTitle("$botName needs your yes to use $phoneName.")
                 .setContentText("Allow lasts for this conversation. Don't allow stops it.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setAutoCancel(true)
+                .setDeleteIntent(dismissIntent)
+                .setTimeoutAfter(60_000L)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .addAction(0, "Allow", allowIntent)
                 .addAction(0, "Don't allow", denyIntent)
                 .build()
             manager.notify(NOTIFICATION_CONSENT_ID, notice)
-        }
-        return try {
             withTimeoutOrNull(60_000L) { deferred.await() } ?: false
         } finally {
-            pending.remove(key)
-            manager?.cancel(NOTIFICATION_CONSENT_ID)
+            pending.remove(conversationId, deferred)
+            manager.cancel(NOTIFICATION_CONSENT_ID)
         }
+    }
+
+    fun dismiss(conversationId: String) {
+        // Swiping away a request declines this action only. A later action can ask again.
+        pending.remove(conversationId)?.complete(false)
     }
 
     fun resolveConsent(context: Context, conversationId: String, allowed: Boolean) {

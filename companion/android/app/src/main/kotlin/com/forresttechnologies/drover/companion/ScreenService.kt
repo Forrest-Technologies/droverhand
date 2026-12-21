@@ -33,7 +33,7 @@ class ScreenService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        CompanionRuntime.setPaused(true)
+        CompanionRuntime.onScreenInterrupted()
     }
 
     override fun onDestroy() {
@@ -48,7 +48,9 @@ class ScreenService : AccessibilityService() {
         val view = View(this).apply {
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_OUTSIDE && isPhysicalTouch(event)) {
-                    CompanionRuntime.onPhysicalTouchDetected()
+                    CompanionRuntime.onPhysicalTouchDetected {
+                        runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                    }
                 }
                 false
             }
@@ -83,11 +85,11 @@ class ScreenService : AccessibilityService() {
     }
 
     private fun isPhysicalTouch(event: MotionEvent): Boolean {
+        if (event.deviceId <= 0) return false
         val device = InputDevice.getDevice(event.deviceId) ?: return false
         if (device.isVirtual) return false
-        val sources = event.source
-        return (sources and InputDevice.SOURCE_TOUCHSCREEN) != 0 ||
-            (sources and InputDevice.SOURCE_STYLUS) != 0
+        return event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) ||
+            event.isFromSource(InputDevice.SOURCE_STYLUS)
     }
 
     companion object {

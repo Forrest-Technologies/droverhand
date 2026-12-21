@@ -70,6 +70,20 @@ data class PhoneSettings(
     )
 }
 
+/** Only a touch during control can take the phone back. Unknown foregrounds fail safe. */
+fun PhoneSettings.shouldPauseForTouch(
+    controlling: Boolean,
+    consentPending: Boolean,
+    foregroundPackage: () -> String?,
+): Boolean {
+    if (!pauseOnTouch || paused || !controlling || consentPending) return false
+    val foreground = foregroundPackage()
+    return when (ScreenLimits.limitFor(foreground)) {
+        ScreenAppLimit.SYSTEM, ScreenAppLimit.ITSELF -> false
+        else -> true
+    }
+}
+
 object PhoneKeys {
     val supportedKeys: Set<String> = setOf(
         "enter",
@@ -92,7 +106,11 @@ object PhoneKeys {
                 ConnectorRefusedException("A phone has no key combination like that. Send one key at a time."),
             )
         }
-        val key = if (cleaned[0] == "home") "super" else cleaned[0]
+        val key = when (cleaned.single()) {
+            "home" -> "super"
+            "esc" -> "escape"
+            else -> cleaned.single()
+        }
         if (key !in supportedKeys) {
             return Result.failure(
                 ConnectorRefusedException(
@@ -223,6 +241,7 @@ object CompanionUpdates {
         val draft: Boolean,
         val prerelease: Boolean,
         val assetNames: List<String>,
+        val title: String? = null,
     )
 
     private val semverPattern = Regex("^(?:android-)?v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
@@ -230,11 +249,18 @@ object CompanionUpdates {
     /**
      * Pick the first published release that carries the companion APK and is newer
      * than the installed build. Drafts are ignored; a prerelease is allowed only on
-     * the android-v preview channel.
+     * the companion and android-v preview channels.
      */
     fun select(releases: List<Release>, currentVersion: String): UpdateAvailable? {
         for (release in releases) {
             if (release.draft) continue
+            if (release.tag == "companion" && ASSET_NAME in release.assetNames) {
+                val version = release.title?.removePrefix("DroverHand Companion ") ?: continue
+                if (compareVersions(version, currentVersion) > 0) {
+                    return UpdateAvailable(version, "https://github.com/$REPOSITORY/releases/download/companion/$ASSET_NAME")
+                }
+                continue
+            }
             if (release.prerelease && !release.tag.startsWith("android-v")) continue
             if (ASSET_NAME !in release.assetNames) continue
             if (compareVersions(release.tag, currentVersion) <= 0) break

@@ -133,7 +133,23 @@ class ConnectorExecution:
                 },
                 picture=(data, media),
             )
-        return self._outcome(call.tool_name, computer, result)
+        outcome = self._outcome(call.tool_name, computer, result)
+        if (
+            call.tool_name == "local.look"
+            and call.arguments.get("treeOnly") is not True
+            and not result.is_error
+            and result.picture
+        ):
+            # Keep pixels out of JSON and preserve the coordinate system of the phone.
+            fitted = await fit_image(result.picture)
+            if fitted and isinstance(result.result, dict):
+                data, media, width, height = fitted
+                if (width, height) == (result.result.get("width"), result.result.get("height")):
+                    return ToolOutcome(outcome.result, picture=(data, media))
+            return self._error(
+                "The screen picture was invalid. Read the window again.", computer.name
+            )
+        return outcome
 
     async def _choose(self, call: ConnectorCall) -> _Computer | str:
         async with TenantScope(

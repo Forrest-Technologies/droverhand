@@ -269,7 +269,7 @@ private fun StatusHero(
             badge = "Waiting",
             color = colors.warn,
             title = "A bot is asking to use this screen",
-            detail = "Allow or don't allow in the notification. Touch the screen or pause to stop.",
+            detail = "Expand the permission notification and choose Allow or Don't allow. Pause cancels the request.",
             live = false,
             action = { onTogglePause(true) },
             actionLabel = "Pause",
@@ -287,7 +287,7 @@ private fun StatusHero(
             badge = "Live",
             color = colors.ion,
             title = "A bot is using this screen",
-            detail = "Touch the screen or pause to stop the current action.",
+            detail = "Pause to stop the current action.",
             live = true,
             action = { onTogglePause(true) },
             actionLabel = "Pause",
@@ -541,7 +541,7 @@ private fun SafeguardsSection(
             CompanionDivider()
             SwitchRow(
                 title = "Pause when I touch the screen",
-                detail = "A physical touch stops the current bot action. Stop in the notification always works.",
+                detail = "Touching the app a bot is using pauses access. You can still chat and answer permission requests.",
                 checked = settings.pauseOnTouch,
                 onCheckedChange = { pause -> onUpdateSettings { it.copy(pauseOnTouch = pause) } },
             )
