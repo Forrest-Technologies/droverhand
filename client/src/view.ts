@@ -1,3 +1,5 @@
+import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
+import { readCard, validId } from './agentCards.ts'
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
 import {
     readOutreachCard,
@@ -79,8 +81,21 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     else if (event.type === 'tool.started') tool.state = 'running'
     else if (event.type === 'tool.approved') tool.state = 'approved'
     else if (event.type === 'tool.denied') tool.state = 'denied'
-    else if (event.type === 'tool.completed' && typeof data.outcome === 'string') tool.state = data.outcome
-    else return 'cursor'
+    else if (event.type === 'delegation.started' && isHandoff(tool.toolName)) {
+        const target = workTarget(data.childRunId, data.childBotId, data.childThreadId)
+        const work = outgoing(tool.arguments, undefined, 'running')
+        if (!work || !target || (work.bot && work.bot !== target.bot)) return 'cursor'
+        tool.handoff = { ...work, target }
+    } else if (event.type === 'delegation.completed' && tool.handoff?.target &&
+        tool.handoff.target.run === data.childRunId && tool.handoff.target.bot === data.childBotId) {
+        tool.handoff = { ...tool.handoff, outcome: data.outcome === 'completed' ? 'done' :
+            data.outcome === 'cancelled' ? 'stopped' : 'failed',
+            answer: typeof data.summary === 'string' ? data.summary : undefined }
+    } else if (event.type === 'tool.completed' && typeof data.outcome === 'string') {
+        tool.state = data.outcome
+        if (isCard(tool.toolName) && validId(toolId) && tool.state === 'completed' && data.isError === false)
+            tool.card = readCard(toolId, data.preview)
+    } else return 'cursor'
     return 'view'
 }
 
@@ -168,6 +183,10 @@ export function projectMessage(value: unknown, userId: string): Message {
         edited: record.edited === true,
         scheduled: typeof record.scheduleId === 'string',
     }
+    if (message.role === 'user') {
+        const answered = answerId(parts)
+        if (answered) message.answerTo = answered
+    }
     if (typeof record.runId === 'string') message.runId = record.runId
     if (typeof record.model === 'string') message.model = record.model
     if (typeof record.steerableRunId === 'string') message.steerableRunId = record.steerableRunId
@@ -196,6 +215,7 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
         hasEarlier: record.hasEarlier === true,
         messages: record.messages.map((item) => projectMessage(item, userId)),
     }
+    attachCards(thread, history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
 }

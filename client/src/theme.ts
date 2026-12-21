@@ -62,3 +62,12 @@ export const documentSurface = { backgroundColor: day.light.color['bg-1'], heigh
 
 export const Theme = createContext<Colors>(palette(initial, [], false))
 export const useTheme = () => useContext(Theme)
+
+export const cardLayout = {
+    space: 8,
+    fieldWidth: 144,
+    mark: 18,
+    radius: 6,
+    line: 1,
+    focus: 2,
+}

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import test from 'node:test'
+import { answerBody, prepareAnswer, readCard } from '../src/agentCards.ts'
+import { answerState, checkWork } from '../src/richHistory.ts'
+import { readActivity } from '../src/runDetail.ts'
+import { activityOf, applyRunEvent, liveRun, projectHistory } from '../src/view.ts'
+
+const thread = { id: randomUUID(), botId: randomUUID(), isMain: true }
+const principal = randomUUID()
+const call = randomUUID()
+const runId = randomUUID()
+const sibling = randomUUID()
+const spec = { kind: 'choices', title: 'Review what?', choices: ['Budget', 'Agenda'], multiple: true }
+const parse = value => readCard(call, JSON.stringify(value)).content
+const message = (role, parts, extra) => ({
+    id: randomUUID(), threadId: thread.id, runId, role, position: 1,
+    runPrincipalUserId: principal, createdAt: '2026-12-20T12:00:00Z', parts, ...extra,
+})
+const source = id => ({ kind: 'tool_call', toolCallId: id, toolName: 'conversation_show',
+    arguments: JSON.stringify({ ...spec, title: 'Never draw arguments' }) })
+const result = id => ({ kind: 'tool_result', toolCallId: id, result: JSON.stringify(spec), isError: false })
+const history = (messages, user = principal) => projectHistory(thread, { messages }, user).messages
+
+test('only matched stored cards are interactive, including a sibling from the same run', () => {
+    const rows = [
+        message('assistant', [source(call), source(sibling), { kind: 'tool_call', toolName: 'other' }]),
+        message('tool', [result(sibling), result(call)]),
+        message('user', [{ kind: 'text', text: 'Budget' }, { kind: 'answer', answer: { toolCallId: call } }]),
+    ]
+    const messages = history(rows)
+    const first = messages[0]
+    const [answered, waiting] = first.cards
+    assert.equal(answered.title, spec.title)
+    assert.deepEqual(first.tools, ['other'])
+    assert.equal(answerState(messages, first, answered, false), 'Answered')
+    assert.equal(answerState(messages, first, waiting, false), undefined)
+    assert.match(answerState(messages, first, waiting, true), /latest/)
+    const other = history(rows, randomUUID())
+    assert.equal(answerState(other, other[0], waiting, false), 'Read only')
+    messages.push(message('user', [{ kind: 'text', text: 'Continue' }]))
+    assert.equal(answerState(messages, first, waiting, false), 'Conversation moved on')
+})
+
+test('unrelated, duplicate, withheld, failed and cross-thread results cannot manufacture cards', () => {
+    const asked = message('assistant', [source(call)])
+    const shown = message('tool', [result(call)])
+    for (const row of [{ ...shown, runId: randomUUID() }, { ...shown, withheld: true },
+        { ...shown, parts: [result(sibling)] }, { ...shown, parts: [result(call), result(call)] },
+        { ...shown, role: 'user' }])
+        assert.equal(history([asked, row])[0].cards, undefined)
+    const failed = { ...shown, parts: [{ ...result(call), isError: true }] }
+    assert.equal(history([asked, failed])[0].cards[0].content.kind, 'fallback')
+    assert.throws(() => history([asked, { ...shown, threadId: randomUUID() }]), /conversation changed/)
+    assert.equal(history([{ ...asked, withheld: true }, shown])[0].cards, undefined)
+    const voice = history([{ ...asked, runId: null }, { ...shown, runId: null }])
+    assert.equal(answerState(voice, voice[0], voice[0].cards[0], false), 'Read only')
+})
+
+test('board links show a real HTTPS destination, never credentials, schemes or disguised hosts', () => {
+    const bad = ['https://name@other.test', 'https://good.test\\@other.test', 'javascript:alert(1)',
+        'https://good.test%40other.test', 'https://good.test:0', 'https://other.test/\u202e', 'http://other.test']
+    const board = parse({ kind: 'board', title: 'Review', figures: [{ label: 'Left', value: '1' }],
+        rows: [...bad, 'https://example.test/info'].map(link => ({ label: 'Address', link })) })
+    assert.equal(board.kind, 'board')
+    assert.ok(board.rows.slice(0, -1).every(row => !row.link))
+    assert.equal(board.rows.at(-1).link.site, 'example.test')
+    assert.equal(parse({ kind: 'checklist', title: 'Review', items: [{ state: 'doing', label: 'Plan' }] }).kind, 'checklist')
+    assert.equal(parse({ kind: 'table', title: 'Totals', columns: ['Count'], rows: [['1']] }).kind, 'table')
+})
+
+test('invalid or unfamiliar cards fall back to plain text without exposing arbitrary JSON', () => {
+    const field = { name: 'location', label: 'Location', type: 'text' }
+    for (const invalid of [{ kind: 'unknown' }, { ...spec, multiple: 'true' },
+        { ...spec, choices: ['One', 'one'] }, { ...spec, choices: ['One', 'Two\u202e'] },
+        { kind: 'form', fields: [field, field] }, { kind: 'form', fields: [{ ...field, label: 'Password' }] },
+        { kind: 'form', fields: [{ ...field, name: '__proto__' }] },
+        { kind: 'table', columns: ['A'], rows: [['A', 'B']] }, { kind: 'checklist', items: [{}] }]) {
+        const card = readCard(call, JSON.stringify({ title: 'Sample', ...invalid, fallback: 'Readable text', extra: 'hidden' }))
+        assert.equal(card.title, 'Readable text')
+        assert.equal(card.content.kind, 'fallback')
+        assert.doesNotMatch(JSON.stringify(card), /hidden/)
+    }
+    assert.equal(readCard(call, 'broken').content.kind, 'fallback')
+})
+
+test('choices and replies send indexes, and only a deliberate alternative adds text', () => {
+    const draft = { selected: [1], other: ' Summary ', fields: new Map() }
+    assert.deepEqual(prepareAnswer(call, parse(spec), draft), { toolCallId: call, choices: [1], text: 'Summary' })
+    const quick = parse({ kind: 'replies', title: 'Ready?', replies: ['Yes', 'No'] })
+    assert.equal(typeof prepareAnswer(call, quick, draft), 'string')
+    assert.deepEqual(prepareAnswer(call, quick, { ...draft, other: undefined }), { toolCallId: call, choices: [1] })
+    for (const invalid of [{ choices: [1, 1] }, { choices: [-1] }, { choices: ['0'] }, { choices: [] },
+        { choices: [0], values: { a: 'b' } }, { values: { a: 'b' }, otherFields: ['missing'] }])
+        assert.throws(() => answerBody({ toolCallId: call, ...invalid }))
+})
+
+test('forms validate dates, bounds, required fields and explicit alternative values', () => {
+    const form = parse({ kind: 'form', title: 'Plan', fields: [
+        { name: 'day', label: 'Day', type: 'date', required: true },
+        { name: 'count', label: 'Count', type: 'number', min: 0, max: 2 },
+        { name: 'location', label: 'Location', type: 'choice', options: ['Office', 'Library'] },
+        { name: 'note', label: 'Note', type: 'text' },
+    ] })
+    const fields = new Map()
+    const answer = () => prepareAnswer(call, form, { fields, selected: [] })
+    assert.match(answer(), /Day/)
+    fields.set('day', { value: '2026-02-29' })
+    assert.match(answer(), /YYYY/)
+    fields.set('day', { value: '2028-02-29' })
+    for (const value of ['-1', '3', '0x1', 'Infinity']) {
+        fields.set('count', { value })
+        assert.match(answer(), /Count/)
+    }
+    fields.set('count', { value: '0' })
+    fields.set('location', { value: 'Elsewhere' })
+    assert.match(answer(), /Location/)
+    fields.set('location', { value: 'Elsewhere', other: true })
+    assert.deepEqual(answerBody(answer()), { toolCallId: call, values: { day: '2028-02-29', count: '0',
+        location: 'Elsewhere' }, otherFields: ['location'] })
+})
+
+test('handoff notes suppress only the server fallback and never open mismatched work', () => {
+    const target = { run: randomUUID(), bot: thread.botId, thread: randomUUID() }
+    const note = { childRunId: target.run, fromBotId: randomUUID(), fromBotName: 'Planner',
+        toBotId: target.bot, delegationThreadId: target.thread, task: 'Review', outcome: 'done', answer: 'Yes' }
+    const text = 'Planner asked: Review\nDone.\nAnswer: Yes'
+    const project = handoff => history([message('assistant', [{ kind: 'handoff', handoff }, { kind: 'text', text }])])[0]
+    assert.equal(project(note).text, '')
+    assert.deepEqual(project(note).handoffs[0].target, target)
+    assert.equal(project({ ...note, task: 'Different' }).text, text)
+    assert.equal(project({ ...note, toBotId: randomUUID() }).handoffs, undefined)
+    assert.equal(project({ ...note, delegationThreadId: '../other' }).text, text)
+    const summary = { id: target.thread, botId: target.bot, isMain: false }
+    const page = { summary, messages: [{ runId: target.run }] }
+    assert.equal(checkWork(target, page), page)
+    for (const wrong of [{ isMain: true }, { id: randomUUID() }, { botId: randomUUID() }])
+        assert.throws(() => checkWork(target, { ...page, summary: { ...summary, ...wrong } }))
+    assert.throws(() => checkWork(target, { ...page, messages: [{ runId }] }))
+})
+
+test('historical and live targets come from delegation events, never model arguments or a different run', () => {
+    const target = { run: randomUUID(), bot: randomUUID(), thread: randomUUID() }
+    const event = (seq, type, data) => ({ seq, runId, type, data: JSON.stringify({ toolCallId: call, ...data }) })
+    const request = event(1, 'tool.requested', { toolName: 'message_bot', arguments: JSON.stringify({
+        task: 'Review', bot_id: target.bot, childThreadId: randomUUID() }) })
+    const start = event(2, 'delegation.started', { childRunId: target.run, childBotId: target.bot, childThreadId: target.thread })
+    assert.deepEqual(readActivity([request, start], runId)[0].target, target)
+    const live = liveRun()
+    applyRunEvent(live, request, runId)
+    assert.equal(activityOf(live).tools[0].handoff, undefined)
+    assert.equal(applyRunEvent(live, { ...start, runId: target.run }, runId), 'cursor')
+    applyRunEvent(live, { ...start, seq: 3 }, runId)
+    assert.deepEqual(activityOf(live).tools[0].handoff.target, target)
+    applyRunEvent(live, event(4, 'delegation.completed', { childRunId: target.run, childBotId: target.bot,
+        outcome: 'completed', summary: 'Looks good' }), runId)
+    assert.equal(activityOf(live).tools[0].handoff.answer, 'Looks good')
+    applyRunEvent(live, event(5, 'tool.requested', { toolName: 'conversation.show', toolCallId: sibling }), runId)
+    applyRunEvent(live, event(6, 'tool.completed', { toolCallId: sibling, outcome: 'completed', isError: false,
+        preview: JSON.stringify(spec) }), runId)
+    assert.equal(activityOf(live).tools[1].card.title, spec.title)
+})

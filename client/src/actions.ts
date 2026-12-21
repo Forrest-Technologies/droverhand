@@ -224,7 +224,9 @@ async function dispatch(
         'spaceFallbacks',
         'saveSpaceFallbacks',
     ]
-    if (spaceBound.some((name) => name === action)) {
+    const richChat = (action === 'send' && 'answer' in args) ||
+        ((action === 'history' || action === 'activity') && args.delegated === true)
+    if (richChat || spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
         // send its key, secret or input there, or read that space's screen.
         const current = client.chosenSpace()
@@ -310,6 +312,11 @@ async function dispatch(
             around: optional(args, 'around'),
             from: optional(args, 'from'),
         })
+    }
+    if (action === 'send' && 'answer' in args) {
+        if (Object.keys(args).some(key => !['thread', 'account', 'space', 'answer'].includes(key)))
+            throw new Error('Send a card answer by itself.')
+        return client.sendMessage(text(args, 'thread', 'Choose a conversation first.'), { answer: args.answer })
     }
     if (action === 'send') {
         const files = Array.isArray(args.files) ? args.files.filter((item): item is string => typeof item === 'string') : []

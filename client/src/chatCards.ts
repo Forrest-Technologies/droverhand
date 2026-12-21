@@ -288,7 +288,7 @@ function uuidArg(value: unknown, missing: string): string {
     return value
 }
 
-function isUuid(value: string): boolean {
+export function isUuid(value: string): boolean {
     return uuidPattern.test(value) && value !== emptyId
 }
 

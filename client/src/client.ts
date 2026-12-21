@@ -79,6 +79,9 @@ export type Message = {
     model?: string
     tools: string[]
     edited: boolean
+    cards?: import('./agentCards').AgentCard[]
+    answerTo?: string
+    handoffs?: import('./richHistory').Handoff[]
     outreach?: OutreachCard
     suggestion?: RuleSuggestion
 }
@@ -118,6 +121,8 @@ export type Activity = {
         arguments?: string
         toolCallId: string
         effect: string
+        handoff?: import('./richHistory').Handoff
+        card?: import('./agentCards').AgentCard
     }[]
     ruleSuggestion?: RuleSuggestionNotice
 }

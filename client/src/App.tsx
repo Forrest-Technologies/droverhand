@@ -911,7 +911,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles,
                                 places={places}
                                 scope={person.account + space.id}
                                 key={thread.id + (focus || '')}
-                                {...{ thread, bot, request, focus, updated }}
+                                {...{ thread, bot, bots, request, focus, updated }}
                                 back={() => load('Chats')}
                                 details={() => bot && side(bot)}
                             />
