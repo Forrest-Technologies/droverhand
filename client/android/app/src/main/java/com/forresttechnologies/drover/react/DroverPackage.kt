@@ -19,6 +19,7 @@ class DroverPackage(
             DroverModule.NAME -> DroverModule(reactContext, secureStorage, heldFiles)
             DroverHttpModule.NAME -> DroverHttpModule(reactContext)
             DroverPushModule.NAME -> DroverPushModule(reactContext, pushConfig, PushWakeHub.shared)
+            DroverUnifiedPushModule.NAME -> DroverUnifiedPushModule(reactContext, secureStorage)
             DroverRunStatusModule.NAME -> DroverRunStatusModule(reactContext)
             DroverSocketModule.NAME -> DroverSocketModule(reactContext)
             DroverVoiceModule.NAME -> DroverVoiceModule(reactContext)
@@ -55,6 +56,14 @@ class DroverPackage(
             DroverPushModule.NAME to ReactModuleInfo(
                 name = DroverPushModule.NAME,
                 className = DroverPushModule::class.java.name,
+                canOverrideExistingModule = false,
+                needsEagerInit = false,
+                isCxxModule = false,
+                isTurboModule = false,
+            ),
+            DroverUnifiedPushModule.NAME to ReactModuleInfo(
+                name = DroverUnifiedPushModule.NAME,
+                className = DroverUnifiedPushModule::class.java.name,
                 canOverrideExistingModule = false,
                 needsEagerInit = false,
                 isCxxModule = false,

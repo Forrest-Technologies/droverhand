@@ -125,7 +125,9 @@ export const implementedActions = [
     'parts',
     'disableNotifications',
     'enableNotifications',
+    'enableUnifiedPush',
     'notifications',
+    'unifiedPushOptions',
     ...callActions,
     'resume',
     'rotateNotifications',
@@ -428,6 +430,13 @@ async function dispatchPush(
     }
     if (action === 'enableNotifications') return client.enableNotifications()
     if (action === 'disableNotifications') return client.disableNotifications()
+    if (action === 'unifiedPushOptions') return client.unifiedPushOptions()
+    if (action === 'enableUnifiedPush') {
+        if (typeof args.distributor !== 'string' || !args.distributor.trim()) {
+            throw new Error('Choose a notification distributor.')
+        }
+        return client.enableUnifiedPush(args.distributor)
+    }
     return client.notificationState()
 }
 

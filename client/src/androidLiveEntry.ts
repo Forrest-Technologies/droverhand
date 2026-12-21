@@ -18,6 +18,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     sharing?: import('./fileSharing').ShareHost
     files?: HostFileOperations
     push?: PushHostOptions
+    unifiedPush?: import('./push/unifiedHost.ts').UnifiedPushHost
     runStatus?: import('./runStatus.ts').RunStatusNative | null
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
@@ -80,6 +81,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         files: host.files,
         sharing: host.sharing,
         push: host.push,
+        unifiedPush: host.unifiedPush,
         runStatus: host.runStatus,
         call: host.call,
         speech: host.speech,

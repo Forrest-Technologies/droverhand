@@ -7,9 +7,9 @@
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
 | Implemented | 113 | 52 | 75 |
-| Partial | 5 | 18 | 23 |
+| Partial | 5 | 18 | 24 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 55 | 27 |
+| Missing | 6 | 55 | 26 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -47,6 +47,7 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Import, connect and remove extensions](capabilities.md#toolsextensions) | Missing | Implemented |
 | [Themes added by an extension](capabilities.md#accountextension-themes) | Missing | Partial |
 | [Server status and health checks](capabilities.md#systemstatus) | Missing | Implemented |
+| [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Missing | Partial |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Missing | Partial |
 | [Publish the Companion](capabilities.md#releasecompanion-apk) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Partial | Implemented |
@@ -62,7 +63,6 @@ Wave 4 is the historical React preview. develop is the current baseline.
 - [About, version and licenses in the app](capabilities.md#systemabout)
 - [Open a screen from an address](capabilities.md#navdeep-links)
 - [Web push in the browser](capabilities.md#pushweb)
-- [Android push through UnifiedPush](capabilities.md#pushunifiedpush)
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status)
 - [Install the browser app and update it in place](capabilities.md#hostweb-install)
 - [Windows app](capabilities.md#hostwindows)
@@ -88,8 +88,8 @@ These are new work, not regressions.
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 18 |
-| Offline tests | 33 |
+| None | 17 |
+| Offline tests | 34 |
 | Sample in an app | 57 |
 | Running server | 24 |
 | Physical device | 0 |
@@ -100,7 +100,7 @@ These are new work, not regressions.
 | Source | Entries | Mapped |
 | --- | --- | --- |
 | [v1 operations](../../contracts/openapi/v1.json) | 295 | 295 |
-| [Client actions](../../client/src/actions.ts) | 280 | 280 |
+| [Client actions](../../client/src/actions.ts) | 282 | 282 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 74 | 74 |
 | Old routes | 35 | 35 |
 

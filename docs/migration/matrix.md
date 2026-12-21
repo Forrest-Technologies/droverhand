@@ -186,7 +186,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Web push in the browser](capabilities.md#pushweb) | Implemented | Missing | Missing | Sample in an app | No | None | [push](work-packages.md#push) |
 | [Push on iPhone and Android through Expo](capabilities.md#pushexpo) | Not applicable | Implemented | Implemented | Offline tests | Preview | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856) | [push](work-packages.md#push) |
-| [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Missing | None | No | None | [push](work-packages.md#push) |
+| [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Implemented | Missing | Partial | Offline tests | Preview | None | [push](work-packages.md#push) |
 | [Run status and actions outside the app](capabilities.md#pushlive-run-status) | Implemented | Missing | Missing | None | No | [#1666](https://github.com/Forrest-Technologies/droverhand/issues/1666) | [push](work-packages.md#push) |
 
 ## App hosts

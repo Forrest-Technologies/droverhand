@@ -8,6 +8,8 @@ export const pushActions = [
     'syncNotifications',
     'rotateNotifications',
     'openNotification',
+    'unifiedPushOptions',
+    'enableUnifiedPush',
 ] as const
 
 export type PushAction = (typeof pushActions)[number]
@@ -15,6 +17,12 @@ export type PushAction = (typeof pushActions)[number]
 export type NotificationState = ExpoPushState & {
     available?: boolean
     permission?: string
+}
+
+export type UnifiedPushOptionsState = {
+    distributors: { id: string; name: string }[]
+    selected?: string
+    problem?: string
 }
 
 export type NotificationOpen = {

@@ -51,6 +51,9 @@ class DroverApplication : Application(), ReactApplication {
             savedDir = File(cacheDir, AndroidHeldFiles.SAVED_DIR_NAME),
         )
         secureStorage = AndroidSecureStorageFactory.create(this)
+        // Binds the UnifiedPush store so a distributor broadcast can reach a cold process.
+        // It never lists distributors, prompts, or registers.
+        UnifiedPushEngine.of(this, secureStorage)
         // Creates the FirebaseApp only when push is configured. It never asks for a token or a permission.
         PushFirebase.initialize(this, pushConfig)
         SoLoader.init(this, OpenSourceMergedSoMapping)

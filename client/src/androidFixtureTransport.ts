@@ -1364,6 +1364,22 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 return { status: bot.status } as T
             }
 
+            case 'notifications':
+            case 'enableNotifications':
+            case 'disableNotifications':
+            case 'syncNotifications':
+            case 'rotateNotifications':
+                return { status: 'unconfigured', problem: 'This app cannot turn notifications on yet.' } as T
+            case 'unifiedPushOptions':
+                return { distributors: [], problem: 'UnifiedPush is not available on this host.' } as T
+            case 'enableUnifiedPush':
+                return {
+                    status: 'unconfigured',
+                    problem: 'UnifiedPush is not available on this host.',
+                    available: false,
+                    permission: 'unavailable',
+                } as T
+
             default:
                 throw new Error(`Sample fixture action "${action}" is not implemented yet (handled by #1839).`)
         }

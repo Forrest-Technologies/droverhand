@@ -5368,10 +5368,10 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Shared/Android/UnifiedPushTransport.cs",
         "src/Shared/Android/AndroidPushRegistration.cs",
@@ -5381,13 +5381,27 @@
         "src/Shared/Android/PushWakeFlow.cs",
         "src/Shared/Android/AndroidPushNotices.cs"
       ],
+      "actions": [
+        "unifiedPushOptions",
+        "enableUnifiedPush"
+      ],
+      "sources": [
+        "client/src/push/unified.ts",
+        "client/src/androidUnifiedPush.ts",
+        "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt"
+      ],
+      "tests": [
+        "client/tests/unified-push-actions.test.mjs",
+        "client/tests/androidUnifiedPushNative.test.mjs",
+        "client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt"
+      ],
       "issues": [
         {
           "number": 858,
           "role": "related"
         }
       ],
-      "gap": "The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.",
+      "gap": "The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Preferences UI, the embedded distributor, and on-device delivery are still open.",
       "package": "push",
       "decision": "decide-push-channels",
       "platforms": [

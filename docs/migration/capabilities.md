@@ -1228,12 +1228,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### push.unifiedpush
 
-**Android push through UnifiedPush.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Android push through UnifiedPush.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
+- Gap: The Android host and shared client can register an installed UnifiedPush distributor. Expo remains the default. Preferences UI, the embedded distributor, and on-device delivery are still open.
 - Work package: [push](work-packages.md#push)
 - Decision: [decide-push-channels](decisions.md#decide-push-channels)
+- Tests: [client/tests/unified-push-actions.test.mjs](../../client/tests/unified-push-actions.test.mjs), [client/tests/androidUnifiedPushNative.test.mjs](../../client/tests/androidUnifiedPushNative.test.mjs), [client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt](../../client/android/app/src/test/java/com/forresttechnologies/drover/react/UnifiedPushCryptoTest.kt)
+- Current source: [client/src/push/unified.ts](../../client/src/push/unified.ts), [client/src/androidUnifiedPush.ts](../../client/src/androidUnifiedPush.ts), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverUnifiedPushModule.kt)
 - Old source: [src/Shared/Android/UnifiedPushTransport.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/UnifiedPushTransport.cs), [src/Shared/Android/AndroidPushRegistration.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushRegistration.cs), [src/Shared/Android/AndroidPushSubscription.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushSubscription.cs), [src/Shared/Android/AndroidPushMessages.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushMessages.cs), [src/Shared/Android/PushDeliveryService.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/PushDeliveryService.cs), [src/Shared/Android/PushWakeFlow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/PushWakeFlow.cs), [src/Shared/Android/AndroidPushNotices.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Shared/Android/AndroidPushNotices.cs)
+- Client actions: `unifiedPushOptions`, `enableUnifiedPush`
 - Related issues: [#858](https://github.com/Forrest-Technologies/droverhand/issues/858)
 
 ### push.live-run-status
