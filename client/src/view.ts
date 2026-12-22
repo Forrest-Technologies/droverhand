@@ -80,6 +80,7 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     if (!tool) return 'cursor'
     if (event.type === 'tool.approval_requested') {
         tool.state = 'awaiting_approval'
+        tool.approvalRequestedAt = event.createdAt
         if (data.canApproveFor15Minutes === true) tool.canApproveFor15Minutes = true
         const consent = Array.isArray(data.details) && data.details.find(item => item?.name === 'consent')
         if (typeof consent?.text === 'string') tool.consent = consent.text
@@ -172,8 +173,6 @@ export function projectMessage(value: unknown, userId: string): Message {
     const createdAt = required(record, 'createdAt', 'message')
     const message: Message = {
         id: required(record, 'id', 'message'),
-        timeLabel: timeLabel(createdAt),
-        fullTime: createdAt,
         role: required(record, 'role', 'message'),
         createdAt,
         text: text.join(''),
@@ -292,14 +291,6 @@ function isAppearance(themeId: string, mode: string, accent: string, liveness: s
         appearanceLiveness.has(liveness) &&
         liveness.length <= 20
     )
-}
-
-export function timeLabel(iso: string): string {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return ''
-    const hours = String(date.getUTCHours()).padStart(2, '0')
-    const minutes = String(date.getUTCMinutes()).padStart(2, '0')
-    return `${hours}:${minutes}`
 }
 
 function projectBot(value: unknown): Bot {

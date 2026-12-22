@@ -1,3 +1,4 @@
+import { TimestampLabel } from './TimestampLabel'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, AppState, View } from 'react-native'
 import { failure, type Request } from './client'
@@ -26,15 +27,6 @@ function reasonOf(args: string) {
         // Older requests may have a plain description.
         return args
     }
-}
-
-function time(stamp: string) {
-    return new Date(stamp).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    })
 }
 
 function runEnded(status: string) {
@@ -349,7 +341,7 @@ export default function ScreenRequest({
                     {!!hold && (
                         <View style={s.group}>
                             <T>{holdWords(hold)}</T>
-                            {!!hold.since && <T kind="sub">Waiting since {time(hold.since)}.</T>}
+                            {!!hold.since && <TimestampLabel prefix="Waiting since " at={hold.since} />}
                             {stopping ? (
                                 <T kind="sub">Stopping the run. The screen frees once it stops.</T>
                             ) : (

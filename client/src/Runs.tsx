@@ -1,3 +1,5 @@
+import { TimestampLabel, useTimestamp } from './TimestampLabel'
+import { ApprovalDetails } from './ApprovalDetails'
 import React, { useEffect, useState } from 'react'
 import { focusControl, Pending as Progress } from './Feedback'
 import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
@@ -75,16 +77,6 @@ type Details = {
     retried?: (id: string) => void
 }
 const controls = { flexDirection: 'row', flexWrap: 'wrap', gap: 5 } as const
-function time(stamp?: string) {
-    return stamp
-        ? new Date(stamp).toLocaleString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit',
-          })
-        : ''
-}
 export default function Runs({ role, request, show, bots, close }: Journal) {
     const c = useTheme()
     const [filter, change] = useState<Filter>('All'),
@@ -491,8 +483,8 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                             <T kind="title" color={summary.status === 'failed' ? c.error : c.ink}>
                                 {runStatusName(summary.status, summary.statusReason)}
                             </T>
-                            {!!summary.startedAt && <T>Started {time(summary.startedAt)}</T>}
-                            {!!summary.finishedAt && <T>Ended {time(summary.finishedAt)}</T>}
+                            {!!summary.startedAt && <TimestampLabel prefix="Started " at={summary.startedAt} />}
+                            {!!summary.finishedAt && <TimestampLabel prefix="Ended " at={summary.finishedAt} />}
                             {summary.attempt > 1 && <T>Attempt {summary.attempt}</T>}
                             {(summary.error?.message || runReasonText(summary.statusReason)) && (
                                 <T select>
@@ -587,9 +579,10 @@ function Entry({
 }) {
     const c = useTheme()
     const label = statusName(status)
+    const when = useTimestamp(stamp)
     return (
         <Button
-            title={[name, label, time(stamp), detail].filter(Boolean).join(', ')}
+            title={[name, label, when, detail].filter(Boolean).join(', ')}
             press={press}
             style={[s.item, { paddingHorizontal: 2 }]}
         >
@@ -612,7 +605,7 @@ function Entry({
                 <T one kind="sub">
                     {detail}
                 </T>
-                {!!stamp && <T kind="sub">{time(stamp)}</T>}
+                {!!stamp && <T kind="sub">{when}</T>}
             </View>
         </Button>
     )
@@ -662,14 +655,11 @@ function Decision({
             </View>
             <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
-                <T kind="mono" one>
-                    {call.toolName}
-                </T>
-                {!!call.since && <T kind="sub">Waiting since {time(call.since)}</T>}
-                {call.kind === 'approval' && !!call.arguments && (
-                    <T kind="mono" select>
-                        {call.arguments}
-                    </T>
+                {!!call.since && <TimestampLabel prefix="Waiting since " at={call.since} />}
+                {call.kind === 'approval' ? (
+                    <ApprovalDetails key={call.id} tool={call.toolName} raw={call.arguments} />
+                ) : (
+                    <T kind="mono" one>{call.toolName}</T>
                 )}
                 {error && <Problem text={error} />}
                 {call.kind === 'secret' ? (

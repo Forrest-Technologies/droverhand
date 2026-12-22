@@ -807,8 +807,6 @@ function message(id, text, createdAt, files, quote) {
         quote: quote ? { id: quote } : undefined,
         runId: 'run-1',
         tools: [],
-        timeLabel: '',
-        fullTime: createdAt,
     }
 }
 

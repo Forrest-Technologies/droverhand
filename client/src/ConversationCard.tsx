@@ -1,3 +1,4 @@
+import { ApprovalDetails } from './ApprovalDetails'
 import { Pending } from './Feedback'
 import React, { useState } from 'react'
 import { View } from 'react-native'
@@ -59,11 +60,7 @@ export function Outreach({ card, ...controls }: Controls & { card: OutreachCard 
             {draft && (
                 <>
                     <T kind="name">{approvalState[draft.state]}</T>
-                    {!!draft.arguments && (
-                        <T kind="mono" select>
-                            {draft.arguments}
-                        </T>
-                    )}
+                    <ApprovalDetails key={draft.toolCallId} raw={draft.arguments} />
                     {draft.state === 'pending' && (
                         <View style={row}>
                             <Button

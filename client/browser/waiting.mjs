@@ -1,4 +1,4 @@
-// Runs proof on the sample server. The two calls have real-shaped ids so the
+// Runs proof on the sample server. The calls have real-shaped ids so the
 // shared transport validates them, including the call and root used for activity.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,6 +12,13 @@ export async function checkWaitingRuns(page) {
         toolName: kind === 'secret' ? 'computer.ask_secret' : 'computer.handover',
         arguments: JSON.stringify({ reason: 'Finish the sample sign-in.' }),
     }))
+    const entry = randomUUID()
+    calls.push({
+        ...calls[0], id: randomUUID(), kind: 'approval', toolName: 'plan.update',
+        toolTitle: 'Update the game plan', since: new Date(Date.now() - 300_000).toISOString(),
+        arguments: JSON.stringify({ operation: 'change', list: 'loops', entry_id: entry,
+            text: 'Finish the sample teacher’s notes.', due: '0001-01-01T00:00:00Z' }),
+    })
     const png = await page.evaluate(() => {
         const canvas = document.createElement('canvas')
         canvas.width = 1024
@@ -88,6 +95,15 @@ export async function checkWaitingRuns(page) {
     await page.setViewportSize({ width: 1280, height: 800 })
     await button('Runs').click()
     await button('Waiting for me').press('Enter')
+    await button(/Sample waiting bot, Approval/).click()
+    await page.getByText(/Waiting since .*\d+:\d{2} [AP]M \(5 minutes ago\)/).waitFor()
+    await page.getByText('Update an entry in Open loops').waitFor()
+    await page.getByText('Finish the sample teacher’s notes.', { exact: true }).waitFor()
+    assert.ok(!(await page.locator('body').innerText()).includes(entry))
+    assert.equal(await page.getByText('Due date', { exact: true }).count(), 0)
+    await button('Show technical details').press('Enter')
+    await page.getByText(calls[2].arguments, { exact: true }).waitFor()
+    await button('Back to waiting').click()
     await button(/Sample waiting bot, Secret/).click()
     const field = page.getByLabel('Secret value')
     await field.waitFor()

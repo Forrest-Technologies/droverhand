@@ -272,7 +272,7 @@ test('sign-in, restore, bots, history, send, and cancel stay on one origin and o
         assert.equal(history.pageSize, 50)
         assert.equal(history.hasEarlier, true)
         assert.equal(history.messages[0].owned, true)
-        assert.equal(history.messages[0].timeLabel, '15:04')
+        assert.equal(history.messages[0].createdAt, '2026-12-18T15:04:00.000Z')
         assert.equal(history.messages[1].links[0].site, 'example.com')
         assert.equal(history.next, undefined)
         await assert.rejects(

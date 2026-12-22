@@ -170,6 +170,13 @@ async function checkCards(page, origin, width, colorScheme) {
     messages = [note]
     await button('Reload conversation').click()
     await fit('Review draft')
+    await fit('Sample agenda')
+    await fit('Sample-redacted-'.repeat(9))
+    assert.equal(await text(approval.arguments).count(), 0)
+    await act('Show technical details')
+    await fit(approval.arguments)
+    await alternate('Hide technical details')
+    assert.equal(await text(approval.arguments).count(), 0)
     await alternate('Useful')
     await fit('Checking the conversation…')
     assert.equal(await button('Approve once').count(), 1)
