@@ -1292,12 +1292,14 @@ class Bots:
         reviewed = _json(row["reviewed_text"])
         snapshot = None
         if reviewed:
-            schema = reviewed.get("input_schema")
+            schema = reviewed.get("inputSchema")
+            hint = reviewed.get("serverHint")
             title = reviewed.get("title")
             snapshot = ToolDefinitionSnapshot(
                 title=title if isinstance(title, str) else None,
                 description=str(reviewed.get("description", "")),
-                inputSchema=schema if isinstance(schema, dict) else {},
+                inputSchema=schema if isinstance(schema, str) else "",
+                serverHint=hint if isinstance(hint, str) else None,
             )
         own = row["own_effect"]
         return BotToolEntry(

@@ -36,14 +36,6 @@ export const approvalCopy = {
     memberNote: 'Owners and admins change the approval level. You can read it.',
 }
 
-export function newBotId(): string {
-    const source = globalThis as { crypto?: { randomUUID?: () => string } }
-    if (source.crypto?.randomUUID) return source.crypto.randomUUID()
-    // Android's Hermes runtime has no crypto.randomUUID, so fall back to a random version-4 id: the id only has to be
-    // unique, as the server works out the bot's id from it.
-    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
-}
-
 export function connectionIdOf(args: Record<string, unknown>): string {
     const value = typeof args.connection === 'string' && args.connection ? args.connection : args.connectionId
     if (typeof value !== 'string' || !uuidPattern.test(value) || value === emptyId) {

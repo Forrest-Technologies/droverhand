@@ -6,7 +6,9 @@ import json
 import re
 import secrets
 import struct
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
@@ -66,6 +68,101 @@ def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None
     }
     missing = sorted(contract_ops - python_ops)
     assert not missing, f"Operations in contracts/openapi/v1.json missing from Python: {missing}"
+
+
+def _resolve(document: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    while "$ref" in schema:
+        schema = document["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]
+    return schema
+
+
+def _variants(document: dict[str, Any], schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """The non-null schemas a value may match, with references and unions opened."""
+    schema = _resolve(document, schema)
+    options = [item for key in ("anyOf", "oneOf", "allOf") for item in schema.get(key, [])]
+    if options:
+        return [found for item in options for found in _variants(document, item)]
+    return [] if schema.get("type") == "null" else [schema]
+
+
+def _types(variants: list[dict[str, Any]]) -> set[str]:
+    found: set[str] = set()
+    for schema in variants:
+        kind = schema.get("type")
+        found.update([kind] if isinstance(kind, str) else kind or [])
+    # The export writes every number as "number or numeric text". The server only speaks numbers.
+    if found & {"integer", "number"}:
+        found.discard("string")
+    return found - {"null"}
+
+
+def _drift(
+    contract: dict[str, Any],
+    expected: dict[str, Any],
+    server: dict[str, Any],
+    actual: dict[str, Any],
+    path: str,
+    seen: frozenset[str] = frozenset(),
+) -> Iterator[str]:
+    """Fields v1 names that the server lacks, and fields whose types disagree."""
+    reference = str(expected.get("$ref", ""))
+    if reference in seen:
+        return
+    if reference:
+        seen |= {reference}
+    wanted, given = _variants(contract, expected), _variants(server, actual)
+    wanted_types, given_types = _types(wanted), _types(given)
+    if wanted_types and given_types and wanted_types != given_types:
+        yield f"{path}: v1 {sorted(wanted_types)}, server {sorted(given_types)}"
+        return
+    wanted_items = [item["items"] for item in wanted if "items" in item]
+    given_items = [item["items"] for item in given if "items" in item]
+    if wanted_items and given_items:
+        yield from _drift(contract, wanted_items[0], server, given_items[0], path + "[]", seen)
+    wanted_fields = {k: v for item in wanted for k, v in item.get("properties", {}).items()}
+    given_fields = {k: v for item in given for k, v in item.get("properties", {}).items()}
+    if not wanted_fields or not given_fields:
+        return
+    for name, field in wanted_fields.items():
+        if name in given_fields:
+            yield from _drift(contract, field, server, given_fields[name], f"{path}.{name}", seen)
+        else:
+            yield f"{path}.{name}: missing on the server"
+
+
+def _json_schema(part: dict[str, Any]) -> dict[str, Any]:
+    schema: dict[str, Any] = part.get("content", {}).get("application/json", {}).get("schema", {})
+    return schema
+
+
+def test_typed_python_bodies_have_the_v1_fields_and_types() -> None:
+    contract = json.loads(OPENAPI_V1.read_bytes())
+    server = _app_no_db().openapi()
+    operations = {
+        (method, _shape(path)): operation
+        for path, item in server["paths"].items()
+        for method, operation in item.items()
+    }
+    compared = 0
+    drift: list[str] = []
+    for path, item in contract["paths"].items():
+        for method, expected in item.items():
+            actual = operations[method, _shape(path)]
+            pairs = [("request", expected.get("requestBody", {}), actual.get("requestBody", {}))]
+            pairs += [
+                (status, response, actual["responses"].get(status, {}))
+                for status, response in expected["responses"].items()
+                if status.startswith("2")
+            ]
+            for name, wanted, given in pairs:
+                wanted_schema, given_schema = _json_schema(wanted), _json_schema(given)
+                if wanted_schema and given_schema:
+                    compared += 1
+                    where = f"{method.upper()} {path} {name}"
+                    drift += _drift(contract, wanted_schema, server, given_schema, where)
+    # Fewer pairs means a route lost its type and this check stopped seeing it.
+    assert compared >= 327
+    assert not drift, "\n".join(drift)
 
 
 @pytest.mark.asyncio
