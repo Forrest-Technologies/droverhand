@@ -67,7 +67,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | 6 | Retired |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | 1 | Implemented |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | 2 | Implemented |
-| [Grant tools, set approvals and review changed tools](../capabilities.md#botstools) | 4 | Implemented |
+| [Grant tools, set approvals and review changed tools](../capabilities.md#botstools) | 5 | Implemented |
 | [Write, test and switch rules for a bot](../capabilities.md#botsrules) | 8 | Implemented |
 | [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 6 | Implemented |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | 11 | Implemented |

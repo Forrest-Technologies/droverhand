@@ -19,6 +19,7 @@ import {
     refuseSpaceLevel,
     reviewOf,
     StaleToolReview,
+    type ToolReview,
     toolIdOf,
 } from './botToolGrants.ts'
 
@@ -120,7 +121,7 @@ async function loadReview(
     botId: string,
     toolId: string,
     connectionId: string | null,
-) {
+): Promise<ToolReview> {
     const listed = readListedTools(await call(http, 'GET', botPath(http, botId, '/tools')))
     const tool = listed.find((item) => item.toolId === toolId)
     if (!tool) throw new ApiError(404, 'That tool is gone.')
@@ -135,7 +136,11 @@ async function loadReview(
     if (!match || match.definitionHash !== review.definitionHash || !match.inputSchema?.trim()) {
         throw new ApiError(409, "The tool definition could not be verified. Reload it before reviewing.")
     }
-    return reviewOf({ ...tool, reviewed: match.reviewed ?? tool.reviewed }, match.inputSchema)
+    return {
+        ...reviewOf({ ...tool, reviewed: match.reviewed ?? tool.reviewed }, match.inputSchema),
+        title: match.title ?? tool.title,
+        serverHint: match.serverHint,
+    }
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {

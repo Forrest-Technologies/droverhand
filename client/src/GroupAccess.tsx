@@ -1,3 +1,4 @@
+import ConnectionReview from './ConnectionReview'
 import React, { useRef, useState } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { actions, Confirmation } from './AutomationControls'
@@ -114,7 +115,11 @@ export default function GroupAccess({
             {connected ? <>
                 <T kind="sub">Saved as {accessSummary(group.tools)}. New tools stay off.</T>
                 <T kind="sub">Ask follows the bot’s approval settings. Some actions may run without asking.</T>
-                {group.tools.some(t => t.needsReview) && <T color={c.warning}>Review changed tools under Advanced before use.</T>}
+                {group.tools.some(t => t.needsReview && t.state === 'available') && <>
+                    <T color={c.warning}>Changed tools are paused until reviewed.</T>
+                    <ConnectionReview connection={group.id} name={group.name} request={request}
+                        disabled={busy} primary reload={reload} />
+                </>}
                 <Button title="Advanced" expanded={advanced} disabled={busy} press={() => expand(!advanced)}
                     style={[s.row, { backgroundColor: c.panel }]}>
                     <View style={s.fill}><T kind="name">Advanced</T></View>

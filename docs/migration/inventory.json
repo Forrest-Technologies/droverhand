@@ -3055,7 +3055,8 @@
         "ListBotTools",
         "SetBotToolGrants",
         "SetBotToolGrant",
-        "ConfirmToolReview"
+        "ConfirmToolReview",
+        "ConfirmToolReviews"
       ],
       "actions": [
         "tools",
@@ -3069,6 +3070,7 @@
         "client/src/Tools.tsx",
         "client/src/ToolReview.tsx",
         "client/src/DefinitionComparison.tsx",
+        "client/src/ConnectionReview.tsx",
         "client/src/GroupAccess.tsx",
         "client/src/ConnectionAccess.tsx"
       ],
@@ -4539,7 +4541,8 @@
         "beginToolSignIn",
         "finishToolSignIn",
         "removeToolSignIn",
-        "reviewConnectionTool"
+        "reviewConnectionTool",
+        "reviewConnectionTools"
       ],
       "legacyRoutes": [
         "/tools"
@@ -4551,6 +4554,7 @@
         "client/src/Connections.tsx",
         "client/src/ToolServers.tsx",
         "client/src/DefinitionComparison.tsx",
+        "client/src/ConnectionReview.tsx",
         "client/src/ToolConnectionEditor.tsx",
         "client/src/ConnectionAccess.tsx",
         "client/src/toolConnections.ts",

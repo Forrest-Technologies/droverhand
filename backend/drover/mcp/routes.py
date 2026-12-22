@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import RedirectResponse
 
 from drover.accounts.routes import Authentication
@@ -46,6 +46,15 @@ class ReplaceHeader(BaseModel):
 class ReviewTool(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     definitionHash: str
+
+
+class ReviewVersion(ReviewTool):
+    toolId: str
+
+
+class ReviewTools(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    tools: list[ReviewVersion] = Field(min_length=1)
 
 
 class BeginSignIn(BaseModel):
@@ -202,6 +211,22 @@ def mcp_routes(
             raise Problem(404) from failure
         except ValueError as failure:
             raise Problem(400, str(failure)) from failure
+
+    @router.post("/{connection_id}/tools/review", status_code=204)
+    async def confirm_reviews(
+        request: Request, space_id: UUID, connection_id: UUID, body: ReviewTools
+    ) -> None:
+        user = await access(request, space_id, admin=True)
+        try:
+            versions = {UUID(item.toolId): item.definitionHash for item in body.tools}
+        except ValueError as failure:
+            raise Problem(400, "Invalid tool identifier.") from failure
+        if len(versions) != len(body.tools):
+            raise Problem(400, "Each tool must appear once.")
+        try:
+            await service.confirm_reviews(space_id, user, connection_id, versions)
+        except FileExistsError as failure:
+            raise Problem(409, "The tools changed. Review the latest versions.") from failure
 
     @router.post("/{connection_id}/tools/{tool_id}/review")
     async def confirm_review(

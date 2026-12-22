@@ -1,3 +1,4 @@
+import ConnectionReview from './ConnectionReview'
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, ScrollView, useWindowDimensions, View } from 'react-native'
 import Tools from './Tools'
@@ -396,7 +397,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                             {(confirm === 'review' || accepting) && <ConfirmDefinition name={tool.name}
                                 busy={accepting} confirm={() => confirmed('review')} cancel={clear} />}
                             <DefinitionComparison previous={tool.change.reviewed}
-                                current={{ ...tool, inputSchema: tool.change.inputSchema }} />
+                                current={{ ...tool, ...tool.change }} />
                             {manage && tool.state === 'available'
                                 ? <Button title="Accept change" primary press={() => ask('review')} />
                                 : <T>Only a space admin can accept changes to a listed tool.</T>}
@@ -435,6 +436,13 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                 ListHeaderComponent={
                     <View style={s.group}>
                         {(!!problem || !!message) && feedback}
+                        {manage && tools.some(item => item.needsReview && item.state === 'available') &&
+                            <ConnectionReview connection={server.id} name={server.name} request={request}
+                                disabled={discovering || locked || dirty} reload={() => {
+                                    clear()
+                                    setTools(undefined)
+                                    catalog.refresh()
+                                }} />}
                         {showAccess && <>
                             <ConnectionAccess access={access} catalog={all} disabled={discovering || access.saving} />
                             {!pinned && saveAccess}

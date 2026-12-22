@@ -368,6 +368,8 @@ test('toolChange returns the current snapshot and acceptToolChange posts that ha
             return Response.json([
                 {
                     id: ids.connected,
+                    title: null,
+                    serverHint: 'destructive',
                     definitionHash: current.definitionHash,
                     inputSchema: '{"type":"object","properties":{"q":{"type":"string"}}}',
                 },
@@ -386,6 +388,8 @@ test('toolChange returns the current snapshot and acceptToolChange posts that ha
     })
     const review = await request('toolChange', scope)
     assert.equal(review.definitionHash, 'hash-now')
+    assert.equal(review.title, '')
+    assert.equal(review.serverHint, 'destructive')
     assert.equal(review.reviewed.title, 'Search notes')
     assert.equal(review.inputSchema, '{"type":"object","properties":{"q":{"type":"string"}}}')
     assert.equal(review.grant, 'allow')

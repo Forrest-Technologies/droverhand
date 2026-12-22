@@ -88,12 +88,26 @@ export type ToolServer = ToolSource & {
     authKind: 'none' | 'header' | 'oauth'
     signIn?: 'signed_in' | 'needs_sign_in' | 'needs_reconnect'
 }
+export function serverHint(value: unknown) {
+    if (value === 'read_only' || value === 'destructive' || value === 'unspecified') return value
+    if (value !== undefined) throw unreadable('tool safety hint')
+    return undefined
+}
+
+export type Definition = {
+    title?: string | null
+    description?: string
+    inputSchema: string | null
+    serverHint?: ReturnType<typeof serverHint>
+}
+
 export type CatalogTool = ConnectedTool & {
     definitionHash?: string
     change?: {
         definitionHash: string
         inputSchema: string
-        reviewed: { title?: string; description: string; inputSchema: string }
+        serverHint?: Definition['serverHint']
+        reviewed: Definition
     }
 }
 export type Discovery = { connection: ToolServer; tools: CatalogTool[]; failed: boolean }
@@ -147,10 +161,12 @@ export function readCatalogTools(value: unknown, connection: string): CatalogToo
             tool.change = {
                 definitionHash: text(item, 'definitionHash'),
                 inputSchema: text(item, 'inputSchema'),
+                serverHint: serverHint(item.serverHint),
                 reviewed: {
                     title: typeof before.title === 'string' ? before.title : undefined,
                     description: typeof before.description === 'string' ? before.description : '',
                     inputSchema: text(before, 'inputSchema'),
+                    serverHint: serverHint(before.serverHint),
                 },
             }
         }
