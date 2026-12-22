@@ -91,10 +91,10 @@ class GovernedMcp:
         arguments = _encode_arguments(stamp.arguments)
         bound_arguments = cast(dict[str, object], json.loads(arguments))
         row = await work.connection.fetchrow(
-            """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
-                      t.annotations,c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
+            """SELECT t.name,t.definition_hash,t.state,t.reviewed_definition,
+                      c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
                       c.status,c.trust,c.protocol_mode,c.transport,c.oauth,
-                      g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
+                      g.effect,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,s.settings,
                       NOT EXISTS (
                         SELECT 1 FROM tool_grants review
@@ -330,11 +330,7 @@ def _authorized(row: object, stamp: McpCallStamp) -> bool:
         and item["decided_at"] is not None
         and item["decided_by_user_id"] is not None
     )
-    approval_needed = (
-        item["effect"] == "ask"
-        or item["requires_call_approval"] is True
-        or (item["tainted"] is True and _sensitivity(item) != "read")
-    )
+    approval_needed = item["effect"] == "ask" or item["requires_call_approval"] is True
     return bool(
         item["name"] == stamp.tool_name
         and item["definition_hash"] == stamp.definition_hash

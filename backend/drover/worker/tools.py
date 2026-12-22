@@ -418,15 +418,12 @@ class Governor:
                 continue
             if gate is not None and not gate.offers(tool.name, tool.sensitivity):
                 continue
-            # A private browser session keeps its explicit Allow after a page read.
-            # The extension still enforces its own consent on every job.
-            browser_allowed = tool.name == "local.browser" and row["effect"] == "allow"
             current = effect(
                 tool,
                 row["effect"],
                 level,
                 reviewed=row["reviewed"],
-                force=run["requires_call_approval"] or (run["tainted"] and not browser_allowed),
+                force=run["requires_call_approval"] or (run["tainted"] and row["effect"] == "ask"),
             )
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
@@ -475,10 +472,7 @@ class Governor:
                 del grants["local_pilot"]
         if self.policy.enabled("AllowToolConnections"):
             for key, label, tool, granted, connection in await connected(work, c):
-                force = (
-                    run["requires_call_approval"] or run["tainted"] and tool.sensitivity != "Read"
-                )
-                current = "ask" if force else granted
+                current = "ask" if run["requires_call_approval"] else granted
                 later = False
                 if gate is not None:
                     current = gate.effect_for(
