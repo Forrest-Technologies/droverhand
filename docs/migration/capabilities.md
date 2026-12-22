@@ -104,8 +104,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
-- Tests: [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/daily-chat.test.mjs](../../client/tests/daily-chat.test.mjs), [client/tests/thread.test.mjs](../../client/tests/thread.test.mjs), [client/tests/signals.test.mjs](../../client/tests/signals.test.mjs), [client/tests/reading.test.mjs](../../client/tests/reading.test.mjs), [client/tests/transport.test.mjs](../../client/tests/transport.test.mjs), [backend/tests/test_run_stream.py](../../backend/tests/test_run_stream.py), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
-- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/App.tsx](../../client/src/App.tsx)
+- Tests: [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/daily-chat.test.mjs](../../client/tests/daily-chat.test.mjs), [client/tests/thread.test.mjs](../../client/tests/thread.test.mjs), [client/tests/signals.test.mjs](../../client/tests/signals.test.mjs), [client/tests/reading.test.mjs](../../client/tests/reading.test.mjs), [client/tests/transport.test.mjs](../../client/tests/transport.test.mjs), [backend/tests/test_run_stream.py](../../backend/tests/test_run_stream.py), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/App.tsx](../../client/src/App.tsx), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
 - Old source: [src/Drover.Native/Pages/TalkPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/TalkPage.cs)
 - Old routes: `/talk/{BotId}`, `/threads/{FormerThreadId}`
 - Server operations: `OpenMainThread`, `GetThread`, `ListThreads`, `ListOwnedThreads`, `CreateThread`, `ListMessages`, `ListMessagePage`, `PostMessage`, `MarkThreadSeen`, `WatchRun`, `WatchSignals`, `CancelRun`, `SteerMessage`, `GetRun`
@@ -215,8 +215,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Answer a tool approval.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Tests: [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx)
+- Tests: [client/tests/approval-fields.test.mjs](../../client/tests/approval-fields.test.mjs), [client/tests/timestamp.test.mjs](../../client/tests/timestamp.test.mjs), [client/tests/approvals.test.mjs](../../client/tests/approvals.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [backend/tests/test_runs_postgres.py](../../backend/tests/test_runs_postgres.py)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ApprovalDetails.tsx](../../client/src/ApprovalDetails.tsx), [client/src/approvalFields.ts](../../client/src/approvalFields.ts), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
 - Server operations: `DecideToolCall`
 - Client actions: `answer`
 

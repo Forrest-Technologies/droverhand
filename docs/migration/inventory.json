@@ -1409,9 +1409,12 @@
       ],
       "sources": [
         "client/src/Chat.tsx",
-        "client/src/App.tsx"
+        "client/src/App.tsx",
+        "client/src/TimestampLabel.tsx",
+        "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/timestamp.test.mjs",
         "client/tests/conversation.test.mjs",
         "client/tests/daily-chat.test.mjs",
         "client/tests/thread.test.mjs",
@@ -1763,9 +1766,15 @@
       ],
       "sources": [
         "client/src/Runs.tsx",
-        "client/src/Chat.tsx"
+        "client/src/Chat.tsx",
+        "client/src/ApprovalDetails.tsx",
+        "client/src/approvalFields.ts",
+        "client/src/TimestampLabel.tsx",
+        "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/approval-fields.test.mjs",
+        "client/tests/timestamp.test.mjs",
         "client/tests/approvals.test.mjs",
         "client/tests/run-detail.test.mjs",
         "backend/tests/test_runs_postgres.py"
