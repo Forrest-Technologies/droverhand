@@ -1,4 +1,6 @@
 import {
+    expoExchangeFailed,
+    expoExchangeUnreachable,
     expoNativeDenied,
     expoNativePermissionNeeded,
     expoNativeRegisterFailed,
@@ -29,6 +31,7 @@ export type ExpoPushOptions = {
     store: SecretStore
     /** False when this build has no Expo project. Enable, sync, and rotate then fail closed. */
     configured: boolean
+    createInstallationId?: () => Promise<string>
     /** Host reads the current Expo token. Called only after the person opts in. */
     readToken(): Promise<string | null>
 }
@@ -40,6 +43,8 @@ export const pushUnreachable = 'Couldn’t connect. Try again.'
 const refused = pushRegistrationRefused
 const unreachable = pushUnreachable
 const safeHostErrors = new Set([
+    expoExchangeFailed,
+    expoExchangeUnreachable,
     expoNativeDenied,
     expoNativePermissionNeeded,
     expoNativeRegisterFailed,
@@ -52,7 +57,7 @@ const safeHostErrors = new Set([
 ])
 
 export function createExpoPush(options: ExpoPushOptions) {
-    const saved = createPushStore(options.store)
+    const saved = createPushStore(options.store, options.createInstallationId)
     let chain = Promise.resolve()
 
     function run<T>(work: () => Promise<T>): Promise<T> {

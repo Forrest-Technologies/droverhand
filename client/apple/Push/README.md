@@ -16,7 +16,9 @@ The custom host takes these steps.
 1. Ask for notification permission only when the person turns notifications on.
 2. Register with Apple Push Notification service through `UserNotifications` and `UIApplication`.
 3. Exchange the APNs token for an Expo push token at the endpoint used by the [Expo SDK implementation](https://github.com/expo/expo/blob/main/packages/expo-notifications/src/getExpoPushTokenAsync.ts) `https://exp.host/--/api/v2/push/getExpoPushToken`, using the same body `expo-notifications` sends: `type`, `deviceId`, `development`, `appId`, `deviceToken`, and `projectId`.
-4. Leave delivery, receipts, and server subscription to the sibling push lifecycle and the server channel.
+4. Supply a new random installation UUID with `NSUUID` when the shared client has no saved one. The client stores the UUID in Keychain and registers the Expo token and UUID with the server.
+
+After a denial, **Open notification settings** opens the system notification page, falling back to the app’s settings page. Return to the app within two minutes to continue. The client verifies permission again before requesting a token. A timeout or account change requires a new attempt.
 
 The direct token exchange depends on the SDK wire format. Recheck it on SDK upgrades and verify registration on a signed device before release. Offline tests never call Expo.
 

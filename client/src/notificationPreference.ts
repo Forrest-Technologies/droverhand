@@ -1,4 +1,6 @@
 import {
+    expoExchangeFailed,
+    expoExchangeUnreachable,
     expoNativeDenied,
     expoNativeRegisterFailed,
 } from './expoNative.ts'
@@ -21,8 +23,8 @@ export function notificationHost(os: string, catalyst: boolean): Host {
 
 const permissionHelp = {
     web: 'Allow notifications in your browser’s site settings, then check again.',
-    ios: 'In Settings, open Notifications, choose DroverHand and turn on Allow Notifications. Then check again.',
-    mac: 'In System Settings, open Notifications, choose DroverHand and allow notifications. Then check again.',
+    ios: 'In Settings, turn on Allow Notifications for DroverHand. Return here to finish turning on alerts for this account.',
+    mac: 'In System Settings, open Notifications and allow alerts for DroverHand. Return here to finish turning on alerts for this account.',
     android: 'In Settings, open Apps, choose DroverHand and turn on notifications. Then check again.',
     device: 'Allow notifications for DroverHand in your device settings, then check again.',
 }
@@ -35,6 +37,7 @@ export type NotificationPreference = {
     crewHint?: string
     action?: NotificationAction
     recheck?: boolean
+    openSettings?: boolean
     error?: boolean
 }
 
@@ -50,6 +53,7 @@ export function notificationPreference(
     host: Host = 'device',
 ): NotificationPreference {
     const web = host === 'web'
+    const apple = host === 'ios' || host === 'mac'
     if (state.status === 'signed-out') {
         return { title: 'Signed out', detail: 'Sign in again to manage notifications for your account.' }
     }
@@ -75,6 +79,7 @@ export function notificationPreference(
                     ? 'To turn alerts back on, allow notifications in your browser’s site settings, then check again.'
                     : permissionHelp[host],
                 action: 'notifications',
+                openSettings: apple,
             }
         }
     }
@@ -86,6 +91,7 @@ export function notificationPreference(
             detail: permissionHelp[host],
             action: on ? 'disableNotifications' : 'notifications',
             recheck: on,
+            openSettings: apple,
         }
     }
     if (unavailable) {
@@ -180,6 +186,7 @@ export function notificationFailure(
     if (message === expoNativeDenied) {
         return {
             title: 'Blocked by this ' + (host === 'web' ? 'browser' : 'device'),
+            openSettings: host === 'ios' || host === 'mac',
             detail: host === 'web'
                 ? 'Allow notifications in your browser’s site settings, then check again.'
                 : permissionHelp[host],
@@ -187,10 +194,11 @@ export function notificationFailure(
             error: true,
         }
     }
-    if (message === expoNativeRegisterFailed || message === pushRegistrationRefused) {
-        return {
+    if (action === 'enableNotifications' && host !== 'web') {
+        const recovery = registrationRecovery(message, host)
+        if (recovery) return {
             title: 'Couldn’t turn notifications on',
-            detail: 'This device could not register with Apple. Check the connection, then try again.',
+            detail: recovery,
             action: 'enableNotifications',
             error: true,
         }
@@ -220,5 +228,26 @@ export function notificationFailure(
         }[action],
         action: 'notifications',
         error: true,
+    }
+}
+
+function registrationRecovery(message: string, host: Host): string | undefined {
+    switch (message) {
+        case expoNativeRegisterFailed:
+            return host === 'android'
+                ? 'This device couldn’t get a notification token from Firebase. Try again.'
+                : 'This device couldn’t get a notification token from Apple. Try again.'
+        case expoExchangeUnreachable:
+            return 'Couldn’t reach Expo. Check your connection and try again.'
+        case expoExchangeFailed:
+        case 'This device did not give a usable notification token.':
+            return 'Expo didn’t return a usable notification token. Try again.'
+        case 'This device did not give a usable installation id.':
+        case 'The device could not save the notification setting.':
+        case 'The device could not read the saved notification setting.':
+        case 'Secure storage is unavailable for this session.':
+            return 'Couldn’t save the registration on this device. Unlock it and try again.'
+        case pushRegistrationRefused:
+            return 'DroverHand couldn’t register this device on your server. Try again.'
     }
 }
