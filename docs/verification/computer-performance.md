@@ -29,7 +29,7 @@ Run the focused tests with:
 
 ## Methodology
 
-The offline suite drives the actual Python `PilotRunner` and `PilotPlan.read` from `drover.connectors.pilot` with a deterministic scripted device (`ScriptedDevice`), an always-allowing scripted authority, and scripted decision responses. Sight and collection flows use the real `_SystemOneDecider`; queued exact flows assert zero decision calls. The scripted device records every device job (look, single action, batch) and every executed action, and returns `PilotScreen`/`PilotActionResult` values like a connector transport. No connector socket, database, model provider, or real device is contacted.
+The offline suite drives the actual Python `PilotRunner` and `PilotPlan.read` from `drover.connectors.pilot` with a deterministic scripted device (`ScriptedDevice`), an always-allowing scripted authority, and scripted decision responses. Sight and collection flows use the real `_SystemOneDecider`; queued exact flows make no decision calls. The scripted device records every device job (look, single action, batch) and every executed action, and returns `PilotScreen`/`PilotActionResult` values like a connector transport. No connector socket, database, model provider, or real device is contacted.
 
 The ordinary baseline uses the same scripted device and operation timing but models ordinary computer control: one look job, one planner turn, and one single-action job per action (collection reads and judges each screen and scrolls between screens with a single action job). A pilot flow counts one planner turn for authoring the plan call; queued exact batches add no decision calls. Watcher calls are zero in these offline flows; the live protocol includes `watcherCalls`.
 
@@ -37,26 +37,29 @@ Counts (`jobs`, `lookJobs`, `actionJobs`, `batchJobs`, `plannerCalls`, `decision
 
 ## Offline scripted results (this environment)
 
-Run on 20 December 2026 with Python 3.13.17 on Windows, offline, against the actual Python pilot in this checkout. These are fixture numbers only.
+Run on 22 December 2026 with Python 3.13 on macOS, offline, against the actual Python pilot in this checkout. These are fixture numbers only.
 
 | Workload | Flow | Actions | Device jobs (look / action / batch) | Planner / decision / watcher calls | Bytes | Modeled ms (synthetic) |
 | --- | --- | ---: | --- | --- | ---: | ---: |
 | form-draft (ten fields, no submit) | ordinary | 10 | 20 (10 / 10 / 0) | 10 / 0 / 0 | 0 | 12550.0 |
 | form-draft | queued | 10 | 1 (0 / 0 / 1) | 1 / 0 / 0 | 0 | 1465.0 |
+| judged-form (the same fields, picked by the decision model) | ordinary | 10 | 20 (10 / 10 / 0) | 10 / 0 / 0 | 0 | 12550.0 |
+| judged-form | judged | 10 | 4 (1 / 0 / 3) | 1 / 4 / 0 | 0 | 1990.0 |
 | navigation (six repeated presses) | ordinary | 6 | 12 (6 / 6 / 0) | 6 / 0 / 0 | 0 | 7530.0 |
 | navigation | queued | 6 | 1 (0 / 0 / 1) | 1 / 0 / 0 | 0 | 1365.0 |
 | collect-search (three screens) | ordinary | 2 | 5 (3 / 2 / 0) | 3 / 0 / 0 | 0 | 3725.0 |
-| collect-search | collect | 2 | 3 (1 / 2 / 0) | 1 / 3 / 0 | 0 | 1655.0 |
+| collect-search | collect | 2 | 3 (1 / 0 / 2) | 1 / 3 / 0 | 0 | 1655.0 |
 | visual-target (one visual-only target) | ordinary | 1 | 2 (1 / 1 / 0) | 1 / 0 / 0 | 1027 | 1295.501 |
-| visual-target | vision | 1 | 2 (1 / 1 / 0) | 1 / 2 / 0 | 1027 | 1535.501 |
+| visual-target | vision | 1 | 3 (2 / 0 / 1) | 1 / 2 / 0 | 2054 | 1550.501 |
 | sustained-hold (750 ms) | ordinary | 1 | 2 (1 / 1 / 0) | 1 / 0 / 0 | 0 | 1255.0 |
-| sustained-hold | queued | 1 | 1 (0 / 1 / 0) | 1 / 0 / 0 | 0 | 1240.0 |
+| sustained-hold | queued | 1 | 1 (0 / 0 / 1) | 1 / 0 / 0 | 0 | 1240.0 |
 
 What these counts show honestly:
 
-- Queued exact batches reduce device jobs for ten form entries from 20 to 1 and for six navigation presses from 12 to 1, with zero decision calls and one planner turn to author the plan. A single-step exact hold still uses one single-action job (no batch job) in the current pilot, with one look and planner turn eliminated compared with the ordinary baseline.
-- Collection reuses the screen returned by each scroll. It takes three jobs instead of five, with one planner call and three decision calls.
-- Vision reuses the returned state and transfers the same picture bytes as ordinary use. Two additional decision calls still make it slower under these synthetic assumptions.
+- Queued exact batches take one device job and no decision call for ten form entries or six presses. Nearly all of what is left of their time is the one planner turn that writes the plan.
+- When the bot does not know the controls, one request confirms the fields already filled and picks the next ones, so ten fields take four device jobs and four decision calls.
+- Collection reuses the screen returned by each scroll. The arithmetic adds its decision calls to its trips, although the pilot makes them at the same time.
+- A single visual target is slower than ordinary use under these assumptions. The words are read first, the picture second, and there is only one action to spread that over.
 - These offline counts do not establish #1670's 50% latency reduction on hardware and make no live speed claim for #1813.
 
 ## Partial failure safety (offline scripted device)
@@ -65,10 +68,11 @@ Each safety case drives the real `PilotRunner` with a multi-step exact routine b
 
 | Scenario | Fault | Reason | Step | Steps done | Actions executed | Repeated | Safe |
 | --- | --- | --- | --- | ---: | --- | ---: | --- |
-| refusal-at-step-3 | refused after 2 | `stuck` | `s3` | 2 | `Step 1`, `Step 2` | 0 | true |
+| refusal-at-step-3 | refused after 2 | `done`, after one decision | none left | 5 | `Step 1` to `Step 5` | 0 | true |
 | pause-at-step-2 | paused after 1 | `person_took_over` | `s2` | 1 | `Step 1` | 0 | true |
-| ambiguous-after-action | ambiguous after 1 | `needs_person` | `s2` | 1 | `Step 1` | 0 | true |
-| timeout-before-action | timeout after 0 | `stuck` | `s1` | 0 | none | 0 | true |
+| ambiguous-name-at-step-2 | two controls fit, after 1 | `done`, after one decision | none left | 3 | `Step 1` to `Step 3` | 0 | true |
+| unconfirmed-after-action | delivery not confirmed after 1 | `needs_person` | `s2` | 1 | `Step 1` | 0 | true |
+| timeout-before-action | timeout after 0 | `done`, after one decision | none left | 3 | `Step 1` to `Step 3` | 0 | true |
 | disconnect-after-acting | raised after 1 | `device_gone` (harness maps the transport `OSError`) | unknown | unknown | `Step 1` | 0 | true |
 
 This proves the Python pilot's accounting and no-repeat behavior against a scripted device. It does not prove Android or desktop driver behavior, real connector transport timing, or device-side queue interruption; those require live device tests.
@@ -87,7 +91,7 @@ Live records are JSON Lines, one object per trial with `protocol` set to `wave37
 | `model` | non-empty string | Planner model |
 | `decisionModel` | optional string or null | Decision model when used; ignored for pairing keys |
 | `workload` | non-empty string | Task identifier matching paired runs |
-| `flow` | string | `ordinary`, `queued`, `vision`, or `collect` |
+| `flow` | string | `ordinary`, `queued`, `judged`, `vision`, or `collect` |
 | `pair` | non-empty string | Paired trial identifier, unique within the comparison key |
 | `trial` | integer, at least 1 | Trial number; both records of a pair must match |
 | `warmup` | boolean | Warmups are validated and excluded from statistics |
@@ -122,6 +126,18 @@ The integration branch was exercised on 20 December 2026.
 - The browser pilot used an actual PostgreSQL tenant, a browser-only grant and a paired connector. The broker queued a click, the test peer claimed it and returned its result, and the pilot accepted that result. A different tab and a revoked grant were refused. This check uses a simulated peer.
 - A separate Chromium smoke test exercised the extension on a local test page. The connector client also paired with the Python API over loopback.
 - On Linux ARM64, the driver store fetched and verified the pinned 0.73.1 package. An isolated Xvfb display measured 936 by 688 pixels. The driver listed and captured a disposable 320 by 180 Tk window. With no window manager it refused foreground delivery because focus was unconfirmed. Under Fluxbox, clicking the fixture button at (150, 80) changed the window title as expected. This exercised the driver directly, separate from CLI consent.
-- The synthetic failure cases cover partial refusal, ambiguous delivery, timeout and disconnection. The caller stops after a partial result and never assumes the unacknowledged suffix ran. Only an explicit unsupported-job response on an older screen peer permits single-job fallback.
+- The synthetic failure cases cover partial refusal, ambiguous delivery, timeout and disconnection. After a partial result the caller goes on from the step the computer names, with the decision model, and never repeats a step the computer counted. Only an explicit unsupported-job response on an older screen peer permits single-job fallback.
+
+## The companion on an Android emulator
+
+On 22 December 2026 debug builds of the companion before and after the change of [issue 1798](https://github.com/Forrest-Technologies/droverhand/issues/1798) ran the same jobs on an Android 14 (API 34, arm64) emulator with normal animations. A small sample app opened its next page as a new activity on each press. The jobs went straight to the companion's job router. There was no server and no decision model, and as in the app every job got a new router. The figures after the change are from three runs.
+
+| Job | Before | After |
+| --- | --- | --- |
+| Press through three pages in one batch | Stopped after the first press: "That window has no readable content." | 3 of 3 in 1.6 to 1.8 s |
+| Press, and bring back the new page | No tree came back; the next press was refused | 0.53 to 0.60 s, with the new page's tree |
+| Open a dialog, then press its button | Press refused: the dialog was another window | 0.48 to 0.53 s, then 0.24 to 0.27 s |
+| Type into an empty field with a hint | Not reached | 0.11 to 0.13 s, without the hint in the text |
+| An answer that appears after 200 ms | Not reached | 0.31 to 0.38 s |
 
 Remaining checks include signed Android build and upgrade, local pause during a live queue, native Windows and macOS sessions, the whole browser and desktop path from a planner through the worker, and paired timing trials on each target. Keep unsuccessful trials and wrong actions in the record.

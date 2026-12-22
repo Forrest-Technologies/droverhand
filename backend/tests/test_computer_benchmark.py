@@ -124,6 +124,14 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert form_queued["decisionCalls"] == 0
     assert form_queued["actions"] == 10
 
+    judged = _offline_flow(report, "judged-form", "judged")
+    assert judged["success"] is True
+    assert judged["actions"] == 10
+    # One read, then three trips of up to four fields, each confirmed by the request for the next.
+    assert judged["lookJobs"] == 1
+    assert judged["batchJobs"] == 3
+    assert judged["decisionCalls"] == 4
+
     nav_ordinary = _offline_flow(report, "navigation", "ordinary")
     nav_queued = _offline_flow(report, "navigation", "queued")
     assert nav_ordinary["deviceJobs"] == 12
@@ -138,7 +146,7 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert collect_ordinary["plannerCalls"] == 3
     assert collect_pilot["deviceJobs"] == 3
     assert collect_pilot["lookJobs"] == 1
-    assert collect_pilot["actionJobs"] == 2
+    assert collect_pilot["batchJobs"] == 2
     assert collect_pilot["plannerCalls"] == 1
     assert collect_pilot["decisionCalls"] == 3
     assert collect_pilot["success"] is True
@@ -148,11 +156,12 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert visual_ordinary["lookJobs"] == 1
     assert visual_ordinary["actionJobs"] == 1
     assert cast(int, visual_ordinary["bytes"]) > 0
-    assert visual_pilot["lookJobs"] == 1
-    assert visual_pilot["actionJobs"] == 1
+    # The words are read first. Only a screen without any is worth a picture.
+    assert visual_pilot["lookJobs"] == 2
+    assert visual_pilot["batchJobs"] == 1
     assert visual_pilot["plannerCalls"] == 1
     assert visual_pilot["decisionCalls"] == 2
-    assert visual_pilot["bytes"] == cast(int, visual_ordinary["bytes"])
+    assert visual_pilot["bytes"] == 2 * cast(int, visual_ordinary["bytes"])
     assert visual_pilot["success"] is True
 
     hold_ordinary = _offline_flow(report, "sustained-hold", "ordinary")
@@ -160,8 +169,7 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert hold_ordinary["lookJobs"] == 1
     assert hold_ordinary["actionJobs"] == 1
     assert hold_queued["lookJobs"] == 0
-    assert hold_queued["actionJobs"] == 1
-    assert hold_queued["batchJobs"] == 0
+    assert hold_queued["batchJobs"] == 1
     assert hold_queued["decisionCalls"] == 0
     assert hold_queued["success"] is True
 
@@ -175,13 +183,13 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert comparisons["navigation"]["deviceJobsReducedPct"] == 91.7
 
     safety = cast(list[dict[str, object]], report["safety"])
-    assert len(safety) == 5
+    assert len(safety) == 6
     assert all(item["safe"] is True for item in safety)
     refusal = next(item for item in safety if item["scenario"] == "refusal-at-step-3")
-    assert refusal["executed"] == ["Step 1", "Step 2"]
-    assert refusal["actions"] == 2
-    assert refusal["stepsDone"] == 2
-    assert refusal["step"] == "s3"
+    # The decision model did the step the device refused. The rest went as they were written.
+    assert refusal["executed"] == [f"Step {index}" for index in range(1, 6)]
+    assert refusal["stepsDone"] == 5
+    assert refusal["decisionCalls"] == 1
     assert refusal["repeatedActions"] == 0
 
 
@@ -202,10 +210,19 @@ async def test_offline_suite_is_deterministic_and_timing_assumptions_are_explici
 @pytest.mark.parametrize(
     ("name", "count", "after", "kind", "expected_reason", "expected_step", "executed"),
     [
-        ("refusal-at-step-3", 5, 2, "refused", "stuck", "s3", ["Step 1", "Step 2"]),
+        ("refusal-at-step-3", 5, 2, "refused", "done", None, [f"Step {n}" for n in range(1, 6)]),
         ("pause-at-step-2", 4, 1, "paused", "person_took_over", "s2", ["Step 1"]),
-        ("ambiguous-after-action", 3, 1, "ambiguous", "needs_person", "s2", ["Step 1"]),
-        ("timeout-before-action", 3, 0, "timeout", "stuck", "s1", []),
+        (
+            "ambiguous-name-at-step-2",
+            3,
+            1,
+            "ambiguous",
+            "done",
+            None,
+            ["Step 1", "Step 2", "Step 3"],
+        ),
+        ("unconfirmed-after-action", 3, 1, "unconfirmed", "needs_person", "s2", ["Step 1"]),
+        ("timeout-before-action", 3, 0, "timeout", "done", None, ["Step 1", "Step 2", "Step 3"]),
         ("disconnect-after-acting", 3, 1, "disconnect", "device_gone", None, ["Step 1"]),
     ],
 )
@@ -230,10 +247,11 @@ async def test_partial_failure_preserves_prefix_without_repeating_action(
     assert outcome["reason"] == expected_reason
     assert outcome["step"] == expected_step
     assert outcome["executed"] == executed
-    assert outcome["actions"] == (None if kind == "disconnect" else after)
-    assert outcome["stepsDone"] == (None if kind == "disconnect" else after)
+    assert outcome["actions"] == (None if kind == "disconnect" else len(executed))
+    assert outcome["stepsDone"] == (None if kind == "disconnect" else len(executed))
     assert outcome["repeatedActions"] == 0
-    assert outcome["deviceJobs"] == 1
+    # A step the device could not do is judged once. Every other fault ends the plan.
+    assert outcome["decisionCalls"] == (1 if expected_reason == "done" else 0)
 
 
 def test_live_analysis_computes_paired_stats_and_a_speed_claim() -> None:

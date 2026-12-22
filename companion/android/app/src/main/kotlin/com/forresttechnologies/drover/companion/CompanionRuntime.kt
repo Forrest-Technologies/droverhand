@@ -25,6 +25,7 @@ import com.forresttechnologies.drover.companion.core.OfferedFolder
 import com.forresttechnologies.drover.companion.core.PhoneSession
 import com.forresttechnologies.drover.companion.core.PhoneSettings
 import com.forresttechnologies.drover.companion.core.ScreenDriver
+import com.forresttechnologies.drover.companion.core.ScreenMemory
 import com.forresttechnologies.drover.companion.cellular.CellularCalls
 import com.forresttechnologies.drover.companion.core.PhoneGuide
 import com.forresttechnologies.drover.companion.core.shouldPauseForTouch
@@ -507,6 +508,7 @@ object CompanionRuntime {
         val generation = connectorGeneration
 
         val folderJobs = FolderTreeJobs(safTree)
+        val memory = ScreenMemory()
         val loop = ConnectorLoop(
             api = api,
             stateProvider = { stateRequest(currentScreen()) },
@@ -543,11 +545,15 @@ object CompanionRuntime {
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                     onControl = {
                         if (!generationStillCurrent() || isPaused()) throw CancellationException()
-                        if (screenSession.begin(conversation)) svc?.phoneScreen?.clearTargets()
+                        if (screenSession.begin(conversation)) {
+                            svc?.phoneScreen?.clearTargets()
+                            memory.clear()
+                        }
                         val label = "A bot is using this screen."
                         _state.update { it.copy(activeBotLabel = label) }
                         ScreenNotices.showStatus(appContext, isPaused(), label)
                     },
+                    memory = memory,
                 )
                 if (!screenJob || observed == null) {
                     router.execute(job)

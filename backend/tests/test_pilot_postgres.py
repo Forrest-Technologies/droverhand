@@ -161,7 +161,7 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
             {"do": "click", "on": "Two"},
         ],
         "bot": "Helper",
-        "settleMs": 0,
+        "settleMs": 250,
         "picture": False,
     }
     picture = b"\x89PNG\r\n\x1a\nfixture"
@@ -289,8 +289,8 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     authority = _DatabaseAuthority(
         app_pool, prepared, DEFAULT, Decisions(app_pool, DEFAULT, None, seed.space, seed.owner)
     )
-    actions = (PilotAction("local.click", {"do": "click", "on": "One"}),)
-    assert await authority.check_batch(actions) == "allow"
+    click = (("local.click", {"do": "click", "on": "One"}),)
+    assert await authority.check(click) == ("allow",)
     broker = ConnectorBroker(app_pool, ScreenPreviews())
     pilot = LocalPilot(app_pool, broker, DEFAULT, None)
     async with asyncio.TaskGroup() as group:
@@ -341,7 +341,7 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
         """UPDATE tool_calls SET arguments=jsonb_set(arguments,'{tab}','8') WHERE id=$1""",
         seed.call,
     )
-    assert await authority.check_batch(actions) == "refuse"
+    assert await authority.check(click) == ("refuse",)
     await database.execute(
         "UPDATE tool_calls SET arguments=$2::jsonb WHERE id=$1", seed.call, json.dumps(args)
     )
@@ -370,7 +370,7 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     stopped = paused.result().result
     assert isinstance(stopped, dict) and stopped["reason"] == "person_took_over"
     await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
-    assert await authority.check_batch(actions) == "refuse"
+    assert await authority.check(click) == ("refuse",)
 
 
 async def _mobile_browser(app_pool: DatabasePool, space: UUID, owner: UUID) -> PairedConnector:

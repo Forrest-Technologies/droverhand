@@ -71,6 +71,7 @@ object ConnectorHttp {
         token: String? = null,
     ): Response {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        var answered = false
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
@@ -90,9 +91,12 @@ object ConnectorHttp {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            answered = true
             return Response(code, text)
         } finally {
-            connection.disconnect()
+            // An answer read to its end leaves the connection open for the next request, which saves
+            // a new TLS handshake on every claim and every result.
+            if (!answered) connection.disconnect()
         }
     }
 }

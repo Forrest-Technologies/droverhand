@@ -470,6 +470,13 @@ def test_tree_text_finds_element_by_line_text_and_detects_ambiguity() -> None:
         False,
     )
     assert ScreenTreeText.read('button "Play" [e4]').element("Stop") == (None, False)
+    for line, element in (
+        ('[3] button "Next"', "3"),
+        ('[3] radiobutton "Next"', None),
+        ('[3] togglebutton "Next"', None),
+        ('[3] button "Pay Next"', None),
+    ):
+        assert ScreenTreeText.read(line).element('button "Next"') == (element, False)
     seen = ScreenTreeText.read('window "Inbox (sample)"\n  text "3 unread"')
     assert seen.shows("unread")
     assert not seen.shows("Sent")

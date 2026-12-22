@@ -169,18 +169,22 @@ class ScreenQueueTests {
         }
     }
 
-    private class Harness(choices: ScreenChoices = ScreenChoices.Safe) {
+    private class Harness(private val choices: ScreenChoices = ScreenChoices.Safe) {
         val screen = FakeScreen()
         var controlStarts = 0
         var now = 0L
         var onSleep: () -> Unit = {}
-        val router = CompanionJobRouter(
+        private val memory = ScreenMemory()
+
+        /** The app makes a new router for every job. */
+        val router get() = CompanionJobRouter(
             screen = screen,
             folderJobs = null,
             choicesProvider = { choices },
             nowMs = { now },
             onControl = { controlStarts++ },
             sleep = { milliseconds -> now += milliseconds; onSleep() },
+            memory = memory,
         )
     }
 
@@ -964,10 +968,193 @@ class ScreenQueueTests {
     }
 
     @Test(groups = ["ScreenQueueTests"])
+    fun aControlNamedByItsKindAndWholeNameIsNoOther() {
+        fun found(line: String) = ScreenTreeText.read(line).element("Button \"Next\"").element
+        assertEquals(found("e1 Button \"Next\" at 1,2"), "e1")
+        assertEquals(found("e1 Button \"Next\" [focused] at 1,2"), "e1")
+        assertNull(found("e1 RadioButton \"Next\" at 1,2"))
+        assertNull(found("e1 Button \"Pay Next\" at 1,2"))
+        assertNull(found("e1 Button \"Next\" or \"Pay\"\" at 1,2"))
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aStepThatMayNotWaitDoesNotWaitForTheNextWindow() = runTest {
+        val harness = Harness()
+        harness.screen.onTree = { read ->
+            if (read < 4) throw ConnectorRefusedException("Not there yet.", passing = true) else TREE
+        }
+        val outcome = runQueue(harness, """[{"do":"click","on":"Reply","waitMs":0}]""")
+        assertEquals(number(outcome, "ran"), 0)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
     fun textInALineWithNoIdIsSeenButNamesNoElement() {
         val tree = ScreenTreeText.read("window \"Inbox (sample)\"\n  text \"3 unread\"")
         assertTrue(tree.shows("unread"))
         assertFalse(tree.shows("Sent"))
         assertEquals(tree.element("unread"), TreeElementMatch(null, false))
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun theAnswerComesAsSoonAsTheWindowChangedAndStoodStill() = runTest {
+        val harness = Harness()
+        // Read to find the button, then: not changed yet, loading, sliding in, and at rest.
+        val shown = listOf(TREE, TREE, "e1 Bar at 1,90", "e1 Sheet at 1,70", "e1 Sheet at 1,50")
+        harness.screen.onTree = { read -> shown[minOf(read, shown.size) - 1] }
+        val outcome = runQueue(harness, """[{"do":"click","on":"Reply"}]""", ""","settleMs":2000""")
+        // Its words stood still although it was still sliding.
+        assertEquals(text(outcome, "tree"), "e1 Sheet at 1,50")
+        assertEquals(harness.now, 160L)
+        assertEquals(harness.screen.treeReads, 5)
+
+        val pictured = Harness()
+        pictured.screen.lookBytes = JPEG
+        pictured.screen.onTree = { read -> shown[minOf(read, shown.size) - 1] }
+        runQueue(pictured, """[{"do":"click","on":"Reply"}]""", ""","settleMs":2000,"picture":true""")
+        assertEquals(pictured.now, 200L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aWindowThatDoesNotChangeIsGivenAllTheTimeAsked() = runTest {
+        val harness = Harness()
+        runQueue(harness, """[{"do":"click","on":"Reply"}]""", ""","settleMs":400""")
+        assertEquals(harness.now, 400L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun wordsReadBeforeAnEarlierActionDoNotShortenTheWait() = runTest {
+        val harness = Harness()
+        harness.screen.onTree = { read -> if (read == 1) TREE else "e1 Text \"First answer\" at 1,1" }
+        runQueue(
+            harness,
+            """[{"do":"click","on":"Reply"},{"do":"key","keys":["enter"]}]""",
+            ""","settleMs":400""",
+        )
+        assertEquals(harness.now, 400L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun theTreeOfTheLastAnswerIsWhatTheNextActionIsMeasuredAgainst() = runTest {
+        val harness = Harness()
+        runQueue(harness, """[{"do":"click","element":"e12"}]""")
+        harness.screen.onTree = { "e1 Text \"Sent\" at 1,1" }
+        runQueue(harness, """[{"do":"click","element":"e13"}]""", ""","settleMs":2000""")
+        assertEquals(harness.now, 80L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun anOrdinaryActionMakesAnEarlierReadTooOldToMeasureBy() = runTest {
+        val harness = Harness()
+        runQueue(harness, """[{"do":"click","element":"e12"}]""")
+        open(harness)
+        harness.screen.onTree = { "e1 Text \"Opened\" at 1,1" }
+        runQueue(harness, """[{"do":"click","element":"e13"}]""", ""","settleMs":400""")
+        assertEquals(harness.now, 400L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aWindowThatClosesWhileSettlingIsWaitedForAndAPauseEndsTheWait() = runTest {
+        val harness = Harness()
+        harness.screen.onTree = { read ->
+            if (read in 2..4) throw ConnectorRefusedException("That window is no longer on the screen.")
+            if (read == 1) TREE else "e1 Text \"Next page\" at 1,1"
+        }
+        val outcome = runQueue(harness, """[{"do":"click","on":"Reply"}]""", ""","settleMs":2000""")
+        assertEquals(text(outcome, "tree"), "e1 Text \"Next page\" at 1,1")
+        assertEquals(harness.now, 200L)
+
+        val paused = Harness()
+        paused.onSleep = { paused.screen.paused = true }
+        val held = runQueue(paused, """[{"do":"click","on":"Reply"}]""", ""","settleMs":2000""")
+        assertEquals(text(held, "reason"), ConnectorRefusalCodes.PAUSED)
+        assertNull(text(held, "tree"))
+        assertEquals(paused.now, 40L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aStepThatWaitsOutlastsTheGapBetweenTwoWindows() = runTest {
+        val gap = ConnectorRefusedException("Android did not name the app in this window.", passing = true)
+        val harness = Harness()
+        harness.screen.onTree = { read -> if (read <= 20) throw gap else TREE }
+        val outcome = runQueue(harness, """[{"do":"click","on":"Reply","waitMs":2000}]""")
+        assertEquals(number(outcome, "ran"), 1)
+
+        // A read waits a moment. A window that stays away is said to be gone.
+        val away = Harness()
+        away.screen.onTree = { throw gap }
+        val refused = runQueue(away, """[{"do":"click","on":"Reply"}]""")
+        assertEquals(text(refused, "stop"), ScreenQueueStops.REFUSED)
+        assertEquals(number(refused, "ran"), 0)
+        assertTrue(away.now in 500L..1_200L, "${away.now}")
+
+        // A refusal that will not pass is not tried again.
+        val barred = Harness()
+        barred.screen.onTree = { throw ConnectorRefusedException("Bots cannot use that app.") }
+        runQueue(barred, """[{"do":"click","on":"Reply","waitMs":2000}]""")
+        assertEquals(barred.now, 0L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aPictureThatCouldNotBeTakenStillBringsTheWords() = runTest {
+        val harness = Harness()
+        val outcome = runQueue(harness, """[{"do":"click","element":"e12"}]""", ""","picture":true""")
+        assertEquals(text(outcome, "stop"), ScreenQueueStops.DONE)
+        assertEquals(text(outcome, "note"), PhoneGuide.BAD_PICTURE_SENTENCE)
+        assertEquals(text(outcome, "tree"), TREE)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aRefusedReadSaysWhetherThePersonHoldsTheScreen() = runTest {
+        suspend fun look(harness: Harness) = harness.router.execute(
+            ConnectorJobAssignment(
+                id = "job-look",
+                claimId = "claim-look",
+                kind = "screen_tree",
+                request = ConnectorApi.wireJson.parseToJsonElement(
+                    """{"conversation":"$TALK","window":"w-1","bot":"Helper"}""",
+                ),
+            ),
+        )
+        val paused = Harness().also { it.screen.paused = true }
+        assertEquals(text(look(paused), "reason"), ConnectorRefusalCodes.PAUSED)
+        val locked = Harness().also { it.screen.locked = true }
+        assertEquals(text(look(locked), "reason"), ConnectorRefusalCodes.NEEDS_PERSON)
+        val refused = Harness().also { it.screen.consent.add(false) }
+        assertEquals(text(look(refused), "reason"), ConnectorRefusalCodes.NEEDS_PERSON)
+        val empty = Harness()
+        empty.screen.onTree = {
+            throw ConnectorRefusedException("That window has no readable content.", ConnectorRefusalCodes.NO_TREE)
+        }
+        val outcome = look(empty)
+        assertTrue(outcome.isError)
+        assertEquals(text(outcome, "reason"), ConnectorRefusalCodes.NO_TREE)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
+    fun aJobFollowsItsAppToTheWindowInFrontAndNoOtherApp() {
+        val screen = RectInt(0, 0, 1080, 2400)
+        fun window(id: Int, app: String?, layer: Int, active: Boolean = false, bounds: RectInt = screen) =
+            PhoneWindow(id, app, layer, active, true, bounds)
+        fun follow(known: String?, vararg windows: PhoneWindow) =
+            PhoneWindows.follow(1, known, windows.toList())?.id
+
+        assertEquals(follow(null, window(1, "mail", 1, active = true)), 1)
+        // The next activity of the app took the first one's place.
+        assertEquals(follow("mail", window(2, "mail", 1, active = true)), 2)
+        assertNull(follow("mail", window(2, "bank", 1, active = true)))
+        assertNull(follow("mail", window(2, null, 1, active = true)))
+        assertNull(follow(null, window(2, "mail", 1, active = true)))
+        assertNull(follow("mail", window(2, "mail", 1)))
+        // A dialog lies over it.
+        val dialog = RectInt(100, 800, 980, 1600)
+        assertEquals(follow("mail", window(1, "mail", 1), window(2, "mail", 2, true, dialog)), 2)
+        assertEquals(follow("mail", window(1, "mail", 1), window(2, "bank", 2, true, dialog)), 1)
+        // Split screen: the app's other window is beside it, not over it.
+        val top = RectInt(0, 0, 1080, 1200)
+        val bottom = RectInt(0, 1200, 1080, 2400)
+        assertEquals(follow("mail", window(1, "mail", 1, bounds = top), window(2, "mail", 2, true, bottom)), 1)
+        // Another app took the window's id. The job was never about that app.
+        assertNull(follow("mail", window(1, "bank", 1, active = true)))
+        assertEquals(follow("mail", window(1, "bank", 1), window(2, "mail", 2, active = true)), 2)
     }
 }

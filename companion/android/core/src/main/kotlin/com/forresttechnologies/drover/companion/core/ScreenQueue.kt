@@ -275,8 +275,10 @@ class ScreenTreeText private constructor(private val lines: List<Line>) {
         lines.any { line -> line.words.contains(text, ignoreCase = true) }
 
     fun element(text: String): TreeElementMatch {
+        val control = control.matches(text)
         var fits = lines
             .filter { line -> line.element != null && line.words.contains(text, ignoreCase = true) }
+            .filter { line -> !control || isControl(line.words, text) }
             .map { line -> line.words to line.element!! }
         if (fits.size > 1) {
             val whole = fits.filter { fit -> wholeWords(fit.first, text) }
@@ -297,6 +299,15 @@ class ScreenTreeText private constructor(private val lines: List<Line>) {
         private val desktopId = Regex("^(?:-\\s*)?\\[([0-9]{1,6})\\]")
         private val phoneIdAtEnd = Regex("\\[(e[0-9]{1,6})\\](?:\\s+at\\s+[0-9]{1,5},[0-9]{1,5})?$")
         private val currentPhoneId = Regex("^(e[0-9]{1,6})\\s+")
+
+        /** A control by its kind and whole name, which only that kind with that name fits. */
+        private val control = Regex("^[A-Za-z][\\w.$-]* \".*\"$")
+
+        private fun isControl(words: String, control: String): Boolean {
+            if (!words.startsWith(control, ignoreCase = true)) return false
+            val rest = words.substring(control.length)
+            return (rest.isEmpty() || rest[0].isWhitespace()) && '"' !in rest
+        }
 
         fun read(tree: String?): ScreenTreeText {
             val lines = mutableListOf<Line>()

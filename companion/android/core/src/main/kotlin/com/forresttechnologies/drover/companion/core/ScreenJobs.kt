@@ -91,6 +91,23 @@ interface ScreenDriver {
  * Routes connector jobs to Android screen and SAF folder implementations,
  * enforcing pause, lock, consent, and refusal safeguards before any action runs.
  */
+/**
+ * The last tree read of a window, and how many actions were sent since. It outlives a job, since
+ * the screen one job acts on was read by the job before it.
+ */
+class ScreenMemory {
+    internal class SeenTree(val window: String, val tree: String) {
+        var actions = 0
+    }
+
+    @Volatile
+    internal var seen: SeenTree? = null
+
+    fun clear() {
+        seen = null
+    }
+}
+
 class CompanionJobRouter(
     private val screen: ScreenDriver?,
     private val folderJobs: FolderTreeJobs?,
@@ -98,6 +115,7 @@ class CompanionJobRouter(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val onControl: () -> Unit = {},
+    private val memory: ScreenMemory = ScreenMemory(),
 ) {
     private data class QueueEnd(val stop: String, val note: String?, val reason: String? = null)
 
@@ -118,7 +136,7 @@ class CompanionJobRouter(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (refused: ConnectorRefusedException) {
-            FolderTreeJobs.error(refused.message ?: "The phone refused that action.")
+            refusal(refused.message ?: "The phone refused that action.", refused.reason)
         } catch (error: Exception) {
             FolderTreeJobs.error(error.message ?: "The phone could not finish that action.")
         }
@@ -140,10 +158,14 @@ class CompanionJobRouter(
             )
         }
         if (kind == "screen_queue") return executeScreenQueue(driver, req)
+        // Any other action changes the screen without counting itself, so what was read is too old.
+        if (kind !in READS) memory.clear()
         if (kind == "screen_repeat") return executeScreenRepeat(driver, req)
 
-        if (driver.isPaused) return FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
-        if (driver.isLocked) return FolderTreeJobs.error("${driver.phoneName} is locked.")
+        if (driver.isPaused) return refusal(PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+        if (driver.isLocked) {
+            return refusal("${driver.phoneName} is locked.", ConnectorRefusalCodes.NEEDS_PERSON)
+        }
 
         val choices = choicesProvider()
         val conversationId = req.str("conversation").orEmpty()
@@ -157,10 +179,15 @@ class CompanionJobRouter(
         if (kind != "screen_windows") {
             val allowed = hasConsent(driver, choices, conversationId, botName)
             if (!allowed) {
-                return FolderTreeJobs.error("You did not allow $botName to use ${driver.phoneName}.")
+                return refusal(
+                    "You did not allow $botName to use ${driver.phoneName}.",
+                    ConnectorRefusalCodes.NEEDS_PERSON,
+                )
             }
-            if (driver.isPaused) return FolderTreeJobs.error(PhoneGuide.PAUSED_SENTENCE)
-            if (driver.isLocked) return FolderTreeJobs.error(PhoneGuide.LOCKED_GUIDE_SENTENCE)
+            if (driver.isPaused) return refusal(PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+            if (driver.isLocked) {
+                return refusal(PhoneGuide.LOCKED_GUIDE_SENTENCE, ConnectorRefusalCodes.NEEDS_PERSON)
+            }
             if (kind != "screen_notifications") onControl()
         }
 
@@ -176,7 +203,9 @@ class CompanionJobRouter(
             }
             "screen_tree" -> {
                 val windowId = req.str("window") ?: throw ConnectorRefusedException("A window id is needed.")
-                val tree = driver.readTree(windowId, req.str("find"), choices)
+                val find = req.str("find")
+                val tree = onceThere { driver.readTree(windowId, find, choices) }
+                if (find == null) memory.seen = ScreenMemory.SeenTree(windowId, tree)
                 okJson(buildJsonObject { put("window", windowId); put("tree", tree) })
             }
             "screen_look" -> {
@@ -185,7 +214,9 @@ class CompanionJobRouter(
                 val maxSide = (req.int("side") ?: ConnectorLimits.DEFAULT_PICTURE_SIDE)
                     .coerceIn(ConnectorLimits.MIN_PICTURE_SIDE, ConnectorLimits.MAX_PICTURE_SIDE)
                 val quality = req.int("quality")
-                val res = driver.look(windowId, treeOnly, req.str("find"), maxSide, quality, choices)
+                val res = onceThere { driver.look(windowId, treeOnly, req.str("find"), maxSide, quality, choices) }
+                memory.seen = res.tree?.takeIf { windowId != null && req.str("find") == null }
+                    ?.let { ScreenMemory.SeenTree(requireNotNull(windowId), it) }
                 LocalJobOutcome(
                     result = buildJsonObject {
                         res.windowId?.let { put("window", it) }
@@ -423,7 +454,12 @@ class CompanionJobRouter(
             return QueueEnd(ScreenQueueStops.TIMEOUT, PhoneGuide.QUEUE_TIME_SENTENCE)
         }
         return try {
-            runQueueAction(driver, window, step, found, choices)
+            memory.seen?.let { it.actions++ }
+            if (step.watches) {
+                runQueueAction(driver, window, step, found, choices)
+            } else {
+                onceThere { runQueueAction(driver, window, step, found, choices) }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (refused: ConnectorRefusedException) {
@@ -456,18 +492,22 @@ class CompanionJobRouter(
         while (true) {
             interruption(driver)?.let { return it }
             driver.clearPicture(window)
+            var between = false
             val tree = ScreenTreeText.read(
                 try {
-                    driver.readTree(window, null, choices)
+                    // This loop looks again by itself, and only for as long as the step may wait.
+                    driver.readTree(window, null, choices).also { memory.seen = ScreenMemory.SeenTree(window, it) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (refused: ConnectorRefusedException) {
-                    return QueueEnd(ScreenQueueStops.REFUSED, refused.message ?: PhoneGuide.FAILED_SENTENCE, refused.reason)
+                    between = refused.passing && nowMs() - began < wait
+                    if (between) null else return QueueEnd(ScreenQueueStops.REFUSED, refused.message ?: PhoneGuide.FAILED_SENTENCE, refused.reason)
                 } catch (_: Exception) {
                     return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.FAILED_SENTENCE)
                 },
             )
-            var shown = (step.see == null || tree.shows(step.see)) &&
+            var shown = !between &&
+                (step.see == null || tree.shows(step.see)) &&
                 (step.gone == null || !tree.shows(step.gone))
             found.clear()
             if (shown) {
@@ -495,7 +535,7 @@ class CompanionJobRouter(
                 )
             }
             try {
-                sleep(80L)
+                sleep(LOOK_AGAIN_MS)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             }
@@ -679,8 +719,10 @@ class CompanionJobRouter(
             queueOutcome(ran, it.stop, it.note, it.reason)
         }
         interruptedResult()?.let { return it }
+        var settled: String? = null
         if (ran > 0 && spec.settleMs != null && spec.settleMs > 0) {
-            sleep(spec.settleMs.coerceAtMost(ConnectorLimits.MAX_SETTLE_MS).toLong())
+            val limit = spec.settleMs.coerceAtMost(ConnectorLimits.MAX_SETTLE_MS).toLong()
+            settled = settle(driver, spec.window, limit, spec.picture, choices)
             interruptedResult()?.let { return it }
         }
         return try {
@@ -688,10 +730,21 @@ class CompanionJobRouter(
                 val side = (spec.side ?: ConnectorLimits.MAX_PICTURE_SIDE)
                     .coerceIn(ConnectorLimits.MIN_PICTURE_SIDE, ConnectorLimits.MAX_PICTURE_SIDE)
                 val quality = spec.quality?.takeIf { it in 1..100 }
-                val capture = driver.look(spec.window, false, null, side, quality, choices)
+                var badPicture = PhoneGuide.BAD_PICTURE_SENTENCE
+                val capture = try {
+                    onceThere { driver.look(spec.window, false, null, side, quality, choices) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (refused: ConnectorRefusedException) {
+                    badPicture = refused.message ?: badPicture
+                    null
+                } catch (_: Exception) {
+                    null
+                }
                 interruptedResult()?.let { return it }
-                val bytes = capture.pictureBytes
-                if (bytes != null && bytes.isNotEmpty()) {
+                val bytes = capture?.pictureBytes
+                if (capture != null && bytes != null && bytes.isNotEmpty()) {
+                    capture.tree?.let { memory.seen = ScreenMemory.SeenTree(spec.window, it) }
                     val (tree, truncated) = cutTree(capture.tree)
                     queueOutcome(
                         ran = ran,
@@ -705,15 +758,20 @@ class CompanionJobRouter(
                         pictureBytes = bytes,
                     )
                 } else {
+                    // The window's words are still worth having when its picture could not be taken.
+                    val (tree, truncated) = cutTree(readTree(driver, spec.window, choices))
+                    interruptedResult()?.let { return it }
                     queueOutcome(
                         ran,
                         end.stop,
-                        end.note ?: PhoneGuide.BAD_PICTURE_SENTENCE,
+                        end.note ?: badPicture,
                         end.reason,
+                        tree,
+                        truncated,
                     )
                 }
             } else {
-                val rawTree = driver.readTree(spec.window, null, choices)
+                val rawTree = settled ?: readTree(driver, spec.window, choices)
                 interruptedResult()?.let { return it }
                 val (tree, truncated) = cutTree(rawTree)
                 queueOutcome(
@@ -733,6 +791,78 @@ class CompanionJobRouter(
             queueOutcome(ran, end.stop, end.note ?: PhoneGuide.FAILED_SENTENCE, end.reason)
         }
     }
+
+    private suspend fun readTree(driver: ScreenDriver, window: String, choices: ScreenChoices): String =
+        onceThere { driver.readTree(window, null, choices) }.also { memory.seen = ScreenMemory.SeenTree(window, it) }
+
+    /**
+     * Asks, and asks again for a moment while one window of an app gives way to the next. Such a
+     * refusal comes before anything is done, so an action may be asked again too.
+     */
+    private suspend fun <T> onceThere(read: suspend () -> T): T {
+        val until = nowMs() + BETWEEN_WINDOWS_MS
+        while (true) {
+            try {
+                return read()
+            } catch (refused: ConnectorRefusedException) {
+                if (!refused.passing || nowMs() >= until) throw refused
+            }
+            sleep(minOf(LOOK_AGAIN_MS, until - nowMs()))
+        }
+    }
+
+    /**
+     * Gives the window up to [limit] milliseconds to answer the last action, and stops as soon as it
+     * has: its words are no longer those from before the action, and two reads in a row agree.
+     * Those words are the answer, or null when the time ran out first. For a picture the window must
+     * also have stopped moving. A control named by its words is found wherever it has slid to.
+     */
+    private suspend fun settle(
+        driver: ScreenDriver,
+        window: String,
+        limit: Long,
+        picture: Boolean,
+        choices: ScreenChoices,
+    ): String? {
+        fun shown(tree: String): String = if (picture) tree else tree.replace(PLACES, "")
+
+        // Words read before an earlier action say nothing about whether the last one took effect.
+        val before = memory.seen?.takeIf { it.window == window && it.actions == 1 }?.let { shown(it.tree) }
+        val until = nowMs() + limit
+        var last: String? = null
+        while (true) {
+            val left = until - nowMs()
+            if (left <= 0 || interruption(driver) != null) return null
+            if (before == null) {
+                sleep(minOf(left, 80L))
+                continue
+            }
+            sleep(minOf(left, LOOK_AGAIN_MS))
+            val tree = try {
+                driver.readTree(window, null, choices)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // One window is closing and the next is not there yet.
+                null
+            }
+            val now = tree?.takeIf { it.isNotBlank() }?.let(::shown)
+            if (tree != null && now != null && now != before && now == last) {
+                memory.seen = ScreenMemory.SeenTree(window, tree)
+                return tree
+            }
+            last = now
+        }
+    }
+
+    private fun refusal(sentence: String, reason: String?): LocalJobOutcome =
+        LocalJobOutcome(
+            result = buildJsonObject {
+                put("error", sentence)
+                if (reason != null) put("reason", reason)
+            },
+            isError = true,
+        )
 
     private fun interruption(driver: ScreenDriver): QueueEnd? = try {
         when {
@@ -807,6 +937,20 @@ class CompanionJobRouter(
         } catch (_: Exception) {
             false
         }
+    }
+
+    private companion object {
+        /** The jobs that look and leave the screen as it is. */
+        val READS = setOf("screen_look", "screen_tree", "screen_windows", "screen_notifications")
+
+        /** How soon a window that has not changed yet is read again. */
+        const val LOOK_AGAIN_MS = 40L
+
+        /** How long a read waits for an app's next window to appear. */
+        const val BETWEEN_WINDOWS_MS = 500L
+
+        /** Where each line of a tree is, which changes while a window slides in. */
+        val PLACES = Regex(" at \\d+,\\d+$", RegexOption.MULTILINE)
     }
 
     private fun okJson(element: JsonElement): LocalJobOutcome = LocalJobOutcome(result = element, isError = false)

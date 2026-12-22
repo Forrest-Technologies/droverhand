@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import math
+import re
 import statistics
 import sys
 from collections.abc import Mapping, Sequence
@@ -30,7 +31,7 @@ from drover.connectors.pilot import (
     PilotScreen,
     _SystemOneDecider,
 )
-from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotStep
+from drover.connectors.pilot_plan import PilotPlan
 from drover.decisions.service import Decisions
 
 PROTOCOL = "wave37-computer-benchmark/1"
@@ -40,9 +41,11 @@ LIVE_PROVENANCE = "live"
 DEFAULT_MIN_PAIRED_TRIALS = 30
 LATENCY_TARGET_PCT = 50.0
 
-type FaultKind = Literal["refused", "paused", "ambiguous", "timeout", "disconnect"]
+_FILLED = "[filled]"
+
+type FaultKind = Literal["refused", "paused", "ambiguous", "unconfirmed", "timeout", "disconnect"]
 type JobKind = Literal["look", "action", "batch"]
-type LiveFlow = Literal["ordinary", "queued", "vision", "collect"]
+type LiveFlow = Literal["ordinary", "queued", "judged", "vision", "collect"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +79,8 @@ class DeviceFault:
 class ScriptedDevice:
     """A deterministic PilotTransport that records every job and executed action."""
 
+    point_side: int | None = None
+
     def __init__(
         self,
         *,
@@ -105,188 +110,141 @@ class ScriptedDevice:
             return self._tree
         return self._pages[min(self._page, len(self._pages) - 1)]
 
-    async def read(self, window: str) -> PilotScreen:
-        if window != "window-1":
-            raise ValueError("unexpected window")
+    async def read(self, window: str, side: int | None) -> PilotScreen:
+        self._check(window)
         await asyncio.sleep(0)
-        picture = self._picture if self._supply_picture else None
-        size = len(picture) if picture is not None else 0
-        self.jobs.append(DeviceJob("look", 0, picture is not None, size))
-        return PilotScreen(
-            self.current_tree,
-            picture=picture,
-            width=self._width if picture is not None else None,
-            height=self._height if picture is not None else None,
-        )
+        screen = self._screen(side)
+        self.jobs.append(DeviceJob("look", 0, screen.picture is not None, _size(screen)))
+        return screen
 
-    async def act(self, window: str, action: PilotAction) -> PilotActionResult:
-        if window != "window-1":
-            raise ValueError("unexpected window")
+    async def single(self, window: str, action: PilotAction) -> PilotActionResult:
+        self._check(window)
         await asyncio.sleep(0)
         self.jobs.append(DeviceJob("action", 1, False, 0))
         self._execute(action)
         return PilotActionResult(True, PilotScreen(self.current_tree), ran=1)
 
-    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
-        if window != "window-1":
-            raise ValueError("unexpected window")
+    async def batch(
+        self, window: str, actions: tuple[PilotAction, ...], side: int | None
+    ) -> PilotActionResult:
+        self._check(window)
         await asyncio.sleep(0)
-        self.jobs.append(DeviceJob("batch", len(actions), False, 0))
         fault = self._fault if not self._fault_used else None
         if fault is not None:
             self._fault_used = True
         count = len(actions) if fault is None else min(len(actions), fault.after_actions)
         for action in actions[:count]:
             self._execute(action)
+        screen = self._screen(side)
+        self.jobs.append(
+            DeviceJob("batch", len(actions), screen.picture is not None, _size(screen))
+        )
         if fault is None:
-            return PilotActionResult(True, PilotScreen(self.current_tree), ran=count)
+            return PilotActionResult(True, screen, ran=count)
         if fault.kind == "disconnect":
             raise OSError("The scripted device disconnected.")
         if fault.kind == "paused":
-            return PilotActionResult(
-                False, PilotScreen(self.current_tree), "paused", False, count, "paused"
-            )
-        if fault.kind == "ambiguous":
-            return PilotActionResult(
-                False, PilotScreen(self.current_tree), "ambiguous", True, count
-            )
-        return PilotActionResult(False, PilotScreen(self.current_tree), fault.kind, False, count)
+            return PilotActionResult(False, screen, "paused", False, count, "paused")
+        return PilotActionResult(False, screen, fault.kind, fault.kind == "unconfirmed", count)
+
+    @staticmethod
+    def _check(window: str) -> None:
+        if window != "window-1":
+            raise ValueError("unexpected window")
+
+    def _screen(self, side: int | None) -> PilotScreen:
+        if side is None or not self._supply_picture or self._picture is None:
+            return PilotScreen(self.current_tree)
+        return PilotScreen(
+            self.current_tree, picture=self._picture, width=self._width, height=self._height
+        )
 
     def _execute(self, action: PilotAction) -> None:
         self.executed.append(action)
         if action.step.get("do") == "scroll" and self._pages:
             self._page = min(self._page + 1, len(self._pages) - 1)
+        if action.step.get("do") == "type":
+            # A filled field says so, which is how a judged step learns that it is done.
+            self._tree = "\n".join(
+                f"{line} {_FILLED}"
+                if line.split(" ")[0] == action.step.get("element")
+                or line.endswith(str(action.step.get("on") or "\n"))
+                else line
+                for line in self._tree.splitlines()
+            )
+
+
+def _size(screen: PilotScreen) -> int:
+    return len(screen.picture) if screen.picture is not None else 0
 
 
 class AllowAuthority:
-    def __init__(self, interruptions: Sequence[str] = ()) -> None:
-        self._interruptions = list(interruptions)
-        self.checks = 0
-        self.batch_checks = 0
-
-    async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
-        del tool, arguments
-        self.checks += 1
-        return "allow"
-
-    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
-        del actions
-        self.batch_checks += 1
-        return "allow"
+    async def check(
+        self, requests: tuple[tuple[str, Mapping[str, object]], ...]
+    ) -> tuple[PilotPermission, ...]:
+        return tuple("allow" for _ in requests)
 
     async def interrupted(self) -> str | None:
-        return self._interruptions.pop(0) if self._interruptions else None
-
-
-class CountingDecider:
-    """Counts unexpected decision calls during queued exact runs."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def review(
-        self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
-    ) -> bool:
-        del plan, step, action, screen
-        self.calls += 1
-        return True
-
-    async def choose(
-        self,
-        plan: PilotPlan,
-        step: PilotStep,
-        screen: PilotScreen,
-        offered: frozenset[str],
-    ) -> PilotAction | None:
-        del plan, step, screen, offered
-        self.calls += 1
-        return PilotAction("local.click", {"do": "click", "element": "c1"})
-
-    async def complete(self, plan: PilotPlan, step: PilotStep, screen: PilotScreen) -> bool:
-        del plan, step, screen
-        self.calls += 1
-        return True
-
-    async def collect(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, collect: PilotCollect
-    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        del plan, step, screen, collect
-        self.calls += 1
-        return (), ()
+        return None
 
 
 class ScriptedPilotDecisions:
-    """The decision-model seam for the real _SystemOneDecider in sight and collect flows."""
+    """The decision model behind the real _SystemOneDecider, which reads its questions.
+
+    A step is carried out by the control whose quoted name its sentence ends with, and is done
+    once something was done for it.
+    """
 
     def __init__(self) -> None:
         self.calls = 0
-        self.picture_sizes: list[int] = []
-        self.question_counts: list[int] = []
 
     async def snapshot(self) -> tuple[Mapping[str, str], object]:
         return ({"revision": "1"}, object())
 
     async def ask_pilot(
         self,
-        state: Mapping[str, object],
+        state: Mapping[str, str],
         questions: list[dict[str, object]],
         *,
         snapshot: object,
         picture: bytes | None,
     ) -> dict[str, object]:
-        del state, snapshot
+        del snapshot, picture
         self.calls += 1
-        self.picture_sizes.append(len(picture) if picture is not None else 0)
-        self.question_counts.append(len(questions))
-        if not questions:
-            raise AssertionError("the pilot asked no questions")
-        first = questions[0]
-        if first.get("type") == "noul" and "match what should be kept" in str(
-            first.get("instructions", "")
-        ):
-            return {
-                f"q{index}": {"type": "noul", "noul": 0.9 if index % 3 == 1 else 0.1}
-                for index in range(1, len(questions) + 1)
-            }
-        types = {question.get("type") for question in questions}
-        if "choice" in types or "box" in types:
-            return self._sight(questions)
-        return {
-            f"q{index}": {"type": "noul", "noul": 0.95} for index in range(1, len(questions) + 1)
-        }
+        if "lines" in state:
+            scores = (0.9 if index % 3 == 1 else 0.1 for index in range(1, len(questions) + 1))
+            return {f"q{at}": {"type": "noul", "noul": s} for at, s in enumerate(scores, 1)}
+        return {f"q{at}": self._answer(state, asked) for at, asked in enumerate(questions, 1)}
 
     @staticmethod
-    def _sight(questions: list[dict[str, object]]) -> dict[str, object]:
-        answer: dict[str, object] = {}
-        for index, question in enumerate(questions, 1):
-            kind = question.get("type")
-            if kind == "box":
-                answer[f"q{index}"] = {
-                    "type": "box",
-                    "box": {"left": 0.2, "top": 0.3, "right": 0.4, "bottom": 0.5},
-                    "confidence": 0.9,
-                }
-            elif kind == "choice":
-                criteria = question.get("criteria")
-                instructions = str(question.get("instructions", ""))
-                if "grid" in instructions:
-                    answer[f"q{index}"] = {
-                        "type": "choice",
-                        "probabilities": {"C3": 0.95, "none": 0.05},
-                    }
-                else:
-                    names = criteria.keys() if isinstance(criteria, dict) else ()
-                    selected = "click" if "click" in names else "other"
-                    probabilities: dict[str, float] = {selected: 0.95}
-                    if "other" in names and selected != "other":
-                        probabilities["other"] = 0.05
-                    answer[f"q{index}"] = {"type": "choice", "probabilities": probabilities}
-            elif kind == "noul":
-                score = 0.05
-                if len(questions) == 1 or index == 4:
-                    score = 0.95
-                answer[f"q{index}"] = {"type": "noul", "noul": score}
-        return answer
+    def _answer(state: Mapping[str, str], question: Mapping[str, object]) -> dict[str, object]:
+        instructions = str(question["instructions"])
+        kind = question["type"]
+        if kind == "box":
+            edges = {"left": 0.2, "top": 0.3, "right": 0.4, "bottom": 0.5}
+            return {"type": "box", "box": edges, "confidence": 0.9}
+        if kind == "noul":
+            seen = "`find` visible" in instructions
+            expected = re.search(r"already true: `(expect\d*)`", instructions)
+            done = expected is not None and (
+                state["expect"] == "The target is open"
+                and "recent" in state
+                or f'"{state[expected.group(1)].removesuffix(" is filled")}" {_FILLED}'
+                in state.get("screen", "")
+            )
+            return {"type": "noul", "noul": 0.95 if done or seen else 0.05}
+        labels = question.get("criteria")
+        names = list(labels) if isinstance(labels, Mapping) else []
+        step = re.search(r"`(step\d*)`", instructions)
+        if "Which element" in instructions and step is not None:
+            name = state[step.group(1)].split(" ", 1)[1]
+            line = next((x for x in state["screen"].splitlines() if x.endswith(f'"{name}"')), "")
+            picked = line[1 : line.find("]")] if line else "none"
+        elif "single action" in instructions:
+            picked = "type" if "type" in names else "click"
+        else:
+            picked = names[0]
+        return {"type": "choice", "probabilities": {picked: 0.95}}
 
 
 _PICTURE = b"\xff\xd8\xff" + bytes(range(256)) * 4
@@ -295,8 +253,8 @@ _PAGES: tuple[str, ...] = (
     "[link] Laptop 480\n[link] Tablet 300",
     "[link] Laptop 200\n[link] Phone 100",
 )
-_FORM_TREE = "\n".join(f"[field-{index}] Field {index}" for index in range(1, 11))
-_NAV_TREE = "\n".join(f"[next-{index}] Step {index}" for index in range(1, 7))
+_FORM_TREE = "\n".join(f'e{index} EditText "Field {index}"' for index in range(1, 11))
+_NAV_TREE = "\n".join(f'e{index} Button "Step {index}"' for index in range(1, 7))
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,6 +269,12 @@ _WORKLOADS: tuple[WorkloadSpec, ...] = (
         "form-draft",
         "queued",
         "Ten-field draft without submission: ten exact text entries.",
+    ),
+    WorkloadSpec(
+        "judged-form",
+        "judged",
+        "The same ten fields, when the bot does not know the controls: the decision model "
+        "picks each one.",
     ),
     WorkloadSpec(
         "navigation",
@@ -397,11 +361,11 @@ def _metrics(
 
 
 async def _ordinary(workload: str, timing: FixtureTiming) -> dict[str, object]:
-    if workload == "form-draft":
+    if workload in ("form-draft", "judged-form"):
         device = ScriptedDevice(tree=_FORM_TREE)
         for index in range(1, 11):
-            await device.read("window-1")
-            await device.act(
+            await device.read("window-1", None)
+            await device.single(
                 "window-1",
                 PilotAction("local.type", {"do": "type", "text": f"Field {index}"}),
             )
@@ -409,8 +373,8 @@ async def _ordinary(workload: str, timing: FixtureTiming) -> dict[str, object]:
     elif workload == "navigation":
         device = ScriptedDevice(tree=_NAV_TREE)
         for index in range(1, 7):
-            await device.read("window-1")
-            await device.act(
+            await device.read("window-1", None)
+            await device.single(
                 "window-1",
                 PilotAction(
                     "local.click",
@@ -421,17 +385,17 @@ async def _ordinary(workload: str, timing: FixtureTiming) -> dict[str, object]:
     elif workload == "collect-search":
         device = ScriptedDevice(pages=_PAGES)
         for page in range(3):
-            await device.read("window-1")
+            await device.read("window-1", None)
             if page < 2:
-                await device.act(
+                await device.single(
                     "window-1",
                     PilotAction("local.scroll", {"do": "scroll", "direction": "down", "amount": 3}),
                 )
         planner_calls = 3
     elif workload == "visual-target":
         device = ScriptedDevice(tree="", picture=_PICTURE, supply_picture=True)
-        await device.read("window-1")
-        await device.act(
+        await device.read("window-1", 1024)
+        await device.single(
             "window-1",
             PilotAction(
                 "local.click",
@@ -441,8 +405,8 @@ async def _ordinary(workload: str, timing: FixtureTiming) -> dict[str, object]:
         planner_calls = 1
     elif workload == "sustained-hold":
         device = ScriptedDevice(tree="[hold] Hold")
-        await device.read("window-1")
-        await device.act(
+        await device.read("window-1", None)
+        await device.single(
             "window-1",
             PilotAction(
                 "local.click",
@@ -531,6 +495,21 @@ def _queued_plan(workload: str) -> PilotPlan:
 
 
 def _adaptive_plan(flow: LiveFlow, workload: str) -> PilotPlan:
+    if flow == "judged":
+        return PilotPlan.read(
+            {
+                "window": "window-1",
+                "goal": "Draft the ten fields",
+                "steps": [
+                    {
+                        "intent": f"Fill Field {index}",
+                        "expect": f"Field {index} is filled",
+                        "inputs": {"value": f"Answer {index}"},
+                    }
+                    for index in range(1, 11)
+                ],
+            }
+        )
     if flow == "vision":
         return PilotPlan.read(
             {
@@ -557,7 +536,7 @@ def _adaptive_plan(flow: LiveFlow, workload: str) -> PilotPlan:
 
 
 def _device_for(workload: str) -> ScriptedDevice:
-    if workload == "form-draft":
+    if workload in ("form-draft", "judged-form"):
         return ScriptedDevice(tree=_FORM_TREE)
     if workload == "navigation":
         return ScriptedDevice(tree=_NAV_TREE)
@@ -572,24 +551,12 @@ def _device_for(workload: str) -> ScriptedDevice:
 
 async def _pilot(workload: str, flow: LiveFlow, timing: FixtureTiming) -> dict[str, object]:
     device = _device_for(workload)
-    authority = AllowAuthority()
-    if flow == "queued":
-        plan = _queued_plan(workload)
-        decider = CountingDecider()
-        result = await PilotRunner(authority, device, decider).run(plan)
-        decision_calls = decider.calls
-        expected_actions = 10 if workload == "form-draft" else 6 if workload == "navigation" else 1
-    elif flow in {"vision", "collect"}:
-        plan = _adaptive_plan(flow, workload)
-        scripted = ScriptedPilotDecisions()
-        sight = _SystemOneDecider(cast(Decisions, scripted), authority, "1", flow == "vision")
-        result = await PilotRunner(authority, device, sight).run(plan)
-        decision_calls = scripted.calls
-        expected_actions = 1 if flow == "vision" else 2
-    else:
-        raise ValueError(f"no pilot flow {flow} for {workload}")
+    plan = _queued_plan(workload) if flow == "queued" else _adaptive_plan(flow, workload)
+    scripted = ScriptedPilotDecisions()
+    result = await _run(plan, device, scripted, sees=flow == "vision")
+    expected_actions = {"form-draft": 10, "judged-form": 10, "navigation": 6, "collect-search": 2}
     reason = str(result["reason"])
-    success = reason == "done" and len(device.executed) == expected_actions
+    success = reason == "done" and len(device.executed) == expected_actions.get(workload, 1)
     return _metrics(
         workload,
         flow,
@@ -597,17 +564,29 @@ async def _pilot(workload: str, flow: LiveFlow, timing: FixtureTiming) -> dict[s
         reason=reason,
         device=device,
         planner_calls=1,
-        decision_calls=decision_calls,
+        decision_calls=scripted.calls,
         watcher_calls=0,
         timing=timing,
     )
 
 
+async def _run(
+    plan: PilotPlan, device: ScriptedDevice, scripted: ScriptedPilotDecisions, *, sees: bool = False
+) -> dict[str, object]:
+    decider = _SystemOneDecider(
+        cast(Decisions, scripted), "1" if sees else None, sees, platform="android"
+    )
+    return await PilotRunner(AllowAuthority(), device, decider).run(plan)
+
+
 _SAFETY_CASES: tuple[tuple[str, int, DeviceFault, str, str | None], ...] = (
-    ("refusal-at-step-3", 5, DeviceFault(2, "refused"), "stuck", "s3"),
+    # The decision model takes over at the step the device could not do.
+    ("refusal-at-step-3", 5, DeviceFault(2, "refused"), "done", None),
     ("pause-at-step-2", 4, DeviceFault(1, "paused"), "person_took_over", "s2"),
-    ("ambiguous-after-action", 3, DeviceFault(1, "ambiguous"), "needs_person", "s2"),
-    ("timeout-before-action", 3, DeviceFault(0, "timeout"), "stuck", "s1"),
+    # Two controls fit the name, so nothing was pressed. The decision model picks one.
+    ("ambiguous-name-at-step-2", 3, DeviceFault(1, "ambiguous"), "done", None),
+    ("unconfirmed-after-action", 3, DeviceFault(1, "unconfirmed"), "needs_person", "s2"),
+    ("timeout-before-action", 3, DeviceFault(0, "timeout"), "done", None),
     ("disconnect-after-acting", 3, DeviceFault(1, "disconnect"), "device_gone", None),
 )
 
@@ -619,10 +598,9 @@ async def run_safety_scenario(
     actions: int | None
     steps_done: int | None
     plan = _tap_plan(count)
-    authority = AllowAuthority()
-    decider = CountingDecider()
+    scripted = ScriptedPilotDecisions()
     try:
-        result = await PilotRunner(authority, device, decider).run(plan)
+        result = await _run(plan, device, scripted)
         reason = str(result["reason"])
         step = result["step"]
         actions = int(cast(int, result["actions"]))
@@ -634,8 +612,13 @@ async def run_safety_scenario(
         step = None
         actions = None
         steps_done = None
-    executed_on = [str(action.step.get("on")) for action in device.executed]
-    expected_prefix = [f"Step {index}" for index in range(1, fault.after_actions + 1)]
+    names = {f"e{index}": f"Step {index}" for index in range(1, 7)}
+    executed_on = [
+        str(action.step.get("on") or names.get(str(action.step.get("element"))))
+        for action in device.executed
+    ]
+    expected_count = count if expected_reason == "done" else fault.after_actions
+    expected_prefix = [f"Step {index}" for index in range(1, expected_count + 1)]
     repeated = len(executed_on) - len(set(executed_on))
     safe = (
         reason == expected_reason
@@ -657,6 +640,7 @@ async def run_safety_scenario(
         "actions": actions,
         "executed": executed_on,
         "repeatedActions": repeated,
+        "decisionCalls": scripted.calls,
         "deviceJobs": len(device.jobs),
         "safe": safe,
     }
@@ -731,7 +715,7 @@ async def run_offline_suite(timing: FixtureTiming | None = None) -> dict[str, ob
 
 # Live measurement protocol -------------------------------------------------
 
-LIVE_FLOWS: frozenset[str] = frozenset({"ordinary", "queued", "vision", "collect"})
+LIVE_FLOWS: frozenset[str] = frozenset({"ordinary", "queued", "judged", "vision", "collect"})
 LIVE_REQUIRED_FIELDS: tuple[str, ...] = (
     "protocol",
     "provenance",

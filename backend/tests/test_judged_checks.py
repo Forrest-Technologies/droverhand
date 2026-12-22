@@ -14,6 +14,7 @@ from drover.data import DatabasePool
 from drover.decisions.client import Client, DecisionAnswer, Failure
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
+from drover.limits import Limits
 from drover.policy import DEFAULT
 from drover.rules.runtime import RuleSet
 from drover.rules.types import Rule, RuleCondition, RuleSubject
@@ -159,21 +160,33 @@ async def test_pilot_bills_without_spending_rule_checks_or_steps(
         nonlocal calls
         calls += 1
         assert kwargs["picture"] == b"private"
-        return DecisionAnswer({"q1": "answer"}, 2000)
+        # Seventy questions take two requests, and one of them did not say what it used.
+        return DecisionAnswer({"q1": "answer"}, 2000, 1)
 
     monkeypatch.setattr(Client, "ask_metered", ask)
 
     async def infer() -> dict[str, object]:
         return await service.ask_pilot(
-            {"screen": "private"}, [{"type": "noul"}], snapshot=snapshot, picture=b"private"
+            {"screen": "private"}, [{"type": "noul"}] * 70, snapshot=snapshot, picture=b"private"
         )
 
+    # Its two requests need room for both before either is sent.
+    await database.execute(
+        """UPDATE runs SET usage=jsonb_build_object('unmetered_decisions',$2::int) WHERE id=$1""",
+        seed.run,
+        Limits.resolve(DEFAULT, "{}").unmetered - 1,
+    )
+    with pytest.raises(Failure):
+        await infer()
+    assert calls == 0
+    await database.execute("UPDATE runs SET usage='{}' WHERE id=$1", seed.run)
     assert await infer() == {"q1": "answer"}
     with pytest.raises(Failure):
         await infer()
     assert calls == 1
     usage = json.loads(await database.fetchval("SELECT usage FROM runs WHERE id=$1", seed.run))
     assert usage["input_tokens"] == 2000 and usage["cost"] == 0.01
+    assert usage["unmetered_decisions"] == 1
     assert not usage.get("judged_checks") and not usage.get("model_calls")
     assert await database.fetchval(
         "SELECT cost FROM usage_records WHERE run_id=$1 AND model_connection_id IS NULL", seed.run
@@ -198,3 +211,4 @@ async def test_pilot_bills_without_spending_rule_checks_or_steps(
     with pytest.raises(Failure):
         await infer()
     assert calls == 1
+    await service.close()

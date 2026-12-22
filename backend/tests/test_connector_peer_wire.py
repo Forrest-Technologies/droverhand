@@ -75,7 +75,9 @@ async def test_queue_delivery_and_prefix(platform: str, reply: dict[str, object]
         assert kind == "screen_queue" and payload["window"] == plan.window
     assert result.ran == reply["ran"]
     assert result.done == (reply["stop"] == "done")
-    assert result.ambiguous == (reply["stop"] == "ambiguous")
+    # A screen's `ambiguous` is a name that fits two controls: that step was not done. A browser's is
+    # an input it cannot say was delivered.
+    assert result.ambiguous == (reply["stop"] == "ambiguous" and platform == "browser")
     assert result.screen is not None and result.screen.tree == reply["tree"]
 
 

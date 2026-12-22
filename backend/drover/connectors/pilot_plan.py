@@ -111,6 +111,7 @@ class PilotStep:
     hint: str | None
     recovery: str | None
     recovery_expect: str | None
+    find: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +137,7 @@ class PilotPlan:
         window = _line(arguments, "window", 200, required=True)
         goal = _line(arguments, "goal", 500, required=True)
         guidance = _line(arguments, "guidance", 2_000)
-        confidence = arguments.get("minimumConfidence", 0.8)
+        confidence = arguments.get("minimumConfidence", 0)
         if (
             isinstance(confidence, bool)
             or not isinstance(confidence, (int, float))
@@ -209,6 +210,7 @@ def _step(value: object, number: int) -> PilotStep:
         _line(value, "hint", 300),
         _line(value, "recovery", 300),
         _line(value, "recoveryExpect", 300),
+        _line(value, "find", 300),
     )
 
 

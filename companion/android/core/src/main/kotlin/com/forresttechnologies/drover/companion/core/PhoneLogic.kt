@@ -128,6 +128,8 @@ data class RectInt(val left: Int, val top: Int, val right: Int, val bottom: Int)
     val centerX: Int get() = left + width / 2
     val centerY: Int get() = top + height / 2
     fun contains(x: Int, y: Int): Boolean = x in left until right && y in top until bottom
+    fun overlaps(other: RectInt): Boolean =
+        left < other.right && other.left < right && top < other.bottom && other.top < bottom
 }
 
 /**
