@@ -448,7 +448,7 @@ async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
                 return bool(status == "completed") and "did not handle" in caplog.text
 
             async with asyncio.timeout(DEADLINE):
-                await until(second_completed)
+                await settled(second_completed)
         finally:
             await stop(task)
     # The run keeps its lease until it expires; the next claim takes it over as another attempt.

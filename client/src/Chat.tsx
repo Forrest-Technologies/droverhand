@@ -1,3 +1,5 @@
+import { TimestampLabel } from './TimestampLabel'
+import { ApprovalDetails } from './ApprovalDetails'
 import { focusControl, Pending, Recovery } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
@@ -1002,11 +1004,11 @@ export default function Chat({
                     },
                 ]}
             >
-                <T kind="sub">
-                    {m.pending ? (m.steers ? 'Steering requested' : 'Queued') : m.timeLabel}
-                    {m.edited ? '  Edited' : ''}
-                    {(m.versions?.length ?? 0) > 1 ? '  ' + m.versions!.length + ' versions' : ''}
-                </T>
+                {m.pending ? (
+                    <T kind="sub">{m.steers ? 'Steering requested' : 'Queued'}</T>
+                ) : <TimestampLabel at={m.createdAt} />}
+                {m.edited && <T kind="sub">  Edited</T>}
+                {(m.versions?.length ?? 0) > 1 && <T kind="sub">  {m.versions!.length} versions</T>}
                 {desktop && canCopy(m) && <Copy text={m.text} label="Copy" disabled={sending || fileBusy} />}
                 {previewQuote && (
                     <Button
@@ -1286,17 +1288,16 @@ export default function Chat({
                     {approval && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
-                            <T kind="mono" one>
-                                {approval.toolName}
-                            </T>
-                            {approval.consent ? <T>{approval.consent}</T> : <T>{approval.effect}</T>}
+                            {!!approval.approvalRequestedAt && (
+                                <TimestampLabel at={approval.approvalRequestedAt} prefix="Requested " />
+                            )}
+                            {!!approval.consent && <T>{approval.consent}</T>}
+                            {!approval.consent && !!approval.effect && approval.effect !== 'ask' && (
+                                <T>{approval.effect}</T>
+                            )}
+                            <ApprovalDetails key={approval.toolCallId} tool={approval.toolName} raw={approval.arguments} />
                             {approval.canApproveFor15Minutes && (
                                 <T kind="sub">The timer covers this action on this computer, across windows. It ends when this run stops or after 15 minutes.</T>
-                            )}
-                            {!!approval.arguments && (
-                                <T kind="mono" select>
-                                    {approval.arguments}
-                                </T>
                             )}
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <Button

@@ -58,8 +58,6 @@ export type StoredFile = {
 }
 export type Message = {
     id: string
-    timeLabel: string
-    fullTime: string
     blocks?: import('./Reply').ReplyBlock[]
     reactions?: Reaction[]
     role: string
@@ -124,6 +122,7 @@ export type Activity = {
         effect: string
         handoff?: import('./richHistory').Handoff
         card?: import('./agentCards').AgentCard
+        approvalRequestedAt?: string
         canApproveFor15Minutes?: boolean
         consent?: string
     }[]

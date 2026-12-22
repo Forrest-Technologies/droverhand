@@ -191,7 +191,7 @@ test('inbox times refer to the device calendar day and handle absent metadata', 
     const now = new Date(2026, 11, 18, 11, 32)
     assert.equal(
         activityTime(now.toISOString(), now),
-        now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+        now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
     )
     assert.equal(activityTime('invalid', now), '')
     assert.match(activityTime(new Date(2025, 0, 1).toISOString(), now), /2025/)

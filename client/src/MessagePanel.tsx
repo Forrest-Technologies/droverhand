@@ -1,3 +1,4 @@
+import { TimestampLabel } from './TimestampLabel'
 import { focusControl, FocusTarget, Pending } from './Feedback'
 import React, { useState } from 'react'
 import { ScrollView, View } from 'react-native'
@@ -193,7 +194,7 @@ export default function MessagePanel({
                     </>
                 ) : (
                     <>
-                        <T kind="sub">{m.fullTime}</T>
+                        <TimestampLabel at={m.createdAt} />
                         {!!m.model && (
                             <T kind="sub" one>
                                 {m.model}

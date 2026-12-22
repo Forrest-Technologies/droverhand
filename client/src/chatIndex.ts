@@ -50,7 +50,7 @@ export function activityTime(value: string, now: Date) {
     const when = new Date(value)
     if (!Number.isFinite(when.getTime())) return ''
     if (now.toDateString() === when.toDateString())
-        return when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        return when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
     return when.toLocaleDateString(
         undefined,
         when.getFullYear() === now.getFullYear()

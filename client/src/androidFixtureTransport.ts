@@ -235,8 +235,6 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
     const mainMessages: Message[] = [
         {
             id: `${mainThreadId}-m1`,
-            timeLabel: '12:01',
-            fullTime: iso(25),
             role: 'user',
             createdAt: iso(25),
             text: 'Sample check: verify Android shared React screens, insets, keyboard, and file preview.',
@@ -250,8 +248,6 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
         },
         {
             id: `${mainThreadId}-m2`,
-            timeLabel: '12:02',
-            fullTime: iso(24),
             role: 'assistant',
             createdAt: iso(24),
             text:
@@ -280,8 +276,6 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
     const sideMessages: Message[] = [
         {
             id: `${sideThreadId}-m1`,
-            timeLabel: '11:45',
-            fullTime: iso(18),
             role: 'assistant',
             createdAt: iso(18),
             text: 'Sample side chat ready. Unfold the window past 800dp to verify the navigation rail and split layout.',
@@ -479,13 +473,6 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
         activeRuns.clear()
     }
 
-    function formatTimeLabel(ms: number) {
-        const d = new Date(ms)
-        const hh = String(d.getUTCHours()).padStart(2, '0')
-        const mm = String(d.getUTCMinutes()).padStart(2, '0')
-        return `${hh}:${mm}`
-    }
-
     function finishRun(run: ActiveRun, status: 'completed' | 'cancelled' | 'failed', replyText?: string) {
         if (run.status !== 'running') return
         run.status = status
@@ -504,8 +491,6 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
             const stamp = now()
             const reply: Message = {
                 id: nextId('sample-msg'),
-                timeLabel: formatTimeLabel(stamp),
-                fullTime: new Date(stamp).toISOString(),
                 role: 'assistant',
                 createdAt: new Date(stamp).toISOString(),
                 runId: run.id,
@@ -874,8 +859,6 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 const text = String(args.text ?? '')
                 const userMessage: Message = {
                     id: nextId('sample-msg'),
-                    timeLabel: formatTimeLabel(stamp),
-                    fullTime: new Date(stamp).toISOString(),
                     role: 'user',
                     createdAt: new Date(stamp).toISOString(),
                     text,

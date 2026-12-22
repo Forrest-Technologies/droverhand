@@ -1,3 +1,4 @@
+import { timeAgo } from './timestamp.ts'
 // Contract v1 Computers screen helpers: the pairing command, code expiry, status words,
 // offered capabilities, and the whole bot-access choice sent to setConnectorBots.
 // The server owns validation, authorization and orchestration; these functions only render intent.
@@ -42,14 +43,7 @@ export function lastSeenText(lastSeenAt: string | null, now: number): string {
     if (!lastSeenAt) return 'Not seen yet'
     const seen = Date.parse(lastSeenAt)
     if (!Number.isFinite(seen)) return 'Last seen time unknown'
-    const elapsed = Math.max(0, now - seen)
-    const minutes = Math.floor(elapsed / 60_000)
-    if (minutes < 1) return 'Last seen just now'
-    if (minutes < 60) return `Last seen ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
-    const hours = Math.floor(elapsed / 3_600_000)
-    if (hours < 24) return `Last seen ${hours} ${hours === 1 ? 'hour' : 'hours'} ago`
-    const days = Math.floor(elapsed / 86_400_000)
-    return `Last seen ${days} ${days === 1 ? 'day' : 'days'} ago`
+    return 'Last seen ' + timeAgo(now - seen)
 }
 
 export function computerStatusText(

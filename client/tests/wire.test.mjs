@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { cookieJar } from '../src/cookies.ts'
 import { parseOrigin } from '../src/origin.ts'
 import { readEnvelope, takeFrames } from '../src/sse.ts'
-import { applyRunEvent, liveRun, timeLabel } from '../src/view.ts'
+import { applyRunEvent, liveRun } from '../src/view.ts'
 
 test('an origin is the https server, or loopback http, and nothing else', () => {
     assert.equal(parseOrigin('example.com'), 'https://example.com')
@@ -57,5 +57,9 @@ test('a replayed run event does not change the activity twice', () => {
     assert.equal(applyRunEvent(live, { ...delta(2, 'lo'), runId: 'child', type: 'run.completed' }, root), 'cursor')
     assert.equal(live.text, 'Hel')
     assert.equal(live.status, 'queued')
-    assert.equal(timeLabel('2026-12-18T15:04:00.000Z'), '15:04')
+    const createdAt = '2026-12-18T15:04:00.000Z'
+    const data = JSON.stringify({ toolCallId: 'sample' })
+    applyRunEvent(live, { seq: 3, runId: root, type: 'tool.requested', data }, root)
+    applyRunEvent(live, { seq: 4, runId: root, type: 'tool.approval_requested', data, createdAt }, root)
+    assert.equal(live.tools.get('sample').approvalRequestedAt, createdAt)
 })
