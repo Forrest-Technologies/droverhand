@@ -22,11 +22,13 @@ from drover.worker.remote import Remote
 from drover.worker.tools import Governor
 
 
+@pytest.mark.parametrize("tainted", [False, True])
 async def test_remote_identity_and_replay(
-    database: asyncpg.Connection, app_pool: DatabasePool
+    database: asyncpg.Connection, app_pool: DatabasePool, tainted: bool
 ) -> None:
     vault = Vault([b"x" * 32])
     seed = await _seed_execution(database, vault)
+    await database.execute("UPDATE runs SET tainted=$2 WHERE id=$1", seed.run, tainted)
     claim = Claim(
         seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user
     )
@@ -35,6 +37,7 @@ async def test_remote_identity_and_replay(
     )
     tools, _ = await governor.prepare()
     tool = next(t for t in tools if t.tool_id == str(seed.tool))
+    assert not tool.requires_approval
     assert tool.name == "documents__documents_read"
     request = ToolCallRequest(
         str(seed.run), "unique", str(seed.tool), tool.name, {"document": "one"}, False

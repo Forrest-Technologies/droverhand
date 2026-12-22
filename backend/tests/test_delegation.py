@@ -26,11 +26,19 @@ from drover.worker.ledger import Claim, LeaseLost, claim_next
 from drover.worker.tools import Governor
 
 
-@pytest.mark.parametrize(("interrupt", "approval"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(
+    ("interrupt", "approval", "tainted"),
+    [(False, False, False), (True, False, False), (False, True, False), (False, False, True)],
+)
 async def test_child_run(
-    database: asyncpg.Connection, app_pool: DatabasePool, interrupt: bool, approval: bool
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    interrupt: bool,
+    approval: bool,
+    tainted: bool,
 ) -> None:
     seed = await _seed_execution(database, Vault([b"x" * 32]))
+    await database.execute("UPDATE runs SET tainted=$2 WHERE id=$1", seed.run, tainted)
     parent = Claim(
         seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user
     )
@@ -65,6 +73,9 @@ async def test_child_run(
 
     async def scripted(c: Claim) -> AsyncIterator[AgentEvent]:
         invoked.append(c)
+        assert not await database.fetchval(
+            "SELECT requires_call_approval FROM runs WHERE id=$1", c.run
+        )
         assert c.bot == child and c.thread != parent.thread and c.user == parent.user
         assert (
             await database.fetchval(
@@ -87,6 +98,7 @@ async def test_child_run(
 
     governor = Governor(app_pool, parent, run_child=run_child)
     offered = {t.name: t for t in (await governor.prepare())[0]}
+    assert not offered["delegate"].requires_approval
     request = ToolCallRequest(
         str(seed.run),
         "delegate-1",

@@ -286,6 +286,10 @@ async def test_governed_sandbox_checks_lease_and_invokes_outside_scope(
 
     await database.execute("UPDATE runs SET tainted=true WHERE id=$1", seed.run)
     async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        await bridge.prepare(work, context, stamp)
+
+    await database.execute("UPDATE runs SET requires_call_approval=true WHERE id=$1", seed.run)
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
         with pytest.raises(SandboxAuthorizationError):
             await bridge.prepare(work, context, stamp)
 

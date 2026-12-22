@@ -1465,6 +1465,10 @@ async def test_governed_execution_rechecks_authority_and_taint(
         seed.tool,
     )
     async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        await bridge.prepare(work, context, stamp)
+
+    await database.execute("UPDATE runs SET requires_call_approval=true WHERE id=$1", seed.run)
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
         with pytest.raises(McpAuthorizationError):
             await bridge.prepare(work, context, stamp)
 

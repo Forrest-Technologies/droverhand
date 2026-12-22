@@ -160,7 +160,7 @@ async def begin(
         root,
         call,
         run["depth"] + 1,
-        run["tainted"] or run["requires_call_approval"],
+        run["requires_call_approval"],
         parent.attempt,
         parent.owner,
         message,

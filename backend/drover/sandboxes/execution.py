@@ -121,7 +121,7 @@ class GovernedSandbox:
         arguments = cast(dict[str, object], json.loads(encoded))
         row = await work.connection.fetchrow(
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
-                      g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
+                      g.effect,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,
                       b.sandbox_policy,b.sandbox_settings,
                       (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
@@ -428,10 +428,7 @@ def _authorized(row: dict[str, object], stamp: SandboxCallStamp, tool: Builtin) 
         and row["decided_by_user_id"] is not None
     )
     approval_needed = (
-        row["effect"] == "ask"
-        or tool.alwaysAsks
-        or row["requires_call_approval"] is True
-        or (row["tainted"] is True and tool.sensitivity != "Read")
+        row["effect"] == "ask" or tool.alwaysAsks or row["requires_call_approval"] is True
     )
     return bool(
         row["name"] == stamp.tool_name
