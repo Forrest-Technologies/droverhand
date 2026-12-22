@@ -173,6 +173,26 @@ test('launch and restore do not register until the person opts in', async () => 
     }
 })
 
+test('an installation id is made without crypto.randomUUID, as on Android', async () => {
+    const server = await servePush()
+    try {
+        const { session, store } = await signedIn(server)
+        const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+        Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+        try {
+            const push = pushFor(session, store)
+            assert.deepEqual(await push.enable(), { status: 'on', problem: null })
+        } finally {
+            if (saved) Object.defineProperty(globalThis, 'crypto', saved)
+        }
+        const put = server.seen.find((item) => item.method === 'PUT' && item.path === '/api/push/expo')
+        assert.equal(isInstallationId(put.payload.installationId), true)
+        assert.notEqual(put.payload.installationId, '00000000-0000-0000-0000-000000000000')
+    } finally {
+        await server.close()
+    }
+})
+
 test('unconfigured builds and servers fail closed without reading a token', async () => {
     const server = await servePush({ unconfigured: true })
     try {

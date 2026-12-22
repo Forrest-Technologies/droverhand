@@ -81,10 +81,10 @@ export function createPushStore(store: SecretStore, nativeId?: () => Promise<str
 
 function createInstallationId(): string {
     const webCrypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
-    if (typeof webCrypto?.randomUUID !== 'function') {
-        throw new Error('This device did not give a usable installation id.')
-    }
-    return webCrypto.randomUUID()
+    if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID()
+    // Hermes has no Web Crypto, so fall back to a random version-4 id: it only has to be unique, and
+    // the installation id is persisted once made.
+    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 function segment(value: string): string {

@@ -5,7 +5,6 @@ import { pageOriginOf } from './sessionScope.ts'
 const unavailable = 'Browser HTTP is unavailable on this host.'
 const missingOrigin = 'The browser page origin is unavailable.'
 const foreign = 'The request did not name an API on the selected DroverHand server.'
-const missingIdentity = 'Browser request identity is unavailable.'
 const chatSend =
     /^\/api\/spaces\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/threads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/i
 
@@ -75,9 +74,10 @@ function sameOriginUrl(url: string, pageOrigin: string): URL {
 
 function requestIdentity(): string {
     const host = globalThis as { crypto?: { randomUUID?: () => string } }
-    const id = host.crypto?.randomUUID?.()
-    if (!id) throw new Error(missingIdentity)
-    return id
+    if (host.crypto?.randomUUID) return host.crypto.randomUUID()
+    // The key only has to be unique, so fall back to a random version-4 id when the host has no
+    // crypto.randomUUID.
+    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 function defaultFetch(): AttachmentPlatformFetch {
