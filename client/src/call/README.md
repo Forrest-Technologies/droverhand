@@ -83,7 +83,7 @@ PCM is 16-bit little-endian, one channel, 24,000 samples a second (`limits` in `
 
 `speaker.enqueue` plays bot PCM. `speaker.flush` drops what has not been played, which is the interruption. `speaker.playedMs()` is how many milliseconds of bot audio have left the loudspeaker. It may accumulate for the whole call. The module reports the increase since the answer's first audio as `heardMs`. Returning zero reports that the person heard nothing.
 
-`speaker.close` and `microphone.close` release the devices and are safe to call more than once, including when `open` never ran. `close` on the speaker stops playback.
+`speaker.close` and `microphone.close` release the devices and are safe to call more than once, including when `open` never ran. They run only when the call ends or an open fails. A native close can queue behind an open that is still in flight, so no other step, including `advance`, may close a device. `close` on the speaker stops playback.
 
 `avatar.showLive` receives the JPEG bytes. This module does not decode them. `showStill` and `showStalled` are the other faces. Acknowledge happens when a picture is taken off the socket, before `showLive`. Empty pictures are not frames. A picture the module cannot decode is still acknowledged and is not shown.
 
