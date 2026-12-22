@@ -1,0 +1,27 @@
+# Installs the app the way a person would, walks through it, and removes it again.
+param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Pictures)
+$ErrorActionPreference = 'Stop'
+if (!$env:CI) { throw 'Run this in a disposable Windows account with CI=1.' }
+
+function Start-Quiet([string]$Program, [string]$What) {
+    $done = Start-Process $Program '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+    if ($done.ExitCode) { throw "$What failed with $($done.ExitCode)." }
+}
+
+$folder = Join-Path $env:LOCALAPPDATA 'Programs\DroverHand'
+$scheme = 'HKCU:\Software\Classes\com.forresttechnologies.drover.client'
+Start-Quiet (Resolve-Path $Installer) 'Installing'
+foreach ($path in "$folder\DroverHand.exe", "$folder\Desktop\DroverHandDesktop.exe", "$folder\THIRD-PARTY-NOTICES.txt",
+    "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DroverHand.lnk", "$env:APPDATA\Microsoft\Windows\SendTo\DroverHand.lnk", $scheme) {
+    if (!(Test-Path $path)) { throw "The installer left out $path." }
+}
+# Installing again is how a person updates.
+Start-Quiet (Resolve-Path $Installer) 'Updating'
+
+foreach ($mode in 'light', 'dark') {
+    & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light')
+}
+
+Start-Quiet (Get-ChildItem $folder 'unins*.exe' | Select-Object -First 1).FullName 'Removing'
+foreach ($path in "$folder\DroverHand.exe", $scheme) { if (Test-Path $path) { throw "Removing left $path behind." } }
+Write-Output 'Install, update, use and removal passed.'

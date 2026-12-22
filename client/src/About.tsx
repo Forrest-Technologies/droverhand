@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Modal, Platform, SafeAreaView, ScrollView, View } from 'react-native'
+import { movesFocus } from './Feedback'
 import AppInstall from './AppInstall'
 import { buildInfo, notices, platformName } from './deviceSettings'
 import { noticeBlocks } from './noticeText'
@@ -39,7 +40,7 @@ function AboutScreen({ close }: { close: () => void }) {
     function leave() {
         if (!reading) return close()
         read(false)
-        if (Platform.OS === 'web') requestAnimationFrame(() => opener.current?.focus())
+        if (movesFocus) requestAnimationFrame(() => opener.current?.focus())
     }
     const title = reading ? 'Third-party notices' : 'About'
     return (

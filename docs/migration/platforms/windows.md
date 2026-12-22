@@ -12,6 +12,6 @@ The [web](web.md) page lists what a person here can do in the browser.
 
 | Capability | State | What is missing | Work package |
 | --- | --- | --- | --- |
-| [Windows app](../capabilities.md#hostwindows) | Missing | No maintained Windows app. The browser client is the current path. The host document is a proposal. | [desktop-direction](../work-packages.md#desktop-direction) |
-| [Windows installer](../capabilities.md#releasewindows-installer) | Missing | Old unsigned installers remain on the releases page and get no fixes. | [desktop-direction](../work-packages.md#desktop-direction) |
+| [Windows app](../capabilities.md#hostwindows) | Partial | Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open. | [desktop-direction](../work-packages.md#desktop-direction) |
+| [Windows installer](../capabilities.md#releasewindows-installer) | Partial | Both installers are built and checked together. They are not signed. | [desktop-direction](../work-packages.md#desktop-direction) |
 | [Desktop update checks](../capabilities.md#releasedesktop-updates) | Missing | The new Mac app does not check for updates. The document still describes the old updater. Whether old installs still find a feed was not checked. | [desktop-direction](../work-packages.md#desktop-direction) |

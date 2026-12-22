@@ -198,7 +198,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Android app host](capabilities.md#hostandroid) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840) | None |
 | [iPhone and iPad app host](capabilities.md#hostios) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | None |
 | [Mac app host](capabilities.md#hostcatalyst) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |
-| [Windows app](capabilities.md#hostwindows) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
+| [Windows app](capabilities.md#hostwindows) | Implemented | Missing | Partial | Offline tests | No | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Linux desktop app](capabilities.md#hostlinux) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
 | [Keep a device session in protected storage](capabilities.md#hostsecure-storage) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | [apple-release](work-packages.md#apple-release) |
 | [Notice in the retired Android preview app](capabilities.md#hostretired-app-notice) | Implemented | Retired | Retired | None | No | None | None |
@@ -209,7 +209,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Connector pairing, jobs and refresh on the server](capabilities.md#connectorprotocol) | Implemented | Implemented | Implemented | Offline tests | From source | None | None |
 | [drover-connector program: folders and commands](capabilities.md#connectorcli) | Implemented | Missing | Missing | None | No | [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861) | [connector](work-packages.md#connector) |
-| [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Partial | Missing | Missing | None | No | None | [connector](work-packages.md#connector) |
+| [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Partial | Missing | Partial | Offline tests | No | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | [connector](work-packages.md#connector) |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Implemented | Missing | Partial | Offline tests | No | None | [connector](work-packages.md#connector) |
 
 ## Android Companion
@@ -243,7 +243,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Android app as a direct download](capabilities.md#releaseandroid-apk) | Implemented | Missing | Missing | None | No | None | [android-release](work-packages.md#android-release) |
 | [iPhone app on TestFlight](capabilities.md#releaseios-testflight) | Implemented | Partial | Partial | Offline tests | Preview | [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434) | [apple-release](work-packages.md#apple-release) |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Implemented | Partial | Implemented | Offline tests | Preview | [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434) | [apple-release](work-packages.md#apple-release) |
-| [Windows installer](capabilities.md#releasewindows-installer) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
+| [Windows installer](capabilities.md#releasewindows-installer) | Implemented | Missing | Partial | Offline tests | No | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Linux AppImage](capabilities.md#releaselinux-appimage) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
 | [Desktop update checks](capabilities.md#releasedesktop-updates) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
 | [License reviews that block app distribution](capabilities.md#releaselicense-gates) | Not applicable | Partial | Partial | Offline tests | No | None | [license-reviews](work-packages.md#license-reviews) |

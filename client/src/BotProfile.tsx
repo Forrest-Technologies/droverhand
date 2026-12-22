@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
-import { Keyboard, Platform, ScrollView, View, useWindowDimensions } from 'react-native'
+import { Keyboard, ScrollView, View, useWindowDimensions } from 'react-native'
+import { movesFocus } from './Feedback'
 import { Button, Icon, Input, T, s } from './ui'
 import { editor as e, useTheme } from './theme'
 import { findSections, groups, sections, type Section, type Summaries } from './editorSections'
@@ -71,7 +72,7 @@ export default function BotProfile({
         Keyboard.dismiss()
         const previous = origin.current
         select(key)
-        if (Platform.OS === 'web') {
+        if (movesFocus) {
             requestAnimationFrame(() => (key ? destination.current : previous)?.focus())
         }
     }
@@ -216,7 +217,7 @@ export default function BotProfile({
                             onFocusCapture={() => {
                                 if (!selected) select(active)
                             }}
-                            {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})}
+                            {...(movesFocus ? { tabIndex: -1 as const } : {})}
                             style={s.inset}
                         >
                             {split && <T kind="title">{sections[active][0]}</T>}

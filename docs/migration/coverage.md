@@ -7,9 +7,9 @@
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
 | Implemented | 113 | 52 | 75 |
-| Partial | 5 | 18 | 24 |
+| Partial | 5 | 18 | 27 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 55 | 26 |
+| Missing | 6 | 55 | 23 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -48,9 +48,12 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Themes added by an extension](capabilities.md#accountextension-themes) | Missing | Partial |
 | [Server status and health checks](capabilities.md#systemstatus) | Missing | Implemented |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Missing | Partial |
+| [Windows app](capabilities.md#hostwindows) | Missing | Partial |
+| [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Missing | Partial |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Missing | Partial |
 | [Publish the Companion](capabilities.md#releasecompanion-apk) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Partial | Implemented |
+| [Windows installer](capabilities.md#releasewindows-installer) | Missing | Partial |
 
 ## In the old product and missing now
 
@@ -65,12 +68,9 @@ Wave 4 is the historical React preview. develop is the current baseline.
 - [Web push in the browser](capabilities.md#pushweb)
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status)
 - [Install the browser app and update it in place](capabilities.md#hostweb-install)
-- [Windows app](capabilities.md#hostwindows)
 - [Linux desktop app](capabilities.md#hostlinux)
 - [drover-connector program: folders and commands](capabilities.md#connectorcli)
-- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
 - [Android app as a direct download](capabilities.md#releaseandroid-apk)
-- [Windows installer](capabilities.md#releasewindows-installer)
 - [Linux AppImage](capabilities.md#releaselinux-appimage)
 - [Desktop update checks](capabilities.md#releasedesktop-updates)
 - [Automated screen checks on each platform](capabilities.md#qualityui-checks)
@@ -88,8 +88,8 @@ These are new work, not regressions.
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 17 |
-| Offline tests | 32 |
+| None | 14 |
+| Offline tests | 35 |
 | Sample in an app | 59 |
 | Running server | 24 |
 | Physical device | 0 |
@@ -112,7 +112,7 @@ These are new work, not regressions.
 
 ## Gaps with no tracking issue
 
-59 of 79 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
+56 of 79 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
 
 | Capability | Related issues | Work package |
 | --- | --- | --- |
@@ -162,13 +162,10 @@ These are new work, not regressions.
 | [Web push in the browser](capabilities.md#pushweb) | [#599](https://github.com/Forrest-Technologies/droverhand/issues/599) | [push](work-packages.md#push) |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | [#858](https://github.com/Forrest-Technologies/droverhand/issues/858) | [push](work-packages.md#push) |
 | [Install the browser app and update it in place](capabilities.md#hostweb-install) | [#605](https://github.com/Forrest-Technologies/droverhand/issues/605) | [web-install](work-packages.md#web-install) |
-| [Windows app](capabilities.md#hostwindows) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Linux desktop app](capabilities.md#hostlinux) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527) | [desktop-direction](work-packages.md#desktop-direction) |
-| [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599) | [connector](work-packages.md#connector) |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603) | [connector](work-packages.md#connector) |
 | [Promote develop to production](capabilities.md#releasemain-promotion) | [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834) | [server-release](work-packages.md#server-release) |
 | [Android app as a direct download](capabilities.md#releaseandroid-apk) | [#612](https://github.com/Forrest-Technologies/droverhand/issues/612), [#376](https://github.com/Forrest-Technologies/droverhand/issues/376) | [android-release](work-packages.md#android-release) |
-| [Windows installer](capabilities.md#releasewindows-installer) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Linux AppImage](capabilities.md#releaselinux-appimage) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Desktop update checks](capabilities.md#releasedesktop-updates) | [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#285](https://github.com/Forrest-Technologies/droverhand/issues/285) | [desktop-direction](work-packages.md#desktop-direction) |
 | [License reviews that block app distribution](capabilities.md#releaselicense-gates) | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856), [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) | [license-reviews](work-packages.md#license-reviews) |
@@ -311,3 +308,4 @@ Read from GitHub on 2026-12-20. GitHub has the current state.
 | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856) | feat: support opt-in Expo push for the shared React client and self-hosted servers | Open | Tracks |
 | [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861) | feat(computers): port drover-connector CLI to Python | Open | Tracks |
 | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | feat(computers): replace or port Android Companion (Drover.Companion) after .NET retirement | Open | Tracks |
+| [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | apps: a native Windows app for x64 and ARM64 with desktop control built in | Open | Tracks |

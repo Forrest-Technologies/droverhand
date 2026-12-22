@@ -4,6 +4,7 @@ import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createWindowsSecureStorage } from './src/bridge.windows'
+import { bindAppAlerts } from './src/appAlerts'
 import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
 import { appleCallMedia } from './src/appleCall'
@@ -26,13 +27,15 @@ const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
+const notify = (title, body) => windowsModule('Drover').notify(title, body)
+bindAppAlerts(notify)
 const helper = windowsModule('DroverDesktop')
 bindDesktopSharing({
     open: () => helper.open(),
     send: (command) => helper.send(command),
     pickFolder: () => windowsModule('DroverFiles').pickFolder(),
     listen: (receive) => events.addListener('droverDesktop', receive),
-    notify: (title, body) => windowsModule('Drover').notify(title, body),
+    notify,
 })
 const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({

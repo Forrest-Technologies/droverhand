@@ -31,7 +31,7 @@ class Server:
         self.code = "ABCD-EFGH-JKLM"
         self.token = secrets.token_urlsafe()
         self.refresh = secrets.token_urlsafe()
-        self.jobs = ["sample.txt", "../outside.txt"]
+        self.jobs = {"shared": "sample.txt", "outside": "../outside.txt"}
         self.states: list[dict] = []
         self.results: dict[str, dict] = {}
         self.removed = asyncio.Event()
@@ -65,10 +65,11 @@ class Server:
         if request.path.endswith("/state"):
             self.states.append(await request.json())
         elif request.path.endswith("/claim") and self.jobs:
-            name = self.jobs.pop(0)
+            key = next(iter(self.jobs))
+            name = self.jobs.pop(key)
             return web.json_response(
                 {
-                    "id": name,
+                    "id": key,
                     "claimId": secrets.token_hex(8),
                     "kind": "read_file",
                     "request": {"path": name},
@@ -77,7 +78,8 @@ class Server:
                 }
             )
         elif request.path.endswith("/result"):
-            self.results[str(len(self.results))] = await request.json()
+            # Jobs run at the same time, so results can arrive in any order.
+            self.results[request.path.split("/")[-2]] = await request.json()
         elif request.method == "DELETE":
             self.removed.set()
         else:
@@ -162,8 +164,8 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             async with asyncio.timeout(10):
                 while len(server.results) < 2:
                     await asyncio.sleep(0.02)
-            shared, outside = server.results["0"], server.results["1"]
-            assert shared["result"]["content"] == "shared"
+            shared, outside = server.results["shared"], server.results["outside"]
+            assert shared["result"].get("content") == "shared", shared
             assert outside["isError"] and "content" not in outside["result"]
             assert server.states[0]["version"] == "1.2.3"
             assert server.states[0]["screen"] is None and not server.states[0]["allowRoutines"]

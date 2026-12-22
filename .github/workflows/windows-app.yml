@@ -1,4 +1,5 @@
 # Builds, tests and packages the Windows app. Each processor family runs on its own hardware.
+# A merge to develop also updates the fixed preview release, only when both families passed.
 name: windows-app
 
 on:
@@ -11,11 +12,22 @@ on:
       - assets/brandkit/03-platforms/windows/**
       - .github/workflows/windows-app.yml
 
+  push:
+    branches: [develop]
+    paths:
+      - client/**
+      - backend/drover/connector_cli/**
+      - backend/drover/desktop_screen/**
+      - backend/uv.lock
+      - assets/brandkit/03-platforms/windows/**
+      - .github/workflows/windows-app.yml
+  workflow_dispatch:
+
 permissions: {}
 
 concurrency:
   group: windows-app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -34,6 +46,7 @@ jobs:
       contents: read
     env:
       ARCHITECTURE: ${{ matrix.arch }}
+      VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +63,7 @@ jobs:
         run: npx --prefix client/windows tsc --noEmit -p client/windows
       - name: Build and stage the app
         shell: pwsh
-        run: client/windows/tools/build.ps1 -Architecture $env:ARCHITECTURE
+        run: client/windows/tools/build.ps1 -Architecture $env:ARCHITECTURE -Version $env:VERSION
       - name: Start the app and wait for its first screen
         shell: pwsh
         run: client/windows/tools/smoke.ps1 -Stage "client/windows/dist/$env:ARCHITECTURE" -Picture "client/windows/dist/first-screen-$env:ARCHITECTURE.png"
@@ -60,12 +73,63 @@ jobs:
           $desktop = Resolve-Path "client/windows/dist/$env:ARCHITECTURE/Desktop"
           $env:PYTHONPATH = "$desktop;$desktop\packages"
           python -B client/windows/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
+      - name: Build the installer
+        shell: pwsh
+        run: client/windows/tools/installer.ps1 -Architecture $env:ARCHITECTURE -Version $env:VERSION
+      - name: Install, sign in, chat, share the screen and uninstall
+        shell: pwsh
+        run: client/windows/tools/install-check.ps1 -Installer "client/windows/dist/installers/DroverHand-Windows-$env:ARCHITECTURE.exe" -Pictures client/windows/dist/pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-${{ matrix.arch }}
+          path: client/windows/dist/installers/*
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-app-${{ matrix.arch }}
           path: |
             client/windows/dist/*.png
+            client/windows/dist/pictures
             client/windows/dist/*.binlog
           if-no-files-found: ignore
           retention-days: 5
+
+  publish:
+    name: Update the Windows preview release
+    needs: build # Both processor families must pass. One never ships without the other.
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.repository_id == '1453320200' &&
+      github.ref_protected &&
+      github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Update the fixed Windows release assets.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-installer-*
+          merge-multiple: true
+          path: release
+      - name: Check that both installers are present and whole
+        run: |
+          cd release
+          test "$(ls)" = "$(printf '%s\n' DroverHand-Windows-arm64.exe DroverHand-Windows-arm64.exe.sha256 DroverHand-Windows-x64.exe DroverHand-Windows-x64.exe.sha256)"
+          sha256sum --check ./*.sha256
+      - name: Create or refresh the Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: DroverHand for Windows 0.1.${{ github.run_number }} (preview)
+        run: |
+          if gh release view windows >/dev/null 2>&1; then
+            gh release upload windows release/* --clobber
+            gh release edit windows --title "$TITLE"
+          else
+            gh release create windows release/* --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$TITLE" \
+              --notes "Preview installers for Windows on x64 and ARM64, each with a SHA-256 checksum. They are not signed yet, so Windows SmartScreen warns before the first start."
+          fi

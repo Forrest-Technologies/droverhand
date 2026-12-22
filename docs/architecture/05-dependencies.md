@@ -74,6 +74,21 @@ Shared React and React Native client dependencies under [ADR 0053](../adr/0053-s
 
 For Android native release classpath license decisions, see [android-license-decisions.md](android-license-decisions.md).
 
+## Windows app (`client/windows`)
+
+The Windows app has its own lockfile under [ADR 0061](../adr/0061-windows-gets-a-native-app-with-desktop-control.md). `client/windows/bundle.cjs` checks every package that enters the bundle against `licenses/allowed.json`, and `client/windows/tools/notices.py` writes the notices of everything the app ships.
+
+| Dependency | License | Use |
+| --- | --- | --- |
+| `react` 19.2.3, `react-native` 0.85.3 | MIT | The versions that React Native for Windows 0.85 accepts |
+| `react-native-windows` 0.85.4 | MIT | Native renderer and module host. Its source is compiled into the app with fmt (MIT), Folly (Apache-2.0), fast_float (MIT) and Boost headers (BSL-1.0) |
+| Hermes for Windows | MIT | JavaScript engine |
+| Windows App SDK 1.8 | Microsoft Software License Terms | Window, composition and input runtime, shipped unmodified beside the app. **Outside `licenses/allowed.json`. Needs approval from a maintainer other than the author before release.** |
+| Microsoft Visual C++ runtime | Visual Studio redistributable terms | C++ runtime, shipped unmodified beside the app. **Same review as the Windows App SDK.** |
+| CPython 3.13, `aiohttp` and its dependencies, `pillow` | PSF-2.0, Apache-2.0, MIT, BSD-3-Clause, MIT-CMU | Desktop control, at the versions in `backend/uv.lock` |
+| `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, and for `caniuse-lite` CC-BY-4.0 | Development-only. **`caniuse-lite` is the version reviewed for the main client, but its approval names that lockfile only, so the dependency check waits for a maintainer other than the author.** |
+| Inno Setup 6 | Inno Setup License | Builds the installer. Its setup program is part of the installer. **Same review.** |
+
 ## Android companion (`companion/android`)
 
 The Kotlin companion ships kotlinx coroutines and serialization, AndroidX, Material 3, and the Shizuku API (MIT). Its connector uses `java.net.HttpURLConnection`; OkHttp is test-only through MockWebServer and is not in the release runtime classpath. `:app:verifyLicenses` reads debug and release Maven POM licenses, and `:app:verifyReleaseApk` refuses an APK containing `okhttp3/internal/publicsuffix/`, so the MPL-2.0 Public Suffix List described in [android-license-decisions.md](android-license-decisions.md#what-ships) does not ship in the companion.

@@ -21,10 +21,10 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 | [Addresses and links](#navigation) | Nothing | 1 | 1 of 1 |
 | [Status, About and small preferences](#settings-status) | Nothing | 4 | 4 of 4 |
 | [Installable web app](#web-install) | Nothing | 1 | 1 of 1 |
-| [Connector programs](#connector) | Nothing | 3 | 2 of 3 |
+| [Connector programs](#connector) | Nothing | 3 | 1 of 3 |
 | [Android Companion](#companion) | Nothing | 3 | None |
 | [Distribution license reviews](#license-reviews) | Nothing | 1 | 1 of 1 |
-| [Windows, Linux and old desktop downloads](#desktop-direction) | Nothing | 5 | 5 of 5 |
+| [Windows, Linux and old desktop downloads](#desktop-direction) | Nothing | 5 | 3 of 5 |
 | [Checks and guides](#quality) | Nothing | 5 | 3 of 5 |
 | [First-run setup](#first-run) | [models-admin](work-packages.md#models-admin) | 2 | 2 of 2 |
 | [Read aloud and dictation](#spoken-messages) | [models-admin](work-packages.md#models-admin) | 2 | 2 of 2 |
@@ -383,7 +383,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Connector programs.** A computer offers folders, commands or a screen to a bot again, where maintainers choose to keep that.
 
 - [drover-connector program: folders and commands](capabilities.md#connectorcli): missing. Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.
-- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): missing. No current app or program offers a desktop screen. #1861 names the CLI only.
+- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): partial. The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
 - [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension): partial. The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 
 Decide first: [What offers a desktop screen and folders to a bot?](decisions.md#decide-desktop-connector)
@@ -395,7 +395,7 @@ Check before closing:
 
 Files: [backend/drover/connectors](../../backend/drover/connectors)
 
-Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861). Related: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1536](https://github.com/Forrest-Technologies/droverhand/issues/1536), [#1537](https://github.com/Forrest-Technologies/droverhand/issues/1537), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599), [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603).
+Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861), [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996). Related: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1536](https://github.com/Forrest-Technologies/droverhand/issues/1536), [#1537](https://github.com/Forrest-Technologies/droverhand/issues/1537), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599), [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603).
 
 ## companion
 
@@ -472,17 +472,17 @@ Tracking: [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434
 
 **Windows, Linux and old desktop downloads.** Maintainers record what desktop people get, and the releases page says so.
 
-- [Windows app](capabilities.md#hostwindows): missing. No maintained Windows app. The browser client is the current path. The host document is a proposal.
+- [Windows app](capabilities.md#hostwindows): partial. Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
 - [Linux desktop app](capabilities.md#hostlinux): missing. No replacement and no decision about one. The browser client is the current path.
-- [Windows installer](capabilities.md#releasewindows-installer): missing. Old unsigned installers remain on the releases page and get no fixes.
+- [Windows installer](capabilities.md#releasewindows-installer): partial. Both installers are built and checked together. They are not signed.
 - [Linux AppImage](capabilities.md#releaselinux-appimage): missing. The old AppImage remains on the releases page and gets no fixes.
 - [Desktop update checks](capabilities.md#releasedesktop-updates): missing. The new Mac app does not check for updates. The document still describes the old updater. Whether old installs still find a feed was not checked.
 
-Decide first: [Does Linux get an app?](decisions.md#decide-linux-app), [What happens to old downloads and their update feeds?](decisions.md#decide-old-downloads), [Does Windows get an app, or stay on the browser?](decisions.md#decide-windows-app)
+Decide first: [Does Linux get an app?](decisions.md#decide-linux-app), [What happens to old downloads and their update feeds?](decisions.md#decide-old-downloads), [Windows gets a native app](decisions.md#decide-windows-app)
 
 Files: [client/windows](../../client/windows), [docs/adr](../../docs/adr), [docs/desktop-updates.md](../../docs/desktop-updates.md)
 
-Tracking: None. Related: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527).
+Tracking: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996). Related: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527).
 
 ## server-release
 

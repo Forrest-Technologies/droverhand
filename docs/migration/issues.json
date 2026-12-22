@@ -249,6 +249,10 @@
       "state": "OPEN",
       "title": "feat(computers): replace or port Android Companion (Drover.Companion) after .NET retirement"
     },
+    "1996": {
+      "state": "OPEN",
+      "title": "apps: a native Windows app for x64 and ARM64 with desktop control built in"
+    },
     "203": {
       "state": "OPEN",
       "title": "feat: a model with no known price cannot run past a server's cost limits"

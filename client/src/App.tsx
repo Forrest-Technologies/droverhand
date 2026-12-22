@@ -44,6 +44,7 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
+import { alertFor, appAlerts } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -421,6 +422,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
     const thisComputer = desktopSharing()
+    const alerts = appAlerts()
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
     const compact = desktop?.wide && hidden
@@ -638,6 +640,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
     }, [])
     const receive = React.useEffectEvent((batch: Signal[]) => {
+        const alert = alerts && alertFor(batch, recent, bots)
+        if (alert) alerts(...alert)
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
         if (!delta.inbox) return
@@ -652,7 +656,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = !guide && (tab === 'Chats' || wide)
+    const watching = !guide && (tab === 'Chats' || wide || !!alerts)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined

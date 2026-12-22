@@ -1314,13 +1314,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.windows
 
-**Windows app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Windows app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No maintained Windows app. The browser client is the current path. The host document is a proposal.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
-- Current source: [client/windows/README.md](../../client/windows/README.md)
+- Tests: [client/windows/tools/journey.ps1](../../client/windows/tools/journey.ps1), [client/tests/windowsRuntime.test.mjs](../../client/tests/windowsRuntime.test.mjs)
+- Current source: [client/windows/README.md](../../client/windows/README.md), [client/index.windows.js](../../client/index.windows.js), [client/windows/app/DroverHand/main.cpp](../../client/windows/app/DroverHand/main.cpp)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopServices.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopServices.cs), [src/Drover.Native/Platforms/Desktop/Program.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Program.cs)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285)
 
 ### host.linux
@@ -1377,12 +1379,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.desktop-screen
 
-**Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
+**Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No current app or program offers a desktop screen. #1861 names the CLI only.
+- Gap: The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
 - Work package: [connector](work-packages.md#connector)
 - Decision: [decide-desktop-connector](decisions.md#decide-desktop-connector)
+- Tests: [client/windows/desktop/test_helper.py](../../client/windows/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs)
+- Current source: [client/windows/desktop/helper.py](../../client/windows/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopConnector.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopConnector.cs), [src/Drover.Native/Platforms/Desktop/Screen](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen), [src/Drover.Native/Platforms/Desktop/ScreenPictures.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenPictures.cs), [src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599)
 
 ### connector.browser-extension
@@ -1598,12 +1603,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.windows-installer
 
-**Windows installer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Windows installer.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: Old unsigned installers remain on the releases page and get no fixes.
+- Gap: Both installers are built and checked together. They are not signed.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
 - Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Tests: [client/windows/tools/install-check.ps1](../../client/windows/tools/install-check.ps1)
+- Current source: [client/windows/installer/DroverHand.iss](../../client/windows/installer/DroverHand.iss), [.github/workflows/windows-app.yml](../../.github/workflows/windows-app.yml)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.linux-appimage

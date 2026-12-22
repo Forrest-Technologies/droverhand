@@ -32,5 +32,10 @@ node (Join-Path $root 'bundle.cjs') (Join-Path $stage 'Bundle\index.windows.bund
 $tools = @{ x64 = 'amd64'; arm64 = 'amd64_arm64' }[$Architecture]
 $vcvars = & $vswhere -latest -version '[18,19)' -find 'VC\Auxiliary\Build\vcvarsall.bat' | Select-Object -First 1
 $script = Join-Path $root 'desktop\build.py'
+# Computers without the Visual C++ runtime still start the app.
+$runtime = & $vswhere -latest -version '[18,19)' -find "VC\Redist\MSVC\*\$Architecture\Microsoft.VC*.CRT\*.dll"
+if (!$runtime) { throw 'Install the Visual C++ redistributable files.' }
+Copy-Item $runtime $stage -Force
 cmd /d /c "call `"$vcvars`" $tools && `"$Python`" `"$script`" `"$(Join-Path $stage 'Desktop')`""
+& $Python (Join-Path $PSScriptRoot 'notices.py') $stage
 Write-Output $stage

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { Platform, TextInput, View } from 'react-native'
+import { movesFocus } from './Feedback'
 import { cardLayout, editor, useTheme } from './theme'
 import { Button, s, T } from './ui'
 import type { Key } from './sandboxKeys'
@@ -29,7 +30,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
     const releasing = useRef(false)
     React.useLayoutEffect(() => {
         active.current = true
-        if (Platform.OS === 'web') field.current?.focus()
+        if (movesFocus) field.current?.focus()
         return () => { active.current = false }
     }, [field])
     function key(event: Key) {
