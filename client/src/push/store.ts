@@ -1,5 +1,6 @@
 import type { SecretStore } from '../session.ts'
 import { parseOrigin } from '../origin.ts'
+import { newUuid } from '../uuid.ts'
 import { isExpoPushToken, isInstallationId, readInstallationId } from './token.ts'
 
 const installationKey = 'drover.push.expo.installation'
@@ -55,7 +56,7 @@ export function createPushStore(store: SecretStore, nativeId?: () => Promise<str
             const saved = await read(installationKey)
             if (isInstallationId(saved)) return saved
             // Hermes has no Web Crypto. Use a fresh install UUID, never the Apple vendor identifier.
-            const created = readInstallationId(nativeId ? await nativeId().catch(() => null) : createInstallationId())
+            const created = readInstallationId(nativeId ? await nativeId().catch(() => null) : newUuid())
             await write(installationKey, created)
             return created
         },
@@ -77,14 +78,6 @@ export function createPushStore(store: SecretStore, nativeId?: () => Promise<str
             await remove(tokenKey(owner))
         },
     }
-}
-
-function createInstallationId(): string {
-    const webCrypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
-    if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID()
-    // Hermes has no Web Crypto, so fall back to a random version-4 id: it only has to be unique, and
-    // the installation id is persisted once made.
-    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 function segment(value: string): string {

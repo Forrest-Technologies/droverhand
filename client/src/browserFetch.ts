@@ -1,6 +1,7 @@
 import type { AttachmentPlatformFetch, AttachmentPlatformResponse } from './attachmentFetch.ts'
 import type { FetchLike, FetchResponse } from './http.ts'
 import { pageOriginOf } from './sessionScope.ts'
+import { newUuid } from './uuid.ts'
 
 const unavailable = 'Browser HTTP is unavailable on this host.'
 const missingOrigin = 'The browser page origin is unavailable.'
@@ -47,7 +48,7 @@ function createBrowserPlatformFetch(host: {
         // One identity per deliberate send, attached before the network so a
         // transparent replay of this same request keeps the same key.
         if (init.method === 'POST' && chatSend.test(parsed.pathname) && !headers.has('Idempotency-Key')) {
-            headers.set('Idempotency-Key', requestIdentity())
+            headers.set('Idempotency-Key', newUuid())
         }
         const response = await fetchImpl(parsed.href, {
             method: init.method,
@@ -70,14 +71,6 @@ function sameOriginUrl(url: string, pageOrigin: string): URL {
     }
     if (parsed.origin !== pageOrigin) throw new Error(foreign)
     return parsed
-}
-
-function requestIdentity(): string {
-    const host = globalThis as { crypto?: { randomUUID?: () => string } }
-    if (host.crypto?.randomUUID) return host.crypto.randomUUID()
-    // The key only has to be unique, so fall back to a random version-4 id when the host has no
-    // crypto.randomUUID.
-    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 function defaultFetch(): AttachmentPlatformFetch {

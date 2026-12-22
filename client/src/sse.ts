@@ -1,4 +1,5 @@
 import { ApiError, isAbort, isRetryable, type FetchResponse } from './http.ts'
+import { isTerminalRunStatus } from './runStatus.ts'
 
 export type SseFrame = { id?: string; event?: string; data: string }
 
@@ -153,7 +154,7 @@ export async function followRun(options: FollowRun): Promise<{ status: string; r
         }
         if (done.event) return finish(done.event)
         const run = await options.readRun(options.signal).catch(() => null)
-        if (run && isTerminal(run.status) && run.lastEventSeq <= last) {
+        if (run && isTerminalRunStatus(run.status) && run.lastEventSeq <= last) {
             return { status: run.status, reason: run.reason }
         }
         options.onConnection(true)

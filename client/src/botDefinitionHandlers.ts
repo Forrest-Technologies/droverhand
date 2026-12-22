@@ -28,6 +28,7 @@ import {
     readCatalogModels,
     type ModelContext,
 } from './botModel.ts'
+import { newUuid } from './uuid.ts'
 
 export const botDefinitionActions = ['definition', 'updateBot', 'makeBot'] as const
 
@@ -103,7 +104,7 @@ export async function createBot(
         locks?: DefinitionLocks
     },
 ): Promise<{ summary: BotSummary; definition: ReturnType<typeof toCrewDefinition>; requestId: null }> {
-    const requestId = input.requestId ?? newRequestId()
+    const requestId = input.requestId ?? newUuid()
     const body: CreateBotRequest = createBotRequest({ ...input, requestId })
     let summary: BotSummary
     try {
@@ -267,12 +268,6 @@ function firstText(args: Record<string, unknown>, primary: string, fallback: str
     if (typeof args[primary] === 'string' && args[primary]) return args[primary]
     if (typeof args[fallback] === 'string' && args[fallback]) return args[fallback]
     return undefined
-}
-
-function newRequestId(): string {
-    const source = globalThis as { crypto?: { randomUUID?: () => string } }
-    if (source.crypto?.randomUUID) return source.crypto.randomUUID()
-    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

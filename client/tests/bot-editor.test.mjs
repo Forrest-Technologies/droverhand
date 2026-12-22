@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { ApiError } from '../src/http.ts'
 import { botLevels } from '../src/approvals.ts'
 import { DefinitionProblem, StaleDefinition } from '../src/botDefinition.ts'
-import { botEditorActions } from '../src/botEditorHandlers.ts'
-import { locksFromDefaults, newBotId, readApprovals, readCatalog, readConnections } from '../src/botEditor.ts'
+import { botEditorActions, handleBotEditor } from '../src/botEditorHandlers.ts'
+import { locksFromDefaults, readApprovals, readCatalog, readConnections } from '../src/botEditor.ts'
 import { botModelChange, botPreferences, modelLimits, patch } from '../src/crewTree.ts'
 import { CreateBotError } from '../src/botDefinitionHandlers.ts'
 
@@ -179,13 +179,12 @@ async function signedIn(fetchImpl, extras = {}) {
     return request
 }
 
-test('a new bot id is made without crypto.randomUUID, as on Android', () => {
+test('Crew gets a new bot id without crypto, as on Android', async () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
-    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true })
     try {
-        const id = newBotId()
-        assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-        assert.notEqual(id, '00000000-0000-0000-0000-000000000000')
+        const id = await handleBotEditor({ spaceId: ids.space, request: () => assert.fail('no request') }, 'newBot')
+        assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     } finally {
         if (saved) Object.defineProperty(globalThis, 'crypto', saved)
     }

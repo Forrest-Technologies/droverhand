@@ -206,7 +206,9 @@ class SetToolGrantsRequest(WireModel):
 class ToolDefinitionSnapshot(WireModel):
     title: str | None
     description: str
-    inputSchema: dict[str, object]
+    inputSchema: str
+    # Absent on snapshots taken before the hint was kept. Never guess it.
+    serverHint: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BotToolEntry(WireModel):
