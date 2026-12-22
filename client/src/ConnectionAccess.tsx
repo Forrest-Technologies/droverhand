@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { type Bot, type Request } from './client'
 import { GrantProblem, grantProblem, type CrewTool, type GrantWord } from './botToolGrants'
-import { accessSummary, connectionGroup, wholeConnection, type Assignment, type Changes } from './connectionAssignments'
+import { accessSummary, connectionGroup, connectionOptions, wholeConnection, type Assignment, type Changes } from './connectionAssignments'
 import { groupLabels } from './toolGroups'
 import type { CatalogTool } from './toolConnections'
 import { useOptions } from './EditorChoices'
@@ -169,7 +169,7 @@ export function ConnectionAccess({ access, catalog, disabled }: {
             <View style={s.fill}><T kind="name">Bot access</T></View>
             {listed && <T kind="sub">{listed.length === 1 ? '1 current tool' : listed.length + ' current tools'}</T>}
         </View>
-        <T kind="sub">{listed ? 'Select bots to assign all current tools. New tools stay off.'
+        <T kind="sub">{listed ? 'Choose access for all current tools. Each tool keeps its approval and parent limits. New tools stay off.'
             : 'Choose bots now. Confirm access after discovery.'} Ask follows each bot’s approval settings. Some actions may run without asking.</T>
         {listed?.some(t => t.needsReview) && <T color={c.warning}>Changed tools stay blocked until reviewed for all bots.</T>}
         {catalog?.some(t => t.state !== 'available') && <T kind="sub">Unavailable tools stay unchanged.</T>}
@@ -188,30 +188,38 @@ export function ConnectionAccess({ access, catalog, disabled }: {
             const open = advanced === bot.id
             const dirty = !!Object.keys(changes).length
             const blocked = !!catalog && !assignment
-            const canAssign = !catalog || saved !== 'Off' || tools.some(t => t.state === 'available' && !grantProblem(t, 'ask'))
-            const toggle = () => {
-                if (!catalog) pick(choice === 'Off' ? [...picked, bot.id] : picked.filter(id => id !== bot.id))
-                else if (choice === 'Off' && saved !== 'Off') access.change(bot.id, {})
-                else access.change(bot.id, wholeConnection(tools, choice === 'Off' ? 'ask' : 'off'))
-            }
+            const name = bot.name + ', ' + bot.handle
+            const identity = <>
+                <Face bot={bot} />
+                <View style={s.fill}>
+                    <T kind="name" lines={2}>{bot.name}</T>
+                    <T kind="sub" one>{bot.handle}</T>
+                    {dirty && <T kind="sub">Saved as {saved}</T>}
+                </View>
+            </>
             return <View key={bot.id} style={s.group}>
                 <View style={[s.row, { backgroundColor: c.panel, borderRadius: s.button.borderRadius }]}>
-                    <Button title={bot.name + ', ' + bot.handle + ', ' + (blocked ? 'Checking access' : choice)}
-                        active={!blocked && choice !== 'Off'} style={[s.item, s.fill]} press={toggle}
-                        disabled={disabled || blocked || !canAssign}>
-                        <Face bot={bot} />
-                        <View style={s.fill}>
-                            <T kind="name" lines={2}>{bot.name}</T>
-                            <T kind="sub" one>{bot.handle}</T>
-                            {dirty && <T kind="sub">Saved as {saved}</T>}
-                        </View>
+                    {!catalog ? <Button title={name + ', ' + choice} active={choice === 'Ask'}
+                        style={[s.item, s.fill]} disabled={disabled}
+                        press={() => pick(choice === 'Off' ? [...picked, bot.id] : picked.filter(id => id !== bot.id))}>
+                        {identity}
+                        <T color={choice === 'Off' ? c.sub : c.live}>{choice}</T>
+                    </Button> : <>
+                        {identity}
                         {blocked ? <T kind="sub">{entry ? 'Unavailable' : 'Loading…'}</T> :
-                            <T color={choice === 'Off' ? c.sub : c.live}>{choice}</T>}
-                    </Button>
-                    {assignment && <Button title={'Advanced for ' + bot.name + ', ' + bot.handle} label="Advanced" expanded={open}
-                        style={open && { backgroundColor: c.over }}
-                        disabled={disabled} press={() => expand(open ? '' : bot.id)} />}
+                            <Button title={'Advanced for ' + name} label="Advanced" expanded={open}
+                                style={open && { backgroundColor: c.over }}
+                                disabled={disabled} press={() => expand(open ? '' : bot.id)} />}
+                    </>}
                 </View>
+                {assignment && <View style={[s.row, { flexWrap: 'wrap' }]}>
+                    {connectionOptions(assignment).map(option =>
+                        <Button key={option.choice} title={name + ', ' + groupLabels[option.choice]}
+                            label={groupLabels[option.choice]} active={option.active}
+                            disabled={disabled || option.disabled || option.active}
+                            press={() => access.change(bot.id, option.changes)} />)}
+                    {(choice === 'Custom' || choice === 'Unavailable') && <T kind="sub">{choice}</T>}
+                </View>}
                 {entry && 'error' in entry && <>
                     <Problem text={entry.error} />
                     <Button title="Reload access" disabled={disabled} press={access.retry} />
@@ -232,8 +240,6 @@ export function ConnectionAccess({ access, catalog, disabled }: {
                                     access.change(bot.id, next)
                                 }} />}
                     </View>)}
-                    {(choice === 'Custom' || choice === 'Allow') && <Button title="Set all to Ask" disabled={disabled}
-                        press={() => access.change(bot.id, wholeConnection(tools, 'ask'))} />}
                 </View>}
             </View>
         })}

@@ -1,4 +1,7 @@
 import { createApiTransport, implementedActions } from '../src/actions.ts'
+import { applePushOptions } from '../src/applePush.ts'
+import { bindAppleHttp } from '../src/appleFetch.ts'
+import { bindExpoNative, expoPushTokenUrl } from '../src/expoNative.ts'
 import { pushActions } from '../src/pushHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -535,5 +538,89 @@ test('a server with mobile notifications disabled never appears registered in Pr
         assert.equal(server.registrations.size, 0)
     } finally {
         await server.close()
+    }
+})
+
+test('Apple opt-in reaches the server without Web Crypto and reuses the saved installation', async t => {
+    const server = await servePush()
+    t.after(() => {
+        bindAppleHttp(undefined)
+        bindExpoNative(undefined)
+        return server.close()
+    })
+    const installation = crypto.randomUUID()
+    const deviceId = crypto.randomUUID()
+    const deviceToken = crypto.randomUUID().replaceAll('-', '')
+    const steps = []
+    let permission = 'undetermined'
+    let token = tokenOne
+    const native = {
+        async status() {
+            return { available: true, permission, applicationId: 'ai.droverhand.client', deviceId, development: false }
+        },
+        async requestPermission() {
+            steps.push('prompt')
+            permission = 'granted'
+            return { permission }
+        },
+        async openNotificationSettings() {
+            steps.push('settings')
+            permission = 'granted'
+        },
+        async registerRemote() {
+            assert.equal(permission, 'granted')
+            steps.push('apns')
+            return { type: 'ios', deviceToken }
+        },
+        async createInstallationId() {
+            steps.push('uuid')
+            return installation
+        },
+    }
+    bindExpoNative(native, { projectId: crypto.randomUUID() })
+    let read = false
+    bindAppleHttp({
+        async open({ id, url, method, headers, body }) {
+            assert.equal(url, expoPushTokenUrl)
+            assert.equal(method, 'POST')
+            assert.equal(headers.authorization, undefined)
+            assert.equal(headers.cookie, undefined)
+            assert.equal(JSON.parse(body).deviceToken, deviceToken)
+            steps.push('expo')
+            read = false
+            return { id, status: 200, headers: {}, setCookies: [] }
+        },
+        async read() {
+            if (read) return { done: true }
+            read = true
+            const body = JSON.stringify({ data: { expoPushToken: token } })
+            return { done: false, chunk: Buffer.from(body).toString('base64') }
+        },
+        async cancel() {},
+    })
+    const request = transport(memoryStore(), applePushOptions(native))
+    await request('login', { address: server.origin, email: user.email, password })
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined })
+    try {
+        const enabled = await request('enableNotifications')
+        assert.equal(enabled.status, 'on')
+        assertNoSecret(enabled)
+        assert.deepEqual(steps.splice(0), ['prompt', 'apns', 'expo', 'uuid'])
+        assert.equal(server.registrations.get(installation), tokenOne)
+        token = tokenTwo
+        await request('rotateNotifications')
+        assert.equal(server.registrations.get(installation), tokenTwo)
+        assert.deepEqual(steps.splice(0), ['apns', 'expo'])
+        await request('disableNotifications')
+        assert.equal(server.registrations.size, 0)
+        permission = 'denied'
+        assert.equal((await request('notifications')).permission, 'denied')
+        assert.deepEqual(steps, [])
+        assert.equal((await request('enableNotifications')).status, 'on')
+        assert.deepEqual(steps, ['settings', 'apns', 'expo'])
+        assert.equal(server.registrations.get(installation), tokenTwo)
+    } finally {
+        Object.defineProperty(globalThis, 'crypto', original)
     }
 })

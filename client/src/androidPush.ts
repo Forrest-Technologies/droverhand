@@ -24,7 +24,7 @@ export type AndroidPushNative = ExpoNativeHost & {
     clearPendingWake?: () => Promise<void>
 }
 
-export type AndroidPushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> & {
+export type AndroidPushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
     requestPermission(): Promise<void>
     readNativeStatus(): Promise<{ available: boolean; permission: string; reason: string }>
     readPendingWake(): Promise<unknown>
@@ -71,6 +71,7 @@ export function androidPushOptions(
 ): AndroidPushOptions {
     return {
         configured: expoNativeConfigured(),
+        createInstallationId: native?.createInstallationId?.bind(native),
         async readToken() {
             if (!send) throw new Error(expoNativeUnavailable)
             const device = await registerExpoNativeDevice(native)

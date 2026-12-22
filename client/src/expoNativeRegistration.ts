@@ -1,4 +1,6 @@
 import {
+    expoExchangeFailed,
+    expoExchangeUnreachable,
     expoNativeConfig,
     expoNativeDenied,
     expoNativeHost,
@@ -54,6 +56,17 @@ export async function requestExpoNativePermission(
     requireConfigured(config)
     const status = await readExpoNativeStatus(native, config)
     if (!status.available || !native) throw new Error(status.reason || expoNativeUnavailable)
+    if (status.permission === 'granted') return status
+    if (status.permission === 'denied' && native.openNotificationSettings) {
+        try {
+            await native.openNotificationSettings()
+        } catch {
+            // No return from Settings within the host deadline. Wait for another explicit opt-in.
+            return { ...status, reason: expoNativeDenied }
+        }
+        const returned = await readExpoNativeStatus(native, config)
+        return returned.permission === 'denied' ? { ...returned, reason: expoNativeDenied } : returned
+    }
     const result = await native.requestPermission()
     const next = await readExpoNativeStatus(native, config)
     if (result.permission === 'denied' || next.permission === 'denied') {
@@ -74,7 +87,9 @@ export async function registerExpoNativeDevice(
     if (!status.available || !native) throw new Error(status.reason || expoNativeUnavailable)
     if (status.permission === 'undetermined') throw new Error(expoNativePermissionNeeded)
     if (status.permission !== 'granted') throw new Error(expoNativeDenied)
-    const registered = await native.registerRemote()
+    const registered = await native.registerRemote().catch(() => {
+        throw new Error(expoNativeRegisterFailed)
+    })
     const data = registered.deviceToken?.trim() ?? ''
     if (!data) throw new Error(expoNativeRegisterFailed)
     const type = registered.type === 'android' ? 'android' : 'ios'
@@ -88,10 +103,10 @@ export async function registerExpoNativeDevice(
 }
 
 function tokenFromExpoResponse(body: unknown): string {
-    if (!body || typeof body !== 'object') throw new Error(expoNativeRegisterFailed)
+    if (!body || typeof body !== 'object') throw new Error(expoExchangeFailed)
     const data = (body as { data?: { expoPushToken?: unknown } }).data
     const token = data && typeof data === 'object' ? data.expoPushToken : undefined
-    if (typeof token !== 'string' || !expoPushTokenValid(token)) throw new Error(expoNativeRegisterFailed)
+    if (typeof token !== 'string' || !expoPushTokenValid(token)) throw new Error(expoExchangeFailed)
     return token
 }
 
@@ -102,7 +117,7 @@ export async function exchangeExpoPushToken(
     send: ExpoNativeFetch = defaultExpoFetch,
 ): Promise<ExpoPushToken> {
     requireConfigured(config)
-    if (!device.data || !device.applicationId || !device.deviceId) throw new Error(expoNativeRegisterFailed)
+    if (!device.data || !device.applicationId || !device.deviceId) throw new Error(expoExchangeFailed)
     const response = await send(expoPushTokenUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -114,9 +129,12 @@ export async function exchangeExpoPushToken(
             deviceToken: device.data,
             projectId: config.projectId,
         }),
+    }).catch(() => {
+        throw new Error(expoExchangeUnreachable)
     })
-    if (!response.ok) throw new Error(expoNativeRegisterFailed)
-    return { type: 'expo', data: tokenFromExpoResponse(await response.json()) }
+    if (!response.ok) throw new Error(expoExchangeFailed)
+    const body = await response.json().catch(() => null)
+    return { type: 'expo', data: tokenFromExpoResponse(body) }
 }
 
 async function defaultExpoFetch(

@@ -550,7 +550,7 @@ test('errors never include the FCM or Expo token', async () => {
     }))
     await assert.rejects(() => push.readToken(), (error) => {
         assertNoSecret(error.message)
-        return /could not register/.test(error.message)
+        return error.message === 'Expo did not issue a notification token.'
     })
     bindExpoNative(undefined)
 })

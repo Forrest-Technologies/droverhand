@@ -196,7 +196,6 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
 
 @implementation DroverPushCenter {
     NSString *deviceToken;
-    NSError *registerError;
     NSMutableArray *waiters;
     NSDictionary *pendingWake;
     BOOL registering;
@@ -264,9 +263,6 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
                               NSMutableDictionary *result = [[self status] mutableCopy];
                               result[@"permission"] = permission;
                               result[@"granted"] = @(granted && [permission isEqualToString:@"granted"]);
-                              if ([permission isEqualToString:@"granted"]) {
-                                  [self startRemoteRegistration];
-                              }
                               done(result, nil);
                           }];
                       }];
@@ -279,7 +275,6 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
     if (pending.count == 0) {
         return;
     }
-    // React Native resolves promises on the main queue. The timeout below does not.
     dispatch_async(dispatch_get_main_queue(), ^{
         for (void (^waiter)(NSDictionary *, NSError *) in pending) {
             waiter(result, error);
@@ -293,7 +288,6 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
             return;
         }
         registering = YES;
-        registerError = nil;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
 #if TARGET_OS_IPHONE
@@ -319,34 +313,26 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
             done(nil, DroverPushError(4, DroverPushDeniedMessage));
             return;
         }
-        if (self->deviceToken.length > 0) {
-            NSMutableDictionary *result = [[self status] mutableCopy];
-            result[@"permission"] = permission;
-            result[@"deviceToken"] = self->deviceToken;
-            result[@"type"] = @"ios";
-            done(result, nil);
-            return;
-        }
+        id waiter = [done copy];
         @synchronized(self) {
-            [self->waiters addObject:[done copy]];
-        }
-        [self startRemoteRegistration];
-        // Apple can take longer than a round trip to issue a device token.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            @synchronized(self) {
-                if (self->waiters.count == 0) {
-                    return;
-                }
-                if (self->deviceToken.length > 0) {
-                    NSMutableDictionary *result = [[self status] mutableCopy];
-                    result[@"permission"] = permission;
-                    result[@"deviceToken"] = self->deviceToken;
-                    result[@"type"] = @"ios";
-                    [self finishWaiters:result error:nil];
-                    return;
-                }
-                [self finishWaiters:nil error:DroverPushError(5, DroverPushRegisterFailedMessage)];
+            if (self->deviceToken.length > 0) {
+                NSMutableDictionary *result = [[self status] mutableCopy];
+                result[@"permission"] = permission;
+                result[@"type"] = @"ios";
+                done(result, nil);
+                return;
             }
+            [self->waiters addObject:waiter];
+            [self startRemoteRegistration];
+        }
+        // A timeout from a previous attempt must never fail a later retry.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            @synchronized(self) {
+                if ([self->waiters indexOfObjectIdenticalTo:waiter] == NSNotFound) return;
+                [self->waiters removeObjectIdenticalTo:waiter];
+                if (self->waiters.count == 0) self->registering = NO;
+            }
+            done(nil, DroverPushError(5, DroverPushRegisterFailedMessage));
         });
     }];
 }
@@ -357,7 +343,6 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
     @synchronized(self) {
         rotated = deviceToken.length > 0 && hex.length > 0 && ![deviceToken isEqualToString:hex];
         deviceToken = hex;
-        registerError = nil;
         NSMutableDictionary *result = [[self status] mutableCopy];
         result[@"deviceToken"] = hex;
         result[@"type"] = @"ios";
@@ -395,8 +380,7 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
 - (void)didFail:(NSError *)error {
     (void)error;
     @synchronized(self) {
-        registerError = DroverPushError(5, DroverPushRegisterFailedMessage);
-        [self finishWaiters:nil error:registerError];
+        [self finishWaiters:nil error:DroverPushError(5, DroverPushRegisterFailedMessage)];
     }
 }
 

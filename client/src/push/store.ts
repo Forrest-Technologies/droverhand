@@ -25,7 +25,7 @@ export function readOwner(origin: string | null, userId: string | null | undefin
     }
 }
 
-export function createPushStore(store: SecretStore) {
+export function createPushStore(store: SecretStore, nativeId?: () => Promise<string>) {
     async function read(key: string): Promise<string | null> {
         try {
             return await store.get(key)
@@ -54,7 +54,8 @@ export function createPushStore(store: SecretStore) {
         async installation(): Promise<string> {
             const saved = await read(installationKey)
             if (isInstallationId(saved)) return saved
-            const created = readInstallationId(createInstallationId())
+            // Hermes has no Web Crypto. Use a fresh install UUID, never the Apple vendor identifier.
+            const created = readInstallationId(nativeId ? await nativeId().catch(() => null) : createInstallationId())
             await write(installationKey, created)
             return created
         },
