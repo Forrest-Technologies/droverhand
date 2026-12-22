@@ -77,7 +77,7 @@ export default function GroupAccess({
         <View style={s.group}>
             <FocusTarget label="All tools"><T kind="name">All tools</T></FocusTarget>
             <View style={actions}>
-                {options.filter(option => !connected || option.choice !== 'read' && (advanced || option.choice !== 'allow')).map(({ choice, active, disabled }) => (
+                {options.filter(option => !connected || option.choice !== 'read').map(({ choice, active, disabled }) => (
                     <Pressable
                         key={choice}
                         accessibilityRole="button"

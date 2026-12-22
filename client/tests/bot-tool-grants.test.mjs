@@ -1,4 +1,4 @@
-import { accessSummary, connectionGroup, wholeConnection } from '../src/connectionAssignments.ts'
+import { accessSummary, connectionGroup, connectionOptions, wholeConnection } from '../src/connectionAssignments.ts'
 import { changeSummary, groupOptions, toolGroups } from '../src/toolGroups.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
@@ -723,6 +723,29 @@ test('a single connected tool keeps the connection identity in Crew and saves as
     })
     assert.equal(accessSummary(saved), 'Ask')
     assert.deepEqual(writes, [{ grants: [{ toolId: ids.connected, grant: 'ask' }] }])
+})
+
+test('bulk Allow respects limits and replaces drafts without changing missing tools', () => {
+    const linked = { ...childTools()[2], ceiling: 'allow', grant: 'off', needsReview: false }
+    const tools = readBotTools([
+        linked,
+        { ...linked, toolId: ids.always, alwaysAsks: true },
+        { ...linked, toolId: ids.bot, ceiling: 'ask' },
+        { ...linked, toolId: ids.builtin, ceiling: 'off' },
+        { ...linked, toolId: ids.missing, state: 'missing', grant: 'ask' },
+    ])
+    const [group] = toolGroups(tools)
+    const options = changes => connectionOptions({ group, changes })
+    const initial = options({})
+    assert.deepEqual(initial.map(o => o.choice), ['off', 'ask', 'allow'])
+    assert.equal(initial[0].active, true)
+    const { changes } = initial[2]
+    assert.deepEqual(changes, { [ids.connected]: 'allow', [ids.always]: 'ask', [ids.bot]: 'ask' })
+    assert.equal(options(changes)[2].active, true)
+    assert.deepEqual(options(changes)[0].changes, {})
+    assert.equal(options({ [ids.connected]: 'allow' }).some(o => o.active), false)
+    const restricted = { ...group, tools: tools.slice(1) }
+    assert.equal(connectionOptions({ group: restricted, changes: {} })[2].disabled, true)
 })
 
 test('assignments match the whole catalog by stable IDs, state and version, never titles or list order', () => {

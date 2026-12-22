@@ -1,6 +1,6 @@
 import { grantOf, GrantProblem, grantProblem, toolIdOf, type CrewTool, type GrantWord } from './botToolGrants.ts'
 import type { CatalogTool } from './toolConnections.ts'
-import type { ToolGroup } from './toolGroups.ts'
+import { groupOptions, type ToolGroup } from './toolGroups.ts'
 
 export type Changes = Record<string, GrantWord>
 export type Assignment = { group: ToolGroup; changes: Changes }
@@ -29,6 +29,17 @@ export function accessSummary(tools: CrewTool[], changes: Changes = {}) {
     if (grants.size > 1) return 'Custom'
     if (grants.has('allow')) return 'Allow'
     return grants.has('ask') ? 'Ask' : 'Off'
+}
+
+export function connectionOptions({ group, changes }: Assignment) {
+    const count = Object.keys(changes).length
+    return groupOptions(group, true).filter(option => option.choice !== 'read').map(option => {
+        const next: Changes = {}
+        for (const { tool, grant } of option.changes) next[tool.toolId] = grant
+        const active = !option.disabled && option.changes.length === count &&
+            option.changes.every(({ tool, grant }) => changes[tool.toolId] === grant)
+        return { choice: option.choice, disabled: option.disabled, active, changes: next }
+    })
 }
 
 export function wholeConnection(tools: CrewTool[], grant: 'ask' | 'off'): Changes {
