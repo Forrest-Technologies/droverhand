@@ -1,4 +1,3 @@
-import { NativeEventEmitter, NativeModules } from 'react-native'
 import { appleFetch } from './appleFetch.ts'
 import type { Request } from './client.ts'
 import {
@@ -18,7 +17,7 @@ export type ApplePushNative = ExpoNativeHost & {
     clearPendingWake?: () => Promise<void>
 }
 
-export type ApplePushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> & {
+export type ApplePushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
     requestPermission(): Promise<void>
     readNativeStatus(): Promise<{ available: boolean; permission: string; reason: string }>
     readPendingWake(): Promise<unknown>
@@ -44,7 +43,7 @@ const appleExpoFetch: ExpoNativeFetch = async (url, init) => {
     }
 }
 
-export function appleExpoProjectId(native: ApplePushNative | undefined = NativeModules.DroverPush): string {
+export function appleExpoProjectId(native: ApplePushNative | undefined): string {
     const value = native?.projectId
     return typeof value === 'string' ? value.trim() : ''
 }
@@ -53,6 +52,7 @@ export function appleExpoProjectId(native: ApplePushNative | undefined = NativeM
 export function applePushOptions(native: ApplePushNative | undefined = expoNativeHost() as ApplePushNative | undefined): ApplePushOptions {
     return {
         configured: expoNativeConfigured(),
+        createInstallationId: native?.createInstallationId?.bind(native),
         async readToken() {
             const token = await registerExpoNative(native, undefined, appleExpoFetch)
             return token.data
@@ -79,7 +79,11 @@ export function applePushOptions(native: ApplePushNative | undefined = expoNativ
  * After the live transport is bound, taps refresh the inbox through the signed-in
  * session. Rotation re-registers only when this account already opted in.
  */
-export function startApplePush(request: Request, native: ApplePushNative | undefined = NativeModules.DroverPush): () => void {
+export function startApplePush(
+    request: Request,
+    native: ApplePushNative,
+    events: { addListener(name: string, listener: (data: unknown) => void): { remove(): void } },
+): () => void {
     const stops: Array<() => void> = []
     const open = (data: unknown) => {
         void request('openNotification', { data }).catch(() => {})
@@ -87,15 +91,12 @@ export function startApplePush(request: Request, native: ApplePushNative | undef
     const rotate = () => {
         void request('rotateNotifications').catch(() => {})
     }
-    if (native) {
-        const events = new NativeEventEmitter(native as never)
-        const wake = events.addListener('droverPushWake', open)
-        const rotated = events.addListener('droverPushRotated', rotate)
-        stops.push(() => wake.remove(), () => rotated.remove())
-        void native.pendingWake?.().then((data) => {
-            if (data && typeof data === 'object' && Object.keys(data as object).length > 0) open(data)
-        }).catch(() => {})
-    }
+    const wake = events.addListener('droverPushWake', open)
+    const rotated = events.addListener('droverPushRotated', rotate)
+    stops.push(() => wake.remove(), () => rotated.remove())
+    void native.pendingWake?.().then((data) => {
+        if (data && typeof data === 'object' && Object.keys(data as object).length > 0) open(data)
+    }).catch(() => {})
     return () => {
         for (const stop of stops) stop()
     }

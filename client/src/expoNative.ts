@@ -5,6 +5,8 @@ export const expoNativeUnconfigured = 'Expo push is not configured on this build
 export const expoNativeUnavailable = 'Push is not available on this development host.'
 export const expoNativePermissionNeeded = 'Allow notifications before registering this device.'
 export const expoNativeDenied = 'Notifications are off for DroverHand.'
+export const expoExchangeFailed = 'Expo did not issue a notification token.'
+export const expoExchangeUnreachable = 'Could not reach Expo for notifications.'
 export const expoNativeRegisterFailed = 'This device could not register for notifications.'
 
 export type ExpoNativePermission = 'undetermined' | 'denied' | 'granted' | 'unavailable'
@@ -38,6 +40,8 @@ export type ExpoPushToken = {
 }
 
 export type ExpoNativeHost = {
+    createInstallationId?(): Promise<string>
+    openNotificationSettings?(): Promise<void>
     status(): Promise<{
         available?: boolean
         permission?: string

@@ -14,6 +14,7 @@ import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -55,6 +56,11 @@ class DroverPushModule(
 
     private fun permissionName(): String =
         PushPermission.name(Build.VERSION.SDK_INT, notificationsEnabled(), store.permissionRequested)
+
+    @ReactMethod
+    fun createInstallationId(promise: Promise) {
+        promise.resolve(UUID.randomUUID().toString())
+    }
 
     @ReactMethod
     fun status(promise: Promise) {

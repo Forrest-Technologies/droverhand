@@ -68,8 +68,8 @@ export default function Notifications({ request, crew }: { request: Request; cre
     const close = () => show(false)
     const action = result?.action
     const native = host !== 'web'
-    const primary = action === 'enableNotifications' || (native && action === 'notifications')
-    const check = !pending && result?.recheck && (
+    const primary = !result?.openSettings && (action === 'enableNotifications' || (native && action === 'notifications'))
+    const check = !pending && result?.recheck && !result.openSettings && (
         <Button title={notificationActions.notifications} primary={native} press={() => run('notifications')} />
     )
     return (
@@ -120,8 +120,11 @@ export default function Notifications({ request, crew }: { request: Request; cre
                                         </>
                                     )}
                                 </View>
+                                {!pending && result?.openSettings && (
+                                    <Button title="Open notification settings" primary press={() => run('enableNotifications')} />
+                                )}
                                 {native && check}
-                                {!pending && action && (
+                                {!pending && action && !(result.openSettings && action === 'notifications') && (
                                     <Button
                                         primary={primary}
                                         title={notificationActions[action]}

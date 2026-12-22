@@ -21,7 +21,7 @@ test('the native module is named DroverPush and exports the project id constant'
 })
 
 test('the native module has every method the shared client calls', () => {
-    for (const method of ['status', 'requestPermission', 'registerRemote', 'pendingWake', 'clearPendingWake']) {
+    for (const method of ['status', 'createInstallationId', 'requestPermission', 'registerRemote', 'pendingWake', 'clearPendingWake']) {
         assert.match(module, new RegExp(`@ReactMethod\\s+fun ${method}\\(promise: Promise\\)`), method)
     }
 })

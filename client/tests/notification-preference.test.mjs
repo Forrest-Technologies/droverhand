@@ -59,12 +59,15 @@ test('failed changes recover through a status check without exposing host errors
 })
 
 test('a failed Apple registration says so and can be tried again', () => {
-    for (const message of [
-        'This device could not register for notifications.',
-        'Notifications could not be turned on for this device.',
+    for (const [message, stage] of [
+        ['This device could not register for notifications.', /Apple/],
+        ['Notifications could not be turned on for this device.', /server/],
+        ['This device did not give a usable installation id.', /save the registration/],
+        ['Expo did not issue a notification token.', /Expo/],
+        ['Could not reach Expo for notifications.', /reach Expo/],
     ]) {
-        const view = notificationFailure('enableNotifications', new Error(message))
-        assert.match(view.detail, /Apple/)
+        const view = notificationFailure('enableNotifications', new Error(message), 'ios')
+        assert.match(view.detail, stage)
         assert.equal(view.action, 'enableNotifications')
         assert.equal(view.error, true)
         assert.equal(JSON.stringify(view).includes(message), false)
@@ -193,6 +196,7 @@ test('native recovery identifies the right settings and retains revocation witho
         const denied = { ...off, permission: 'denied' }
         const blocked = notificationPreference(denied, 'enableNotifications', host)
         assert.match(blocked.detail, path)
+        assert.equal(blocked.openSettings, host === 'ios' || host === 'mac')
         assert.equal(blocked.action, 'notifications')
         const revoked = notificationPreference(denied, 'disableNotifications', host)
         assert.equal(revoked.title, 'Off for this account')

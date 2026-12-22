@@ -133,7 +133,7 @@ export type SendInput = {
     quoteId?: string
 }
 
-export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> & {
+export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
     requestPermission?: () => Promise<void>
     readNativeStatus?: () => Promise<{ available: boolean; permission: string; reason: string }>
     readPendingWake?: () => Promise<unknown>

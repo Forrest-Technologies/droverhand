@@ -191,5 +191,38 @@ test('Apple host compiles Push modules and keeps development signing unchanged',
     const push = readFileSync(resolve(root, 'apple/Push/DroverPush.mm'), 'utf8')
     assert.match(push, /requestAuthorizationWithOptions/)
     const module = readFileSync(resolve(root, 'apple/Push/DroverPushModule.mm'), 'utf8')
+    assert.match(module, /RCT_EXPORT_METHOD\(createInstallationId:/)
+    assert.match(module, /RCT_EXPORT_METHOD\(openNotificationSettings:/)
+    assert.match(module, /UIApplicationOpenNotificationSettingsURLString/)
     assert.match(module, /RCT_EXPORT_MODULE\(DroverPush\)/)
+})
+
+test('Apple permission recovery only continues when Settings grants access', async () => {
+    const native = host({ permission: 'denied' })
+    let opened = 0
+    native.openNotificationSettings = async () => { opened++ }
+    const config = { projectId }
+    assert.equal((await requestExpoNativePermission(native, config)).permission, 'denied')
+    await assert.rejects(registerExpoNativeDevice(native, config), /off for DroverHand/)
+    assert.equal(native.state.registers, 0)
+    native.openNotificationSettings = async () => {
+        native.state.permission = 'granted'
+        throw new Error('deadline')
+    }
+    assert.equal((await requestExpoNativePermission(native, config)).permission, 'denied')
+    assert.equal((await requestExpoNativePermission(native, config)).permission, 'granted')
+    assert.equal(opened, 1)
+    assert.equal(native.state.prompts, 0)
+})
+
+test('Apple token, Expo network and Expo response failures are distinct and redact diagnostics', async () => {
+    const native = host({ permission: 'granted' })
+    const config = { projectId }
+    const fail = async () => { throw new Error('private provider response') }
+    await assert.rejects(registerExpoNative(native, config, fail), { message: 'Could not reach Expo for notifications.' })
+    await assert.rejects(registerExpoNative(native, config, async () => ({ ok: true, json: fail })),
+        { message: 'Expo did not issue a notification token.' })
+    native.registerRemote = fail
+    await assert.rejects(registerExpoNative(native, config, fail),
+        { message: 'This device could not register for notifications.' })
 })

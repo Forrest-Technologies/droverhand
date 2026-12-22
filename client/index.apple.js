@@ -46,6 +46,8 @@ const request = createAppleEntryTransport({
     terminalNative: NativeModules.DroverSocket ?? null,
 })
 configureTransport(request)
-startApplePush(request, NativeModules.DroverPush)
+if (NativeModules.DroverPush) {
+    startApplePush(request, NativeModules.DroverPush, new NativeEventEmitter(NativeModules.DroverPush))
+}
 
 AppRegistry.registerComponent('Drover', () => App)
