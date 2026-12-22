@@ -309,8 +309,15 @@ test('errors and state never include the push token', async () => {
         })
         await assert.rejects(() => failing.enable(), (error) => {
             assertNoSecret(error.message)
+            assert.match(error.message, /could not be turned on for this device/)
             return true
         })
+        const registration = pushFor(session, store, {
+            readToken: async () => {
+                throw new Error('This device could not register for notifications.')
+            },
+        })
+        await assert.rejects(() => registration.enable(), /could not register for notifications/)
         assertNoSecret(await pushFor(session, store).state())
     } finally {
         await server.close()

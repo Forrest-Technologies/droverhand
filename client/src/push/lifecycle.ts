@@ -1,3 +1,10 @@
+import {
+    expoNativeDenied,
+    expoNativePermissionNeeded,
+    expoNativeRegisterFailed,
+    expoNativeUnavailable,
+    expoNativeUnconfigured,
+} from '../expoNative.ts'
 import { ApiError } from '../http.ts'
 import type { SecretStore } from '../session.ts'
 import { createPushStore, readOwner, type PushOwner } from './store.ts'
@@ -28,8 +35,21 @@ export type ExpoPushOptions = {
 
 const unconfigured = 'This app cannot turn notifications on yet.'
 const signedOut = 'Sign in before continuing.'
-const refused = 'Notifications could not be turned on for this device.'
-const unreachable = 'Couldn’t connect. Try again.'
+export const pushRegistrationRefused = 'Notifications could not be turned on for this device.'
+export const pushUnreachable = 'Couldn’t connect. Try again.'
+const refused = pushRegistrationRefused
+const unreachable = pushUnreachable
+const safeHostErrors = new Set([
+    expoNativeDenied,
+    expoNativePermissionNeeded,
+    expoNativeRegisterFailed,
+    expoNativeUnavailable,
+    expoNativeUnconfigured,
+    refused,
+    unreachable,
+    unconfigured,
+    signedOut,
+])
 
 export function createExpoPush(options: ExpoPushOptions) {
     const saved = createPushStore(options.store)
@@ -183,7 +203,9 @@ export function createExpoPush(options: ExpoPushOptions) {
         let value: string | null
         try {
             value = await options.readToken()
-        } catch {
+        } catch (error) {
+            // Unknown host text can contain a token. Only the fixed sentences above are safe to keep.
+            if (error instanceof Error && safeHostErrors.has(error.message)) throw error
             throw new Error(refused)
         }
         return readExpoPushToken(value)

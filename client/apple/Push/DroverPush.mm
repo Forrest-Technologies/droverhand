@@ -264,6 +264,9 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
                               NSMutableDictionary *result = [[self status] mutableCopy];
                               result[@"permission"] = permission;
                               result[@"granted"] = @(granted && [permission isEqualToString:@"granted"]);
+                              if ([permission isEqualToString:@"granted"]) {
+                                  [self startRemoteRegistration];
+                              }
                               done(result, nil);
                           }];
                       }];
@@ -273,9 +276,32 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
     NSArray *pending = [waiters copy];
     [waiters removeAllObjects];
     registering = NO;
-    for (void (^waiter)(NSDictionary *, NSError *) in pending) {
-        waiter(result, error);
+    if (pending.count == 0) {
+        return;
     }
+    // React Native resolves promises on the main queue. The timeout below does not.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (void (^waiter)(NSDictionary *, NSError *) in pending) {
+            waiter(result, error);
+        }
+    });
+}
+
+- (void)startRemoteRegistration {
+    @synchronized(self) {
+        if (deviceToken.length > 0 || registering) {
+            return;
+        }
+        registering = YES;
+        registerError = nil;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+#if TARGET_OS_IPHONE
+        [[UIApplication sharedApplication] registerForRemoteNotifications];
+#else
+        [self didFail:DroverPushError(5, DroverPushRegisterFailedMessage)];
+#endif
+    });
 }
 
 - (void)registerRemote:(void (^)(NSDictionary *_Nullable, NSError *_Nullable))done {
@@ -303,25 +329,20 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
         }
         @synchronized(self) {
             [self->waiters addObject:[done copy]];
-            if (self->registering) {
-                return;
-            }
-            self->registering = YES;
-            self->registerError = nil;
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-#if TARGET_OS_IPHONE
-            [[UIApplication sharedApplication] registerForRemoteNotifications];
-#else
-            [self didFail:DroverPushError(5, DroverPushRegisterFailedMessage)];
-#endif
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [self startRemoteRegistration];
+        // Apple can take longer than a round trip to issue a device token.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             @synchronized(self) {
-                if (!self->registering) {
+                if (self->waiters.count == 0) {
                     return;
                 }
                 if (self->deviceToken.length > 0) {
+                    NSMutableDictionary *result = [[self status] mutableCopy];
+                    result[@"permission"] = permission;
+                    result[@"deviceToken"] = self->deviceToken;
+                    result[@"type"] = @"ios";
+                    [self finishWaiters:result error:nil];
                     return;
                 }
                 [self finishWaiters:nil error:DroverPushError(5, DroverPushRegisterFailedMessage)];
