@@ -1390,6 +1390,18 @@ async def test_connection_review_compares_accepted_tools_and_applies_versions_at
     await service._record_listing(*scope, [read, changed], "test")
     assert (await service.list_tools(*scope))[1]["needsReview"]
 
+    # The .NET server wrote these fields in its own casing, and the upgrade leaves them as they are.
+    accepted = {"title": None, "description": first.description, "inputSchema": "{}"}
+    await database.execute(
+        "UPDATE tools SET reviewed_definition=$2::jsonb WHERE id=$1",
+        seed.tool,
+        json.dumps({f"{key[0].upper()}{key[1:]}": value for key, value in accepted.items()}),
+    )
+    assert (await service.list_tools(*scope))[1]["reviewed"] == accepted
+    # It holds no hint, so listing the accepted definition again still waits for a person.
+    await service._record_listing(*scope, [first, changed], "test")
+    assert (await service.list_tools(*scope))[1]["needsReview"]
+
 
 async def test_governed_execution_rechecks_authority_and_taint(
     database: asyncpg.Connection[Any], app_pool: DatabasePool

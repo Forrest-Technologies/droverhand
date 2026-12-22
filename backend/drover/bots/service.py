@@ -43,6 +43,7 @@ from drover.sandboxes import (
     sandbox_tools,
 )
 from drover.sandboxes.sizes import refused_size
+from drover.tool_reviews import accepted_definition
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import ensure_search_tool, search_tools
 
@@ -1289,7 +1290,7 @@ class Bots:
         metadata = {item.name: item for item in builtins()}
         metadata.update({t.name: t for t in sandbox_tools(self.sandbox, self.policy)})
         metadata.update({t.name: t for t in search_tools(web_search_configured())})
-        reviewed = _json(row["reviewed_text"])
+        reviewed = accepted_definition(row["reviewed_text"])
         snapshot = None
         if reviewed:
             schema = reviewed.get("inputSchema")

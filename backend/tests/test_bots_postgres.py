@@ -315,8 +315,10 @@ async def test_bot_tools_show_the_definition_last_accepted_as_v1_describes_it(
                 "model": None,
             },
         )
-        # A snapshot taken before the hint was kept says nothing about it.
-        for snapshot in ({**accepted, "serverHint": "read_only"}, accepted):
+        hinted = {**accepted, "serverHint": "read_only"}
+        # The .NET server wrote its own casing, and no hint. The upgrade leaves those rows alone.
+        upgraded = {f"{key[0].upper()}{key[1:]}": value for key, value in accepted.items()}
+        for snapshot, shown in ((hinted, hinted), (accepted, accepted), (upgraded, accepted)):
             await database.execute(
                 "UPDATE tools SET reviewed_definition=$2::jsonb WHERE id=$1",
                 seed.connected_tool_id,
@@ -325,7 +327,7 @@ async def test_bot_tools_show_the_definition_last_accepted_as_v1_describes_it(
             listed = await client.get(f"{path}/{created.json()['id']}/tools")
             assert listed.status_code == 200
             reviewed = {item["toolId"]: item["reviewed"] for item in listed.json()}
-            assert reviewed[str(seed.connected_tool_id)] == snapshot
+            assert reviewed[str(seed.connected_tool_id)] == shown
             assert reviewed[str(seed.builtin_tool_id)] is None
 
 

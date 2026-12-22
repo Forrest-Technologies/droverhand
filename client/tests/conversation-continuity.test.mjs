@@ -739,6 +739,29 @@ test('a silent run stream reconnects with the last cursor and does not repeat ev
     assert.deepEqual(waits, [500])
 })
 
+test('a stream that closes with nothing new ends when the run itself has ended', async () => {
+    for (const status of ['completed', 'failed', 'cancelled']) {
+        let streams = 0
+        const end = await followRun({
+            rootRunId: 'run-1',
+            afterSeq: 3,
+            signal: new AbortController().signal,
+            sleep: async () => {
+                throw new Error('A finished run must not reconnect.')
+            },
+            async open() {
+                streams += 1
+                return sseResponse([])
+            },
+            readRun: async () => ({ status, lastEventSeq: 3, reason: 'Why.' }),
+            onEvent: () => {},
+            onConnection: () => {},
+        })
+        assert.deepEqual(end, { status, reason: 'Why.' })
+        assert.equal(streams, 1)
+    }
+})
+
 test('watching the same run again continues from the held cursor', async () => {
     let streams = 0
     const cursors = []

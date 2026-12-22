@@ -70,64 +70,104 @@ def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None
     assert not missing, f"Operations in contracts/openapi/v1.json missing from Python: {missing}"
 
 
-def _resolve(document: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
-    while "$ref" in schema:
-        schema = document["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]
-    return schema
+_NOTHING: dict[str, Any] = {}
 
 
-def _variants(document: dict[str, Any], schema: dict[str, Any]) -> list[dict[str, Any]]:
+def _resolve(document: dict[str, Any], schema: Any) -> dict[str, Any]:
+    while isinstance(schema, dict) and "$ref" in schema:
+        target: Any = document
+        for part in schema["$ref"].split("/")[1:]:
+            target = target[part]
+        schema = target
+    return schema if isinstance(schema, dict) else _NOTHING
+
+
+def _options(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for key in ("anyOf", "oneOf", "allOf") for item in schema.get(key, [])]
+
+
+def _variants(document: dict[str, Any], schema: Any) -> list[dict[str, Any]]:
     """The non-null schemas a value may match, with references and unions opened."""
     schema = _resolve(document, schema)
-    options = [item for key in ("anyOf", "oneOf", "allOf") for item in schema.get(key, [])]
-    if options:
+    if options := _options(schema):
         return [found for item in options for found in _variants(document, item)]
     return [] if schema.get("type") == "null" else [schema]
 
 
-def _types(variants: list[dict[str, Any]]) -> set[str]:
-    found: set[str] = set()
-    for schema in variants:
-        kind = schema.get("type")
-        found.update([kind] if isinstance(kind, str) else kind or [])
-    # The export writes every number as "number or numeric text". The server only speaks numbers.
-    if found & {"integer", "number"}:
-        found.discard("string")
-    return found - {"null"}
+def _kinds(schema: dict[str, Any]) -> set[str]:
+    kind = schema.get("type") or []
+    return {kind} if isinstance(kind, str) else set(kind)
 
 
-def _drift(
-    contract: dict[str, Any],
-    expected: dict[str, Any],
-    server: dict[str, Any],
-    actual: dict[str, Any],
-    path: str,
-    seen: frozenset[str] = frozenset(),
-) -> Iterator[str]:
-    """Fields v1 names that the server lacks, and fields whose types disagree."""
-    reference = str(expected.get("$ref", ""))
-    if reference in seen:
-        return
-    if reference:
-        seen |= {reference}
-    wanted, given = _variants(contract, expected), _variants(server, actual)
-    wanted_types, given_types = _types(wanted), _types(given)
-    if wanted_types and given_types and wanted_types != given_types:
-        yield f"{path}: v1 {sorted(wanted_types)}, server {sorted(given_types)}"
-        return
-    wanted_items = [item["items"] for item in wanted if "items" in item]
-    given_items = [item["items"] for item in given if "items" in item]
-    if wanted_items and given_items:
-        yield from _drift(contract, wanted_items[0], server, given_items[0], path + "[]", seen)
-    wanted_fields = {k: v for item in wanted for k, v in item.get("properties", {}).items()}
-    given_fields = {k: v for item in given for k, v in item.get("properties", {}).items()}
-    if not wanted_fields or not given_fields:
-        return
-    for name, field in wanted_fields.items():
-        if name in given_fields:
-            yield from _drift(contract, field, server, given_fields[name], f"{path}.{name}", seen)
-        else:
-            yield f"{path}.{name}: missing on the server"
+def _nullable(document: dict[str, Any], schema: Any) -> bool:
+    schema = _resolve(document, schema)
+    return "null" in _kinds(schema) or any(_nullable(document, o) for o in _options(schema))
+
+
+def _types(variants: list[dict[str, Any]], *, exported: bool) -> set[str]:
+    found = {kind for schema in variants for kind in _kinds(schema)} - {"null"}
+    # The .NET export writes every number as "number or numeric text".
+    return found - {"string"} if exported and found & {"integer", "number"} else found
+
+
+def _items(variants: list[dict[str, Any]]) -> dict[str, Any] | None:
+    items = [item["items"] for item in variants if "items" in item]
+    return {"anyOf": items} if items else None
+
+
+class _Comparison:
+    """What v1 says of a body against another description of the same body."""
+
+    def __init__(
+        self, contract: dict[str, Any], other: dict[str, Any], *, exported: bool, request: bool
+    ) -> None:
+        self.contract = contract
+        self.other = other
+        self.exported = exported
+        self.request = request
+        self.drift: list[str] = []
+        # Places v1 describes and the other side leaves open, so nothing below them was compared.
+        self.untyped: list[str] = []
+        self._seen: set[tuple[frozenset[int], frozenset[int]]] = set()
+
+    def compare(self, expected: Any, actual: Any, path: str) -> None:
+        wanted, given = _variants(self.contract, expected), _variants(self.other, actual)
+        # Some shapes contain themselves. The documents outlive this, so their ids are stable.
+        pair = (frozenset(map(id, wanted)), frozenset(map(id, given)))
+        if pair in self._seen:
+            return
+        self._seen.add(pair)
+        wanted_types = _types(wanted, exported=True)
+        given_types = _types(given, exported=self.exported)
+        if wanted_types and not given_types:
+            self.untyped.append(path)
+            return
+        # A request may accept more than v1 promises. A response may not say anything else.
+        agrees = wanted_types <= given_types if self.request else wanted_types == given_types
+        if wanted_types and not agrees:
+            self.drift.append(f"{path}: v1 {sorted(wanted_types)}, here {sorted(given_types)}")
+            return
+        wanted_items, given_items = _items(wanted), _items(given)
+        if wanted_items:
+            if given_items:
+                self.compare(wanted_items, given_items, path + "[]")
+            else:
+                self.untyped.append(path + "[]")
+        wanted_fields = {k: v for item in wanted for k, v in item.get("properties", {}).items()}
+        given_fields = {k: v for item in given for k, v in item.get("properties", {}).items()}
+        if wanted_fields and not given_fields:
+            self.untyped.append(path)
+            return
+        for name, field in wanted_fields.items():
+            where = f"{path}.{name}"
+            if name not in given_fields:
+                self.drift.append(f"{where}: missing here")
+                continue
+            if self.exported and _nullable(self.contract, field) != _nullable(
+                self.other, given_fields[name]
+            ):
+                self.drift.append(f"{where}: null is allowed on one side only")
+            self.compare(field, given_fields[name], where)
 
 
 def _json_schema(part: dict[str, Any]) -> dict[str, Any]:
@@ -135,33 +175,90 @@ def _json_schema(part: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+def _v1_bodies(contract: dict[str, Any]) -> Iterator[tuple[str, str, str, dict[str, Any]]]:
+    """Every JSON body v1 describes: method, path, "request" or the status, and its schema."""
+    for path, item in contract["paths"].items():
+        for method, operation in item.items():
+            bodies = {"request": operation.get("requestBody", {}), **operation["responses"]}
+            for name, body in bodies.items():
+                if schema := _json_schema(body):
+                    yield method.upper(), path, name, schema
+
+
+def test_comparison_sees_each_way_a_body_can_drift() -> None:
+    row = {"type": "object", "properties": {"id": {"type": "string"}, "n": {"type": "integer"}}}
+    contract = {"row": row}
+    expected = {"type": "array", "items": {"$ref": "#/row"}}
+
+    def result(actual: dict[str, Any], *, exported: bool = False) -> tuple[int, int]:
+        check = _Comparison(contract, {}, exported=exported, request=False)
+        check.compare(expected, actual, "body")
+        return len(check.drift), len(check.untyped)
+
+    def rows(**fields: object) -> dict[str, Any]:
+        return {"type": "array", "items": {"type": "object", "properties": fields}}
+
+    text, number = {"type": "string"}, {"type": "integer"}
+    assert result(rows(id=text, n=number)) == (0, 0)
+    assert result(rows(id=text)) == (1, 0)
+    assert result(rows(id=text, n={"anyOf": [number, text]})) == (1, 0)
+    assert result(rows(id=text, n={"type": ["integer", "null"]}), exported=True) == (1, 0)
+    # Losing the type is not agreement.
+    assert result({"type": "array", "items": {"type": "object"}}) == (0, 1)
+    assert result({"type": "array"}) == (0, 1)
+    assert result({}) == (0, 1)
+
+
 def test_typed_python_bodies_have_the_v1_fields_and_types() -> None:
     contract = json.loads(OPENAPI_V1.read_bytes())
     server = _app_no_db().openapi()
     operations = {
-        (method, _shape(path)): operation
+        (method.upper(), _shape(path)): operation
         for path, item in server["paths"].items()
         for method, operation in item.items()
     }
-    compared = 0
     drift: list[str] = []
-    for path, item in contract["paths"].items():
-        for method, expected in item.items():
-            actual = operations[method, _shape(path)]
-            pairs = [("request", expected.get("requestBody", {}), actual.get("requestBody", {}))]
-            pairs += [
-                (status, response, actual["responses"].get(status, {}))
-                for status, response in expected["responses"].items()
-                if status.startswith("2")
-            ]
-            for name, wanted, given in pairs:
-                wanted_schema, given_schema = _json_schema(wanted), _json_schema(given)
-                if wanted_schema and given_schema:
-                    compared += 1
-                    where = f"{method.upper()} {path} {name}"
-                    drift += _drift(contract, wanted_schema, server, given_schema, where)
-    # Fewer pairs means a route lost its type and this check stopped seeing it.
-    assert compared >= 327
+    untyped: list[str] = []
+    for method, path, name, expected in _v1_bodies(contract):
+        operation = operations[method, _shape(path)]
+        body = (
+            operation.get("requestBody", {})
+            if name == "request"
+            else operation["responses"].get(name, {})
+        )
+        check = _Comparison(contract, server, exported=False, request=name == "request")
+        check.compare(expected, _json_schema(body), f"{method} {path} {name}")
+        drift += check.drift
+        untyped += check.untyped
+    assert not drift, "\n".join(drift)
+    # These bodies are plain dicts in Python. The wire check in conftest.py compares the replies the
+    # tests receive with backend/reference, which the next test holds to v1. Lower this number when
+    # a route gains a type. A higher one means a route lost its type.
+    assert len(untyped) == 164, "\n".join(untyped)
+
+
+def test_the_reference_every_reply_is_checked_against_agrees_with_v1() -> None:
+    contract = json.loads(OPENAPI_V1.read_bytes())
+    reference = OPENAPI_V1.parents[2] / "backend" / "reference"
+    schemas = json.loads((reference / "schemas.json").read_bytes())
+    names: dict[tuple[str, str, str], str | None] = {}
+    for route in json.loads((reference / "contracts.json").read_bytes()):
+        for method in route["methods"] or []:
+            key = (method, _shape(route["path"]))
+            names[(*key, "request")] = route["request"]
+            for reply in route["responses"]:
+                names[(*key, str(reply["statusCode"]))] = reply["schema"]
+    drift: list[str] = []
+    for method, path, name, expected in _v1_bodies(contract):
+        where = f"{method} {path} {name}"
+        known = names.get((method, _shape(path), name))
+        if known is None:
+            drift.append(f"{where}: no reference schema")
+            continue
+        root = schemas[known]
+        check = _Comparison(contract, root, exported=True, request=name == "request")
+        check.compare(expected, root, where)
+        drift += check.drift + [f"{place}: untyped" for place in check.untyped]
     assert not drift, "\n".join(drift)
 
 

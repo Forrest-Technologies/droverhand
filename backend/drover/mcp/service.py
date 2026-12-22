@@ -32,6 +32,7 @@ from drover.mcp.oauth import MAX_TOKEN_LIFETIME_SECONDS
 from drover.mcp.source import announce_change, forget_connection, tool_sessions
 from drover.policy import Policy
 from drover.providers.transport import outbound_host
+from drover.tool_reviews import accepted_definition
 from drover.vault import Vault
 
 _SHARED = UUID(int=0)
@@ -1061,10 +1062,10 @@ class McpConnections:
                 else:
                     if row["definition_hash"] != digest:
                         changed += 1
-                        previous = row["reviewed_definition"]
+                        previous = accepted_definition(row["reviewed_definition"])
                         if previous is not None:
                             # Always compare with the accepted version, even after several refreshes.
-                            if _equivalent(json.loads(previous), tool):
+                            if _equivalent(previous, tool):
                                 await _clear_reviews(work, [row["id"]])
                         else:
                             snapshot = {
@@ -1458,9 +1459,6 @@ def _connection_view(row: asyncpg.Record, sign_in: str | None = None) -> dict[st
 
 def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str, object]:
     item = dict(row)
-    reviewed = item["reviewed_definition"]
-    if isinstance(reviewed, str):
-        reviewed = json.loads(reviewed)
     return {
         "id": item["id"],
         "connectionId": connection_id,
@@ -1475,7 +1473,7 @@ def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str
         "definitionHash": item["definition_hash"],
         "serverHint": _server_hint(json.loads(item["annotations"] or "{}")),
         "needsReview": item["reviewed_definition"] is not None,
-        "reviewed": reviewed,
+        "reviewed": accepted_definition(item["reviewed_definition"]),
     }
 
 
