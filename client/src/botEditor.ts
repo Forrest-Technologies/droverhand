@@ -39,7 +39,9 @@ export const approvalCopy = {
 export function newBotId(): string {
     const source = globalThis as { crypto?: { randomUUID?: () => string } }
     if (source.crypto?.randomUUID) return source.crypto.randomUUID()
-    throw new DefinitionProblem('This device could not make a new bot id.')
+    // Android's Hermes runtime has no crypto.randomUUID, so fall back to a random version-4 id: the id only has to be
+    // unique, as the server works out the bot's id from it.
+    return '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))
 }
 
 export function connectionIdOf(args: Record<string, unknown>): string {

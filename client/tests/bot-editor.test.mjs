@@ -5,7 +5,7 @@ import { ApiError } from '../src/http.ts'
 import { botLevels } from '../src/approvals.ts'
 import { DefinitionProblem, StaleDefinition } from '../src/botDefinition.ts'
 import { botEditorActions } from '../src/botEditorHandlers.ts'
-import { locksFromDefaults, readApprovals, readCatalog, readConnections } from '../src/botEditor.ts'
+import { locksFromDefaults, newBotId, readApprovals, readCatalog, readConnections } from '../src/botEditor.ts'
 import { botModelChange, botPreferences, modelLimits, patch } from '../src/crewTree.ts'
 import { CreateBotError } from '../src/botDefinitionHandlers.ts'
 
@@ -178,6 +178,18 @@ async function signedIn(fetchImpl, extras = {}) {
     await request('login', { address: 'https://example.com', email: 'owner@example.com', password: 'secret-password' })
     return request
 }
+
+test('a new bot id is made without crypto.randomUUID, as on Android', () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+    try {
+        const id = newBotId()
+        assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+        assert.notEqual(id, '00000000-0000-0000-0000-000000000000')
+    } finally {
+        if (saved) Object.defineProperty(globalThis, 'crypto', saved)
+    }
+})
 
 test('editor projections keep connection secrets out and map catalog, approvals, and locks', () => {
     const listed = readConnections([connection(ids.connection, 'Night')])
