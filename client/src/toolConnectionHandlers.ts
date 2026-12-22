@@ -10,7 +10,7 @@ import {
 export const toolConnectionActions = [
     'toolConnections', 'connectionTools', 'createToolConnection', 'updateToolConnection',
     'replaceToolHeader', 'refreshToolConnection', 'removeToolConnection', 'beginToolSignIn',
-    'finishToolSignIn', 'removeToolSignIn', 'reviewConnectionTool',
+    'finishToolSignIn', 'removeToolSignIn', 'reviewConnectionTool', 'reviewConnectionTools',
 ] as const
 
 export const toolConnectionWrites = toolConnectionActions.filter(
@@ -65,6 +65,17 @@ export async function handleToolConnections(http: ScopedHttp, action: string, ar
             }
             const result = await call(http, 'POST', '/api/tool-sign-ins/finish', { ticket })
             return readSignInFinish(result, http.spaceId, connection)
+        }
+        case 'reviewConnectionTools': {
+            if (!Array.isArray(args.tools) || !args.tools.length) {
+                throw new ToolConnectionProblem('Reload the tools before accepting changes.')
+            }
+            const tools = args.tools.map(item => ({ toolId: toolIdOf(item), definitionHash: definitionHashOf(item) }))
+            if (new Set(tools.map(item => item.toolId)).size !== tools.length) {
+                throw new ToolConnectionProblem('Each tool must appear once.')
+            }
+            await call(http, 'POST', path + '/tools/review', { tools })
+            return
         }
         case 'reviewConnectionTool': {
             const id = toolIdOf(args)

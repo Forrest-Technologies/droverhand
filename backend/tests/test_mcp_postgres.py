@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -35,7 +36,7 @@ from drover.mcp import (
     McpRunContext,
     oauth,
 )
-from drover.mcp.client import McpEndpoint
+from drover.mcp.client import ListedTool, McpEndpoint
 from drover.mcp.oauth import OAuthMetadata, RegisteredClient, SignInDiscovery
 from drover.mcp.routes import mcp_routes
 from drover.mcp.service import McpRefresh
@@ -953,6 +954,17 @@ async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scop
         )
         assert listed_tools.status_code == 200
         assert listed_tools.json()[0]["id"] == str(tool_id)
+        batch_path = f"/api/spaces/{space}/tool-connections/{header_id}/tools/review"
+        version = {"toolId": str(tool_id), "definitionHash": "definition-two"}
+        for actor, batch, expected in (
+            (member, [version], 403),
+            (owner, [version, version], 400),
+            (owner, [version, {**version, "toolId": str(uuid4())}], 409),
+        ):
+            result = await client.post(
+                batch_path, json={"tools": batch}, headers=authorization(actor)
+            )
+            assert result.status_code == expected
         stale_review = await client.post(
             f"/api/spaces/{space}/tool-connections/{header_id}/tools/{tool_id}/review",
             json={"definitionHash": "definition-one"},
@@ -966,6 +978,24 @@ async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scop
         )
         assert accepted_review.status_code == 200
         assert accepted_review.json()["needsReview"] is False
+        # An old review cannot be replayed against an already accepted tool.
+        replay = await client.post(
+            batch_path, json={"tools": [version]}, headers=authorization(owner)
+        )
+        assert replay.status_code == 409
+        await database.execute(
+            """UPDATE tools SET reviewed_definition='{"title":"Old","description":"Old","inputSchema":"{}"}'
+               WHERE id=$1""",
+            tool_id,
+        )
+        approved = await client.post(
+            batch_path, json={"tools": [version]}, headers=authorization(owner)
+        )
+        assert approved.status_code == 204
+        assert (
+            await database.fetchval("SELECT reviewed_definition FROM tools WHERE id=$1", tool_id)
+            is None
+        )
         assert (
             await client.delete(
                 f"/api/spaces/{space}/tool-connections/{header_id}",
@@ -1286,6 +1316,77 @@ async def _seed_execution(database: asyncpg.Connection[Any], vault: Vault) -> _E
         seed.tool,
     )
     return seed
+
+
+async def test_connection_review_compares_accepted_tools_and_applies_versions_atomically(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    vault = Vault([secrets.token_bytes(32)])
+    seed = await _seed_execution(database, vault)
+    service = McpConnections(app_pool, vault, DEFAULT)
+    connection = await database.fetchval(
+        "SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool
+    )
+    scope = (seed.space, seed.user, connection)
+    first = ListedTool("documents.read", None, "Read a document", {}, None)
+    second = ListedTool("documents.find", "Find", "Find documents", {}, None)
+    await service._record_listing(*scope, [first, second], "test")
+    # Newly listed tools remain off. An old digest alone cannot prompt a review.
+    tools = await service.list_tools(*scope)
+    assert not any(t["needsReview"] for t in tools)
+    other = cast(UUID, tools[0]["id"])
+    assert not await database.fetchval("SELECT count(*) FROM tool_grants WHERE tool_id=$1", other)
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+           VALUES($1,$2,$3,'ask','current')""",
+        seed.space,
+        seed.bot,
+        other,
+    )
+    cosmetic = ListedTool(second.name, " Find ", second.description, {}, {"title": "Search"})
+    await service._record_listing(*scope, [first, cosmetic], "test")
+    assert not any(t["needsReview"] for t in await service.list_tools(*scope))
+    read = ListedTool(first.name, None, first.description, {}, {"readOnlyHint": True})
+    changed = ListedTool(second.name, "Find", "New instructions", {}, None)
+    await service._record_listing(*scope, [read, changed], "test")
+    pending = await service.list_tools(*scope)
+    assert all(t["needsReview"] for t in pending)
+    assert pending[1]["serverHint"] == "read_only"
+    assert cast(dict[str, object], pending[1]["reviewed"])["serverHint"] == "unspecified"
+    versions = {cast(UUID, t["id"]): str(t["definitionHash"]) for t in pending}
+    newer = ListedTool(first.name, None, first.description, {"type": "object"}, None)
+    await service._record_listing(*scope, [newer, changed], "test")
+    with pytest.raises(FileExistsError):
+        await service.confirm_reviews(*scope, versions)
+    assert all(t["needsReview"] for t in await service.list_tools(*scope))
+    # Reverting to the accepted definition clears just that review.
+    await service._record_listing(*scope, [first, changed], "test")
+    assert [t["needsReview"] for t in await service.list_tools(*scope)] == [True, False]
+    await service._record_listing(*scope, [read, changed], "test")
+    await service.confirm_reviews(*scope, versions)
+    assert not any(t["needsReview"] for t in await service.list_tools(*scope))
+    assert [
+        tuple(row)
+        for row in await database.fetch(
+            "SELECT effect,review_state FROM tool_grants WHERE bot_id=$1 ORDER BY effect", seed.bot
+        )
+    ] == [("allow", "current"), ("ask", "current")]
+    await service._record_listing(*scope, [read, changed], "test")
+    assert not any(t["needsReview"] for t in await service.list_tools(*scope))
+
+    destructive = ListedTool(
+        first.name, None, first.description, {}, {"readOnlyHint": True, "destructiveHint": True}
+    )
+    await service._record_listing(*scope, [destructive, changed], "test")
+    warning = (await service.list_tools(*scope))[1]
+    assert warning["needsReview"] and warning["serverHint"] == "destructive"
+    # An older pending snapshot cannot prove which hint the admin previously accepted.
+    await database.execute(
+        "UPDATE tools SET reviewed_definition=reviewed_definition-'serverHint' WHERE id=$1",
+        seed.tool,
+    )
+    await service._record_listing(*scope, [read, changed], "test")
+    assert (await service.list_tools(*scope))[1]["needsReview"]
 
 
 async def test_governed_execution_rechecks_authority_and_taint(

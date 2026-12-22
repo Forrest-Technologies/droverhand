@@ -9,6 +9,7 @@
  "CheckGitToken": 403,
  "ClearModelSettings": 403,
  "ConfirmToolReview": 403,
+ "ConfirmToolReviews": 403,
  "ConnectExtension": 403,
  "ConnectGitAccount": 403,
  "ConnectPhoneConnection": 403,

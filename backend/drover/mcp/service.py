@@ -471,6 +471,22 @@ class McpConnections:
         await forget_connection(connection_id)
         return _connection_view(row)
 
+    async def confirm_reviews(
+        self, space: UUID, user: UUID, connection_id: UUID, versions: dict[UUID, str]
+    ) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            rows = await work.connection.fetch(
+                """SELECT id,definition_hash FROM tools
+                   WHERE tool_connection_id=$1 AND id=ANY($2::uuid[]) AND state='available'
+                     AND reviewed_definition IS NOT NULL ORDER BY id FOR UPDATE""",
+                connection_id,
+                list(versions),
+            )
+            if not versions or {row["id"]: row["definition_hash"] for row in rows} != versions:
+                raise FileExistsError("The tools changed again.")
+            await _clear_reviews(work, list(versions))
+            await work.commit()
+
     async def confirm_review(
         self,
         space: UUID,
@@ -489,15 +505,8 @@ class McpConnections:
                 raise LookupError("Tool not found.")
             if row["definition_hash"] != definition_hash:
                 raise FileExistsError("The tool changed again.")
-            await work.connection.execute(
-                "UPDATE tool_grants SET review_state='current' WHERE tool_id=$1", tool_id
-            )
-            updated = await work.connection.fetchrow(
-                "UPDATE tools SET reviewed_definition=NULL WHERE id=$1 RETURNING *", tool_id
-            )
+            await _clear_reviews(work, [tool_id])
             await work.commit()
-            if updated is None:
-                raise RuntimeError("The reviewed tool disappeared.")
         return next(
             item
             for item in await self.list_tools(space, user, connection_id)
@@ -1019,7 +1028,8 @@ class McpConnections:
             if connection is None:
                 raise LookupError("Tool connection not found.")
             rows = await work.connection.fetch(
-                "SELECT * FROM tools WHERE tool_connection_id=$1 FOR UPDATE", connection_id
+                "SELECT * FROM tools WHERE tool_connection_id=$1 ORDER BY id FOR UPDATE",
+                connection_id,
             )
             existing = {cast(str, row["name"]): row for row in rows}
             seen: set[str] = set()
@@ -1051,30 +1061,30 @@ class McpConnections:
                 else:
                     if row["definition_hash"] != digest:
                         changed += 1
-                        granted = await work.connection.fetchval(
-                            "SELECT EXISTS(SELECT 1 FROM tool_grants WHERE tool_id=$1)", row["id"]
-                        )
-                        if granted:
-                            reviews += int(
-                                await work.connection.fetchval(
-                                    """WITH changed AS (
-                                           UPDATE tool_grants SET review_state='needs_review'
-                                            WHERE tool_id=$1 AND review_state<>'needs_review' RETURNING 1)
-                                       SELECT count(*) FROM changed""",
+                        previous = row["reviewed_definition"]
+                        if previous is not None:
+                            # Always compare with the accepted version, even after several refreshes.
+                            if _equivalent(json.loads(previous), tool):
+                                await _clear_reviews(work, [row["id"]])
+                        else:
+                            snapshot = {
+                                "title": row["title"],
+                                "description": row["description"],
+                                "inputSchema": _json_text(row["input_schema"]),
+                                "serverHint": _server_hint(json.loads(row["annotations"] or "{}")),
+                            }
+                            if not _equivalent(snapshot, tool):
+                                reviews += await work.connection.fetchval(
+                                    """WITH grants AS (
+                                         UPDATE tool_grants SET review_state='needs_review'
+                                         WHERE tool_id=$1 RETURNING 1
+                                       ), saved AS (
+                                         UPDATE tools SET reviewed_definition=$2::jsonb
+                                         WHERE id=$1 AND EXISTS(SELECT FROM grants)
+                                       )
+                                       SELECT count(*) FROM grants""",
                                     row["id"],
-                                )
-                            )
-                            if row["reviewed_definition"] is None:
-                                await work.connection.execute(
-                                    "UPDATE tools SET reviewed_definition=$2::jsonb WHERE id=$1",
-                                    row["id"],
-                                    json.dumps(
-                                        {
-                                            "title": row["title"],
-                                            "description": row["description"],
-                                            "inputSchema": _json_text(row["input_schema"]),
-                                        }
-                                    ),
+                                    json.dumps(snapshot),
                                 )
                     await work.connection.execute(
                         """UPDATE tools SET title=$2,description=$3,input_schema=$4::jsonb,
@@ -1381,6 +1391,40 @@ async def _free_slug(
     raise ValueError("No free tool connection name is available.")
 
 
+async def _clear_reviews(work: TenantWork, ids: list[UUID]) -> None:
+    await work.connection.execute(
+        """WITH cleared AS (
+             UPDATE tools SET reviewed_definition=NULL WHERE id=ANY($1::uuid[])
+           )
+           UPDATE tool_grants SET review_state='current' WHERE tool_id=ANY($1::uuid[])""",
+        ids,
+    )
+
+
+def _server_hint(annotations: dict[str, object] | None) -> str:
+    # Only these hints affect how a trusted tool is treated. Never expose arbitrary metadata.
+    if annotations and annotations.get("destructiveHint") is True:
+        return "destructive"
+    if annotations and annotations.get("readOnlyHint") is True:
+        return "read_only"
+    return "unspecified"
+
+
+def _equivalent(snapshot: dict[str, object], tool: ListedTool) -> bool:
+    schema = snapshot.get("inputSchema")
+    title = snapshot.get("title") or ""
+    # Older pending reviews lack the accepted hints. Never infer them from the new listing.
+    return (
+        snapshot.get("serverHint") == _server_hint(tool.annotations)
+        and isinstance(title, str)
+        and title.strip() == (tool.title or "").strip()
+        and snapshot.get("description") == tool.description
+        and isinstance(schema, str)
+        and json.dumps(json.loads(schema), sort_keys=True)
+        == json.dumps(tool.input_schema, sort_keys=True)
+    )
+
+
 def _definition(tool: ListedTool) -> str:
     return json.dumps(
         [tool.name, tool.title, tool.description, tool.input_schema, tool.annotations],
@@ -1429,6 +1473,7 @@ def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str
         "lastSeenAt": item["last_seen_at"],
         "inputSchema": item["input_schema"],
         "definitionHash": item["definition_hash"],
+        "serverHint": _server_hint(json.loads(item["annotations"] or "{}")),
         "needsReview": item["reviewed_definition"] is not None,
         "reviewed": reviewed,
     }

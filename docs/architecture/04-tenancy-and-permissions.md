@@ -342,7 +342,7 @@ This is computed when a run assembles its tools and again when a tool is called,
 
 Space admins grant connected tools directly to the edited bot. The parent receives no grant. Built-in grants are checked against the parent's effective grant at write time. Bots cannot issue direct grants. See [ADR 0028](../adr/0028-admins-grant-connected-tools-directly.md).
 
-A `needs_review` grant counts as `ask` until a human confirms it. On top of that, a run leaves a tool server's tool with such a grant out altogether, so its changed text is not shown to the model ([06-mcp.md](06-mcp.md)). A bot whose own row (distance 0) is missing from `bot_ancestors` is not in the tree and gets no grants at all.
+A `needs_review` grant counts as `ask` until an admin accepts the change or the server returns to the verified, previously accepted definition. On top of that, a run leaves a tool server's tool with such a grant out altogether, so its changed text is not shown to the model ([06-mcp.md](06-mcp.md)). A bot whose own row (distance 0) is missing from `bot_ancestors` is not in the tree and gets no grants at all.
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 

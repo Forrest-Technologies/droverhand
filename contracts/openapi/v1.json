@@ -2168,6 +2168,33 @@
         ],
         "type": "object"
       },
+      "ConfirmToolReviewsRequest": {
+        "properties": {
+          "tools": {
+            "items": {
+              "properties": {
+                "definitionHash": {
+                  "type": "string"
+                },
+                "toolId": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "toolId",
+                "definitionHash"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "type": "object"
+      },
       "ConnectExtensionRequest": {
         "description": "Connects the tool server an installed extension names. The address is the file's, with the settings filled in.\nIReadOnlyDictionary&lt;string, string&gt;? ConnectExtensionRequest.Settings holds a value for each setting the file declares, by its key; a secret one goes to the\nvault and is never returned. bool ConnectExtensionRequest.AcceptLocalAddress is the person's yes to an address on the server's\nown network or one that is not https. string? ConnectExtensionRequest.HeaderValue is the header's value where the file leaves it to\nthe person: it goes to the vault and is never returned.",
         "properties": {
@@ -2291,6 +2318,10 @@
             ]
           },
           "sensitivity": {
+            "type": "string"
+          },
+          "serverHint": {
+            "description": "Server annotation used for tool review (read_only, destructive or unspecified). Absent on older snapshots.",
             "type": "string"
           },
           "state": {
@@ -10185,6 +10216,10 @@
           "inputSchema": {
             "type": "string"
           },
+          "serverHint": {
+            "description": "Server annotation used for tool review (read_only, destructive or unspecified). Absent on older snapshots.",
+            "type": "string"
+          },
           "title": {
             "type": [
               "null",
@@ -11354,7 +11389,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -20820,6 +20855,59 @@
             "description": "Not Found"
           }
         },
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-connections/{connectionId}/tools/review": {
+      "post": {
+        "operationId": "ConfirmToolReviews",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmToolReviewsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "All displayed versions accepted"
+          },
+          "400": {
+            "description": "Invalid or repeated tool"
+          },
+          "403": {
+            "description": "Space administrator required"
+          },
+          "409": {
+            "description": "A listed version is no longer pending or available on this connection"
+          }
+        },
+        "summary": "Accept a nonempty set of pending tool versions together for all bots with existing access.",
         "tags": [
           "ToolConnectionEndpoints"
         ]

@@ -30,6 +30,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     let removals = 0
     let replacements = 0
     let reviews = 0
+    let batches = 0
     let signIns = 0
     let reads = 0
     const refreshing = Promise.withResolvers()
@@ -74,6 +75,17 @@ export async function checkToolServers(context, origin, checkLayouts) {
             server.lastListedAt = new Date().toISOString()
             if (refreshes > 1) tools = [first, second]
             return reply({ connection: server, tools, problem: null })
+        }
+        if (method === 'POST' && path === '/' + id + '/tools/review') {
+            assert.deepEqual(req.postDataJSON(), {
+                tools: tools.map(({ id, definitionHash }) => ({ toolId: id, definitionHash })),
+            })
+            if (++batches === 1) {
+                tools[1].definitionHash = 'sample-newer'
+                return reply({ title: key }, 409)
+            }
+            tools = tools.map(tool => ({ ...tool, needsReview: false, reviewed: null }))
+            return route.fulfill({ status: 204 })
         }
         if (method === 'POST' && path.endsWith('/review')) {
             assert.equal(req.postDataJSON().definitionHash, first.definitionHash)
@@ -227,6 +239,32 @@ export async function checkToolServers(context, origin, checkLayouts) {
         if (!i) await page.getByRole('alert').waitFor()
     }
     await text('Definition accepted for all bots.').waitFor()
+    tools = [first, second].map(tool => ({
+        ...tool, needsReview: true, definitionHash: 'sample-' + tool.id,
+        serverHint: 'destructive', reviewed: { title: tool.title, description: tool.description,
+            inputSchema: tool.inputSchema, serverHint: 'read_only' },
+    }))
+    await button('All connections').click()
+    await button(name).click()
+    await field('Search tools').fill('copy')
+    await button('Review tool changes').press('Enter')
+    const dialog = page.getByRole('dialog')
+    await checkLayouts(page, dialog.getByText('Review tool changes', { exact: true }))
+    await button('Sample search, Read-only → Potentially destructive').click()
+    await text('Server safety hint — Read-only').waitFor()
+    await button('Cancel').click()
+    assert.equal(batches, 0)
+    await button('Review tool changes').click()
+    await button('Accept all changes').press('Enter')
+    await dialog.getByRole('alert').waitFor()
+    assert.equal(batches, 1)
+    await dialog.getByRole('button', { name: 'Try again' }).click()
+    await button('Accept all changes').click()
+    await dialog.waitFor({ state: 'hidden' })
+    await button('Sample copy').waitFor()
+    assert.equal(await button('Review tool changes').count(), 0)
+    assert.equal(batches, 2)
+    assert.equal(saves, 1)
     await button('Remove connection').click()
     await button('Cancel').press('Enter')
     assert.equal(removals, 0)

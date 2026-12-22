@@ -380,3 +380,39 @@ test('a stale editor cannot send credentials into a different space or echo a se
     for (const action of toolConnectionWrites) await assert.rejects(request(action, args), /another space/)
     assert.equal(writes.length, 1)
 })
+
+test('connection review sends only the displayed versions in one write and never retries a conflict', async () => {
+    const connection = ids.connection
+    const tools = [tool(), tool({ id: randomUUID(), definitionHash: 'hash-2' })]
+    const http = client(() => ({ status: 204 }))
+    await handleToolConnections(http, 'reviewConnectionTools', {
+        connection, tools: tools.map(item => ({ ...item, toolId: item.id })),
+    })
+    assert.deepEqual(http.calls, [{
+        method: 'POST',
+        path: '/api/spaces/' + ids.space + '/tool-connections/' + connection + '/tools/review',
+        body: { tools: tools.map(({ id, definitionHash }) => ({ toolId: id, definitionHash })) },
+    }])
+    const version = { toolId: ids.tool, definitionHash: 'hash-1' }
+    for (const invalid of [[], [version, version], [{ toolId: ids.tool }]]) {
+        await assert.rejects(handleToolConnections(http, 'reviewConnectionTools', { connection, tools: invalid }))
+    }
+    assert.equal(http.calls.length, 1)
+    const stale = client(() => ({ status: 409 }))
+    await assert.rejects(handleToolConnections(stale, 'reviewConnectionTools', { connection, tools: [version] }),
+        error => error.status === 409)
+    assert.equal(stale.calls.length, 1)
+})
+
+test('review includes safety hints without inferring an older missing hint or exposing arbitrary annotations', async () => {
+    const http = client(() => ({ status: 200, value: [
+        tool({ serverHint: 'read_only', annotations: { extra: 'untrusted' } }),
+        tool({ id: randomUUID(), serverHint: 'destructive', reviewed: { ...tool().reviewed, serverHint: 'read_only' } }),
+    ] }))
+    const [old, current] = await handleToolConnections(http, 'connectionTools', { connection: ids.connection, view: 'editor' })
+    assert.equal(old.change.reviewed.serverHint, undefined)
+    assert.equal(old.change.serverHint, 'read_only')
+    assert.equal(JSON.stringify(old).includes('untrusted'), false)
+    assert.equal(current.change.reviewed.serverHint, 'read_only')
+    assert.equal(current.change.serverHint, 'destructive')
+})

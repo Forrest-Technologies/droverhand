@@ -1,6 +1,7 @@
 // Contract v1 tool grants and space approvals: project BotToolEntry into the Crew Tool shape,
 // and refuse a grant or space level the parent ceiling, always-asks rule, or server floor forbids.
 
+import { serverHint, type Definition } from './toolConnections.ts'
 import type { Policy } from './approvals.ts'
 import { readApprovals } from './botEditor.ts'
 
@@ -174,6 +175,7 @@ export const notWaitingReview = 'This tool is not waiting for review.'
 export const builtinReview = 'A built-in tool has no changed definition to accept.'
 
 export type ToolSnapshot = {
+    serverHint?: Definition['serverHint']
     title: string | null
     description: string
     inputSchema: string
@@ -186,6 +188,7 @@ export type ListedTool = CrewTool & {
 }
 
 export type ToolReview = {
+    serverHint?: Definition['serverHint']
     toolId: string
     connectionId: string
     name: string
@@ -238,12 +241,21 @@ export function readListedTool(value: unknown): ListedTool {
     return listed
 }
 
-export function readConnectionTools(value: unknown): { id: string; definitionHash: string; inputSchema: string | null; reviewed: ToolSnapshot | null }[] {
+export function readConnectionTools(value: unknown): Array<{
+    id: string
+    title?: string
+    definitionHash: string
+    inputSchema: string | null
+    reviewed: ToolSnapshot | null
+    serverHint?: Definition['serverHint']
+}> {
     if (!Array.isArray(value)) throw unreadable('tools')
     return value.map((item) => {
         const record = objectOf(item, 'tool')
         return {
             id: text(record, 'id'),
+            title: record.title === null ? '' : typeof record.title === 'string' ? record.title : undefined,
+            serverHint: serverHint(record.serverHint),
             definitionHash: typeof record.definitionHash === 'string' ? record.definitionHash : '',
             inputSchema: schemaText(record.inputSchema) || null,
             reviewed: record.reviewed == null ? null : readSnapshot(record.reviewed),
@@ -289,6 +301,7 @@ function readSnapshot(value: unknown): ToolSnapshot {
         title: typeof record.title === 'string' ? record.title : null,
         description: typeof record.description === 'string' ? record.description : '',
         inputSchema: schemaText(record.inputSchema),
+        serverHint: serverHint(record.serverHint),
     }
 }
 
