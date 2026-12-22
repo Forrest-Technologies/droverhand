@@ -10,11 +10,11 @@ import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import {
     connectionIdOf,
     locksFromDefaults,
-    newBotId,
     readApprovals,
     readCatalog,
     readConnections,
 } from './botEditor.ts'
+import { newUuid } from './uuid.ts'
 
 export const botEditorActions = ['connections', 'approvals', 'catalog', 'newBot', 'modelOptions'] as const
 
@@ -29,7 +29,8 @@ export async function loadSpaceLocks(http: ScopedHttp): Promise<DefinitionLocks 
 }
 
 export async function handleBotEditor(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
-    if (action === 'newBot') return newBotId()
+    // The server works out the bot's id from this, so a retry with the same value returns the same bot.
+    if (action === 'newBot') return newUuid()
     if (action === 'connections') return readConnections(await call(http, 'GET', spacePath(http, '/model-connections')))
     if (action === 'approvals') return readApprovals(await call(http, 'GET', spacePath(http, '/approvals')))
     if (action === 'modelOptions') return loadModelOptions(http, connectionIdOf(args))

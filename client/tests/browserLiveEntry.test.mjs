@@ -107,6 +107,39 @@ test('browser fetch stays on the page origin and sends cookies without a bearer'
     )
 })
 
+test('a chat send gets an idempotency key without crypto.randomUUID', async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+    try {
+        const seen = []
+        const fetch = createBrowserFetch({
+            pageOrigin: 'https://app.example',
+            fetch: async (url, init) => {
+                seen.push({ url, key: init.headers.get('Idempotency-Key') })
+                return {
+                    ok: true,
+                    status: 204,
+                    type: 'basic',
+                    headers: { get: () => null },
+                    text: async () => '',
+                }
+            },
+        })
+        await fetch('https://app.example/api/spaces/11111111-1111-1111-1111-111111111111/threads/22222222-2222-2222-2222-222222222222/messages', {
+            method: 'POST',
+            headers: new Headers(),
+            redirect: 'manual',
+            credentials: 'include',
+            signal: new AbortController().signal,
+        })
+        assert.equal(seen.length, 1)
+        assert.match(seen[0].key, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+        assert.notEqual(seen[0].key, '00000000-0000-0000-0000-000000000000')
+    } finally {
+        if (saved) Object.defineProperty(globalThis, 'crypto', saved)
+    }
+})
+
 test('browser antiforgery reads XSRF-TOKEN only for the page origin', () => {
     const read = readBrowserAntiforgery({
         pageOrigin: 'https://app.example',

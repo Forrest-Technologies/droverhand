@@ -36,12 +36,6 @@ export const approvalCopy = {
     memberNote: 'Owners and admins change the approval level. You can read it.',
 }
 
-export function newBotId(): string {
-    const source = globalThis as { crypto?: { randomUUID?: () => string } }
-    if (source.crypto?.randomUUID) return source.crypto.randomUUID()
-    throw new DefinitionProblem('This device could not make a new bot id.')
-}
-
 export function connectionIdOf(args: Record<string, unknown>): string {
     const value = typeof args.connection === 'string' && args.connection ? args.connection : args.connectionId
     if (typeof value !== 'string' || !uuidPattern.test(value) || value === emptyId) {

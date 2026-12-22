@@ -1,11 +1,11 @@
 import type { AttachmentPlatformFetch, AttachmentPlatformResponse } from './attachmentFetch.ts'
 import type { FetchLike, FetchResponse } from './http.ts'
 import { pageOriginOf } from './sessionScope.ts'
+import { newUuid } from './uuid.ts'
 
 const unavailable = 'Browser HTTP is unavailable on this host.'
 const missingOrigin = 'The browser page origin is unavailable.'
 const foreign = 'The request did not name an API on the selected DroverHand server.'
-const missingIdentity = 'Browser request identity is unavailable.'
 const chatSend =
     /^\/api\/spaces\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/threads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/i
 
@@ -48,7 +48,7 @@ function createBrowserPlatformFetch(host: {
         // One identity per deliberate send, attached before the network so a
         // transparent replay of this same request keeps the same key.
         if (init.method === 'POST' && chatSend.test(parsed.pathname) && !headers.has('Idempotency-Key')) {
-            headers.set('Idempotency-Key', requestIdentity())
+            headers.set('Idempotency-Key', newUuid())
         }
         const response = await fetchImpl(parsed.href, {
             method: init.method,
@@ -71,13 +71,6 @@ function sameOriginUrl(url: string, pageOrigin: string): URL {
     }
     if (parsed.origin !== pageOrigin) throw new Error(foreign)
     return parsed
-}
-
-function requestIdentity(): string {
-    const host = globalThis as { crypto?: { randomUUID?: () => string } }
-    const id = host.crypto?.randomUUID?.()
-    if (!id) throw new Error(missingIdentity)
-    return id
 }
 
 function defaultFetch(): AttachmentPlatformFetch {

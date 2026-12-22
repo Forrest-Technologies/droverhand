@@ -296,6 +296,41 @@ async def test_route_roles_crud_and_atomic_batch_validation(
     assert effect == "allow"
 
 
+async def test_bot_tools_show_the_definition_last_accepted_as_v1_describes_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    owner = Identity(seed.owner_id, uuid4(), "owner-stamp")
+    schema = '{"type":"object","properties":{"q":{"type":"string"}}}'
+    accepted = {"title": None, "description": "Search notes", "inputSchema": schema}
+    transport = httpx.ASGITransport(app=_app(app_pool, owner))
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
+        path = f"/api/spaces/{seed.space_id}/bots"
+        created = await client.post(
+            path,
+            json={
+                "name": "Helper",
+                "instructions": "Help.",
+                "modelConnectionId": str(seed.connection_id),
+                "model": None,
+            },
+        )
+        hinted = {**accepted, "serverHint": "read_only"}
+        # The .NET server wrote its own casing, and no hint. The upgrade leaves those rows alone.
+        upgraded = {f"{key[0].upper()}{key[1:]}": value for key, value in accepted.items()}
+        for snapshot, shown in ((hinted, hinted), (accepted, accepted), (upgraded, accepted)):
+            await database.execute(
+                "UPDATE tools SET reviewed_definition=$2::jsonb WHERE id=$1",
+                seed.connected_tool_id,
+                json.dumps(snapshot),
+            )
+            listed = await client.get(f"{path}/{created.json()['id']}/tools")
+            assert listed.status_code == 200
+            reviewed = {item["toolId"]: item["reviewed"] for item in listed.json()}
+            assert reviewed[str(seed.connected_tool_id)] == shown
+            assert reviewed[str(seed.builtin_tool_id)] is None
+
+
 async def test_duplicate_move_and_remove_preserve_tree_invariants(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
