@@ -1,0 +1,58 @@
+# Builds, tests and packages the Windows app. Each processor family runs on its own hardware.
+name: windows-app
+
+on:
+  pull_request:
+    paths:
+      - client/**
+      - backend/drover/connector_cli/**
+      - backend/drover/desktop_screen/**
+      - backend/uv.lock
+      - assets/brandkit/03-platforms/windows/**
+      - .github/workflows/windows-app.yml
+
+permissions: {}
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows app (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install the Windows client packages
+        run: npm ci --prefix client/windows --ignore-scripts --no-audit --no-fund
+      - name: Build and stage the app
+        shell: pwsh
+        run: client/windows/tools/build.ps1 -Architecture ${{ matrix.arch }}
+      - name: Start the app and wait for its first screen
+        shell: pwsh
+        run: client/windows/tools/smoke.ps1 -Stage client/windows/dist/${{ matrix.arch }} -Picture client/windows/dist/first-screen-${{ matrix.arch }}.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-app-${{ matrix.arch }}
+          path: |
+            client/windows/dist/*.png
+            client/windows/dist/*.binlog
+          if-no-files-found: ignore
+          retention-days: 5

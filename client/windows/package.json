@@ -1,0 +1,22 @@
+{
+  "name": "drover-windows",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "bundle": "node bundle.cjs",
+    "check": "npm run typecheck && npm run bundle"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-windows": "0.85.4"
+  },
+  "devDependencies": {
+    "@react-native/babel-preset": "0.85.3",
+    "@react-native/metro-config": "0.85.3",
+    "@types/react": "19.2.14",
+    "metro": "0.84.6",
+    "typescript": "5.9.3"
+  }
+}

@@ -414,7 +414,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
         wide = width >= 800
-    const catalyst = Platform.OS === 'ios' && Platform.isMacCatalyst
+    const catalyst = Platform.OS === 'ios' && !!Platform.isMacCatalyst
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)

@@ -346,7 +346,7 @@ export default function Chat({
     }
     function scrollToNewest() {
         if (!follow.current || dragging.current) return
-        const native = list.current?.getScrollResponder()
+        const native = list.current?.getScrollResponder() as { scrollToEnd(options: { animated: boolean }): void } | null | undefined
         if (native) native.scrollToEnd({ animated: false })
         else list.current?.scrollToEnd({ animated: false })
     }

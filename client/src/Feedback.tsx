@@ -55,7 +55,9 @@ export function Disclosure({ title, children }: { title: string; children: React
 }
 
 // Restore focus only to a mounted control. Passive refreshes must not move it.
-export function focusControl(node: React.ComponentRef<typeof View> | null) {
+export function focusControl(target: object | null) {
+    // React Native 0.85 types a scroll view's ref as a component. It is a host view at run time.
+    const node = target as React.ComponentRef<typeof View> | null
     if (!node) return
     if (Platform.OS === 'web') node.focus()
     else AccessibilityInfo.sendAccessibilityEvent(node, 'focus')

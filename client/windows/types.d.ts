@@ -1,0 +1,33 @@
+// React Native 0.85's published types omit members that the Windows host provides:
+// keyboard events come from react-native-windows, and abort reasons from windowsRuntime.ts.
+import 'react-native'
+
+type HostKeyEvent = {
+    nativeEvent: { key: string; code?: string; repeat?: boolean; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }
+    preventDefault(): void
+    stopPropagation(): void
+}
+
+declare module 'react-native' {
+    interface ViewProps {
+        onKeyDown?: ((event: HostKeyEvent) => void) | undefined
+        onKeyDownCapture?: ((event: HostKeyEvent) => void) | undefined
+        onFocusCapture?: ((event: any) => void) | undefined
+    }
+    interface PressableProps {
+        onKeyDown?: ((event: HostKeyEvent) => void) | undefined
+    }
+}
+
+declare global {
+    interface AbortSignal {
+        readonly reason: unknown
+        throwIfAborted(): void
+    }
+    namespace AbortSignal {
+        function timeout(ms: number): AbortSignal
+    }
+    interface AbortController {
+        abort(reason?: unknown): void
+    }
+}

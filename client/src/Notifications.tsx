@@ -16,7 +16,7 @@ import { Button, Row, T, s } from './ui'
 
 type Intent = NotificationAction | 'chooseDistributor' | { distributor: string }
 
-const host = notificationHost(Platform.OS, Platform.OS === 'ios' && Platform.isMacCatalyst)
+const host = notificationHost(Platform.OS, Platform.OS === 'ios' && !!Platform.isMacCatalyst)
 const progress = {
     notifications: 'Checking notifications…',
     enableNotifications: 'Turning notifications on…',

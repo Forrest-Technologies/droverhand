@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react'
+import { NativeEventEmitter, NativeModules } from 'react-native'
+import type { SendShortcut } from './typing'
+
+const native = NativeModules.Drover as {
+    appBuild(): Promise<{ version: string; build: string }>
+    thirdPartyNotices(): Promise<string>
+    zoomStep(): number
+}
+
+export const platformName = 'Windows'
+
+export function keyboardShortcuts() {
+    return true
+}
+
+/** The composer passes the chosen shortcut to its own text field. */
+export function syncShortcut(_shortcut: SendShortcut) {}
+
+export function buildInfo() {
+    return native.appBuild()
+}
+
+export function notices() {
+    return native.thirdPartyNotices()
+}
+
+function scale(step: unknown) {
+    return typeof step === 'number' && Number.isInteger(step) && step >= -2 && step <= 5 ? 1 + step / 10 : 1
+}
+
+/** Ctrl+Plus, Ctrl+Minus and Ctrl+0. The host keeps the step between launches. */
+export function useWorkspaceZoom() {
+    const [zoom, setZoom] = useState(() => scale(native.zoomStep()))
+    useEffect(() => {
+        const sub = new NativeEventEmitter(NativeModules.Drover).addListener('droverZoom', (step) => setZoom(scale(step)))
+        return () => sub.remove()
+    }, [])
+    return zoom
+}
