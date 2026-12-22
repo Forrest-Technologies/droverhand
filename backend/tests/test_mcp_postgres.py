@@ -22,6 +22,8 @@ from fastapi import FastAPI
 from drover.accounts.credentials import Tickets
 from drover.accounts.routes import Authentication
 from drover.accounts.service import Accounts
+from drover.bots.contracts import ToolGrantChange
+from drover.bots.service import Access, Bots
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem, problem_reply
 from drover.mcp import (
@@ -1798,7 +1800,15 @@ async def test_removing_a_used_connection_keeps_its_tool_call_history(
         await database.fetchval("SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool),
     )
     connections = McpConnections(app_pool, vault, policy)
+    bots = Bots(app_pool)
+    access = Access(seed.space, seed.user)
+    before = await bots.list_tools(access, seed.bot)
+    assert before and any(tool.toolId == seed.tool for tool in before)
     assert await connections.remove(seed.space, seed.user, connection)
+    after = await bots.list_tools(access, seed.bot)
+    assert after is not None and all(tool.toolId != seed.tool for tool in after)
+    stale = ToolGrantChange(toolId=seed.tool, grant="allow")
+    assert await bots.set_grants(access, seed.bot, [stale]) is None
     assert (
         await database.fetchval("SELECT status FROM tool_connections WHERE id=$1", connection)
         == "disabled"

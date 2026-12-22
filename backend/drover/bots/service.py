@@ -996,7 +996,11 @@ class Bots:
                 return None
             identifiers = [change.toolId for change in changes]
             rows = await work.connection.fetch(
-                "SELECT * FROM tools WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", identifiers
+                """SELECT t.* FROM tools t
+                     LEFT JOIN tool_connections c ON c.id=t.tool_connection_id
+                    WHERE t.id=ANY($1::uuid[]) AND c.status IS DISTINCT FROM 'disabled'
+                    ORDER BY t.id FOR UPDATE OF t""",
+                identifiers,
             )
             by_id = {row["id"]: row for row in rows}
             if len(by_id) != len(set(identifiers)):
@@ -1264,6 +1268,7 @@ class Bots:
               LEFT JOIN tool_grants g ON g.tool_id=t.id AND g.bot_id=$1
               LEFT JOIN tool_connections c ON c.id=t.tool_connection_id
              WHERE ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[]))
+               AND c.status IS DISTINCT FROM 'disabled'
                AND NOT (t.source_kind='builtin' AND t.name='local.pilot')
              ORDER BY t.source_kind, t.name, t.id
             """,
