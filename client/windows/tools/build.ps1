@@ -1,7 +1,9 @@
 # Builds DroverHand for one processor family and stages every file the installer ships.
 param(
     [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string]$Architecture,
-    [string]$Version = '0.1.0'
+    [string]$Version = '0.1.0',
+    # CPython 3.13 of the same processor family. Its files ship with the desktop control program.
+    [string]$Python = 'python'
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -26,4 +28,9 @@ if (!$output) { throw 'The build produced no program.' }
 New-Item $stage -ItemType Directory -Force | Out-Null
 Copy-Item (Join-Path $output.DirectoryName '*') $stage -Recurse -Exclude '*.pdb', '*.lib', '*.exp', '*.ilk', '*.winmd', '*.iobj', '*.ipdb'
 node (Join-Path $root 'bundle.cjs') (Join-Path $stage 'Bundle\index.windows.bundle')
+
+$tools = @{ x64 = 'amd64'; arm64 = 'amd64_arm64' }[$Architecture]
+$vcvars = & $vswhere -latest -version '[18,19)' -find 'VC\Auxiliary\Build\vcvarsall.bat' | Select-Object -First 1
+$script = Join-Path $root 'desktop\build.py'
+cmd /d /c "call `"$vcvars`" $tools && `"$Python`" `"$script`" `"$(Join-Path $stage 'Desktop')`""
 Write-Output $stage

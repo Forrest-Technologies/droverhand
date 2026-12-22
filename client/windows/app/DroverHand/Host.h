@@ -32,8 +32,11 @@ public:
 
     int Zoom() const { return zoom_; }
     void SetLightTheme(bool light);
+    /** Shows a Windows notification, unless the person is already looking at the app. */
     void Notify(const std::wstring &title, const std::wstring &body);
     void ClearNotice();
+    /** Keeps an icon beside the clock while bots can use this computer. */
+    void ShowSharing(bool sharing);
     /** A quiet taskbar state while a run works or waits. It clears itself when nothing renews it. */
     void ShowRun(bool active, bool waiting);
 
@@ -52,10 +55,12 @@ private:
     bool PasteFiles();
     void SetZoom(int step);
     void Raise();
+    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
 
     HWND window_ = nullptr;
     int zoom_ = 0;
     bool notice_ = false;
+    bool sharing_ = false;
     std::mutex gate_;
     HostEvents events_;
     std::string link_;

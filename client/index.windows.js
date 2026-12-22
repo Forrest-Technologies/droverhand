@@ -8,6 +8,7 @@ import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
 import { appleCallMedia } from './src/appleCall'
 import { createAppleCallHost } from './src/appleCallRuntime'
+import { bindDesktopSharing } from './src/desktopSharing'
 import { bindAppleSocket } from './src/appleCallSocket'
 import { createAppleSharing } from './src/appleSharing'
 import { createAppleRecorder } from './src/nativeRecorder'
@@ -25,6 +26,14 @@ const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
+const helper = windowsModule('DroverDesktop')
+bindDesktopSharing({
+    open: () => helper.open(),
+    send: (command) => helper.send(command),
+    pickFolder: () => windowsModule('DroverFiles').pickFolder(),
+    listen: (receive) => events.addListener('droverDesktop', receive),
+    notify: (title, body) => windowsModule('Drover').notify(title, body),
+})
 const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({
     secureStorage: createWindowsSecureStorage(),

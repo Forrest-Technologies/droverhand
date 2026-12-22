@@ -169,6 +169,7 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         host->ShowRun(false, false);
         return 0;
     case WM_NCDESTROY:
+        host->sharing_ = false;
         host->ClearNotice();
         RemovePropW(window, kMarker);
         RemoveWindowSubclass(window, OnMessage, 1);
@@ -294,16 +295,20 @@ void Host::SetLightTheme(bool light) {
 }
 
 void Host::Notify(const std::wstring &title, const std::wstring &body) {
+    if (GetForegroundWindow() != window_) ShowIcon(NIF_INFO, title, body);
+}
+
+void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);
     icon.hWnd = window_;
     icon.uID = kNoticeId;
     icon.uCallbackMessage = kNotice;
-    icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_INFO;
+    icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | extra;
     icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP));
     icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
     icon.hBalloonIcon = icon.hIcon;
-    wcsncpy_s(icon.szTip, L"DroverHand", _TRUNCATE);
+    wcsncpy_s(icon.szTip, sharing_ ? L"DroverHand: bots can use this computer" : L"DroverHand", _TRUNCATE);
     wcsncpy_s(icon.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(icon.szInfo, body.c_str(), _TRUNCATE);
     if (!notice_) {
@@ -316,12 +321,17 @@ void Host::Notify(const std::wstring &title, const std::wstring &body) {
 }
 
 void Host::ClearNotice() {
+    if (sharing_ && IsWindow(window_)) return ShowIcon(0, {}, {});
     if (!std::exchange(notice_, false)) return;
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);
     icon.hWnd = window_;
     icon.uID = kNoticeId;
     Shell_NotifyIconW(NIM_DELETE, &icon);
+}
+
+void Host::ShowSharing(bool sharing) {
+    if (std::exchange(sharing_, sharing) != sharing) ClearNotice();
 }
 
 void Host::ShowRun(bool active, bool waiting) {

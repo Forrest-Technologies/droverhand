@@ -1,0 +1,232 @@
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { StyleSheet, View } from 'react-native'
+import { failure, type Request } from './client'
+import type { ConnectorPairing } from './connectors'
+import { desktopActivity, desktopPlace, type DesktopSharing } from './desktopSharing'
+import { Pending } from './Feedback'
+import { Button, Problem, SettingSwitch, T, s } from './ui'
+import { useTheme } from './theme'
+
+const styles = StyleSheet.create({
+    card: { padding: 16, gap: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+    wrap: { flexWrap: 'wrap' },
+    bar: { paddingHorizontal: 12, paddingVertical: 6, gap: 8, flexWrap: 'wrap', borderBottomWidth: StyleSheet.hairlineWidth },
+    words: { flexGrow: 1, flexShrink: 1, flexBasis: 220 },
+})
+
+const waiting = {
+    loading: 'Checking this computer…',
+    pairing: 'Pairing this computer…',
+    starting: 'Starting. The first screen session downloads a component.',
+    stopping: 'Stopping…',
+    removing: 'Removing the pairing…',
+} as const
+
+const useDesktop = (desktop: DesktopSharing) => useSyncExternalStore(desktop.subscribe, desktop.get)
+
+function Choice({ title, detail, ...props }: {
+    title: string
+    detail: string
+    value: boolean
+    disabled?: boolean
+    onValueChange: (value: boolean) => void
+}) {
+    return (
+        <View style={s.row}>
+            <View style={s.fill}>
+                <T>{title}</T>
+                <T kind="sub">{detail}</T>
+            </View>
+            <SettingSwitch accessibilityLabel={title} {...props} />
+        </View>
+    )
+}
+
+/** Pairs this computer and chooses what one session shares. */
+export function ThisComputer({ desktop, request, origin, listed, changed }: {
+    desktop: DesktopSharing
+    request: Request
+    origin: string
+    /** Ids of the computers in the open space, when known. */
+    listed?: string[]
+    /** The list of computers may be out of date. */
+    changed: () => void
+}) {
+    const c = useTheme()
+    const state = useDesktop(desktop)
+    const [folders, setFolders] = useState<string[]>([])
+    const [screen, setScreen] = useState(false)
+    const [control, setControl] = useState(false)
+    const [confirming, setConfirming] = useState<'folders' | 'removal'>()
+    const [problem, setProblem] = useState('')
+    const [asking, setAsking] = useState(false)
+    const { phase, person } = state
+
+    useEffect(() => {
+        void desktop.open()
+    }, [desktop])
+
+    const last = useRef(phase)
+    useEffect(() => {
+        const before = last.current
+        last.current = phase
+        if (before === phase) return
+        if (phase === 'sharing' || (before !== 'loading' && (phase === 'ready' || phase === 'unpaired'))) changed()
+        // Each session starts with nothing chosen.
+        if (before === 'sharing' || before === 'stopping') {
+            setFolders([])
+            setScreen(false)
+            setControl(false)
+        }
+    }, [phase, changed])
+
+    async function attempt(action: () => Promise<void>) {
+        if (asking) return
+        setAsking(true)
+        setProblem('')
+        try {
+            await action()
+        } catch (error) {
+            setProblem(failure(error))
+        } finally {
+            setAsking(false)
+        }
+    }
+
+    const pair = () => attempt(async () => {
+        const { code } = await request<ConnectorPairing>('createConnectorPairing')
+        await desktop.pair(origin, code)
+    })
+    const addFolder = () => attempt(async () => {
+        const path = await desktop.pickFolder()
+        if (path) setFolders((chosen) => chosen.includes(path) ? chosen : [...chosen, path])
+    })
+    function start() {
+        setConfirming(undefined)
+        void desktop.start({ folders, screen, control })
+    }
+
+    const elsewhere = !!person && !!listed && !listed.includes(person.computer)
+    let body: React.ReactNode
+    if (phase === 'closed' || phase === 'unavailable') {
+        body = (
+            <Button title="Try again" style={{ alignSelf: 'flex-start' }}
+                press={() => void desktop.open()} />
+        )
+    } else if (phase === 'unpaired') {
+        body = (
+            <>
+                <T>Bots can work in folders or on the screen of this computer while DroverHand is open. You choose what to share each time.</T>
+                <Button title="Pair this computer" primary disabled={asking} press={() => void pair()} style={{ alignSelf: 'flex-start' }} />
+            </>
+        )
+    } else if (phase === 'sharing') {
+        body = (
+            <View style={{ gap: 4 }}>
+                {!!state.screen && <T>{state.screen.control ? 'Sharing the screen, mouse and keyboard.' : 'Sharing the screen without the mouse and keyboard.'}</T>}
+                {!!state.folders.length && <T>Sharing files and commands in:</T>}
+                {state.folders.map((path) => <T key={path} kind="mono" one select>{path}</T>)}
+            </View>
+        )
+    } else if (phase !== 'ready') {
+        body = (
+            <View style={[s.row, styles.wrap]} accessibilityLiveRegion="polite">
+                <Pending>{waiting[phase]}</Pending>
+                {phase === 'starting' && <Button title="Stop" press={() => void desktop.stop()} />}
+            </View>
+        )
+    } else if (confirming) {
+        body = (
+            <>
+                <T>
+                    {confirming === 'folders'
+                        ? 'Bots that can use this computer will read and change files in these folders and run commands as you. Commands can reach other files on this computer.'
+                        : 'Remove this pairing? Bots lose access to this computer until you pair it again.'}
+                </T>
+                {confirming === 'folders' && folders.map((path) => <T key={path} kind="mono" one select>{path}</T>)}
+                <View style={[s.row, styles.wrap]}>
+                    <Button title="Cancel" press={() => setConfirming(undefined)} />
+                    {confirming === 'folders' ? <Button title="Share these folders" primary press={start} /> : (
+                        <Button title="Remove pairing" primary destructive mark="Trash" press={() => {
+                            setConfirming(undefined)
+                            void desktop.unpair()
+                        }} />
+                    )}
+                </View>
+            </>
+        )
+    } else {
+        body = (
+            <>
+                <Choice title="Screen" detail="Bots can see the apps you allow." value={screen}
+                    onValueChange={(value) => {
+                        setScreen(value)
+                        if (!value) setControl(false)
+                    }} />
+                <Choice title="Mouse and keyboard" detail="Bots can click and type in the apps you allow."
+                    value={control} disabled={!screen} onValueChange={setControl} />
+                <View style={{ gap: 4 }}>
+                    <T>Folders</T>
+                    <T kind="sub">Bots can change files and run commands.</T>
+                    {folders.map((path) => (
+                        <View key={path} style={s.row}>
+                            <View style={s.fill}><T kind="mono" one select>{path}</T></View>
+                            <Button title={`Do not share ${path}`} icon="×"
+                                press={() => setFolders((chosen) => chosen.filter((other) => other !== path))} />
+                        </View>
+                    ))}
+                    <Button title="Add a folder" disabled={asking} press={() => void addFolder()} style={{ alignSelf: 'flex-start' }} />
+                </View>
+                <View style={[s.row, styles.wrap]}>
+                    <Button title="Start sharing" primary disabled={!screen && !folders.length}
+                        press={() => folders.length ? setConfirming('folders') : start()} />
+                    {elsewhere && <Button title="Remove pairing" destructive press={() => setConfirming('removal')} />}
+                </View>
+            </>
+        )
+    }
+
+    return (
+        <View style={[styles.card, { backgroundColor: c.panel, borderColor: c.line }]}>
+            <View>
+                <T kind="name">This computer</T>
+                {!!person && <T kind="sub" lines={2}>{desktopPlace(person, origin)}</T>}
+            </View>
+            {!!problem && <Problem text={problem} />}
+            {!!state.notice && <View accessibilityLiveRegion="polite"><T>{state.notice}</T></View>}
+            {body}
+        </View>
+    )
+}
+
+/** The running session on every screen: what a bot is doing, its questions, pause and stop. */
+export function SharingBar({ desktop }: { desktop: DesktopSharing }) {
+    const c = useTheme()
+    const state = useDesktop(desktop)
+    // Signing out removes this bar, so nothing may stay shared behind it.
+    useEffect(() => () => void desktop.stop(), [desktop])
+    if (state.phase !== 'sharing' && state.phase !== 'stopping') return null
+    const { screen } = state
+    const question = screen?.asking
+    return (
+        <View style={[s.row, styles.bar, { backgroundColor: c.panel, borderColor: c.line }]}>
+            <View style={styles.words} accessibilityLiveRegion={question ? 'assertive' : 'polite'}>
+                <T color={screen?.problem ? c.error : c.ink}>
+                    {question ? `Allow ${question.bot} to use ${question.app}?` : desktopActivity(state)}
+                </T>
+            </View>
+            {question ? (
+                <>
+                    <Button title="Deny" press={() => void desktop.answer(question.id, 'deny')} />
+                    <Button title="Allow once" press={() => void desktop.answer(question.id, 'once')} />
+                    {question.canRemember && (
+                        <Button title="Allow for this session" press={() => void desktop.answer(question.id, 'session')} />
+                    )}
+                </>
+            ) : screen && !screen.problem && state.phase === 'sharing' && (
+                <Button title={screen.paused ? 'Resume screen' : 'Pause screen'} press={() => void desktop.pause(!screen.paused)} />
+            )}
+            <Button title="Stop sharing" destructive disabled={state.phase === 'stopping'} press={() => void desktop.stop()} />
+        </View>
+    )
+}

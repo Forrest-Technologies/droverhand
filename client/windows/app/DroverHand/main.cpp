@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "Desktop.h"
 #include "Host.h"
 #include "Storage.h"
 #include "resource.h"
@@ -69,5 +70,6 @@ _Use_decl_annotations_ int CALLBACK wWinMain(HINSTANCE instance, HINSTANCE, PWST
 
     app.ReactViewOptions().ComponentName(L"Drover");
     app.Start();
+    drover::DesktopHelper::Shared().Close();
     return 0;
 }

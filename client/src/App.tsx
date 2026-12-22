@@ -45,6 +45,8 @@ import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
 import Computers from './Computers'
+import { desktopSharing } from './desktopSharing'
+import { SharingBar } from './ThisComputer'
 import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
 import { Connect, ServerChoice } from './ServerChoice'
@@ -418,6 +420,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
+    const thisComputer = desktopSharing()
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
     const compact = desktop?.wide && hidden
@@ -1075,6 +1078,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         </Theme.Provider>
                     )}
                     <View style={s.fill}>
+                        {thisComputer && <SharingBar desktop={thisComputer} />}
                         {loading && (
                             <View accessibilityLabel="Loading" style={s.center}>
                                 <Pending>{operation || (creating ? 'Creating…' : 'Loading ' + tab.toLowerCase() + '…')}</Pending>

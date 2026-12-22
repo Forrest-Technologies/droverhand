@@ -1,0 +1,171 @@
+#include "pch.h"
+#include "Desktop.h"
+#include "Storage.h"
+#include "Text.h"
+#include "Version.h"
+
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace drover {
+
+namespace {
+
+constexpr char kUnavailable[] = "Desktop control could not start. Reinstall DroverHand.";
+constexpr char kClosed[] = "Desktop control stopped. Try again.";
+constexpr DWORD kPipeSize = 64 * 1024;
+constexpr DWORD kCloseWaitMs = 5000;
+
+struct Pipe {
+    winrt::handle read;
+    winrt::handle write;
+};
+
+Pipe MakePipe() {
+    Pipe pipe;
+    if (!CreatePipe(pipe.read.put(), pipe.write.put(), nullptr, kPipeSize)) throw std::runtime_error(kUnavailable);
+    return pipe;
+}
+
+struct Attributes {
+    // The program inherits its own two pipe ends and nothing else that this app has open.
+    explicit Attributes(std::array<HANDLE, 2> handles) : handles_(handles) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        memory_.resize(size);
+        const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory_.data());
+        if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) throw std::runtime_error(kUnavailable);
+        list_ = list;
+        for (const HANDLE handle : handles_) SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        if (!UpdateProcThreadAttribute(list_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles_.data(), sizeof(handles_), nullptr, nullptr)) {
+            DeleteProcThreadAttributeList(list_);
+            throw std::runtime_error(kUnavailable);
+        }
+    }
+    ~Attributes() { DeleteProcThreadAttributeList(list_); }
+    Attributes(const Attributes &) = delete;
+    Attributes &operator=(const Attributes &) = delete;
+
+    LPPROC_THREAD_ATTRIBUTE_LIST List() const { return list_; }
+
+private:
+    std::array<HANDLE, 2> handles_;
+    std::vector<std::byte> memory_;
+    LPPROC_THREAD_ATTRIBUTE_LIST list_ = nullptr;
+};
+
+winrt::handle MakeJob() {
+    winrt::handle job(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        throw std::runtime_error(kUnavailable);
+    }
+    return job;
+}
+
+} // namespace
+
+DesktopHelper &DesktopHelper::Shared() {
+    // Never destroyed, because the reading thread can outlive the last window.
+    static DesktopHelper &shared = *new DesktopHelper();
+    return shared;
+}
+
+void DesktopHelper::Listen(std::function<void(std::string)> receive) {
+    const std::lock_guard lock(gate_);
+    receive_ = std::move(receive);
+}
+
+void DesktopHelper::Open() {
+    const std::lock_guard lock(gate_);
+    if (process_) return;
+    const auto program = ProgramFolder() / L"Desktop" / L"DroverHandDesktop.exe";
+    std::wstring command = L"\"" + program.wstring() + L"\" " + Wide(DROVER_VERSION);
+    Pipe input = MakePipe();
+    Pipe output = MakePipe();
+    winrt::handle job = MakeJob();
+    const Attributes attributes({input.read.get(), output.write.get()});
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = input.read.get();
+    startup.StartupInfo.hStdOutput = output.write.get();
+    startup.lpAttributeList = attributes.List();
+    PROCESS_INFORMATION started{};
+    // Suspended until it is in the job, so nothing it starts can escape the job.
+    const DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, flags, nullptr, program.parent_path().c_str(), &startup.StartupInfo, &started)) {
+        throw std::runtime_error(kUnavailable);
+    }
+    winrt::handle process(started.hProcess);
+    const winrt::handle thread(started.hThread);
+    if (!AssignProcessToJobObject(job.get(), process.get())) {
+        TerminateProcess(process.get(), 1);
+        throw std::runtime_error(kUnavailable);
+    }
+    ResumeThread(thread.get());
+    process_ = std::move(process);
+    input_ = std::move(input.write);
+    job_ = std::move(job);
+    std::thread([this, handle = output.read.detach()] { Read(handle); }).detach();
+}
+
+void DesktopHelper::Read(HANDLE output) {
+    const winrt::handle owned(output);
+    const auto tell = [this](std::string line) {
+        std::function<void(std::string)> receive;
+        {
+            const std::lock_guard lock(gate_);
+            receive = receive_;
+        }
+        if (receive) receive(std::move(line));
+    };
+    std::string text;
+    std::array<char, 4096> part;
+    DWORD size = 0;
+    while (ReadFile(output, part.data(), static_cast<DWORD>(part.size()), &size, nullptr) && size) {
+        text.append(part.data(), size);
+        for (size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n')) {
+            tell(text.substr(0, end));
+            text.erase(0, end + 1);
+        }
+    }
+    {
+        const std::lock_guard lock(gate_);
+        input_.close();
+        process_.close();
+        // Ends anything the program left running.
+        job_.close();
+    }
+    tell({});
+}
+
+void DesktopHelper::Send(const std::string &line) {
+    const std::lock_guard lock(gate_);
+    const std::string text = line + '\n';
+    DWORD written = 0;
+    if (!input_ || !WriteFile(input_.get(), text.data(), static_cast<DWORD>(text.size()), &written, nullptr) || written != text.size()) {
+        throw std::runtime_error(kClosed);
+    }
+}
+
+void DesktopHelper::Close() {
+    winrt::handle process;
+    {
+        const std::lock_guard lock(gate_);
+        receive_ = nullptr;
+        if (!process_) return;
+        DuplicateHandle(GetCurrentProcess(), process_.get(), GetCurrentProcess(), process.put(), SYNCHRONIZE, FALSE, 0);
+        input_.close();
+    }
+    if (process) WaitForSingleObject(process.get(), kCloseWaitMs);
+    const std::lock_guard lock(gate_);
+    job_.close();
+}
+
+} // namespace drover

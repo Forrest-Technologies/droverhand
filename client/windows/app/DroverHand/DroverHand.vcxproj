@@ -102,6 +102,7 @@
   <PropertyGroup Label="UserMacros" />
   <ItemGroup>
     <ClInclude Include="Audio.h" />
+    <ClInclude Include="Desktop.h" />
     <ClInclude Include="Files.h" />
     <ClInclude Include="Host.h" />
     <ClInclude Include="Network.h" />
@@ -116,6 +117,8 @@
   <ItemGroup>
     <ClCompile Include="AppModule.cpp" />
     <ClCompile Include="Audio.cpp" />
+    <ClCompile Include="Desktop.cpp" />
+    <ClCompile Include="DesktopModule.cpp" />
     <ClCompile Include="FileModules.cpp" />
     <ClCompile Include="Files.cpp" />
     <ClCompile Include="Host.cpp" />
