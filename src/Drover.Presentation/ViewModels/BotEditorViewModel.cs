@@ -59,10 +59,9 @@ public sealed partial class BotEditorViewModel : ObservableObject
     // Set when both steps are done and the editor is going to the bot, so a second Save on the same draft does nothing.
     private bool madeAndOpened;
 
-    // The id the new bot will have, chosen once for this draft and sent with every create of it. If the answer to a
-    // create is lost, sending it again with the same id returns the bot the server made and never a second one,
-    // whatever was edited in the draft in between. A create the server refused made nothing, so the next try chooses a
-    // new id.
+    // The request id chosen once for this draft and sent with every create of it. If the answer to a create is lost,
+    // sending it again with the same id returns the bot the server made and never a second one, whatever was edited in
+    // the draft in between. A create the server refused made nothing, so the next try chooses a new id.
     private Guid? createRequestId;
 
     private bool leaveConfirmed;
@@ -1079,7 +1078,10 @@ public sealed partial class BotEditorViewModel : ObservableObject
     // same name is not this one.
     private async Task<BotSummary> MakeOnce()
     {
-        createRequestId ??= Guid.CreateVersion7();
+        // A plain Guid.NewGuid(): the request id only has to be unique, the server works out the bot's id from it, and
+        // NewGuid is available on every client. Guid.CreateVersion7() is not: on Android it throws before any request
+        // is sent, so no bot is ever made.
+        createRequestId ??= Guid.NewGuid();
 
         try
         {

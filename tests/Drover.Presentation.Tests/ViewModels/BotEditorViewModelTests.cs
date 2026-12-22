@@ -1086,6 +1086,24 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task The_request_id_is_a_plain_random_guid_the_client_can_make_on_any_device()
+    {
+        Server.Answer("POST", $"{space}/bots", Made(), HttpStatusCode.Created);
+        Server.Answer("PUT", $"{space}/bots/{madeId}/definition", Marshal with { Id = madeId });
+        var editor = Make<BotEditorViewModel>();
+        await editor.OpenUnmade(null);
+
+        await editor.Save();
+
+        // The id only has to be unique: the server works out the bot's id from it. It is made with Guid.NewGuid(),
+        // not Guid.CreateVersion7(), which Android's runtime throws on before any request is sent.
+        var requestId = Server.Sent("POST", $"{space}/bots").Select(RequestId).Single();
+        requestId.Should().NotBeNull();
+        requestId!.Value.Should().NotBe(Guid.Empty);
+        requestId.Value.Version.Should().Be(4);
+    }
+
+    [Fact]
     public async Task A_handle_the_server_made_for_a_new_bot_is_not_a_choice_so_the_draft_keeps_following_the_name()
     {
         Server.Answer("POST", $"{space}/bots", Made("writer-2"), HttpStatusCode.Created);
