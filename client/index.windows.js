@@ -1,25 +1,45 @@
 import { installAbort, installTextDecoder } from './src/windowsRuntime'
-import { AppRegistry, NativeModules } from 'react-native'
+import { AppRegistry, NativeEventEmitter } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createWindowsSecureStorage } from './src/bridge.windows'
 import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
+import { appleCallMedia } from './src/appleCall'
+import { createAppleCallHost } from './src/appleCallRuntime'
 import { bindAppleSocket } from './src/appleCallSocket'
-import { createAppleFileOperations } from './src/appleFiles'
+import { createAppleSharing } from './src/appleSharing'
+import { createAppleRecorder } from './src/nativeRecorder'
+import { createAppleSpeechPlayback } from './src/nativeSpeechPlayback'
+import { showWindowsAvatar } from './src/windowsAvatar'
+import { createWindowsFileOperations } from './src/windowsFiles'
+import { windowsMedia } from './src/windowsMedia'
+import { windowsModule } from './src/windowsNative'
 
 // The Windows modules in client/windows/app implement the same contracts as the Apple ones.
 installAbort()
 installTextDecoder()
-bindAppleHttp(NativeModules.DroverHttp)
-bindAppleSocket(NativeModules.DroverSocket)
+const events = new NativeEventEmitter()
+const socket = windowsModule('DroverSocket')
+const sharing = windowsModule('DroverSharing')
+bindAppleHttp(windowsModule('DroverHttp'))
+bindAppleSocket(socket)
+const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({
     secureStorage: createWindowsSecureStorage(),
     fetch: appleFetch,
     attachmentFetch: appleAttachmentFetch,
-    files: createAppleFileOperations(NativeModules.DroverFiles),
-    terminalNative: NativeModules.DroverSocket ?? null,
+    files: createWindowsFileOperations(windowsModule('DroverFiles')),
+    sharing: createAppleSharing(sharing, sharing, events),
+    runStatus: windowsModule('DroverRunStatus'),
+    speech: (session) => ({
+        platform: 'device',
+        recorder: (maxBytes) => createAppleRecorder(session, media, { maxBytes }),
+        playback: createAppleSpeechPlayback(session, media),
+    }),
+    call: createAppleCallHost({ media }),
+    terminalNative: socket,
 }))
 
 AppRegistry.registerComponent('Drover', () => App)

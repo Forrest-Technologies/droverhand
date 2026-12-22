@@ -9,7 +9,7 @@
     <ProjectName>DroverHand</ProjectName>
     <Keyword>Win32Proj</Keyword>
     <RootNamespace>DroverHand</RootNamespace>
-    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
     <DefaultLanguage>en-US</DefaultLanguage>
     <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
     <AppxPackage>false</AppxPackage>
@@ -74,9 +74,11 @@
       </AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;comctl32.lib;crypt32.lib;delayimp.lib;dwmapi.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;shell32.lib;shlwapi.lib;user32.lib;windowscodecs.lib;winhttp.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <!-- Windows editions without media features still start the app. -->
+      <DelayLoadDLLs>mfplat.dll;mfreadwrite.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -89,13 +91,39 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(DroverVersion)'!=''">
+    <ClCompile>
+      <PreprocessorDefinitions>DROVER_VERSION="$(DroverVersion)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <PreprocessorDefinitions>DROVER_VERSION=\"$(DroverVersion)\";DROVER_VERSION_NUMBERS=$(DroverVersion.Replace('.', ',')),0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
   <PropertyGroup Label="UserMacros" />
   <ItemGroup>
+    <ClInclude Include="Audio.h" />
+    <ClInclude Include="Files.h" />
+    <ClInclude Include="Host.h" />
+    <ClInclude Include="Network.h" />
+    <ClInclude Include="Storage.h" />
+    <ClInclude Include="Text.h" />
+    <ClInclude Include="Version.h" />
+    <ClInclude Include="Work.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="targetver.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AppModule.cpp" />
+    <ClCompile Include="Audio.cpp" />
+    <ClCompile Include="FileModules.cpp" />
+    <ClCompile Include="Files.cpp" />
+    <ClCompile Include="Host.cpp" />
+    <ClCompile Include="MediaModule.cpp" />
+    <ClCompile Include="Network.cpp" />
+    <ClCompile Include="NetworkModules.cpp" />
+    <ClCompile Include="Storage.cpp" />
+    <ClCompile Include="Text.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>

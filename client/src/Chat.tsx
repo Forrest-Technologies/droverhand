@@ -67,6 +67,7 @@ import {
     suggestionFor,
     type Decision,
 } from './conversationDecisions'
+import { composerKeys } from './composerKeys'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
@@ -1033,7 +1034,7 @@ export default function Chat({
                         <Icon name={readingAloud ? 'Stop' : 'Speaker'} color={readingAloud ? c.live : c.sub} />
                     </SpeechButton>
                 )}
-                <View {...(Platform.OS === 'web' && !sending && !fileBusy ? {
+                <View {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: { preventDefault(): void }) => {
                         event.preventDefault()
                         setActionId(m.id)
@@ -1794,6 +1795,11 @@ export default function Chat({
                             onLayout={revealComposerCaret}
                             label={'Message ' + name}
                             multiline
+                            {...composerKeys(prefs.shortcut, () => {
+                                if (enable) send(run ? preferred : undefined)
+                            }, () => {
+                                if (parts.quote && !sending && !fileBusy) saveParts({ ...parts, quote: undefined })
+                            })}
                             onKeyPress={(event) => {
                                 if (Platform.OS !== 'web') return
                                 const press = event.nativeEvent as {

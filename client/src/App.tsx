@@ -418,7 +418,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
-    const desktop = Platform.OS === 'web' || catalyst
+    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c

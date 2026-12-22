@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      ARCHITECTURE: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,12 +43,14 @@ jobs:
           node-version: 26
       - name: Install the Windows client packages
         run: npm ci --prefix client/windows --ignore-scripts --no-audit --no-fund
+      - name: Check the Windows client types
+        run: npx --prefix client/windows tsc --noEmit -p client/windows
       - name: Build and stage the app
         shell: pwsh
-        run: client/windows/tools/build.ps1 -Architecture ${{ matrix.arch }}
+        run: client/windows/tools/build.ps1 -Architecture $env:ARCHITECTURE
       - name: Start the app and wait for its first screen
         shell: pwsh
-        run: client/windows/tools/smoke.ps1 -Stage client/windows/dist/${{ matrix.arch }} -Picture client/windows/dist/first-screen-${{ matrix.arch }}.png
+        run: client/windows/tools/smoke.ps1 -Stage "client/windows/dist/$env:ARCHITECTURE" -Picture "client/windows/dist/first-screen-$env:ARCHITECTURE.png"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -1,0 +1,204 @@
+#include "pch.h"
+#include "Files.h"
+#include "Host.h"
+#include "Storage.h"
+#include "Version.h"
+#include "Work.h"
+
+#include <fstream>
+
+namespace drover {
+
+REACT_STRUCT(AppBuild)
+struct AppBuild {
+    REACT_FIELD(version)
+    std::string version;
+    REACT_FIELD(build)
+    std::string build;
+};
+
+REACT_STRUCT(SecureStatus)
+struct SecureStatus {
+    REACT_FIELD(available)
+    bool available = false;
+    REACT_FIELD(sessionOnly)
+    bool sessionOnly = false;
+};
+
+REACT_STRUCT(TransferEvent)
+struct TransferEvent {
+    REACT_FIELD(ticket)
+    std::optional<int> ticket;
+    REACT_FIELD(problem)
+    std::optional<std::string> problem;
+};
+
+namespace {
+
+constexpr char kSecure[] = "secure";
+constexpr char kSecureFailed[] = "Secure storage is unavailable.";
+constexpr char kClipboard[] = "Clipboard unavailable.";
+
+bool CopyText(HWND owner, const std::wstring &text) {
+    if (text.empty() || !OpenClipboard(owner)) return false;
+    const size_t size = (text.size() + 1) * sizeof(wchar_t);
+    const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    bool copied = false;
+    if (memory) {
+        memcpy(GlobalLock(memory), text.c_str(), size);
+        GlobalUnlock(memory);
+        EmptyClipboard();
+        copied = SetClipboardData(CF_UNICODETEXT, memory);
+        // Copied chat text stays on this computer.
+        const DWORD no = 0;
+        for (const wchar_t *name : {L"CanUploadToCloudClipboard", L"CanIncludeInClipboardHistory"}) {
+            const HGLOBAL flag = GlobalAlloc(GMEM_MOVEABLE, sizeof(no));
+            if (!flag) continue;
+            memcpy(GlobalLock(flag), &no, sizeof(no));
+            GlobalUnlock(flag);
+            if (!SetClipboardData(RegisterClipboardFormatW(name), flag)) GlobalFree(flag);
+        }
+        if (!copied) GlobalFree(memory);
+    }
+    CloseClipboard();
+    return copied;
+}
+
+std::string Notices() {
+    std::ifstream file(ProgramFolder() / L"THIRD-PARTY-NOTICES.txt", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (text.empty()) throw std::runtime_error("Couldn’t read the bundled notices.");
+    return text;
+}
+
+} // namespace
+
+REACT_MODULE(AppModule, L"Drover")
+struct AppModule {
+    REACT_INIT(Initialize)
+    void Initialize(rn::ReactContext const &context) noexcept {
+        context_ = context;
+        Host::Shared().Listen({
+            .zoom = [this](int step) { zoomed(step); },
+            .transfer =
+                [this](int ticket, std::string problem) {
+                    TransferEvent event;
+                    if (problem.empty()) event.ticket = ticket;
+                    else event.problem = std::move(problem);
+                    transferred(event);
+                },
+            .link = [this] { linked(true); },
+            .share = [this] { shared(true); },
+        });
+    }
+
+    REACT_METHOD(CopyText_, L"copyText")
+    void CopyText_(std::string text, rn::ReactPromise<void> promise) noexcept {
+        context_.UIDispatcher().Post([text = std::move(text), promise] {
+            Settle(promise, "clipboard", kClipboard, [&] {
+                if (!CopyText(Host::Shared().Window(), Wide(text))) throw std::runtime_error(kClipboard);
+            });
+        });
+    }
+
+    REACT_METHOD(SetLightTheme, L"setLightTheme")
+    void SetLightTheme(bool light) noexcept {
+        context_.UIDispatcher().Post([light] { Host::Shared().SetLightTheme(light); });
+    }
+
+    REACT_METHOD(Build, L"appBuild")
+    void Build(rn::ReactPromise<AppBuild> promise) noexcept { promise.Resolve({DROVER_VERSION, DROVER_ARCHITECTURE}); }
+
+    REACT_METHOD(ThirdPartyNotices, L"thirdPartyNotices")
+    void ThirdPartyNotices(rn::ReactPromise<std::string> promise) noexcept {
+        Answer(promise, "notices", "Couldn’t read the bundled notices.", Notices);
+    }
+
+    REACT_SYNC_METHOD(ZoomStep, L"zoomStep")
+    int ZoomStep() noexcept { return Host::Shared().Zoom(); }
+
+    REACT_SYNC_METHOD(TakeLink, L"takeLink")
+    std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
+
+    REACT_METHOD(Notify, L"notify")
+    void Notify(std::string title, std::string body) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body)] { Host::Shared().Notify(title, body); });
+    }
+
+    REACT_METHOD(Status, L"secureStatus")
+    void Status(rn::ReactPromise<SecureStatus> promise) noexcept {
+        Answer(promise, kSecure, kSecureFailed, [files = secrets_] { return SecureStatus{files->Works(), false}; });
+    }
+
+    REACT_METHOD(Get, L"secureGet")
+    void Get(std::string key, rn::ReactPromise<std::optional<std::string>> promise) noexcept {
+        Answer(promise, kSecure, kSecureFailed, [files = secrets_, key] { return files->Get(key); });
+    }
+
+    REACT_METHOD(Set, L"secureSet")
+    void Set(std::string key, std::string value, rn::ReactPromise<void> promise) noexcept {
+        Answer(promise, kSecure, kSecureFailed, [files = secrets_, key, value] { files->Set(key, value); });
+    }
+
+    REACT_METHOD(Remove, L"secureRemove")
+    void Remove(std::string key, rn::ReactPromise<void> promise) noexcept {
+        Answer(promise, kSecure, kSecureFailed, [files = secrets_, key] { files->Remove(key); });
+    }
+
+    REACT_METHOD(ClearPrefix, L"secureClearPrefix")
+    void ClearPrefix(std::string prefix, rn::ReactPromise<void> promise) noexcept {
+        Answer(promise, kSecure, kSecureFailed, [files = secrets_, prefix] { files->ClearPrefix(prefix); });
+    }
+
+    REACT_EVENT(zoomed, L"droverZoom")
+    std::function<void(int)> zoomed;
+    REACT_EVENT(transferred, L"droverTransfer")
+    std::function<void(TransferEvent)> transferred;
+    REACT_EVENT(linked, L"droverLink")
+    std::function<void(bool)> linked;
+    REACT_EVENT(shared, L"droverShare")
+    std::function<void(bool)> shared;
+
+private:
+    rn::ReactContext context_;
+    std::shared_ptr<SecretFiles> secrets_ = std::make_shared<SecretFiles>(DataFolder() / L"Secrets");
+};
+
+REACT_MODULE(RunStatusModule, L"DroverRunStatus")
+struct RunStatusModule {
+    REACT_INIT(Initialize)
+    void Initialize(rn::ReactContext const &context) noexcept { context_ = context; }
+
+    REACT_METHOD(Show, L"show")
+    void Show(std::string run, std::string state, rn::ReactPromise<void> promise) noexcept {
+        Post(promise, [this, run = std::move(run), waiting = state == "waiting"] {
+            run_ = run;
+            Host::Shared().ShowRun(true, waiting);
+        });
+    }
+
+    REACT_METHOD(End, L"end")
+    void End(std::string run, rn::ReactPromise<void> promise) noexcept {
+        Post(promise, [this, run = std::move(run)] {
+            if (run_ == run) Host::Shared().ShowRun(false, false);
+        });
+    }
+
+    REACT_METHOD(Clear, L"clear")
+    void Clear(rn::ReactPromise<void> promise) noexcept {
+        Post(promise, [] { Host::Shared().ShowRun(false, false); });
+    }
+
+private:
+    template <class Task> void Post(const rn::ReactPromise<void> &promise, Task task) {
+        context_.UIDispatcher().Post([promise, task = std::move(task)] {
+            task();
+            promise.Resolve();
+        });
+    }
+
+    rn::ReactContext context_;
+    std::string run_;
+};
+
+} // namespace drover

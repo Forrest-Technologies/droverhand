@@ -59,12 +59,16 @@ function Viewer({ file, request, project, close, actions }: Props) {
         setStatus('')
         setSaveFailed(false)
         try {
-            const receipt = await request<{ fileId: string }>('saveAttachment', {
+            const receipt = await request<{ fileId: string } | null>('saveAttachment', {
                 file: file.id, name: file.name, signal: controller.signal,
             }, event => {
                 if (!controller.signal.aborted && 'kind' in event && event.kind === 'saving') setSaving('writing')
             })
             if (controller.signal.aborted) return
+            if (receipt === null) {
+                setStatus('Save cancelled.')
+                return
+            }
             if (receipt?.fileId !== file.id) throw new Error()
             setStatus(Platform.OS === 'web' ? 'Download started.' : 'Saved on this device.')
         } catch {

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { NativeEventEmitter, NativeModules } from 'react-native'
+import { NativeEventEmitter } from 'react-native'
 import type { SendShortcut } from './typing'
+import { windowsModule } from './windowsNative'
 
-const native = NativeModules.Drover as {
+const native = windowsModule<{
     appBuild(): Promise<{ version: string; build: string }>
     thirdPartyNotices(): Promise<string>
     zoomStep(): number
-}
+}>('Drover')
 
 export const platformName = 'Windows'
 
@@ -33,7 +34,7 @@ function scale(step: unknown) {
 export function useWorkspaceZoom() {
     const [zoom, setZoom] = useState(() => scale(native.zoomStep()))
     useEffect(() => {
-        const sub = new NativeEventEmitter(NativeModules.Drover).addListener('droverZoom', (step) => setZoom(scale(step)))
+        const sub = new NativeEventEmitter().addListener('droverZoom', (step) => setZoom(scale(step)))
         return () => sub.remove()
     }, [])
     return zoom

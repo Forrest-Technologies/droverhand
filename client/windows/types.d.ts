@@ -14,6 +14,10 @@ declare module 'react-native' {
         onKeyDownCapture?: ((event: HostKeyEvent) => void) | undefined
         onFocusCapture?: ((event: any) => void) | undefined
     }
+    interface TextInputProps {
+        /** Keys the app handles itself. The field does not act on them. */
+        keyDownEvents?: readonly { code: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }[]
+    }
     interface PressableProps {
         onKeyDown?: ((event: HostKeyEvent) => void) | undefined
     }

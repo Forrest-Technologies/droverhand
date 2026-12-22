@@ -5172,6 +5172,7 @@
         "client/src/LiveAvatar.apple.tsx",
         "client/src/LiveAvatar.web.tsx",
         "client/src/LiveAvatar.android.tsx",
+        "client/src/LiveAvatar.windows.tsx",
         "client/src/call/browserAvatar.ts",
         "client/src/call/androidAvatar.ts",
         "client/apple/Media/DroverAvatar.mm",

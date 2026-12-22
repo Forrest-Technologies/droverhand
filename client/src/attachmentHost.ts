@@ -10,7 +10,8 @@ export type HostPickResult = HostPickedFile | { problem: string } | null
 
 export type HostFileOperations = {
     pick(request: { ticket?: number; purpose: 'attachment' | 'portrait' | 'project' }): Promise<HostPickResult>
-    save?(file: { name: string | null; contentType: string; bytes: Uint8Array }): Promise<void>
+    /** Resolves to false when the person cancels a save dialog. */
+    save?(file: { name: string | null; contentType: string; bytes: Uint8Array }): Promise<void | false>
 }
 
 export function isFileHandle(value: unknown): value is ScopedFileHandle {

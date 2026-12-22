@@ -32,7 +32,7 @@ export type ReplyBlock = {
 
 const styles = StyleSheet.create({
     heading: { fontWeight: '700', fontSize: 19, lineHeight: 26, letterSpacing: -0.3 },
-    code: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 21 },
+    code: { fontFamily: Platform.select({ ios: 'Menlo', windows: 'Consolas', default: 'monospace' }), fontSize: 14, lineHeight: 21 },
     snippet: { padding: 13, borderRadius: 12, gap: 5 },
     number: { minWidth: 19, textAlign: 'right', fontWeight: '600' },
     group: { gap: 10 },

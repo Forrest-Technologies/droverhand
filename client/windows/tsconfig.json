@@ -8,5 +8,6 @@
       "react-native": ["./node_modules/react-native/types"]
     }
   },
-  "include": ["../src/**/*.ts", "../src/**/*.tsx", "./types.d.ts"]
+  "include": ["../src/**/*.ts", "../src/**/*.tsx", "./types.d.ts"],
+  "exclude": []
 }

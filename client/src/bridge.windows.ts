@@ -1,5 +1,6 @@
-import { Linking, NativeEventEmitter, NativeModules } from 'react-native'
+import { Linking, NativeEventEmitter } from 'react-native'
 import type { AppleSecureStorage } from './appleLiveEntry'
+import { windowsModule } from './windowsNative'
 
 /** Methods of the `Drover` module in client/windows/app. Every Windows build ships all of them. */
 type NativeDroverWindows = {
@@ -10,12 +11,10 @@ type NativeDroverWindows = {
     secureSet(key: string, value: string): Promise<void>
     secureRemove(key: string): Promise<void>
     secureClearPrefix(prefix: string): Promise<void>
-    addListener(eventName: string): void
-    removeListeners(count: number): void
 }
 
-const native = NativeModules.Drover as NativeDroverWindows
-const events = new NativeEventEmitter(native)
+const native = windowsModule<NativeDroverWindows>('Drover')
+const events = new NativeEventEmitter()
 
 /** Files dropped on the window or pasted into the composer arrive as native tickets. */
 export function composerTransfers(receive: (ticket?: number, problem?: string) => void) {
@@ -31,7 +30,7 @@ export async function copyText(text: string): Promise<void> {
     await native.copyText(text)
 }
 
-// The composer handles Return through its own key events on Windows.
+// The composer handles Return through its own keys on Windows, in composerKeys.windows.ts.
 export function composerReturn(_send: (text: string) => void) {
     return () => {}
 }
