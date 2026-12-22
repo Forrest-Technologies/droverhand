@@ -1746,7 +1746,143 @@ async def test_a_reviewed_hold_is_looked_at_again_before_it_is_repeated() -> Non
 async def test_a_full_result_ends_later_collecting_steps_without_a_scroll() -> None:
     pages = ["\n".join(f"line {page} {n}" for n in range(120)) for page in range(5)]
     gather: dict[str, object] = {"intent": "Gather", "collect": {"keep": "fits", "screens": 3}}
-    result, computer, _ = await _judged(
+    result, computer, decisions = await _judged(
         lambda state, asked, _: dict.fromkeys(asked, 0.9), _plan(gather, gather), _Pages(*pages)
     )
     assert result["reason"] == "done" and computer.acted == []
+    assert len(decisions.requests) == 1
+
+
+async def test_what_blocks_a_done_step_is_looked_at_before_the_next_one_acts() -> None:
+    computer = _Pictured(PHONE)
+
+    def judge(state: Any, asked: Mapping[str, object], picture: bytes | None) -> Any:
+        if picture is not None:
+            return {**CALM, "done": 0.98 if state["step"] == "First" else 0.01, "blocked": 0.97}
+        if len(computer.reads) < 2:
+            return {**CALM, "verb": "other"}
+        if state["step"] == "First":
+            next_one = {"done2": 0.05, "risky2": 0.05, "target2": "c2", "verb2": "click"}
+            return {**CALM, "done": 0.96, **next_one}
+        return {**CALM, "verb": "click", "target": "c2"}
+
+    result, _, _ = await _judged(
+        judge, _plan(_step("First", "Loaded"), _step("Play", "Playing")), computer, sees=True
+    )
+    assert computer.acted == [] and result["stepsDone"] == 1
+
+
+TYPED: dict[str, object] = {
+    "intent": "Type the name",
+    "do": "type",
+    "on": "Name",
+    "input": "name",
+    "inputs": {"name": "Ada"},
+    "routine": True,
+}
+
+
+async def test_an_exact_text_typed_by_sight_is_done() -> None:
+    class Refuses(_Pictured):
+        async def batch(
+            self, window: str, actions: tuple[PilotAction, ...], side: int | None
+        ) -> PilotActionResult:
+            done = await super().batch(window, actions, side)
+            if len(self.batches) == 1:
+                return PilotActionResult(False, PilotScreen(""), "Not shown.")
+            return done
+
+    result, computer, _ = await _judged(
+        lambda *_: {**SEEN, "verb": "type", "input": "name"}, _plan(TYPED), Refuses(""), sees=True
+    )
+    assert result["reason"] == "done" and result["stepsDone"] == 1
+    assert [action.step["do"] for action in computer.acted[1:]] == ["click", "type"]
+
+
+async def test_a_press_that_only_leads_up_to_an_exact_step_takes_no_later_step_along() -> None:
+    tree = 'e1 View\ne2 EditText "Full name" at 30,70\ne3 Button "Next" at 40,110'
+    computer = _Script(PilotActionResult(False, PilotScreen(tree), "Not shown."), tree=tree)
+    ahead = {"target2": "c3", "verb2": "click", "risky2": 0.01, "done2": 0.05}
+    await _judged(
+        lambda *_: (
+            {**CALM, "target": "c2", "verb": "click", **ahead}
+            if len(computer.batches) == 1
+            else {**CALM, "verb": "other"}
+        ),
+        _plan(TYPED, _step("Then Next", "Next page")),
+        computer,
+    )
+    assert len(computer.batches[1]) == 1
+
+
+async def test_a_key_is_the_same_by_either_of_its_names() -> None:
+    computer = _Script(PilotActionResult(False, PilotScreen(PHONE), "Not shown."))
+    back = {"intent": "Go back", "do": "key", "keys": ["esc"], "see": "Details", "routine": True}
+    result, _, _ = await _judged(lambda *_: {**CALM, "verb": "go back"}, _plan(back), computer)
+    assert result["reason"] == "done" and len(computer.batches) == 2
+
+
+async def test_a_watched_plan_shortens_a_default_wait_to_the_time_it_has() -> None:
+    computer = Computer(PHONE)
+    result = await PilotRunner(Authority(), computer, Decider(), _keep_going).run(
+        _plan(_tap("Play"), budget={"actions": 5, "seconds": 1})
+    )
+    assert result["reason"] == "done" and len(computer.acted) == 1
+
+
+async def test_nothing_is_sent_once_the_plans_time_is_up() -> None:
+    class Late(Authority):
+        async def check(
+            self, requests: tuple[tuple[str, Mapping[str, object]], ...]
+        ) -> tuple[PilotPermission, ...]:
+            await asyncio.sleep(1.01)
+            return await super().check(requests)
+
+    computer = Computer()
+    result = await PilotRunner(Late(), computer, Decider()).run(
+        _plan(_point(10), budget={"actions": 5, "seconds": 1})
+    )
+    assert result["reason"] == "budget" and computer.acted == []
+
+
+@pytest.mark.parametrize("steered", [False, True])
+async def test_a_long_watched_wait_takes_its_time_and_can_be_stopped(
+    monkeypatch: pytest.MonkeyPatch, steered: bool
+) -> None:
+    monkeypatch.setattr(pilot, "_MAX_BATCH_WAIT_MS", 50)
+    monkeypatch.setattr(pilot, "_WAIT_SLICE_SECONDS", 0.05)
+    authority = Authority(interruptions=[None, "steered"] if steered else [])
+    started = time.monotonic()
+    result = await PilotRunner(authority, Computer(), Decider(), _keep_going).run(
+        _plan({"intent": "Wait", "do": "wait", "ms": 300, "routine": True})
+    )
+    assert result["reason"] == ("steered" if steered else "done")
+    assert (time.monotonic() - started >= 0.3) is not steered
+
+
+async def test_a_text_drawn_on_one_line_is_not_typed_again() -> None:
+    class Field(Computer):
+        async def batch(
+            self, window: str, actions: tuple[PilotAction, ...], side: int | None
+        ) -> PilotActionResult:
+            self.screen = PilotScreen('e1 EditText "First line Second line" [focused] at 10,20')
+            return await super().batch(window, actions, side)
+
+    _, computer, _ = await _judged(
+        lambda *_: {**CALM, "target": "c1", "verb": "type", "input": "note"},
+        _plan(_step("Fill notes", "Both", inputs={"note": "First line\nSecond line"})),
+        Field('e1 EditText "Notes" at 10,20'),
+    )
+    assert len(computer.acted) == 1
+
+
+async def test_a_screen_that_reads_nothing_out_is_not_typed_into_twice() -> None:
+    _, computer, _ = await _judged(
+        lambda state, asked, picture: (
+            {**SEEN, "verb": "type", "input": "name"} if picture else {**CALM, "verb": "other"}
+        ),
+        _plan(_step("Fill name", "Name filled", inputs={"name": "Ada"})),
+        _Pictured("e1 View [focused] at 10,20"),
+        sees=True,
+    )
+    assert [action.step["do"] for action in computer.acted] == ["click", "type"]

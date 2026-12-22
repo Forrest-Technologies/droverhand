@@ -807,7 +807,7 @@ class CompanionJobRouter(
             } catch (refused: ConnectorRefusedException) {
                 if (!refused.passing || nowMs() >= until) throw refused
             }
-            sleep(LOOK_AGAIN_MS)
+            sleep(minOf(LOOK_AGAIN_MS, until - nowMs()))
         }
     }
 

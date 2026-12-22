@@ -17,6 +17,7 @@ CUT = "[cut]"
 _ELEMENT = re.compile(r"^\s*(?:-\s+)?(?:\[([^\]\r\n]{1,120})\]|(e[0-9]{1,12})(?=\s|$))\s*(.*)$")
 _LABEL_SHAPE = re.compile(r"\[(c[0-9]+|none)\]", re.IGNORECASE)
 _POINT = re.compile(r"\s+at\s+-?[0-9]{1,5},-?[0-9]{1,5}\s*$")
+_FLAGS = re.compile(r"\[[^\]]*\]\s*$")
 _CUT_LINE = "(The rest of the tree was left out.)"
 _NAME_LINE = "Name an element by the number"
 
@@ -76,6 +77,14 @@ def label_screen(tree: str) -> LabelledScreen:
 
 def names_elements(tree: str) -> bool:
     return any(_ELEMENT.match(line) for line in tree.splitlines())
+
+
+def reads_out(tree: str) -> bool:
+    """Whether any element says more than what kind it is."""
+    return any(
+        found is not None and len(_FLAGS.sub("", _words(found.group(3))).split()) > 1
+        for found in map(_ELEMENT.match, tree.splitlines())
+    )
 
 
 def screen_words(tree: str) -> list[str]:

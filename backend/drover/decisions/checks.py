@@ -42,7 +42,9 @@ async def reserve(
         count = usage.get("judged_checks", 0)
         if (
             (not pilot and count >= limit.judged)
-            or limit.unmetered_exhausted(usage)
+            or limit.unmetered_exhausted(
+                {**usage, "unmetered_decisions": usage.get("unmetered_decisions", 0) + requests - 1}
+            )
             or usage.get("input_tokens", 0) + usage.get("output_tokens", 0) >= limit.tokens
         ):
             return None

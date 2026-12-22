@@ -98,6 +98,8 @@ Older extensions can still run individual browser commands.
 4. It takes the step's `recovery`, once.
 5. It ends the plan `stuck`.
 
+A press that only leads up to an exact step takes no later step along in its batch.
+
 A press is not repeated on a screen that has not changed until the screen was looked at again.
 
 ## A batch on the device
@@ -135,7 +137,7 @@ For each screen, the pilot reads the tree and sends the decision model one reque
 - at or below 0.25, it is dropped;
 - in between, or left unanswered, it goes into `unsure`, which is what is left for the bot's model to judge.
 
-Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The next screen is fetched while the lines of the last one are being judged. A line that only moved is not asked about again. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept and unsure together. When the lines still being judged could reach that number, they are waited for before another scroll. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
+Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The next screen is fetched while the lines of the last one are being judged. A line that only moved is not asked about again. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept and unsure together, counted over the whole plan. When the lines still being judged could reach that number, they are waited for before another scroll. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
 
 The tool result carries `collected` and `unsure` as lists of lines, labelled as text from the screen. The decision model wrote none of it: it only chose which of the window's own lines go back ([ADR 0052](../adr/0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md)). A collecting step has no `do`, is never sent ahead in a batch, and acts on nothing but the scroll.
 
@@ -223,7 +225,7 @@ The fast lane resolves the watcher connection on its first background check. Eve
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
 - **stop**, which ends the plan `needs_planner`.
 
-The fast lane keeps working while the watcher thinks. A guidance-only correction goes into the next decision request, including a request to judge lines during collection. A replacement invalidates choices made for the previous steps. A stop prevents new dispatches once the server sees it, including when it arrives while grants or rules are being checked. Supervised exact batches are limited to four moves and five seconds of declared waits and gestures. The device may finish a batch already sent, subject to its own stop and pause checks. A correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
+The fast lane keeps working while the watcher thinks. A guidance-only correction goes into the next decision request, including a request to judge lines during collection. A replacement invalidates choices made for the previous steps. A stop prevents new dispatches once the server sees it, including when it arrives while grants or rules are being checked. Supervised exact batches are limited to four moves and five seconds of declared waits and gestures. A longer plain wait is spent on the server, a second at a time, so that a message or a stop ends it. The device may finish a batch already sent, subject to its own stop and pause checks. A correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
 
 ## What it costs and what bounds it
 

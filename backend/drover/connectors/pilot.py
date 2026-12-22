@@ -31,6 +31,7 @@ from drover.connectors.pilot_screen import (
     PilotCandidate,
     label_screen,
     names_elements,
+    reads_out,
     screen_words,
 )
 from drover.connectors.pilot_watcher import (
@@ -71,6 +72,7 @@ _MAX_MOVES_BEFORE_REVIEW = 4
 _MAX_STEP_ACTIONS = 12
 _PRESSES = frozenset({"click", "type", "key", "touch"})
 _MAX_REPEATS = 3
+_WAIT_SLICE_SECONDS = 1.0
 _MAX_GUESSES = 3
 _MAX_RECENT = 8
 _REREAD_SECONDS = 0.4
@@ -443,7 +445,10 @@ class PilotRunner:
             _MAX_BATCH_WAIT_MS
         ):
             # The watcher could not stop a wait this long, so nothing sends it unseen.
-            flight.judged = flight.index
+            if step.move.action == "wait" and not _watches(_exact_action(step).step):
+                await self._wait_out(plan, flight, step)
+            else:
+                flight.judged = flight.index
         elif step.routine:
             raise _Ended("budget")
         else:
@@ -495,8 +500,10 @@ class PilotRunner:
                 and any(_uses_point(sent.step) for _, sent in run)
             ):
                 break
-            milliseconds -= _action_longest_ms(action.step)
-            if (supervised or run) and milliseconds < 0:
+            longest = _action_longest_ms(action.step)
+            milliseconds -= longest
+            # The first one waits no longer than the plan has left, which `_send` sees to.
+            if milliseconds < 0 and (run or supervised and longest > _MAX_BATCH_WAIT_MS):
                 break
             run.append((step, action))
         return tuple(run)
@@ -547,6 +554,23 @@ class PilotRunner:
             flight.judged = flight.index
             flight.recent.append(_bound(f"{flight.step.id}: not done: {result.note or 'refused'}"))
         self._start_watching(plan, flight)
+
+    async def _wait_out(self, plan: PilotPlan, flight: _Flight, step: PilotStep) -> None:
+        """Wait here for as long as the step says, a second at a time, so that it can be stopped."""
+        version = flight.version
+        until = time.monotonic() + _motion_ms(_exact_action(step).step) / 1000
+        while (left := until - time.monotonic()) > 0:
+            if (interrupted := await self._authority.interrupted()) is not None:
+                raise _Ended(interrupted)
+            self._take_correction(flight)
+            if flight.version != version:
+                return
+            if (seconds := _seconds_left(plan, flight)) <= 0:
+                raise _Ended("budget")
+            await asyncio.sleep(min(left, seconds, _WAIT_SLICE_SECONDS))
+        flight.fresh = False
+        flight.note(_said(step))
+        flight.complete(1)
 
     async def _review_exact(self, plan: PilotPlan, flight: _Flight, step: PilotStep) -> None:
         """An exact step nobody vouched for: ask once whether it is routine, then send it as it is."""
@@ -623,8 +647,13 @@ class PilotRunner:
         }
 
         def typed_before(tree: str) -> bool:
-            # A screen with no names cannot show that the text is missing.
-            return any(text in tree or not names_elements(tree) for text in texts & typed)
+            shown = " ".join(tree.split())
+            # A screen that reads nothing out cannot show that the text is missing. A long text is
+            # cut on the screen, and its line breaks are drawn as spaces.
+            return any(
+                " ".join(text.split())[:60] in shown or not reads_out(tree)
+                for text in texts & typed
+            )
 
         if flight.repeats >= _MAX_REPEATS or typed_before(screen.tree):
             await self._unsure(flight, "The same action changed nothing.")
@@ -641,7 +670,9 @@ class PilotRunner:
             raise _Ended("budget")
         at, step = flight.index, flight.step
         ahead: list[PilotAhead] = []
-        for item in tick.ahead[: min(room - 1, _MAX_AHEAD)]:
+        # What only leads up to an exact step leaves it to be done before any step after it.
+        carried = step.expect is not None or _carries_out(action, step)
+        for item in tick.ahead[: min(room - 1, _MAX_AHEAD)] if carried else ():
             if at + item.offset in flight.sent_ahead or not flight.queues:
                 break
             ahead.append(item)
@@ -675,7 +706,7 @@ class PilotRunner:
                 return
         if flight.recovering:
             flight.recovering = step.recovery_expect is not None
-        elif step.expect is None and _carries_out(action, step):
+        elif step.expect is None and _carries_out((action, *action.followups)[-1], step):
             flight.complete(1)
         self._start_watching(plan, flight)
 
@@ -722,6 +753,10 @@ class PilotRunner:
         self, plan: PilotPlan, flight: _Flight, step: PilotStep, collect: PilotCollect
     ) -> None:
         """Scroll through the list while the lines already read are judged."""
+        if len(flight.collected) + len(flight.unsure) >= _MAX_COLLECTED:
+            flight.note(f"{step.id}: the result is full")
+            flight.complete(1)
+            return
 
         async def judge(lines: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
             try:
@@ -903,7 +938,11 @@ class PilotRunner:
         self._take_correction(flight)
         if flight.version != version:
             return None
-        left = (_seconds_left(plan, flight) + _GATE_QUICK_SECONDS) * 1000
+        left = _seconds_left(plan, flight) * 1000
+        if left <= 0:
+            raise _Ended("budget")
+        # The wait was cut to what was left before the gate was asked, which took a moment too.
+        left += _GATE_QUICK_SECONDS * 1000
         sending = _in_time(actions[:allowed], left)
         if not sending:
             raise _Ended("budget")
@@ -1881,7 +1920,9 @@ class _SystemOneDecider:
         minimum = plan.minimum_confidence
         done = probability(answers.get("done"))
         if done is not None and done >= max(_DONE_FLOOR, minimum):
-            return PilotTick(1)
+            # What is in the way of a step that is done is in the way of the next one.
+            trouble = _trouble(answers)
+            return PilotTick(1, trouble=trouble, look=trouble is not None)
         trouble = _trouble(answers)
         if trouble is not None:
             return PilotTick(trouble=trouble)
@@ -2179,6 +2220,14 @@ def _hand_drawn(step: PilotStep) -> bool:
 _OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
 
 
+_KEY_NAMES = {"esc": "escape", "return": "enter", "control": "ctrl"}
+
+
+def _keys(step: Mapping[str, object]) -> list[str]:
+    names = [str(key).casefold() for key in cast(list[object], step.get("keys") or [])]
+    return [_KEY_NAMES.get(name, name) for name in names]
+
+
 def _carries_out(action: PilotAction, step: PilotStep) -> bool:
     """Whether a judged action did what the exact step said, and not only led up to it."""
     asked, did = _exact_action(step).step, action.step
@@ -2190,8 +2239,10 @@ def _carries_out(action: PilotAction, step: PilotStep) -> bool:
         return did.get("do") == "scroll" and did.get("direction") == way
     if (asked.get("button") or "left") != (did.get("button") or "left"):
         return False
-    return bool(asked.get("twice")) == bool(did.get("twice")) and all(
-        asked.get(name) == did.get(name) for name in ("do", "keys", "text", "direction")
+    return (
+        bool(asked.get("twice")) == bool(did.get("twice"))
+        and all(asked.get(name) == did.get(name) for name in ("do", "text", "direction"))
+        and _keys(asked) == _keys(did)
     )
 
 
