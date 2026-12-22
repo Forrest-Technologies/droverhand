@@ -40,14 +40,15 @@ test('DroverSocket and DroverVoice export every method and event JS binds', () =
         'closeSpeaker',
         'openMicrophone',
         'closeMicrophone',
-        'showStill',
-        'showStalled',
-        'showLive',
     ]) {
+        assert.match(voiceModule, new RegExp(`@ReactMethod\\s+fun ${method}\\(`), `DroverVoice.${method}`)
+    }
+    // React Native rejects the entire module at startup if a synchronous method returns void.
+    for (const method of ['showStill', 'showStalled', 'showLive']) {
         assert.match(
             voiceModule,
-            new RegExp(`@ReactMethod(?:\\(isBlockingSynchronousMethod = true\\))?\\s+fun ${method}\\(`),
-            `DroverVoice.${method}`,
+            new RegExp(`@ReactMethod\\(isBlockingSynchronousMethod = true\\)\\s+fun ${method}\\([^)]*\\): Boolean`),
+            `DroverVoice.${method} must return a synchronous Boolean`,
         )
     }
     const voiceTs = readSrc('call/androidVoice.ts')
