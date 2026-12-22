@@ -32,6 +32,8 @@ object ConnectorLimits {
 class ConnectorRefusedException(
     message: String,
     val reason: String? = null,
+    /** True while one window gives way to the next: the same request may be answered in a moment. */
+    val passing: Boolean = false,
 ) : Exception(message)
 
 class ConnectorRemovedException(

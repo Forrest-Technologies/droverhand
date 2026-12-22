@@ -14,7 +14,7 @@ from drover.worker.ledger import append
 
 
 async def reserve(
-    service: Decisions, model: asyncpg.Record, *, pilot: bool = False
+    service: Decisions, model: asyncpg.Record, *, pilot: bool = False, requests: int = 1
 ) -> tuple[str, str] | None:
     claim = service.claim
     if not claim:
@@ -55,9 +55,10 @@ async def reserve(
         # Each in-flight decision remains unmetered until the provider reports usage.
         await work.connection.execute(
             """UPDATE runs SET usage=usage||jsonb_build_object(
-                'unmetered_decisions',coalesce((usage->>'unmetered_decisions')::int,0)+1)
+                'unmetered_decisions',coalesce((usage->>'unmetered_decisions')::int,0)+$2::int)
                 WHERE id=$1""",
             claim.run,
+            requests,
         )
         if pilot:
             await work.commit()
@@ -115,6 +116,8 @@ async def record(
     elapsed_ms: int,
     scores: dict[UUID, float | None],
     raw: dict[UUID, float | None],
+    *,
+    metered: int = 1,
 ) -> None:
     claim = service.claim
     if not claim:
@@ -127,7 +130,7 @@ async def record(
             await work.connection.execute(
                 """WITH charged AS (
                     UPDATE runs SET usage=usage||jsonb_build_object(
-                       'unmetered_decisions',greatest(0,(usage->>'unmetered_decisions')::int-CASE WHEN $7>0 THEN 1 ELSE 0 END),
+                       'unmetered_decisions',greatest(0,(usage->>'unmetered_decisions')::int-CASE WHEN $7>0 THEN $10::int ELSE 0 END),
                        'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$7::bigint,
                        'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($8::numeric,0))
                     WHERE id=$3 RETURNING id)
@@ -144,6 +147,7 @@ async def record(
                 tokens,
                 cost,
                 claim.user,
+                metered,
             )
             step = await work.connection.fetchval(
                 "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run

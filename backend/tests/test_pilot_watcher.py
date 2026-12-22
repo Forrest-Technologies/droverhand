@@ -14,13 +14,13 @@ from typing import Any, Self
 
 import asyncpg
 import pytest
+from pilot_doubles import Authority, Computer, Decider
 from test_connectors_postgres import _seed
 
 from drover.agents.summary import SummaryAnswer
 from drover.connectors import pilot_watcher
 from drover.connectors.pilot import (
     PilotAction,
-    PilotActionResult,
     PilotPermission,
     PilotRunner,
     PilotScreen,
@@ -41,53 +41,38 @@ from drover.policy import DEFAULT
 from drover.worker.ledger import Claim
 
 
-class _Authority:
+class _Authority(Authority):
     def __init__(self, before_act: Callable[[], None] | None = None) -> None:
+        super().__init__()
         self.before_act = before_act
+        self.gated = 0
 
-    async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
-        del arguments
-        if tool != "local.look" and self.before_act is not None:
+    async def check(
+        self, requests: tuple[tuple[str, Mapping[str, object]], ...]
+    ) -> tuple[PilotPermission, ...]:
+        acts = any(tool != "local.look" for tool, _ in requests)
+        self.gated += acts
+        if acts and self.before_act is not None:
             self.before_act()
-        return "allow"
-
-    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
-        del actions
-        return "allow"
+        return await super().check(requests)
 
     async def interrupted(self) -> str | None:
         # A read of the run's state, which yields to the loop as the database round trip does.
-        await asyncio.sleep(0)
+        for _ in range(3):
+            await asyncio.sleep(0)
         return None
 
 
-class _Transport:
+class _Transport(Computer):
     def __init__(self) -> None:
-        self.acted: list[PilotAction] = []
-        self.batches: list[tuple[PilotAction, ...]] = []
-        self.reads = 0
-
-    # Each call yields to the loop once, as a real round trip to the computer does.
-    async def read(self, window: str) -> PilotScreen:
-        await asyncio.sleep(0)
-        self.reads += 1
-        return PilotScreen(f"[c1] button Send {self.reads}")
-
-    async def act(self, window: str, action: PilotAction) -> PilotActionResult:
-        await asyncio.sleep(0)
-        self.acted.append(action)
-        return PilotActionResult(True, PilotScreen("[c1] button Send"), ran=1)
-
-    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
-        self.batches.append(actions)
-        self.acted.extend(actions)
-        return PilotActionResult(True, PilotScreen("[c1] button Send"), ran=len(actions))
+        super().__init__("[c1] button Send")
 
 
-class _Decider:
+class _Decider(Decider):
     """Clicks c1 for every step and calls each step done; records the guidance it was given."""
 
     def __init__(self, done: Callable[[PilotStep], bool] | None = None) -> None:
+        super().__init__()
         self.done = done or (lambda step: True)
         self.guidance: str | None = None
         self.chosen: list[tuple[str, str | None]] = []
@@ -95,24 +80,14 @@ class _Decider:
     def guide(self, guidance: str | None) -> None:
         self.guidance = guidance
 
-    async def review(
-        self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
-    ) -> bool:
-        return True
-
     async def choose(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, offered: frozenset[str]
+        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen
     ) -> PilotAction | None:
         self.chosen.append((step.intent, self.guidance))
-        return PilotAction("local.click", {"do": "click", "element": "c1"})
+        return PilotAction("local.click", {"do": "click", "element": "c1", "for": step.id})
 
     async def complete(self, plan: PilotPlan, step: PilotStep, screen: PilotScreen) -> bool:
         return self.done(step)
-
-    async def collect(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, collect: PilotCollect
-    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        return (), ()
 
 
 def _plan(*steps: dict[str, object]) -> PilotPlan:
@@ -353,7 +328,7 @@ async def test_replaced_exact_steps_are_not_sent_from_a_snapshot_made_before_the
         transport=transport,
     )
     assert outcome["reason"] == "done"
-    assert transport.batches == []
+    assert len(transport.batches) == 2
     assert all(action.step.get("on") is None for action in transport.acted)
 
 
@@ -366,17 +341,10 @@ async def test_a_watcher_that_fails_changes_nothing() -> None:
 
 
 class _BatchRaceAuthority(_Authority):
-    def __init__(self, before_batch: Callable[[], None]) -> None:
-        super().__init__()
-        self.before_batch = before_batch
-        self.batch_checks = 0
+    """The watcher answers while the second batch is being gated."""
 
-    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
-        del actions
-        self.batch_checks += 1
-        if self.batch_checks == 2:
-            self.before_batch()
-        return "allow"
+    def __init__(self, before_batch: Callable[[], None]) -> None:
+        super().__init__(lambda: before_batch() if self.gated == 2 else None)
 
 
 async def test_a_correction_during_batch_gate_invalidates_the_prebuilt_exact_batch() -> None:
@@ -419,9 +387,10 @@ async def test_a_correction_during_batch_gate_invalidates_the_prebuilt_exact_bat
     )
     assert outcome["reason"] == "done"
     assert outcome["stepsDone"] == 3
-    assert authority.batch_checks == 2
+    # The first batch, the one the correction dropped, and the corrected step.
+    assert authority.gated == 3
     sent = [action.step.get("on") for batch in transport.batches for action in batch]
-    assert sent == ["First", "Second"]
+    assert sent == ["First", "Second", None]
     assert not any(action.step.get("on") in {"Third", "Fourth"} for action in transport.acted)
 
 
@@ -468,12 +437,11 @@ async def test_a_stop_arriving_with_the_next_decision_prevents_its_action() -> N
             plan: PilotPlan,
             step: PilotStep,
             screen: PilotScreen,
-            offered: frozenset[str],
         ) -> PilotAction | None:
             self.choices += 1
             if self.choices == 2 and not answer.done():
                 answer.set_result(PilotCorrection("stop", "Use another account."))
-            return await super().choose(plan, step, screen, offered)
+            return await super().choose(plan, step, screen)
 
     async def watch(state: PilotWatchState) -> PilotCorrection | None:
         return await answer
@@ -504,12 +472,11 @@ async def test_guidance_arriving_with_a_decision_is_used_on_the_next_decision() 
             plan: PilotPlan,
             step: PilotStep,
             screen: PilotScreen,
-            offered: frozenset[str],
         ) -> PilotAction | None:
             self.choices += 1
             if self.choices == 2 and not answer.done():
                 answer.set_result(PilotCorrection("correct", "Use the secondary button."))
-            return await super().choose(plan, step, screen, offered)
+            return await super().choose(plan, step, screen)
 
     async def watch(state: PilotWatchState) -> PilotCorrection | None:
         return await answer
@@ -543,10 +510,10 @@ async def test_a_stop_during_a_collecting_scroll_prevents_the_scroll() -> None:
             self,
             plan: PilotPlan,
             step: PilotStep,
-            screen: PilotScreen,
+            lines: tuple[str, ...],
             collect: PilotCollect,
         ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-            del plan, step, screen, collect
+            del plan, step, lines, collect
             answer.set_result(PilotCorrection("stop", "That is enough."))
             return ("one",), ()
 

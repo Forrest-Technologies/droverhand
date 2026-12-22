@@ -1,5 +1,6 @@
 """Bounded System One transport. A snapshot may be used only outside tenant transactions."""
 
+import asyncio
 import base64
 import json
 import math
@@ -16,7 +17,7 @@ from drover.providers.transport import OutboundBlockedError, SecureTransport
 
 MAX_QUESTIONS_PER_REQUEST = 64
 """How many questions one request takes (SystemOneKinds.MaxQuestionsPerRequest); more go out as
-several requests, one after another, answered as one."""
+several requests at the same time, answered as one."""
 MAX_ANSWER_BYTES = 1024 * 1024
 """The most bytes one answer may hold (SystemOneProvider.MaxAnswerBytes)."""
 MAX_PICTURE_BYTES = 4 * 1024 * 1024
@@ -109,10 +110,17 @@ def _blocked(error: BaseException) -> OutboundBlockedError | None:
     return None
 
 
+def _unsent(error: BaseException) -> Failure:
+    blocked = _blocked(error)
+    return Failure("unreachable") if blocked is None else Failure("rejected", str(blocked))
+
+
 @dataclass(frozen=True, slots=True)
 class DecisionAnswer:
     answers: dict[str, object]
     input_tokens: int
+    metered: int = 0
+    """How many of the requests it took said what they used."""
 
 
 def _picture_format(picture: bytes) -> Literal["png", "jpg"] | None:
@@ -159,12 +167,30 @@ class Client:
     ) -> dict[str, object]:
         return (await self.ask_metered(state, questions, picture=picture)).answers
 
+    def connect(self, timeout_seconds: float = 15) -> SecureTransport:
+        """A connection to this provider, for a caller that asks often enough to keep one open."""
+        try:
+            return SecureTransport(
+                urlsplit(self.target())._replace(path="").geturl(),
+                allow_private_network=self.private,
+                timeout_seconds=timeout_seconds,
+                max_json_bytes=8 * 1024 * 1024,
+            )
+        except (OSError, ValueError) as error:
+            raise _unsent(error) from error
+
+    @staticmethod
+    def requests(questions: int) -> int:
+        """How many requests this many questions take."""
+        return -(-questions // MAX_QUESTIONS_PER_REQUEST)
+
     async def ask_metered(
         self,
         state: dict[str, str],
         questions: list[dict[str, object]],
         *,
         picture: bytes | None = None,
+        transport: SecureTransport | None = None,
     ) -> DecisionAnswer:
         if not questions:
             raise Failure("rejected")
@@ -201,37 +227,60 @@ class Client:
             else:
                 request_state["picture"] = "picture 1"
                 assets["images"] = [encoded]
-        answers: dict[str, object] = {}
-        input_tokens = 0
-        # SystemOneClient.Decide: one request per batch, numbered across the whole list, and
-        # every request carries the whole state.
-        for first in range(0, len(questions), MAX_QUESTIONS_PER_REQUEST):
-            batch = {
+        # One request per batch, numbered across the whole list, each carrying the whole state.
+        batches = [
+            {
                 f"q{first + index}": item
                 for index, item in enumerate(
                     questions[first : first + MAX_QUESTIONS_PER_REQUEST], 1
                 )
             }
-            body = {"model": self.model, "state": request_state, "questions": batch, **assets}
-            read, tokens = await self._send(headers, body)
-            answers.update((name, read[name]) for name in batch if name in read)
-            input_tokens += tokens
-        return DecisionAnswer(answers, input_tokens)
+            for first in range(0, len(questions), MAX_QUESTIONS_PER_REQUEST)
+        ]
+        if transport is None:
+            async with self.connect() as opened:
+                read = await self._send_all(opened, headers, batches, request_state, assets)
+        else:
+            read = await self._send_all(transport, headers, batches, request_state, assets)
+        answers: dict[str, object] = {}
+        for batch, (answered, _) in zip(batches, read, strict=True):
+            answers.update((name, answered[name]) for name in batch if name in answered)
+        return DecisionAnswer(
+            answers, sum(tokens for _, tokens in read), sum(tokens > 0 for _, tokens in read)
+        )
+
+    async def _send_all(
+        self,
+        transport: SecureTransport,
+        headers: dict[str, str],
+        batches: list[dict[str, dict[str, object]]],
+        state: dict[str, str],
+        assets: dict[str, object],
+    ) -> list[tuple[dict[str, object], int]]:
+        sending = [
+            asyncio.ensure_future(
+                self._send(
+                    transport,
+                    headers,
+                    {"model": self.model, "state": state, "questions": batch, **assets},
+                )
+            )
+            for batch in batches
+        ]
+        try:
+            return await asyncio.gather(*sending)
+        finally:
+            # One failed batch fails them all, so none is left running on a closed connection.
+            for request in sending:
+                request.cancel()
+            await asyncio.gather(*sending, return_exceptions=True)
 
     async def _send(
-        self, headers: dict[str, str], body: dict[str, object]
+        self, transport: SecureTransport, headers: dict[str, str], body: dict[str, object]
     ) -> tuple[dict[str, object], int]:
-        url = urlsplit(self.target())
+        path = urlsplit(self.target()).path or "/"
         try:
-            async with (
-                SecureTransport(
-                    url._replace(path="").geturl(),
-                    allow_private_network=self.private,
-                    timeout_seconds=15,
-                    max_json_bytes=8 * 1024 * 1024,
-                ) as transport,
-                transport.stream("POST", url.path or "/", headers=headers, body=body) as response,
-            ):
+            async with transport.stream("POST", path, headers=headers, body=body) as response:
                 if not 200 <= response.status < 300:
                     failure = from_status(response.status)
                     raise Failure(failure.kind, failure.message)
@@ -243,10 +292,7 @@ class Client:
                         raise Failure("rejected", _TOO_LARGE)
                     raw += chunk
         except (OSError, aiohttp.ClientError, ValueError) as error:
-            blocked = _blocked(error)
-            if blocked is not None:
-                raise Failure("rejected", str(blocked)) from None
-            raise Failure("unreachable") from error
+            raise _unsent(error) from error
         try:
             value = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError):

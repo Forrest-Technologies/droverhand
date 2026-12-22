@@ -14,6 +14,10 @@ _DESKTOP_ID: Final = re.compile(r"^(?:-\s*)?\[([0-9]{1,6})\]")
 _PHONE_ID: Final = re.compile(r"\[(e[0-9]{1,6})\](?:\s+at\s+[0-9]{1,5},[0-9]{1,5})?$")
 
 
+_CONTROL: Final = re.compile(r'^[A-Za-z][\w.$-]* ".*"$')
+"""A control by its kind and whole name, which only that kind with that name fits."""
+
+
 class ScreenTreeText:
     def __init__(self, lines: tuple[tuple[str, str | None], ...]) -> None:
         self._lines = lines
@@ -44,10 +48,13 @@ class ScreenTreeText:
 
     def element(self, text: str) -> tuple[str | None, bool]:
         folded = text.casefold()
+        control = _CONTROL.match(text) is not None
         fits = [
             (words, element)
             for words, element in self._lines
-            if element is not None and folded in words.casefold()
+            if element is not None
+            and folded in words.casefold()
+            and (not control or _is_control(words, text))
         ]
         if len(fits) > 1:
             whole = [fit for fit in fits if _whole_words(fit[0], text)]
@@ -62,6 +69,15 @@ class ScreenTreeText:
         if len(fits) == 1:
             return fits[0][1], False
         return None, True
+
+
+def _is_control(words: str, control: str) -> bool:
+    rest = words[len(control) :]
+    return (
+        words.casefold().startswith(control.casefold())
+        and (not rest or rest[0].isspace())
+        and '"' not in rest
+    )
 
 
 def _whole_words(words: str, text: str) -> bool:

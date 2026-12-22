@@ -1,6 +1,8 @@
 """One decision connection per tenant. Never reuse credentials across endpoint changes."""
 
+import asyncio
 import json
+import logging
 import re
 from decimal import Decimal
 from uuid import UUID
@@ -13,9 +15,13 @@ from drover.decisions.client import KINDS, Client, Failure, test_connection
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
-from drover.providers.transport import _validate_base_url
+from drover.providers.transport import SecureTransport, _validate_base_url
 from drover.vault import Vault
 from drover.worker.ledger import Claim
+
+_LOG = logging.getLogger(__name__)
+_PILOT_TIMEOUT_SECONDS = 10
+"""A fast plan would rather end than wait longer than this for one answer."""
 
 
 class Key(BaseModel):
@@ -59,6 +65,10 @@ class Decisions:
             if policy.values["DecisionModelKinds"] == "All"
             or k in policy.values["AllowedDecisionModelKinds"].split(", ")
         }
+        # A fast plan asks many times a minute: its connection stays open, and what each answer
+        # used is written while the plan goes on.
+        self._open: dict[tuple[str, bool], SecureTransport] = {}
+        self._recording: set[asyncio.Task[None]] = set()
 
     def view(self, row: asyncpg.Record) -> dict[str, object]:
         kind = self.offered.get(row["kind"])
@@ -247,12 +257,60 @@ class Decisions:
     ) -> dict[str, object]:
         from drover.decisions.checks import record, reserve
 
+        await self._recorded()
         model, client = snapshot
-        if self.claim is None or await reserve(self, model, pilot=True) is None:
+        if (
+            self.claim is None
+            or await reserve(self, model, pilot=True, requests=client.requests(len(questions)))
+            is None
+        ):
             raise Failure("pilot inference unavailable")
-        answer = await client.ask_metered(state, questions, picture=picture)
-        await record(self, (), "pilot", None, model, answer.input_tokens, 0, {}, {})
+        answer = await client.ask_metered(
+            state, questions, picture=picture, transport=self._transport(client)
+        )
+        recording = asyncio.create_task(
+            record(
+                self,
+                (),
+                "pilot",
+                None,
+                model,
+                answer.input_tokens,
+                0,
+                {},
+                {},
+                metered=answer.metered,
+            )
+        )
+        self._recording.add(recording)
         return answer.answers
+
+    def _transport(self, client: Client) -> SecureTransport:
+        key = (client.target(), client.private)
+        if key not in self._open:
+            self._open[key] = client.connect(_PILOT_TIMEOUT_SECONDS)
+        return self._open[key]
+
+    async def _recorded(self) -> None:
+        """Wait for the usage of earlier answers, so the run's limits are read as they stand."""
+        if not self._recording:
+            return
+        # `wait` leaves the writes running when this wait is cancelled: they are still owed.
+        done, _ = await asyncio.wait(self._recording)
+        self._recording -= done
+        for recording in done:
+            recording.result()
+
+    async def close(self) -> None:
+        try:
+            await self._recorded()
+        except Exception as error:  # noqa: BLE001 - the plan is over; its result still counts.
+            # `reserve` already counted the request as unmetered, so a limit still sees it.
+            _LOG.warning("A fast plan's last usage was not recorded: %s", type(error).__name__)
+        finally:
+            for transport in self._open.values():
+                await transport.aclose()
+            self._open.clear()
 
     async def test(self) -> dict[str, object]:
         snapshot = await self.snapshot(test=True)

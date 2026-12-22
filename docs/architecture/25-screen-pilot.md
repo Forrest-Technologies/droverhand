@@ -16,7 +16,7 @@ The split of work is fixed:
 
 `local.pilot` takes `window`, `goal` and `steps`, with optional `budget`, `guidance` and `minimumConfidence`.
 Guidance carries the planner's context, rules and conditionals for the whole flow. A minimum confidence raises
-the server's floors for confirming completion and selecting an action, target or input. A step has:
+the server's floors for confirming completion and selecting an action, target or input, and turns best guesses off. A step has:
 
 | Field | Meaning |
 | --- | --- |
@@ -80,29 +80,44 @@ Older extensions can still run individual browser commands.
 
 ## One tick
 
-`ScreenPilot` (`Drover.Engine`) runs the loop. No tenant scope is open while it waits for a computer or a model.
+`PilotRunner` (`backend/drover/connectors/pilot.py`) runs the loop. No tenant scope is open while it waits for a computer or a model.
 
-1. **Between ticks:** a message from the person, the budget, and the watcher's answer are checked.
-2. **Read:** one `screen.look` job, with both accessibility text and a screenshot when the provider and permissions allow it. `PilotScreen` relabels every element `c1`, `c2`, and on, so the decision model picks a label and never sees an id or a point. The id is taken only from where the computer writes it; text on the screen shaped like an id or a label names nothing.
-3. **Ask:** one request with all the questions about that read: is the step done, is the screen outside the plan, is something in the way, would the step do what cannot be undone, which element, which action, which input.
-4. **Decide in code:** a risky screen goes to the bot. A step that is done moves on without another read. A pick counts only when its probability reaches a floor and leads the next choice by a margin; `none` is never a pick.
-5. **Gate, then act:** the action asks the tool gate, then goes to the computer as one ordinary screen job.
+1. **Between ticks:** a message from the person, the budget, and the watcher's answer are checked. The message is looked for while the gate answers, not before it.
+2. **Read:** the screen the last action brought back is used. A read of its own is needed only at the start, after a wait, or when a picture is wanted. `pilot_screen.py` relabels every element `c1`, `c2`, and on, so the decision model picks a label and never sees an id or a point. The id is taken only from where the computer writes it; text on the screen shaped like an id or a label names nothing.
+3. **Ask:** one request with all the questions about that screen: is the step done, is the screen outside the plan, is something in the way, would the step do what cannot be undone, which element, which action, which input. The same request asks about the next steps, so confirming one step and picking the next is one answer.
+4. **Decide in code:** a risky action goes to the bot. Every step in a row that is done is counted at once. A pick counts only when its probability reaches a floor and leads the next choice by a margin; `none` is never a pick.
+5. **Gate, then act:** the action asks the tool gate, then goes to the computer as a batch that brings the next screen back.
 
-When the tree names no usable element (a game, a canvas, an app that draws its own controls), the tick is done **by sight**: one picture, and the decision model says whether the step's control is in it and where. Code clicks the middle of that place.
+**Words first, a picture only when it is needed.** A picture costs a capture, an upload and a slower answer. It is taken when nothing on the screen has a name (a game, a canvas, an app that draws its own controls), or when the words gave no sure pick. In the second case the words and the picture are asked about at the same time and the surer answer is used, but a warning from either one, that the step is risky or that something is in the way, counts before any pick. When the words say that the step is done and pick the next one while the picture warns, the next step is looked at by its own picture first.
+
+**When it is not sure.** The bot's model is slow, so the fast lane does what is cheap and harmless before it gives a step back, in this order:
+
+1. It looks at a picture, when the decision model reads pictures and it has not.
+2. The likeliest control is tried as a **best guess** when the step is not risky (below 0.25), the control has a name and nothing in it says that a press may last, and it leads the next choice. Only a click, a scroll, a wait or going back is ever guessed, never text, at most three times a step ([ADR 0060](../adr/0060-the-fast-lane-may-try-its-best-guess.md)).
+3. It waits 0.4 s and reads again, once. Most of these screens were still loading.
+4. It takes the step's `recovery`, once.
+5. It ends the plan `stuck`.
+
+A press is not repeated on a screen that has not changed until the screen was looked at again.
 
 ## A batch on the device
 
 A round trip to the server for every action is most of what made the first version slow, so actions travel in batches. One `screen_queue` job carries up to 24 steps. The computer runs them in order with no server between them, and answers once: how many ran, why it stopped (`done`, `timeout`, `ambiguous`, `refused`), and the screen as it is afterwards, as a tree or as a picture. `ScreenJobs` checks each step exactly as it checks the same action sent as its own job: the app's yes, pause, the session's holder, a password field, its limits. A refusal ends the batch there, and so does a lock read between steps, a failure, or 90 s in all, checked before each step. Whatever happens, the answer says how many steps ran, so the server never repeats one.
 
-A step may wait before it acts. `see` and `gone` are words the window's tree must show or must have lost; the computer reads the tree every 80 ms and acts the moment the condition holds. `on` names a control by its words, so the computer finds it on the screen it has now and never by an id from an older read. When the wait runs out, or the words name two controls, the batch stops and the rest of it is not run. A batch does not mix steps by picture point with steps that watch the tree, because a tree read drops the picture a point is placed by.
+A step may wait before it acts. `see` and `gone` are words the window's tree must show or must have lost; the computer reads the tree every 40 ms (a desktop every 80 ms) and acts the moment the condition holds. `on` names a control by its words, so the computer finds it on the screen it has now and never by an id from an older read. When the wait runs out, or the words name two controls, the batch stops and the rest of it is not run. A batch does not mix steps by picture point with steps that watch the tree, because a tree read drops the picture a point is placed by.
 
-Three things use it:
+**The answer comes as soon as the screen has answered.** Android changes a screen some time after the action returns, so a tree read at once is the old one. The batch carries `settleMs`, the most the computer may wait: 800 ms on a phone, 400 ms for a screen used by its picture, 250 ms on a desktop, nothing after a touch or a wait. The companion compares the tree with the one from before the action and answers when the words have changed and two reads in a row agree. Only an action that changes nothing costs the whole wait.
 
-- **Exact steps.** Consecutive steps with `do` go as one batch with no decision request. A step the computer could not do alone comes back to the decision model with the screen the batch returned. An exact step is counted done when the computer ran it; the decision model is not asked to confirm it. One with no `expect` that the computer could not run is never counted done until an action was taken on it, since nothing on the screen can show it.
+**A plan follows its app.** Android gives each activity and each dialog of an app a window of its own. When the plan's window is gone, or a window of the same app lies over it, the companion acts on the one in front (`PhoneWindows`), and checks that window's limits as any other. It never follows into another app. For the moment in which neither window has content, a read waits up to 500 ms and a step waits its `waitMs`. A control that is still sliding is found again by its kind, size and words; two that fit are refused, and so is a control in the same place that now says something else. When the first tap of a double tap changed what is under it, the second is not made. A gesture that failed after part of it was felt is answered `needs_person`, so nothing repeats it. Back is only pressed while the plan's app is in front.
+
+Four things use a batch:
+
+- **Exact steps.** Consecutive steps with `do` go as one batch with no decision request. A step the computer could not do alone comes back to the decision model with the screen the batch returned. An exact step is counted done when the computer ran it; the decision model is not asked to confirm it. One with no `expect` that the computer could not run is never counted done until an action of the same kind was taken on it, since nothing on the screen can show it: a wait or a scroll only leads up to a tap, and one tap is not a double tap. A drag, a pinch or a drawn touch without `expect` that the computer could not make ends the plan `stuck`.
 - **One trip per judged action.** A chosen action goes as a batch of one that also returns the screen, so a tick is one device trip and not a read and an action.
-- **Steps ahead.** The request that picks this step's action also asks about the next steps (`Ahead`). Those the decision model is confident are on the screen now (`AheadTarget`) and not risky ride in the same batch, named by their exact quoted name, which a control whose name only holds those words does not match, and given 800 ms to appear. An action sent ahead counts against its own step. A `commit` step is never in a batch.
+- **Steps ahead.** The request that picks this step's action also asks about the next three steps. Those the decision model is confident are on the screen now (0.80) and not risky ride in the same batch, named by their kind and their whole quoted name (`Button "Next"`), which no control of another kind or a longer name matches (a companion from before this change still takes `RadioButton "Next"` for it), and given 800 ms to appear. A control without a name, or whose name says that its press may last (send, save, remove, pay, confirm and the like, anywhere in it), is never sent ahead. An action sent ahead counts against its own step. A step sent ahead that is not confirmed gets one more look before it is done again. A `commit` step is never in a batch.
+- **Points.** The points of a plan are places in the picture the bot looked at. When the pilot's own reads replaced that picture on the computer, it is taken again at the size of an ordinary look (1,280 pixels) before the next point is used.
 
-A computer that knows `screen_queue` always answers with a stop word, even when it refused the whole batch. One that does not know the job refuses it whole and does none of it, so its answer has no stop word, and the fast lane goes back to one job per action for the rest of the plan.
+A computer that knows `screen_queue` always answers with a stop word, even when it refused the whole batch. One that does not know the job refuses it whole and does none of it, so its answer has no stop word, and the fast lane goes back to one job per action for the rest of the plan. An ordinary job that neither confirms nor refuses in words may have been done, so it ends the plan `needs_person` and is not sent again. Such a computer is never asked to hold or swipe.
 
 Touches are `IScreen.Touch`: up to five fingers, each a path of up to 16 points with a start time, a hold and a duration. A phone performs them as one gesture. A desktop screen refuses them in words for now.
 
@@ -114,19 +129,19 @@ Finding things in a list is reading and judging, not acting, and it used to cost
 { "intent": "Gather the listings", "collect": { "keep": "a laptop for sale under 500 dollars", "screens": 8 } }
 ```
 
-For each screen, `ScreenPilot.Gather` reads the tree and sends the decision model one request with one yes or no question for every line it has not asked about before (at most 120 a screen). The lines are in the request's state under `lines`, numbered; a question names a line only by its number. Each answer is a probability:
+For each screen, the pilot reads the tree and sends the decision model one request with one yes or no question for every line it has not asked about before (at most 120 a screen). The lines are in the request's state under `lines`, numbered; a question names a line only by its number. Each answer is a probability:
 
-- at or above `Keep`, the line is kept, word for word as the window showed it;
-- at or below `Drop`, it is dropped;
+- at or above 0.75, the line is kept, word for word as the window showed it;
+- at or below 0.25, it is dropped;
 - in between, or left unanswered, it goes into `unsure`, which is what is left for the bot's model to judge.
 
-Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept or unsure. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
+Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The next screen is fetched while the lines of the last one are being judged. A line that only moved is not asked about again. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept and unsure together. When the lines still being judged could reach that number, they are waited for before another scroll. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
 
 The tool result carries `collected` and `unsure` as lists of lines, labelled as text from the screen. The decision model wrote none of it: it only chose which of the window's own lines go back ([ADR 0052](../adr/0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md)). A collecting step has no `do`, is never sent ahead in a batch, and acts on nothing but the scroll.
 
 ## Every action passes the tool gate
 
-`local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action. Every step of a batch is asked before the batch is sent, each as its own call; a step the gate holds ends the batch before it, and nothing the gate has not answered for leaves the server. Between the steps of a batch the gate is not asked again ([ADR 0051](../adr/0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md)). A touch is asked as `local.click`, with where its first finger starts under the names a click uses (`element`, `x`, `y`) and every point of every finger in `strokes`. A batch is also cut where its steps' longest possible time would pass the plan's seconds.
+`local.pilot` holds no grant for acting. Before each action it asks the gate exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action. Every step of a batch is asked before the batch is sent, each as its own call and all in one database transaction; a step the gate holds ends the batch before it, and nothing the gate has not answered for leaves the server. Between the steps of a batch the gate is not asked again ([ADR 0051](../adr/0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md)). A touch is asked as `local.click`, with where its first finger starts under the names a click uses (`element`, `x`, `y`) and every point of every finger in `strokes`. The gate reads the names the tool's own call has (`window`, `computer`, `double`). When the gate took more than 50 ms, the person's message is looked for once more before anything is sent. A batch is also cut where its steps' longest possible time would pass the plan's seconds, and its first step waits no longer than what is left of them.
 
 - A grant taken away, an approval withdrawn or a rule that says no stops the plan at the next action, in the gate's own words.
 - An answer that would ask a person is a stop too. The fast lane asks nobody.
@@ -142,7 +157,7 @@ The result names one reason. The bot's model reads it and goes on with the ordin
 | Reason | When |
 | --- | --- |
 | `done` | Every step's `expect` came true. |
-| `stuck` | An unsure answer, a screen outside the plan, something in the way, the same action changing nothing, too many actions on one step, a provider failure or timeout, or no decision model left. |
+| `stuck` | No pick good enough after the tries above, a screen outside the plan, something in the way, the same action changing nothing, too many actions on one step, a provider failure or timeout after one retry, or no decision model left. |
 | `needs_planner` | A `commit` step, a screen that looks like it cannot be undone, an action the fast lane was not given, a no from the tool gate, or the watcher said stop. |
 | `needs_person` | The computer answered that only its person can go on (`needs_person`). |
 | `person_took_over` | The computer answered that its person paused the screen or took it back (`paused`). |
@@ -154,29 +169,30 @@ The computer's refusal sentences are for a bot to read. The fast lane branches o
 
 ## The numbers
 
-`PilotOptions` holds every threshold, bound under `Drover:Pilot` in the server's configuration:
+Every threshold is a named constant at the top of `backend/drover/connectors/pilot.py`:
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `Done` | 0.85 | A step's `expect` is taken as met. |
-| `Trouble` | 0.70 | The screen is outside the plan, or covered. |
-| `Risky` | 0.50 | The step is left to the bot. Lower than the rest on purpose. |
-| `Target`, `Margin` | 0.60, 0.15 | The least probability of a pick, and its least lead over the next. |
-| `Verb` | 0.50 | The least probability of the action and of the input. |
-| `Seen`, `Box` | 0.80, 0.20 | The control is in the picture, and the least confidence of a box. |
-| `StepActions`, `Repeats` | 12, 3 | Actions on one step, and the same action on an unchanged screen. |
-| `WatchEvery`, `WatchTimeout` | 4, 30 s | How often the watcher looks, and how long it may take. Zero turns it off. |
-| `DecisionTimeout` | 10 s | One decision request. |
-| `PictureSide`, `PictureQuality` | 1024, 80 | The picture asked of the computer. |
-| `GridSide` | 6 | The grid a picture is read through when the model cannot give a box. |
-| `Keep`, `Drop` | 0.75, 0.25 | A collecting step keeps a line at or above the first, drops it at or below the second, and leaves the rest to the bot. |
-| `Ahead`, `AheadTarget` | 3, 0.80 | How many following steps one request also asks about, and the least probability for one of them to ride in the same batch. |
+| Number | Meaning |
+| --- | --- |
+| 0.85 | A step's `expect` is taken as met. |
+| 0.70 | The screen is outside the plan, or covered. |
+| 0.50 | The action is risky and left to the bot. Lower than the rest on purpose. |
+| 0.60, 0.15 | The least probability of a pick, and its least lead over the next. |
+| 0.50 | The least probability of the action and of the input. |
+| 0.35, 0.05, 0.25 | The least probability of a best guess, its least lead, and the risk it must stay under. |
+| 0.80, 0.20 | The control is in the picture, and the least confidence of a box. |
+| 3, 0.80 | How many following steps one request also asks about, and the least probability for one to ride in the same batch. |
+| 0.75, 0.25 | A collecting step keeps a line at or above the first and drops it at or below the second. |
+| 12, 3, 3 | Actions on one step, the same action on an unchanged screen that is refused, and guesses on one step. |
+| 4, 5 s | Exact moves in one batch while a watcher looks on, and their declared time. |
+| 10 s | One decision request. A failed one is tried once more. |
+| 1,024, 80 | The longest side and JPEG quality of the pilot's own picture. |
+| 6 | The grid a picture is read through when the model cannot give a box. |
 
-A provider's own confidence says how peaked an answer is, not whether it is right, so only the probabilities are read. The defaults are starting values set by reasoning and one live check, not by measurement. They are configuration, so a server can change them without a build.
+A provider's own confidence says how peaked an answer is, not whether it is right, so only the probabilities are read. They are starting values set by reasoning and one live check, not by measurement.
 
 ## Sight
 
-Two facts about a decision model kind say what it may be asked (`IDecisionModelProvider`):
+Two facts about a decision model kind say what it may be asked:
 
 - `ReadsPictures`: it is sent pictures.
 - `LocatesInPictures`: it answers a locate question with a box, each edge a fraction of the picture.
@@ -201,7 +217,7 @@ across decisions requires a device-side continuation with a bounded lease and re
 
 ## The watcher
 
-The fast lane resolves the watcher connection on its first background check. Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken, the accessibility text and the latest permitted screenshot when the bot model supports vision, off the hot path (`PilotWatcher`). It answers one of three things:
+The fast lane resolves the watcher connection on its first background check. Every four actions the bot's own model is shown the goal, the steps left, the actions taken, the accessibility text and the latest permitted screenshot when the bot model supports vision, off the hot path (`pilot_watcher.py`). It answers one of three things:
 
 - **continue**, the usual answer;
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
@@ -218,13 +234,13 @@ The fast lane keeps working while the watcher thinks. A guidance-only correction
 
 ## What is sent where
 
-A read of the screen goes to the space's decision model provider, redacted by the run's redactor and bounded (16,000 characters, 150 elements), with the plan's sentences and inputs. A permitted picture goes with the tree on vision-capable decision models. Where queues are supported, a routine action and its resulting screen can use a single connector job. The tool result records total time, decision calls and successful decision time in milliseconds. Nothing goes to a provider the space did not connect. Screen text is data in a request and never part of a question.
+A read of the screen goes to the space's decision model provider, redacted by the run's redactor and bounded (16,000 characters, 150 elements), with the plan's sentences and inputs. A permitted picture goes to a vision-capable decision model when the words are not enough. Where queues are supported, a routine action and its resulting screen can use a single connector job. The tool result records total time, decision calls and the time spent waiting for them (`elapsedMs`, `decisionCalls`, `decisionMs`). One connection to the provider stays open for the length of a plan, and usage is recorded while the plan goes on. The record of one answer is written before the next request is made, so the run's limits still hold. Nothing goes to a provider the space did not connect. Screen text is data in a request and never part of a question.
 
 ## Offering
 
-Fast computer use defaults to off. A space admin can enable it once for the space. `RunExecutor` offers `local.pilot` when a screen is available, the bot has `local.look`, `AllowScreenPilot` is on, and the space's decision model connection passed its last test. The plan call checks the live `local.look` grant and the same screen approval as its individual tools. Existing pilot grant rows have no effect. Turning the setting off prevents new plans from starting. To stop a plan in progress, use the run's stop control or pause screen access on the device. Each planned read and action still checks the grant and rules for its own screen tool.
+Fast computer use defaults to off. A space admin can enable it once for the space. The run offers `local.pilot` when a screen is available, the bot has `local.look`, `AllowScreenPilot` is on, and the space's decision model connection passed its last test. The plan call checks the live `local.look` grant and the same screen approval as its individual tools. Existing pilot grant rows have no effect. Turning the setting off prevents new plans from starting. To stop a plan in progress, use the run's stop control or pause screen access on the device. Each planned read and action still checks the grant and rules for its own screen tool.
 
-A run that is offered the tool is also told, in its instructions (`LocalScreenTools.PilotRunGuidance`), that work on the person's screen goes through it: open, read once, then one plan, with the single screen tools kept for a step the fast lane handed back. A run without the tool is told nothing of it.
+A run that is offered the tool is also told, in its instructions, that work on the person's screen goes through it: open, read once, then one plan, with the single screen tools kept for a step the fast lane handed back. A run without the tool is told nothing of it.
 
 ## In the conversation
 
@@ -236,7 +252,7 @@ A call hands its work to the conversation's run ([21-phone-calls.md](21-phone-ca
 
 ## Measuring it
 
-`tests/Drover.Engine.Tests/Connectors/ScreenPilotTests.cs` drives the loop with a scripted decision model and a scripted device and asserts every way it ends; `tests/Drover.Connector.Tests/ScreenQueueTests.cs` runs batches against a scripted screen. Nothing measures accuracy or latency against a real decision model yet: a replay bench over recorded screens, with an owner-only live variant across picture sizes, is not built.
+`backend/tests/test_pilot.py` drives the loop with a scripted decision model and a scripted computer and asserts every way it ends. `companion/android/core/src/test/.../ScreenQueueTests.kt` runs batches against a scripted screen with its own clock. `backend/checks/computer_benchmark.py` counts trips and model calls for fixed workloads ([results](../verification/computer-performance.md)). Nothing measures accuracy or latency against a real decision model yet.
 
 ## Limits of this version
 
@@ -244,5 +260,5 @@ A call hands its work to the conversation's run ([21-phone-calls.md](21-phone-ca
 - A desktop has no touch, drag or hold yet; a phone has all of them. A gesture is reachable only as a plan step, not as a tool of its own.
 - Picture and locate support at providers is early and unmeasured here. A weak answer ends the fast lane; it never acts.
 - A collecting step reads the tree only. A list drawn as a picture is not collected, and two lines with the same words count as one.
-- One window per plan. Opening apps stays with the ordinary tools.
-- Nothing here has been timed on a real device with a real decision model.
+- One app per plan. Opening apps stays with the ordinary tools.
+- The companion was run on an Android 14 emulator. Nothing here has been timed on a real phone with a real decision model.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ import pytest
 
 from drover.decisions import client as decisions_client
 from drover.decisions.client import Client, Failure, box
+from drover.decisions.service import Decisions
 
 
 class FakeTransport:
@@ -203,3 +205,86 @@ def test_box_reads_bounded_edges_and_optional_confidence() -> None:
             "confidence": "high",
         }
     ) == (0.1, 0.2, 0.5, 0.8, None)
+
+
+async def test_more_questions_than_one_request_takes_go_out_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = 0
+    both = asyncio.Event()
+
+    class Together(FakeTransport):
+        @asynccontextmanager
+        async def stream(
+            self,
+            _method: str,
+            _path: str,
+            *,
+            headers: dict[str, str] | None = None,
+            body: object | None = None,
+        ) -> AsyncIterator[_Response]:
+            nonlocal sent
+            sent += 1
+            if sent == 2:
+                both.set()
+            # Neither is answered until both were sent.
+            await both.wait()
+            assert isinstance(body, dict)
+            answers = {name: {"type": "noul", "noul": 1.0} for name in body["questions"]}
+            yield _Response(json.dumps({"answers": answers, "usage": {"input_tokens": 5}}).encode())
+
+    monkeypatch.setattr(decisions_client, "SecureTransport", Together)
+    client = Client("systemone_compatible", "https://decisions.example.test/", None, "m", None)
+    answer = await asyncio.wait_for(client.ask_metered({}, [{"type": "noul"}] * 70), 5)
+    assert list(answer.answers) == [f"q{n}" for n in range(1, 71)]
+    # Each request is reserved and settled by itself.
+    assert (Client.requests(70), Client.requests(64), answer.metered) == (2, 1, 2)
+
+
+async def test_a_plan_keeps_one_connection_and_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+
+    class Kept(FakeTransport):
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            opened.append("open")
+
+        async def aclose(self) -> None:
+            opened.append("closed")
+
+    monkeypatch.setattr(decisions_client, "SecureTransport", Kept)
+    decisions = object.__new__(Decisions)
+    decisions._open, decisions._recording = {}, set()
+    client = Client("systemone_compatible", "https://decisions.example.test/", None, "m", None)
+    for _ in range(3):
+        await client.ask_metered({}, [{"type": "noul"}], transport=decisions._transport(client))
+    # Another endpoint never shares the connection of the first.
+    decisions._transport(
+        Client("systemone_compatible", "https://other.example.test/", None, "m", None)
+    )
+    assert opened == ["open", "open"]
+    await decisions.close()
+    assert opened == ["open", "open", "closed", "closed"]
+
+
+async def test_usage_is_written_even_when_the_wait_for_it_is_cancelled() -> None:
+    decisions = object.__new__(Decisions)
+    release, written = asyncio.Event(), []
+
+    async def write() -> None:
+        await release.wait()
+        written.append("usage")
+
+    decisions._open, decisions._recording = {}, {asyncio.create_task(write())}
+    first = asyncio.create_task(decisions._recorded())
+    second = asyncio.create_task(decisions._recorded())
+    await asyncio.sleep(0)
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    # The other request still waits for it, and so does the end of the plan.
+    assert first.cancelled() and not second.done()
+    closing = asyncio.create_task(decisions.close())
+    await asyncio.sleep(0)
+    assert not closing.done()
+    release.set()
+    await asyncio.gather(second, closing)
+    assert written == ["usage"]
