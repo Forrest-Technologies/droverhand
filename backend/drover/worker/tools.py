@@ -1192,7 +1192,7 @@ class Governor:
                     work, self.pool, c, self.policy, grant.tool.name, dict(request.arguments)
                 )
             elif grant.tool.name.startswith("plan."):
-                result = await plan(work, c, self.policy, request, source)
+                result = await plan(work, c, self.policy, request, source, self.secrets)
             elif grant.tool.name in ROUTINES:
                 result = await routine(
                     work,
@@ -1209,7 +1209,7 @@ class Governor:
                 data = await handler.call(grant.tool.name, dict(request.arguments))
                 result = ToolOutcome(cast("JsonValue", data))
             elif grant.tool.name in NAMES:
-                result = await notes(work, c, self.policy, request, source)
+                result = await notes(work, c, self.policy, request, source, self.secrets)
             else:
                 raise ValueError("Unsupported tool")
             outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)

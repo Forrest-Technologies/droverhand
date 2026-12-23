@@ -1,6 +1,7 @@
 """Bounded conversation lookup for tools within the worker's active claim."""
 
 import json
+import re
 from typing import Any
 from uuid import UUID
 
@@ -10,60 +11,72 @@ from drover.worker.ledger import Claim
 
 _LIMIT = 100000
 _WINDOW = 5000
+_WILD = re.compile(r"[\\%_]")
+# The window is found from positions alone, then its messages are read once, unsorted, and only the
+# matches are put in order: sorting whole messages to search them cost more than the search.
+# Nearly every message is one part, whose text is taken without unpacking and joining a list.
+# Lowering by a language's rules is most of the cost of a match, and only a word with letters outside
+# ASCII needs it, so those words are matched last and only in messages that hold all the others.
 _SEARCH = r"""
-WITH pool AS MATERIALIZED (
-    SELECT m.position, m.role, m.created_at, m.parts,
-           row_number() OVER (ORDER BY m.position DESC) AS rn
+WITH back AS MATERIALIZED (
+    SELECT min(w.position)::integer AS position
+    FROM (
+        SELECT m.position
+        FROM messages m
+        WHERE m.thread_id = $1
+          AND m.position < $2
+          AND m.shelved_at IS NULL
+          AND NOT m.withheld
+          AND (m.role IN ('user', 'assistant') OR ($3 AND m.role = 'tool'))
+        ORDER BY m.position DESC
+        LIMIT $4) w
+),
+said AS NOT MATERIALIZED (
+    SELECT m.position, m.role, m.created_at,
+           CASE WHEN jsonb_array_length(m.parts) = 1 THEN
+               CASE
+                   WHEN m.parts->0->>'type' = 'text' THEN m.parts->0->>'text'
+                   WHEN $3 AND m.parts->0->>'type' = 'tool_result' THEN m.parts->0->>'result'
+               END
+           ELSE (
+               SELECT string_agg(
+                   CASE
+                       WHEN part->>'type' = 'text' THEN part->>'text'
+                       WHEN $3 AND part->>'type' = 'tool_result' THEN part->>'result'
+                   END,
+                   E'\n' ORDER BY part_index)
+               FROM jsonb_array_elements(m.parts) WITH ORDINALITY AS item(part, part_index))
+           END AS text
     FROM messages m
     WHERE m.thread_id = $1
-      AND m.position IS NOT NULL
       AND m.position < $2
+      AND m.position >= (SELECT position FROM back)
       AND m.shelved_at IS NULL
       AND NOT m.withheld
       AND (m.role IN ('user', 'assistant') OR ($3 AND m.role = 'tool'))
-    ORDER BY m.position DESC
-    LIMIT $4
 ),
-said AS MATERIALIZED (
-    SELECT p.position, p.role, p.created_at,
-           string_agg(
-               CASE
-                   WHEN part->>'type' = 'text' THEN part->>'text'
-                   WHEN $3 AND part->>'type' = 'tool_result' THEN part->>'result'
-               END,
-               E'\n' ORDER BY part_index) AS text
-    FROM pool p
-    CROSS JOIN LATERAL jsonb_array_elements(p.parts) WITH ORDINALITY AS item(part, part_index)
-    WHERE p.rn <= $5
-      AND (part->>'type' = 'text' OR ($3 AND part->>'type' = 'tool_result'))
-    GROUP BY p.position, p.role, p.created_at
-),
-found AS (
-    SELECT s.position, s.role, s.created_at, s.text,
-           row_number() OVER (ORDER BY s.position DESC) AS place
+found AS MATERIALIZED (
+    SELECT s.position, s.role, s.created_at, s.text
     FROM said s
-    WHERE NOT EXISTS (
-        SELECT 1
-        FROM unnest($6::text[]) AS word
-        WHERE s.text NOT ILIKE '%'
-            || replace(replace(replace(word, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%' ESCAPE E'\\'
-    )
+    WHERE lower(s.text COLLATE "C") LIKE ALL ($5::text[])
+      AND ($6::text[] = '{}' OR lower(s.text) LIKE ALL ($6::text[]))
     ORDER BY s.position DESC
     LIMIT $7
-),
-edge AS (
-    SELECT min(position)::integer AS searched_back_to,
-           EXISTS (SELECT 1 FROM pool WHERE rn = $4) AS has_older
-    FROM pool
-    WHERE rn <= $5
 )
-SELECT f.position, f.role, f.created_at, f.text,
-       NULL::integer AS searched_back_to, NULL::boolean AS has_older, f.place::bigint AS place
-FROM found f
+SELECT position, role, created_at, text,
+       NULL::integer AS searched_back_to, NULL::boolean AS has_older
+FROM found
 UNION ALL
-SELECT NULL, NULL, NULL, NULL, e.searched_back_to, e.has_older, 9223372036854775807
-FROM edge e
-ORDER BY place
+SELECT NULL, NULL, NULL, NULL, b.position, EXISTS (
+    SELECT 1
+    FROM messages m
+    WHERE m.thread_id = $1
+      AND m.position < b.position
+      AND m.shelved_at IS NULL
+      AND NOT m.withheld
+      AND (m.role IN ('user', 'assistant') OR ($3 AND m.role = 'tool')))
+FROM back b
+ORDER BY position DESC NULLS LAST
 """
 
 
@@ -137,9 +150,17 @@ async def conversation(
         if not isinstance(query, str) or not query.strip():
             return ToolOutcome({"error": "The argument query is required."}, True)
         words = list(dict.fromkeys(query.lower().split()))
+        patterns = ["%" + _WILD.sub(r"\\\g<0>", word) + "%" for word in words]
         await db.execute("SET LOCAL statement_timeout='5s'")
         results = await db.fetch(
-            _SEARCH, claim.thread, before, include, _WINDOW + 1, _WINDOW, words, count + 1
+            _SEARCH,
+            claim.thread,
+            before,
+            include,
+            _WINDOW,
+            [pattern for pattern in patterns if pattern.isascii()],
+            [pattern for pattern in patterns if not pattern.isascii()],
+            count + 1,
         )
         edge = results.pop()
         more = edge["has_older"] or len(results) > count

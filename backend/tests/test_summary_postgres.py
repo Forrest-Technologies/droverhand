@@ -75,6 +75,65 @@ async def test_summary_revalidates_messages_and_bills_even_discarded_answers(
     )
 
 
+async def test_a_conversation_that_is_not_due_is_counted_and_not_read(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim, _, reply, _ = await _seed(database)
+    await database.execute("UPDATE threads SET is_main=true WHERE id=$1", claim.thread)
+    await database.execute(
+        """UPDATE runs SET status='completed',status_reason=NULL,
+        lease_owner=NULL,lease_expires_at=NULL,finished_at=now() WHERE id=$1""",
+        claim.run,
+    )
+    await database.execute("UPDATE messages SET position=100 WHERE id=$1", reply)
+    read, asked = [], []
+    original = summaries._message
+
+    def message(row: asyncpg.Record) -> summaries.SummaryMessage:
+        read.append(row["id"])
+        return original(row)
+
+    monkeypatch.setattr(summaries, "_message", message)
+
+    async def ask(pending: object, prompt: str, user: UUID) -> SummaryAnswer:
+        asked.append(prompt)
+        return SummaryAnswer("a summary", 1, 1, 0)
+
+    async def say(position: int, *parts: dict[str, str]) -> None:
+        await database.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                   author_user_id,parts) VALUES($1,$2,$3,$4,$5,'user',$3,$6::jsonb)""",
+            uuid4(),
+            claim.space,
+            claim.user,
+            claim.thread,
+            position,
+            json.dumps(parts),
+        )
+
+    summarizer = ConversationSummarizer(app_pool, Vault([b"x" * 32]), ask=ask)
+    await database.execute(
+        """UPDATE bots SET memory_settings='{"compact_at_tokens":1700}' WHERE id=$1""", claim.bot
+    )
+    for position in range(1, 9):
+        await say(position, {"type": "text", "text": 'é"\\\n' * 50})
+    await summarizer.summarize(claim)
+    assert not read and not asked
+    # A picture makes the same few messages large enough.
+    await say(9, {"type": "image", "file_id": str(uuid4()), "name": "pie.png"})
+    await summarizer.summarize(claim)
+    assert len(read) >= 10 and len(asked) == 1
+
+
+def test_counting_never_overlooks_a_summary_that_is_due() -> None:
+    assert not summaries._may_be_due(19, 10**9, None, None)
+    assert summaries._may_be_due(20, 0, None, None)
+    assert not summaries._may_be_due(20, 10**9, 1, 20)
+    assert summaries._may_be_due(7, 500, 500, None)
+    assert not summaries._may_be_due(7, 499, 500, None)
+    assert not summaries._may_be_due(6, 10**9, 500, None)
+
+
 @pytest.mark.parametrize("sign_in", [True, False])
 async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens(
     monkeypatch: pytest.MonkeyPatch, sign_in: bool

@@ -1,5 +1,6 @@
 """Private plan operations using the same locks and limits as person-initiated edits."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -29,7 +30,12 @@ def _entry(entry: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 async def plan(
-    work: TenantWork, claim: Claim, policy: Policy, request: ToolCallRequest, source: UUID
+    work: TenantWork,
+    claim: Claim,
+    policy: Policy,
+    request: ToolCallRequest,
+    source: UUID,
+    secrets: Sequence[str] = (),
 ) -> ToolOutcome:
     db = work.connection
     raw = await db.fetchval(
@@ -100,9 +106,10 @@ async def plan(
     entry = None
     if operation != "remove":
         value = args.get("text")
-        text = flatten(redact(value)) if isinstance(value, str) else ""
+        text = flatten(redact(value, secrets)) if isinstance(value, str) else ""
         length = _text_length(text)
-        if not 0 < length <= longest or used + length > allowed:
+        shorter = before is not None and length <= _text_length(str(before["text"]))
+        if not 0 < length <= longest or (not shorter and used + length > allowed):
             return ToolOutcome(
                 {"error": "Write a nonempty plan entry within the game plan limits."}, True
             )

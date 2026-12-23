@@ -265,11 +265,23 @@ def _arguments_text(call: Content) -> str:
     return arguments if isinstance(arguments, str) else result_text(arguments)
 
 
+def _recent_from(messages: list[Message], keep_recent: int) -> int:
+    """Where the recent window starts. Reference material is not part of the conversation, so facts
+    given beside the newest message do not push an older one out of the window."""
+    left = max(1, keep_recent)
+    for index in range(len(messages) - 1, -1, -1):
+        if not _is_reference(messages[index]):
+            left -= 1
+            if left == 0:
+                return index
+    return 0
+
+
 def fold_repeats(
     messages: list[Message], keep_recent: int, outcomes: ToolOutcomes | None = None
 ) -> list[Message]:
     """RepeatedToolResults.Fold: only adjacent, unambiguous repeats, outside the recent window."""
-    keep_from = len(messages) - max(1, keep_recent)
+    keep_from = _recent_from(messages, keep_recent)
     copy: list[Message] | None = None
     for i in range(1, len(messages)):
         if not (i < keep_from and i + 2 < len(messages)):
@@ -344,7 +356,7 @@ def fit(
     count = len(shaped)
     first = next((i for i, m in enumerate(shaped) if _is_person(m)), -1)
     last = next((i for i in range(count - 1, -1, -1) if _is_person(shaped[i])), -1)
-    keep_from = max(0, count - max(1, keep_recent))
+    keep_from = _recent_from(shaped, keep_recent)
     # The recent window can start in the middle of a parallel tool exchange.
     while keep_from > 0 and shaped[keep_from].role == "tool":
         keep_from -= 1

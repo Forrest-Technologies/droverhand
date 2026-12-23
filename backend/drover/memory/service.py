@@ -54,6 +54,9 @@ class RemovedNote:
 
 
 def flatten(text: str) -> str:
+    if text.isprintable():
+        # Nearly every note: its only white space is spaces, and it has no control characters.
+        return " ".join(text.split())
     flat: list[str] = []
     space = False
     for character in text:
@@ -65,6 +68,12 @@ def flatten(text: str) -> str:
             space = False
         flat.append(character)
     return "".join(flat)
+
+
+def quoted(text: str) -> str:
+    """Text on one line, in quotes, with any quote or backslash in it escaped, so nothing in it can
+    pass for the end of the quote, another line, or what a person said."""
+    return '"' + flatten(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _text_length(text: str) -> int:
@@ -100,6 +109,16 @@ def _row_note(row: asyncpg.Record, origin: MemoryNoteOrigin | None = None) -> Me
         writtenBy="person" if row["written_by_bot_id"] is None else "bot",
         changedAt=row["updated_at"],
         origin=origin,
+    )
+
+
+def _origin(row: asyncpg.Record) -> MemoryNoteOrigin | None:
+    if row["open_is_main"] is None:
+        return None
+    return MemoryNoteOrigin(
+        threadId=row["source_thread_id"],
+        messageId=row["source_message_id"],
+        isMain=row["open_is_main"],
     )
 
 
@@ -144,21 +163,22 @@ class MemoryPlans:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            rows = await self._notes(work.connection, bot_id, access.user_id)
-            origins = await self._origins(work.connection, rows, access.user_id)
+            # Newest change first, with the conversation a note came from while it is still open.
+            rows = await work.connection.fetch(
+                """
+                SELECT n.*,t.is_main AS open_is_main FROM memories n
+                LEFT JOIN threads t ON t.id=n.source_thread_id AND t.audience_user_id=$2
+                    AND t.archived_at IS NULL AND n.source_message_id IS NOT NULL
+                WHERE n.bot_id=$1 AND n.audience_user_id=$2
+                ORDER BY n.updated_at DESC,n.id DESC
+                """,
+                bot_id,
+                access.user_id,
+            )
             _, total, enabled = self._limits(bot["memory_settings"])
             await work.commit()
         used = sum(_text_length(cast(str, row["text"])) for row in rows)
-        newest = sorted(
-            rows,
-            key=lambda row: (row["updated_at"], cast(UUID, row["id"]).int),
-            reverse=True,
-        )
-        return (
-            enabled,
-            used * 10 >= total * 9,
-            [_row_note(row, origins.get(cast(UUID, row["id"]))) for row in newest],
-        )
+        return enabled, used * 10 >= total * 9, [_row_note(row, _origin(row)) for row in rows]
 
     async def add_note(self, access: Access, bot_id: UUID, text: str) -> MemoryNoteResponse | None:
         clean = flatten(text)
@@ -203,12 +223,11 @@ class MemoryPlans:
             before = await self._note(work.connection, bot_id, access.user_id, note_id)
             if before is None:
                 return None
-            used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(
-                used - _text_length(cast(str, before["text"])),
-                _text_length(clean),
-                total_limit,
-            )
+            old_length = _text_length(cast(str, before["text"]))
+            # A note that gets shorter is always taken, also while the notes are over a lowered limit.
+            if _text_length(clean) > old_length:
+                used = await self._used(work.connection, bot_id, access.user_id)
+                self._validate_total(used - old_length, _text_length(clean), total_limit)
             if before["tainted"]:
                 row = await work.connection.fetchrow(
                     "UPDATE memories SET text=$1,updated_at=now() WHERE id=$2 RETURNING *",
@@ -375,9 +394,10 @@ class MemoryPlans:
             old_list, index, old = found
             old_text = old.get("text")
             old_length = _text_length(old_text) if isinstance(old_text, str) else 0
-            self._validate_plan_total(
-                self._plan_used(content) - old_length, _text_length(clean), total_limit
-            )
+            if _text_length(clean) > old_length:
+                self._validate_plan_total(
+                    self._plan_used(content) - old_length, _text_length(clean), total_limit
+                )
             old_due = self._read_due(old.get("due"))
             tainted = old.get("tainted") is True
             entry = PlanEntryBody(
@@ -450,31 +470,6 @@ class MemoryPlans:
             bot_id,
             user_id,
         )
-
-    async def _origins(
-        self, connection: DbConnection, rows: list[asyncpg.Record], user_id: UUID
-    ) -> dict[UUID, MemoryNoteOrigin]:
-        thread_ids = list({row["source_thread_id"] for row in rows if row["source_thread_id"]})
-        if not thread_ids:
-            return {}
-        threads = await connection.fetch(
-            """
-            SELECT id,is_main FROM threads
-            WHERE id=ANY($1::uuid[]) AND audience_user_id=$2 AND archived_at IS NULL
-            """,
-            thread_ids,
-            user_id,
-        )
-        visible = {row["id"]: row["is_main"] for row in threads}
-        return {
-            row["id"]: MemoryNoteOrigin(
-                threadId=row["source_thread_id"],
-                messageId=row["source_message_id"],
-                isMain=visible[row["source_thread_id"]],
-            )
-            for row in rows
-            if row["source_thread_id"] in visible and row["source_message_id"] is not None
-        }
 
     @staticmethod
     async def _used(connection: DbConnection, bot_id: UUID, user_id: UUID) -> int:

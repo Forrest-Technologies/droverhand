@@ -103,7 +103,9 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
             resources.push_async_callback(memory.transport.aclose)
             runtime.memory = MemoryFeed(runtime.pool, memory)
             retry = ForgetRetry(runtime.pool, memory)
-            tasks.create_task(periodic(retry.sweep, 3600), name="memory-forget")
+            # A deleted conversation is asked to be forgotten within a minute; a request the service
+            # did not take waits half an hour before it is sent again.
+            tasks.create_task(periodic(retry.sweep, 60), name="memory-forget")
         renewal = SignInRenewal(runtime.pool, runtime.vault, runtime.policy)
         tasks.create_task(periodic(renewal.renew_models, 3600), name="model-sign-in-renewal")
         if runtime.policy.enabled("AllowToolConnections"):

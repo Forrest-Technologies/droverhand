@@ -3,12 +3,88 @@
 import hashlib
 import json
 import os
+import re
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
 from drover.config import secret
+from drover.memory.service import flatten, quoted
 from drover.policy import Policy
 from drover.providers.transport import SecureTransport
+
+# The longest message the service takes.
+_MESSAGE_CHARACTERS = 25_000
+# How much of the person's message is searched with. The start says what it is about, and the service
+# refuses a search longer than its embedding model reads (8,192 tokens by default).
+_SEARCH_CHARACTERS = 4_000
+# How long, and for how many conversations, a session is taken to be set up as it was left.
+_KNOWN_SECONDS = 1800.0
+_KNOWN_LIMIT = 2048
+
+_HEADINGS = frozenset(
+    {
+        "## Explicit Observations",
+        "## Deductive Observations",
+        "## Inductive Observations",
+        "## Contradictions",
+    }
+)
+_DATED = re.compile(r"\[(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\] ")
+
+
+def observations(representation: str) -> list[str]:
+    """Each fact of a representation as one text, the newest first (RepresentationFacts)."""
+    lines = [line.rstrip() for line in representation.split("\n")]
+    if _HEADINGS.isdisjoint(lines):
+        return [line.strip() for line in lines if line.strip()]
+    found: list[list[str]] = []
+    inside = begins = False
+    for line in lines:
+        text = line.strip()
+        if line in _HEADINGS:
+            inside = begins = True
+        elif inside and text:
+            if (
+                begins
+                or _DATED.match(text)
+                or text.startswith(("**Pattern** [", "**CONTRADICTION**:"))
+            ):
+                found.append([])
+                begins = False
+            found[-1].append(text)
+    facts = [" ".join(fact) for fact in found]
+
+    def when(fact: str) -> str:
+        dated = _DATED.match(fact)
+        return dated[1] + dated[2] if dated else ""
+
+    # The day a fact was learned says how old it is; the time of day only costs the model tokens.
+    return [_DATED.sub(r"[\1] ", fact, count=1) for fact in sorted(facts, key=when, reverse=True)]
+
+
+def bounded(facts: Iterable[str], maximum: int) -> str:
+    """Each distinct fact as one quoted line, those that fit, and a count of those that do not."""
+    lines = [f"- {quoted(fact)}" for fact in dict.fromkeys(map(flatten, facts)) if fact]
+    whole = "\n".join(lines)
+    if len(whole) <= maximum:
+        return whole
+    room = maximum - len(_left_out(len(lines))) - 2
+    kept: list[str] = []
+    for line in lines:
+        cost = len(line) + (1 if kept else 0)
+        if cost <= room:
+            kept.append(line)
+            room -= cost
+    notice = _left_out(len(lines) - len(kept))
+    if not kept:
+        return notice if len(notice) <= maximum else ""
+    return "\n".join(kept) + "\n\n" + notice
+
+
+def _left_out(count: int) -> str:
+    return f"{count} recalled {'fact' if count == 1 else 'facts'} did not fit."
 
 
 def workspace(space: UUID, person: UUID) -> str:
@@ -33,6 +109,8 @@ class Honcho:
     timeout: int = 5
     recall_timeout: int = 5
     maximum: int = 4000
+    # Sessions this process set up, and until when it takes them to be so.
+    known: dict[str, float] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def load(cls, policy: Policy) -> "Honcho | None":
@@ -43,7 +121,11 @@ class Honcho:
             raise ValueError("Unsupported memory provider")
         prefix = "Drover__Memory__Honcho__"
         key = prefix + "ApiKey"
-        token = secret(key) if key in os.environ or key + "File" in os.environ else None
+        # Compose passes an unset key as an empty one: an instance with no authentication.
+        token = secret(key) if os.getenv(key) or os.getenv(key + "File") else None
+        address = os.getenv(prefix + "BaseUrl", "").strip()
+        if not address:
+            raise ValueError(f"Set {prefix}BaseUrl to the address of the Honcho server")
         limit = int(os.getenv(prefix + "MaxResponseBytes", "1048576"))
         timeout = int(os.getenv("Drover__Memory__RememberTimeoutSeconds", "5"))
         request_timeout = int(os.getenv(prefix + "RequestTimeoutSeconds", "10"))
@@ -52,7 +134,7 @@ class Honcho:
         if min(timeout, request_timeout, limit, recall_timeout, maximum) <= 0 or limit > 8388608:
             raise ValueError("Invalid memory service limits")
         transport = SecureTransport(
-            os.environ[prefix + "BaseUrl"].strip(),
+            address,
             allow_private_network=policy.enabled("AllowPrivateAddresses"),
             timeout_seconds=request_timeout,
         )
@@ -83,6 +165,7 @@ class Honcho:
     async def forget(self, space: UUID, person: UUID, thread: UUID | None) -> None:
         root = workspace(space, person)
         if thread is not None:
+            self.known.pop(f"{root}/sessions/{thread.hex}", None)
             await self.send(f"{root}/sessions/{thread.hex}", missing_ok=True)
             return
         # Deletions change pagination. Drain page one, bounding retries on stale responses.
@@ -121,32 +204,37 @@ class Honcho:
         self, space: UUID, person: UUID, bot: UUID, thread: UUID, turns: list[tuple[UUID, str, str]]
     ) -> None:
         root = workspace(space, person)
-        await self.send(
-            f"{root}/sessions",
-            {
-                "id": thread.hex,
-                "peers": {
-                    person.hex: {"observe_me": True, "observe_others": False},
-                    bot.hex: {"observe_me": False, "observe_others": True},
+        session = f"{root}/sessions/{thread.hex}"
+        # Forgotten until every message is taken, so a failure sets the session up again next time.
+        until = self.known.pop(session, 0.0)
+        if until < time.monotonic():
+            await self.send(
+                f"{root}/sessions",
+                {
+                    "id": thread.hex,
+                    "peers": {
+                        person.hex: {"observe_me": True, "observe_others": False},
+                        bot.hex: {"observe_me": False, "observe_others": True},
+                    },
+                    "configuration": {"summary": {"enabled": False}},
                 },
-                "configuration": {"summary": {"enabled": False}},
-            },
-        )
-        batch = []
-        for speaker, text, at in turns:
-            for start in range(0, len(text), 25000):
-                batch.append(
-                    {
-                        "peer_id": speaker.hex,
-                        "content": text[start : start + 25000],
-                        "created_at": at,
-                    }
-                )
-                if len(batch) == 4:
-                    await self.send(f"{root}/sessions/{thread.hex}/messages", {"messages": batch})
-                    batch = []
-        if batch:
-            await self.send(f"{root}/sessions/{thread.hex}/messages", {"messages": batch})
+            )
+            until = time.monotonic() + _KNOWN_SECONDS
+        messages = [
+            {
+                "peer_id": speaker.hex,
+                "content": text[start : start + _MESSAGE_CHARACTERS],
+                "created_at": at,
+            }
+            for speaker, text, at in turns
+            for start in range(0, len(text), _MESSAGE_CHARACTERS)
+        ]
+        # The service echoes what it is sent, so a batch is small enough for the response limit.
+        for start in range(0, len(messages), 4):
+            await self.send(f"{session}/messages", {"messages": messages[start : start + 4]})
+        if len(self.known) >= _KNOWN_LIMIT:
+            self.known.clear()
+        self.known[session] = until
 
     async def recall(
         self, space: UUID, person: UUID, bot: UUID, sources: list[UUID], query: str, maximum: int
@@ -155,7 +243,7 @@ class Honcho:
             return ""
         root = workspace(space, person)
         count = min(25, max(1, maximum // 120))
-        search = query[:25000] if count > 1 and query.strip() else None
+        search = query[:_SEARCH_CHARACTERS] if count > 1 and query.strip() else None
         data = await self.send(
             f"{root}/peers/{bot.hex}/representation",
             {
@@ -172,4 +260,6 @@ class Honcho:
             return ""
         if not isinstance(data, dict) or not isinstance(text := data.get("representation"), str):
             raise ValueError("Invalid memory representation")  # noqa: TRY004 - a malformed reply
-        return text.strip()[:maximum]
+        # The service names people by the IDs it was given, which mean nothing to the bot.
+        named = text.replace(person.hex, "the person").replace(bot.hex, "you")
+        return bounded(observations(named), maximum)

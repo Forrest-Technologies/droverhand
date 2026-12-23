@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fixed_authentication import FixedAuthentication
@@ -196,6 +197,8 @@ async def test_memory_origin_history_and_off_still_allows_removal(
     path = f"/api/spaces/{seed.space_id}/bots/{seed.bot_id}/memory"
     async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
         listed = await client.get(path)
+        await database.execute("UPDATE threads SET archived_at=now() WHERE id=$1", thread_id)
+        archived = await client.get(path)
         refused = await client.post(f"{path}/notes", json={"text": "new"})
         removed = await client.delete(f"{path}/notes/{note_id}")
 
@@ -207,6 +210,8 @@ async def test_memory_origin_history_and_off_still_allows_removal(
         "messageId": str(message_id),
         "isMain": True,
     }
+    # The note stays, without a way into a conversation the person put away.
+    assert archived.json()["notes"] == [{**note, "origin": None}]
     assert refused.status_code == 400
     assert removed.status_code == 200
 
@@ -234,6 +239,18 @@ async def test_note_limit_is_atomic_under_concurrent_writes(
     assert (
         await database.fetchval("SELECT count(*) FROM memories WHERE bot_id=$1", seed.bot_id) == 1
     )
+
+    # A person over a limit that was lowered can still shorten a note, and not lengthen it.
+    await database.execute(
+        "UPDATE bots SET memory_settings=$1::jsonb WHERE id=$2",
+        json.dumps({"enabled": True, "max_notes_characters": 2}),
+        seed.bot_id,
+    )
+    note = await database.fetchval("SELECT id FROM memories WHERE bot_id=$1", seed.bot_id)
+    shorter = await service.change_note(access, seed.bot_id, note, "for")
+    assert shorter is not None and shorter.text == "for"
+    with pytest.raises(MemoryProblem):
+        await service.change_note(access, seed.bot_id, note, "fore")
 
 
 async def test_plan_crud_is_person_scoped_and_preserves_tainted_history(

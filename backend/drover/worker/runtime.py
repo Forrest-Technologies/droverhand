@@ -54,7 +54,7 @@ from drover.worker.browser_pilot import (
 )
 from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
-from drover.worker.feed import MemoryFeed
+from drover.worker.feed import MemoryFeed, still_known
 from drover.worker.guardrails import (
     arrived_at_start,
     check_arrivals,
@@ -72,9 +72,9 @@ from drover.worker.meter import (
     MeteredUsage,
     Refused,
 )
-from drover.worker.notes import recall
+from drover.worker.notes import MODEL_NAMES as MEMORY_TOOLS
 from drover.worker.options import RunOptions
-from drover.worker.recall import recall as recall_plan
+from drover.worker.recall import notes_text, recall
 from drover.worker.routines import is_review, run_instructions
 from drover.worker.shaping import (
     DIRECT_TOOL_LIMIT,
@@ -316,8 +316,8 @@ class Runtime:
         await governor.resume_reads()
         # Service memory is recalled before the run is loaded, so a failed recall is noted in the
         # load transaction, ahead of instructions.applied as the engine orders them, at no cost.
-        recalled, unavailable = (
-            await self.memory.recall_or_reason(claim) if self.memory else ("", None)
+        facts, unavailable = (
+            await self.memory.recall_or_reason(claim) if self.memory else (None, None)
         )
         async with claim.begin(self.pool) as work:
             db = work.connection
@@ -396,10 +396,10 @@ class Runtime:
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )
             selected = Selection.create(row["id"], row["chosen_model"], price)
-            memory = await recall(work, claim)
             routine_words = await run_instructions(work, run, row["thread_origin"])
-            # The plan and a planning pass's main-chat excerpt (PlanRecall, PlanningRecall).
-            planned = await recall_plan(
+            # The bot's notes, the plan and a planning pass's main-chat excerpt (NoteRecall,
+            # PlanRecall, PlanningRecall).
+            planned = await recall(
                 work,
                 self.policy,
                 run,
@@ -410,8 +410,8 @@ class Runtime:
                     "memory_settings": row["memory_settings_text"],
                 },
             )
-            if not planned.notes:
-                memory = ""
+            if facts and not await still_known(work, claim, facts):
+                facts = None
             given = [
                 b
                 for b in instructions.blocks or []
@@ -438,13 +438,10 @@ class Runtime:
             [
                 row["instructions"],
                 routine_words or "",
-                memory,
                 row["project_instructions"] or "",
                 row["style"] or instructions.defaultStyle or "",
             ]
         )
-        if self.memory:
-            prompt.append(recalled)
         if is_review(run["trigger"], row["thread_origin"]):
             # DailyReview.Instructions replaces everything else the run would be told.
             prompt = [routine_words or ""]
@@ -496,6 +493,18 @@ class Runtime:
             model_reads_images=model_reads_images,
             budget=budget,
         )
+        if facts:
+            # Beside the message they were looked up for. They differ on every turn, so ahead of the
+            # history they would keep a provider from reusing any of it.
+            at = next(
+                (
+                    i
+                    for i, m in enumerate(hydrated)
+                    if m.message_id == str(run["trigger_message_id"])
+                ),
+                0,
+            )
+            hydrated.insert(at, CanonicalMessage("user", [TextPart(facts.text)], reference=True))
         messages.extend(hydrated)
 
         image_check = ImagePermissionCheck.for_messages(
@@ -565,6 +574,12 @@ class Runtime:
                 guidance = f"{guidance}\n\n{BROWSER_PILOT_RUN_GUIDANCE}"
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
+        offered = {tool.name for tool in tools if not tool.defined_by_server}
+        if not offered.isdisjoint(MEMORY_TOOLS):
+            text = notes_text(planned.notes, planned.allowance, "memory_list" in offered)
+            if text:
+                at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+                messages.insert(at, CanonicalMessage("user", [TextPart(text)], reference=True))
         if len(tools) > DIRECT_TOOL_LIMIT:
             async with claim.begin(self.pool) as work:
                 governor.unlisted = await unlisted_tools(

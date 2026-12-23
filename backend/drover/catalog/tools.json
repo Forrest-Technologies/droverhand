@@ -284,7 +284,6 @@
       "properties": {
         "note_id": {
           "type": "string",
-          "format": "uuid",
           "description": "ID from recalled notes or memory_list."
         },
         "text": {
@@ -297,7 +296,7 @@
         "text"
       ]
     },
-    "definitionHash": "1F8AD4E02B95E95A58231D8F607596BBF2F7E387C77A2BCF5A5D9FC27C36D442",
+    "definitionHash": "B78D59E2027D972884BC9B6E262D0C74101BC92083EDF3AB2F34661306E91198",
     "alwaysAsks": false,
     "isIdempotent": false,
     "holdsForAPerson": false,
@@ -315,7 +314,6 @@
       "properties": {
         "note_id": {
           "type": "string",
-          "format": "uuid",
           "description": "ID from recalled notes or memory_list."
         }
       },
@@ -323,7 +321,7 @@
         "note_id"
       ]
     },
-    "definitionHash": "F14EE02858CFA25DB500A5FCF0CA344BADEE51061122D44CD0FB3EECF0664096",
+    "definitionHash": "829FD263D6806EC4CA83A4AB685004F775873D0A9B52526B430854C6E7D615DF",
     "alwaysAsks": false,
     "isIdempotent": false,
     "holdsForAPerson": false,
