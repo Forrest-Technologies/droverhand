@@ -58,18 +58,14 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 # GitHub's ARM64 computers show the privacy questions of a new Windows account over the whole
 # desktop, where they would take every click and key.
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
-$questions = Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru
-$questions | ForEach-Object { "closed $($_.Name)" }
+# Those computers also open the setup of Linux over the app, more than once. Windows now runs a
+# command that ends at once in its place.
+New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force |
+    New-ItemProperty -Name Debugger -Value "$env:SystemRoot\System32\cmd.exe /c rem" -Force | Out-Null
+Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
 # The Start menu opens behind those questions and ignores Esc. Windows starts it again, closed.
 Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
-# Without the questions, Windows goes on to its startup programs, which open over the app.
-if ($questions.Name -contains 'WWAHost') {
-    foreach ($second in 1..40) {
-        if (Get-Process wsl -ErrorAction SilentlyContinue) { break }
-        Start-Sleep -Seconds 1
-    }
-}
 Get-Process wsl, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
 $automation::RootElement.FindAll('Children', $everything) | ForEach-Object {
@@ -81,8 +77,9 @@ try {
     # A runner has Windows animations off, which is also how a person asks for less motion.
     [Drover.Native]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3) | Out-Null
     Start-Sample 'features'
-    Start-App
+    # An app that is already starting may never be heard.
     Start-Listening
+    Start-App
     Enter 'Server address' "http://127.0.0.1:$Port"
     Press 'Connect' 'Button'
     Enter 'Email address' 'sample@example.test'

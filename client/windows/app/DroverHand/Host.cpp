@@ -300,21 +300,18 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
         GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {
         message->message = WM_NULL;
     }
-    if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnWheel(*message)) message->message = WM_NULL;
     return CallNextHookEx(nullptr, code, removed, data);
 }
 
-/** Returns true for a turn that only the app may handle. */
-bool Host::OnWheel(MSG &message) {
-    const bool pointer = message.message == WM_POINTERWHEEL || message.message == WM_POINTERHWHEEL;
-    const bool sideways = message.message == WM_MOUSEHWHEEL || message.message == WM_POINTERHWHEEL;
-    if (!pointer && !sideways && message.message != WM_MOUSEWHEEL) return false;
-    // Shift turns the wheel sideways, as in other Windows apps.
-    const bool shifted = !sideways && GetKeyState(VK_SHIFT) < 0;
-    if (shifted) message.message = pointer ? WM_POINTERHWHEEL : WM_MOUSEHWHEEL;
-    const std::lock_guard lock(gate_);
-    if (events_.wheel) events_.wheel(GET_WHEEL_DELTA_WPARAM(message.wParam), sideways || shifted);
-    return wheelHeld_;
+void Host::WatchWheel(const winrt::Microsoft::UI::Content::ContentIsland &island) {
+    pointers_ = winrt::Microsoft::UI::Input::InputPointerSource::GetForIsland(island);
+    pointers_.PointerWheelChanged([this](const auto &, const winrt::Microsoft::UI::Input::PointerEventArgs &args) {
+        const auto turned = args.CurrentPoint().Properties();
+        // Shift turns the wheel sideways, as in other Windows apps.
+        const bool shifted = (args.KeyModifiers() & winrt::Windows::System::VirtualKeyModifiers::Shift) != winrt::Windows::System::VirtualKeyModifiers::None;
+        const std::lock_guard lock(gate_);
+        if (events_.wheel) events_.wheel(turned.MouseWheelDelta(), turned.IsHorizontalMouseWheel() || shifted);
+    });
 }
 
 bool Host::OnKey(WPARAM key, bool main) {

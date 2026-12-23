@@ -102,7 +102,9 @@ async function connector(request, response, path, reply) {
         console.log(`shared screen ${screen ? `${screen.width}x${screen.height}` : 'none'} folders ${folders.length}`)
         jobs = folders.length ? [['read_file', { path: 'shared.txt' }]] : []
         if (screen && folders.length) {
-            jobs.push(['screen_open', { app: 'Notepad', run: 'sample', conversation: threads[0].id, bot: bots[0].name }])
+            // The server names a run and a chat by their ids without dashes.
+            const [run, conversation] = [randomUUID(), threads[0].id].map((id) => id.replaceAll('-', ''))
+            jobs.push(['screen_open', { app: 'Notepad', run, conversation, bot: bots[0].name }])
         }
         return reply(undefined, 204)
     }

@@ -219,9 +219,6 @@ struct AppModule {
         });
     }
 
-    REACT_METHOD(HoldWheel, L"holdWheel")
-    void HoldWheel(bool hold) noexcept { Host::Shared().HoldWheel(hold); }
-
     REACT_METHOD(Ask, L"confirm")
     void Ask(std::string title, std::string detail, std::string keep, std::string action, rn::ReactPromise<bool> promise) noexcept {
         Dialog([title = Wide(title), detail = Wide(detail), keep = Wide(keep), action = Wide(action), promise] {

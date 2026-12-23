@@ -107,5 +107,5 @@ Check each one when the package is updated, and remove it when the release no lo
 | `LiveRegion.js` | A change in a live region is never announced. |
 | `client/src/TextField.windows.tsx` | Esc has another name than on the other platforms. |
 | `client/src/confirm.windows.ts` | In an alert, Enter confirms the action and Esc does nothing. |
-| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before the app sees it. |
+| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before the app hears of it. |
 | `droverState` and `droverMotion` in `client/index.windows.js` | The app always counts as active, and a change of the animation setting is never reported. |

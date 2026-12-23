@@ -24,7 +24,7 @@ struct HostEvents {
     std::function<void()> state;
     /** Windows turned its animations on or off. */
     std::function<void()> motion;
-    /** The person turned the mouse wheel. A positive turn is up or right. */
+    /** The person turned the mouse wheel where no list took it. A positive turn is up or right. */
     std::function<void(int turn, bool sideways)> wheel;
     /** The person opened a notification. The chat is empty when several chats sent one. */
     std::function<void(std::string chat)> notice;
@@ -38,6 +38,8 @@ public:
     /** Sends this launch's link or files to an app that is already open. */
     static bool HandOver();
     void Attach(HWND window);
+    /** Reports wheel turns over the interface that no list takes. They never arrive as window messages. */
+    void WatchWheel(const winrt::Microsoft::UI::Content::ContentIsland &island);
     HWND Window() const { return window_; }
     void Listen(const void *owner, HostEvents events);
     /** Ends the owner's calls, and waits for one that is running. */
@@ -50,8 +52,6 @@ public:
     /** Whether closing the window leaves the app running for its notifications. It then also starts with Windows. */
     bool Stays() const { return stays_; }
     void SetStays(bool stays);
-    /** Keeps wheel turns from scrolling the app while a remote screen takes them. */
-    void HoldWheel(bool hold) { wheelHeld_ = hold; }
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
     void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat);
     void ClearNotice();
@@ -80,7 +80,6 @@ private:
     void RestorePlace();
     void SavePlace() const;
     void ReportState();
-    bool OnWheel(MSG &message);
     /** Adds or removes the entry that starts the app with Windows. */
     static bool StartWithWindows(bool start);
     void RemoveIcon();
@@ -99,7 +98,7 @@ private:
     std::atomic<bool> minimized_ = false;
     bool maximize_ = false;
     bool quitting_ = false;
-    std::atomic<bool> wheelHeld_ = false;
+    winrt::Microsoft::UI::Input::InputPointerSource pointers_{nullptr};
     std::string reported_ = "active";
     /** The chats that sent a notification since the person was last here. */
     std::set<std::string> noticed_;
