@@ -38,16 +38,17 @@ function Open-Chat {
     Find '*northern trail is closed*' | Out-Null
 }
 
-# A Windows file dialog: the field takes a path, and button 1 accepts it.
+# A Windows file dialog: the field takes a path, and button 1 accepts it. PowerShell cannot use the
+# controls of Windows' own dialogs through automation, so they get the messages that typing sends.
 function Answer-Dialog([string]$Field, [string]$Path) {
     $edit = Wait-For 'the file dialog' {
         Get-Elements | Where-Object { $_.Current.AutomationId -eq $Field -and $_.Current.ClassName -eq 'Edit' } | Select-Object -First 1
     }
-    $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
+    [Drover.Native]::SendMessageW([IntPtr]$edit.Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, $Path) | Out-Null
     $accept = Wait-For 'its button' {
         Get-Elements | Where-Object { $_.Current.AutomationId -eq '1' -and $_.Current.ClassName -eq 'Button' } | Select-Object -First 1
     }
-    $accept.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [Drover.Native]::PostMessageW([IntPtr]$accept.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
 
 try {
@@ -91,7 +92,8 @@ try {
 
     Check 'the right mouse button opens the message menu' {
         Open-Chat
-        Click (Find '*northern trail is closed*') 'right'
+        # Text a person can select has the menu of Windows, with Copy and Select All.
+        Click (Find '12:00 PM') 'right'
         Find 'Close message' 'Button' | Out-Null
         Save-Screen 'message-menu'
         Push-Keys 0x1B
@@ -122,14 +124,14 @@ try {
         Press 'Brief*' 'Button'
         foreach ($key in 0x0D, 0x1B) {
             Click (Find 'Close' 'Button')
-            Find 'Discard' 'Button' | Out-Null
+            Find 'Discard' | Out-Null
             if ($key -eq 0x0D) { Save-Screen 'question' }
             Push-Keys $key
             Wait-Gone 'Discard'
             Find 'Use space defaults' 'Button' | Out-Null
         }
         Click (Find 'Close' 'Button')
-        Press 'Discard' 'Button'
+        Click (Find 'Discard')
         Wait-Gone 'Use space defaults'
     }
 
@@ -219,10 +221,11 @@ try {
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         # The icon's menu.
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B) | Out-Null
-        $quit = Wait-For 'the menu' {
-            $automation::RootElement.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($automation::NameProperty, 'Quit DroverHand'))
-        }
-        $quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For 'the menu' { [Drover.Native]::IsWindowVisible([Drover.Native]::FindWindowW('#32768', $null)) } | Out-Null
+        Save-Screen 'menu'
+        # Quit is the last of the two.
+        Push-Keys 0x26
+        Push-Keys 0x0D
         if (!$app.WaitForExit(15000)) { throw 'Quit left the app open.' }
         Start-App '--background'
         foreach ($second in 1..8) {

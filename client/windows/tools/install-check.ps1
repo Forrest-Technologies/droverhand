@@ -26,12 +26,11 @@ if (!$refused.ExitCode -or $open.HasExited) { throw 'The installer replaced an o
 Stop-Process $open
 $open.WaitForExit()
 
-foreach ($mode in 'light', 'dark') {
-    & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light') -Paired:($mode -eq 'dark')
-}
-
+& (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode light -Screen
 & (Join-Path $PSScriptRoot 'features.ps1') -Stage $folder -Pictures $Pictures
 & (Join-Path $PSScriptRoot 'voice.ps1') -Stage $folder -Pictures $Pictures
+# This one leaves the computer paired, so removing the app has a pairing to remove.
+& (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode dark -Paired
 # As it is when a person removes the app while its notifications are on.
 $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 Set-ItemProperty $startup DroverHand "`"$folder\DroverHand.exe`" --background"
