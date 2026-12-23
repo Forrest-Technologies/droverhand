@@ -1413,6 +1413,37 @@ async def test_app_prompt_wait_timeout_and_always_allow_file(tmp_path: Path) -> 
     assert _code(cannot) == REFUSAL_NEEDS_PERSON
 
 
+async def test_an_answer_does_not_open_a_computer_that_locked_meanwhile() -> None:
+    screen = FakeScreen()
+    prompt = FakePrompt()
+    jobs = _jobs(screen, allowed=AllowedApps(), ask=prompt.ask, answer_wait=1.0)
+    await _listed(jobs)
+    click = asyncio.create_task(jobs.do("screen_click", _click(), CALLER))
+    await _wait_until(lambda: len(prompt.questions) == 1)
+    screen.is_locked = True
+    prompt.answer(ScreenAppAnswer.ALLOW_ONCE)
+    refused = await click
+    assert not _done(refused) and _code(refused) == REFUSAL_NEEDS_PERSON
+    assert not screen.actions
+
+
+async def test_a_queue_ends_when_the_lock_cannot_be_read() -> None:
+    class Unsure(FakeScreen):
+        async def locked(self) -> bool:
+            if self.actions:
+                raise RuntimeError("no answer")
+            return await super().locked()
+
+    screen = Unsure()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    steps: list[dict[str, object]] = [{"do": "click", "element": "e12"}] * 2
+    result = (await jobs.do("screen_queue", _queue(steps), CALLER)).result
+    assert result["ran"] == 1 and result["reason"] == REFUSAL_NEEDS_PERSON
+    assert "tree" not in result
+    assert len(screen.actions) == 1
+
+
 async def test_action_waits_for_answer_and_prompt_timeout() -> None:
     screen = FakeScreen()
     prompt = FakePrompt()

@@ -1066,6 +1066,9 @@ class ScreenJobs:
                 unanswered = await self._unanswered(asking, bot, caller, checked.app)
                 if unanswered is not None:
                     return answer(unanswered.sentence, unanswered.code)
+                # The answer can take a minute, and the computer can lock in that time.
+                if await self._screen.locked():
+                    return answer(msg.locked_sentence(caller.computer), REFUSAL_NEEDS_PERSON)
             if self._closing:
                 raise _ClosedError()
             self._stop_if_interrupted()
@@ -1618,7 +1621,7 @@ class ScreenJobs:
             self._logger.warning(
                 "The lock could not be read between steps (%s).", type(error).__name__
             )
-            return False
+            return True
 
     async def _watch(
         self,
