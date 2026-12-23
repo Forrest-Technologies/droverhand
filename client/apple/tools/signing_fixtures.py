@@ -18,8 +18,12 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "client/desktop"))
+
+import package as desktop_package
+
+
 TEAM = "TEAMSAMPLE"
 PREFIX = "APPIDSAMPL"
 CERTIFICATE = b"synthetic certificate"
@@ -56,6 +60,10 @@ elif name == "codesign":
             append(target, b"SIGNED")
         elif b"SIGNED" not in target.read_bytes():
             sys.exit(str(target) + ": code object is not signed at all")
+        elif "--extract-certificates" in args:
+            Path("codesign0").write_bytes(state["leaf"].encode())
+        elif "-dv" in args:
+            sys.stderr.write("Identifier=ai.droverhand.client.desktop\nTeamIdentifier=" + state["team"] + "\n")
     elif "--force" in args:
         entitlements = {}
         if "--entitlements" in args:
@@ -113,7 +121,8 @@ elif name == "xcrun":
 # Fixed answers stay in the shell: starting Python for each one is slow.
 SHELL_STAND_INS = {
     "lipo": 'printf "%s\\n" "$FAKE_ARCHES"',
-    "vtool": 'printf " platform %s\\n    minos 17.0\\n      sdk %s\\n" "$FAKE_PLATFORM" "$FAKE_BUILT_SDK"',
+    "vtool": 'case "$*" in */Resources/Desktop/*) FAKE_PLATFORM=MACOS;; esac; '
+             'printf " platform %s\\n    minos 17.0\\n      sdk %s\\n" "$FAKE_PLATFORM" "$FAKE_BUILT_SDK"',
     "xcodebuild": 'printf "Xcode %s\\nBuild version 18D50\\n" "$FAKE_XCODE"',
     "sw_vers": "echo 26D50",
     "node": "echo v26.0.0",
@@ -138,8 +147,16 @@ from catalyst_release import render_catalyst_notices
 packages = [{"name": "sample", "version": "1.0.0", "license": "MIT", "licenseText": "Sample"}]
 sdk = Path(sys.argv[2])
 Path(sys.argv[3]).write_text(render_notices(version="0.1.0", build="7", js_packages=packages, sdk=sdk))
-Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_packages=packages, sdk=sdk))
+Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_packages=packages, sdk=sdk, app=Path(sys.argv[5])))
 """
+
+
+DESKTOP_CODE = ("DroverHandDesktop", "python/lib/libpython3.13.dylib")
+DESKTOP_OWN = (
+    "drover/connector_cli/loop.py",
+    "drover/desktop_screen/driver.json",
+    *(f"drover/{file}" for file in desktop_package.FILES),
+)
 
 
 class SigningCase(unittest.TestCase):
@@ -154,7 +171,7 @@ class SigningCase(unittest.TestCase):
         self.apple = self.repo / "client" / "apple"
         self.tools = self.apple / "tools"
         ignore = shutil.ignore_patterns("__pycache__", "review")
-        for relative in ("client/apple/tools", "client/apple/notices", "client/audit", "licenses"):
+        for relative in ("client/apple/tools", "client/apple/notices", "client/audit", "client/desktop", "licenses"):
             shutil.copytree(REPO / relative, self.repo / relative, ignore=ignore)
         for name in ("Info.production.plist", "PrivacyInfo.xcprivacy", "Release.entitlements"):
             shutil.copy(REPO / "client" / "apple" / name, self.apple / name)
@@ -162,6 +179,12 @@ class SigningCase(unittest.TestCase):
         if "def verify_framework_slices(" not in self.release_helpers:
             (self.tools / "apple_release.py").write_text(self.release_helpers + SLICE_CHECK)
         self.pin_slices()
+        # The real list names 92 files, and each one costs three stand-in processes.
+        (self.repo / "client/desktop/code-macos-arm64.txt").write_text("\n".join(DESKTOP_CODE) + "\n")
+        for name in DESKTOP_OWN:
+            file = self.repo / "backend" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"synthetic {name}")
         shutil.copy(REPO / "client/apple/README.md", self.apple)
 
         self.state = {
@@ -209,7 +232,8 @@ class SigningCase(unittest.TestCase):
         self.output = self.root / "out"
         self.notices = {"ios": self.root / "ios.txt", "mac": self.root / "mac.txt"}
         subprocess.run(
-            [sys.executable, "-B", "-c", RENDER, self.tools, self.sdk, *self.notices.values()], check=True
+            [sys.executable, "-B", "-c", RENDER, self.tools, self.sdk, *self.notices.values(), self.write_desktop(self.root)],
+            check=True,
         )
         # A stand-in that cannot start would let a lookup on PATH reach the real tool.
         self.assert_passes(self.run_tool(fakes / "security", "probe"))
@@ -280,6 +304,27 @@ class SigningCase(unittest.TestCase):
             plistlib.dumps({"CFBundleIdentifier": f"sample.{name}", "CFBundleExecutable": name})
         )
         shutil.copy(self.apple / "PrivacyInfo.xcprivacy", framework)
+
+    def write_desktop(self, app: Path) -> Path:
+        """A desktop helper with stand-ins for its code and one Python package."""
+        folder = app / "Contents/Resources/Desktop"
+        info = folder / "packages/sample-1.0.0.dist-info"
+        (info / "licenses").mkdir(parents=True)
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.4\nName: sample\nVersion: 1.0.0\nLicense-Expression: MIT\nLicense-File: LICENSE\n"
+        )
+        (info / "licenses/LICENSE").write_text("Sample")
+        for name in DESKTOP_CODE:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(MACHO)
+        for name in DESKTOP_OWN:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.repo / "backend" / name, folder / name)
+        shutil.copy(self.repo / "client/desktop/helper.py", folder)
+        compiled = folder / "drover/connector_cli/__pycache__"
+        compiled.mkdir()
+        (compiled / "loop.cpython-313.pyc").write_bytes(b"synthetic")
+        return app
 
     def stub_packager(self, name: str, built: Path, arguments: str):
         """Stand in for the native build, which needs the pinned SDK."""

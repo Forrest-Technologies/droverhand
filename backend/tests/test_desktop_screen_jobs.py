@@ -690,6 +690,136 @@ async def test_a_pause_while_the_screen_settles_keeps_it_from_being_read(picture
     assert [call.name for call in screen.calls if call.name in ("tree", "capture", "look")] == []
 
 
+async def test_a_stop_that_comes_with_the_background_answer_keeps_the_foreground_click_away() -> (
+    None
+):
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+    # The fake answers in the same turn of the loop, so the stop and the answer come together.
+    screen.on_action = lambda call: jobs.pause() if call.name == "click" else None
+
+    stopped = await jobs.do("screen_click", _click(), CALLER)
+
+    assert (_note(stopped), _code(stopped)) == (TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+    assert [call.foreground for call in screen.actions] == [False]
+
+
+async def test_no_foreground_click_starts_after_a_pause_at_any_moment() -> None:
+    """The pause comes in each turn of the loop between the background answer and the next click."""
+    clicked = 0
+    for turns in range(24):
+        screen = FakeScreen()
+        screen.need_foreground.add(FakeScreen.MAIL)
+        jobs = _jobs(screen)
+        jobs.take_over = True
+        await _listed(jobs)
+        loop = asyncio.get_running_loop()
+        late: list[bool] = []
+
+        def pause_after(left: int, jobs: Any = jobs, loop: Any = loop) -> None:
+            if left:
+                loop.call_soon(pause_after, left - 1, jobs, loop)
+            else:
+                jobs.pause()
+
+        def on_action(
+            call: Any, turns: int = turns, jobs: Any = jobs, late: list[bool] = late
+        ) -> None:
+            if call.name == "click" and call.foreground:
+                late.append(jobs.paused)
+            elif call.name == "click":
+                pause_after(turns, jobs)
+
+        screen.on_action = on_action
+        await jobs.do("screen_click", _click(), CALLER)
+
+        assert late in ([], [False]), f"A click started {turns} turns after the pause"
+        clicked += len(late)
+    assert clicked, "The pause never came after the click, so the turns were too few"
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("moment", ["locked", "windows", "capture"])
+async def test_a_pause_during_a_look_sends_no_picture(moment: str, resumed: bool) -> None:
+    class Pausing(FakeScreen):
+        def pause(self, now: str) -> None:
+            if now == moment:
+                jobs.pause()
+                if resumed:
+                    jobs.resume()
+
+        async def locked(self) -> bool:
+            self.pause("locked")
+            return await super().locked()
+
+        async def windows(self) -> Any:
+            self.pause("windows")
+            return await super().windows()
+
+        async def capture(self, window: str | None, ask: Any = None) -> Any:
+            self.pause("capture")
+            return await super().capture(window, ask)
+
+    screen = Pausing()
+    jobs = _jobs(screen)
+
+    look = await jobs.do("screen_look", _look(window=None), CALLER)
+
+    assert look.picture is None
+    assert (_error(look), _code(look)) == (
+        "Sam paused the screen of Sam's laptop.",
+        REFUSAL_PAUSED,
+    )
+    assert ("capture" in [call.name for call in screen.calls]) == (moment == "capture")
+
+
+async def test_a_pause_ends_a_read_that_hangs() -> None:
+    class Hanging(FakeScreen):
+        async def read_tree(self, window: str) -> str | None:
+            reading.set()
+            await asyncio.Event().wait()
+            return None
+
+    reading = asyncio.Event()
+    jobs = _jobs(Hanging())
+    await _listed(jobs)
+    asked = {**_look(), "treeOnly": True}
+    read = asyncio.create_task(jobs.do("screen_tree", asked, CALLER))
+    await asyncio.wait_for(reading.wait(), 2.0)
+
+    jobs.pause()
+
+    assert _code(await asyncio.wait_for(read, 2.0)) == REFUSAL_PAUSED
+
+
+async def test_an_action_from_before_a_pause_does_not_run_after_resume() -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    began = asyncio.Event()
+    hold = asyncio.Event()
+
+    async def hold_click(call: Any) -> None:
+        if call.name == "click":
+            began.set()
+            await hold.wait()
+
+    screen.on_action = hold_click
+    first = asyncio.create_task(jobs.do("screen_click", _click(), CALLER))
+    await asyncio.wait_for(began.wait(), 2.0)
+    waiting = asyncio.create_task(jobs.do("screen_type", _type("hello"), CALLER))
+    await asyncio.sleep(0)
+    jobs.pause()
+    jobs.resume()
+
+    assert _note(await first) == TAKEN_BACK_SENTENCE
+    assert _note(await waiting) == TAKEN_BACK_SENTENCE
+    assert screen.actions == []
+
+
 async def test_pause_focus_and_take_over_stop_and_release() -> None:
     screen = FakeScreen()
     screen.need_foreground.add(FakeScreen.MAIL)

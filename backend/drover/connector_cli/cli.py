@@ -21,7 +21,7 @@ from drover.connector_cli.errors import (
 )
 from drover.connector_cli.folder_guard import FolderGuard
 from drover.connector_cli.http import NOT_AN_ADDRESS_SENTENCE, check_origin, origin_host
-from drover.connector_cli.local_process import platform_name
+from drover.connector_cli.local_process import platform_name, screen_shell
 from drover.connector_cli.logger import TerminalLogger
 from drover.connector_cli.loop import ConnectorLoop
 from drover.connector_cli.models import (
@@ -251,6 +251,7 @@ async def execute(
                         tokens,
                         logger,
                         screen=session.bridge,
+                        shell=screen_shell(),
                     )
 
                 await session.run_loop(make_loop, stop)

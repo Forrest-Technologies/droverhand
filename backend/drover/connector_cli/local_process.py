@@ -9,14 +9,21 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 OutputCallback = Callable[[str, str], Awaitable[None]]
 # Receives the process id of a command before it runs. On Windows the process is suspended, and
-# the callback lets it run. An OSError stops the command.
+# the callback lets it run. Elsewhere _HELD waits until the callback is done. An OSError stops
+# the command.
 StartedCallback = Callable[[int], None]
+
+# What runs a command outside Windows. The command is the last argument.
+POSIX_SHELL: Final = ("/bin/sh", "-c")
+# Becomes the program in its arguments after a line on its input. Without that line it ends, so a
+# command never runs when this program ends before it knows the command.
+_HELD: Final = ("/bin/sh", "-c", 'read -r go && exec "$0" "$@" </dev/null')
 
 _SECRET_NAME_PARTS: Final = (
     "TOKEN",
@@ -40,6 +47,15 @@ _TASKKILL_SECONDS = 10
 class ProcessResult:
     exit_code: int | None
     timed_out: bool
+
+
+def screen_shell() -> tuple[str, ...]:
+    """What runs a command while this program may use the person's screen and keyboard."""
+    if sys.platform != "darwin":
+        return POSIX_SHELL
+    from drover.desktop_screen.macos_spawn import separated_shell
+
+    return separated_shell()
 
 
 def platform_name() -> str:
@@ -71,6 +87,7 @@ async def run_command(
     timeout_seconds: float | None,
     output: OutputCallback,
     started: StartedCallback | None = None,
+    shell: Sequence[str] = POSIX_SHELL,
 ) -> ProcessResult:
     if sys.platform == "win32":
         return await _run(
@@ -85,7 +102,8 @@ async def run_command(
             output,
             started,
         )
-    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output, started)
+    program, *arguments = shell
+    return await _run(program, [*arguments, command], folder, timeout_seconds, output, started)
 
 
 async def run(
@@ -108,19 +126,21 @@ async def _run(
     started: StartedCallback | None = None,
 ) -> ProcessResult:
     windows = sys.platform == "win32"
-    held = windows and started is not None
+    # Held until the callback has grouped it, so nothing it starts can be missed.
+    held = started is not None
+    wait = _HELD if held and not windows else ()
     try:
         process = await asyncio.create_subprocess_exec(
+            *wait,
             program,
             *arguments,
             cwd=folder,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.PIPE if wait else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=_command_environment(),
             start_new_session=not windows,
-            # Held until the callback has grouped it, so nothing it starts can be missed.
-            creationflags=_WINDOWS_CREATION_FLAGS | (_WINDOWS_SUSPENDED if held else 0),
+            creationflags=_WINDOWS_CREATION_FLAGS | (_WINDOWS_SUSPENDED if windows and held else 0),
         )
     except OSError as error:
         raise OSError(f"{program} could not be started on this computer: {error}") from error
@@ -130,7 +150,13 @@ async def _run(
             started(process.pid)
         except OSError:
             await _kill_tree(process)
+            # It never ran, so nothing else holds its pipes and they close with it.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.communicate(), timeout=5)
             raise
+    if process.stdin is not None:
+        process.stdin.write(b"go\n")
+        process.stdin.close()
 
     gate = asyncio.Lock()
 

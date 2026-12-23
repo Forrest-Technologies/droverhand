@@ -1,5 +1,5 @@
-// Desktop control in the Windows app: what the helper in client/windows/desktop reports, and
-// the commands the person gives it. Other apps bind no host, so they show none of it.
+// Desktop control in the Windows and Mac apps: what the helper in client/desktop reports, and the
+// commands the person gives it. Other apps bind no host, so they show none of it.
 
 export type DesktopPhase =
     | 'closed' | 'loading' | 'unavailable' | 'unpaired' | 'pairing' | 'ready'

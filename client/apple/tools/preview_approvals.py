@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import desktop_notices
+
 APPLE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = APPLE_ROOT.parents[1]
 # The channel is the one the apple-preview workflow really uses.
@@ -36,6 +38,8 @@ def scope(platform: str, notices: Path) -> dict:
         "components": read(notices / "components.json")["components"],
         "reviews": read(notices / "pending-reviews.json")["items"],
         "texts": (notices / "texts.sha256").read_text().splitlines(),
+        # Only the Mac app carries the desktop helper.
+        **({"desktop": desktop_notices.scope()} if platform == "mac" else {}),
     }
 
 

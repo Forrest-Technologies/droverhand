@@ -14,10 +14,23 @@ import { createAppleCallHost } from './src/appleCallRuntime'
 import { bindAppleSocket } from './src/appleCallSocket'
 import { appleExpoProjectId, applePushOptions, startApplePush } from './src/applePush'
 import { bindExpoNative } from './src/expoNativeRegistration'
+import { bindDesktopSharing } from './src/desktopSharing'
 
 bindAppleHttp(NativeModules.DroverHttp)
 bindAppleSocket(NativeModules.DroverSocket)
 bindExpoNative(NativeModules.DroverPush, { projectId: appleExpoProjectId(NativeModules.DroverPush) })
+// Only the Mac app has this module.
+const helper = NativeModules.DroverDesktop
+if (helper) {
+    const events = new NativeEventEmitter(helper)
+    bindDesktopSharing({
+        open: () => helper.open(),
+        send: (command) => helper.send(command),
+        pickFolder: () => helper.pickFolder(),
+        listen: (receive) => events.addListener('droverDesktop', receive),
+        notify: (title, body) => helper.notify(title, body),
+    })
+}
 const mediaModule = NativeModules.DroverMedia
 const media = appleCallMedia(mediaModule, mediaModule ? new NativeEventEmitter(mediaModule) : undefined)
 const request = createAppleEntryTransport({
