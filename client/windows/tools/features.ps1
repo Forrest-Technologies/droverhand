@@ -274,6 +274,25 @@ try {
             Wait-For 'the list to scroll' { $row.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
             Start-Sleep -Seconds 1
             Find 'Message*' 'Edit' | Out-Null
+            # The list and its place both get smaller here, and Windows hides the bar on the way.
+            Set-Width 1024 330
+            Press 'Collapse sidebar' 'Button'
+            Start-Sleep -Seconds 1
+            Save-Screen 'scroll-bar-collapsed'
+            Press 'Show sidebar' 'Button'
+            Start-Sleep -Seconds 1
+            $settings = (Find 'Settings' 'Button').Current.BoundingRectangle
+            Move-Mouse ($settings.Right) ($settings.Y - 40)
+            Turn-Wheel 5
+            Start-Sleep -Seconds 1
+            $row = Find 'Projects' 'Button'
+            $before = $row.Current.BoundingRectangle
+            Move-Mouse ($before.Right - 3) ($settings.Y - 14)
+            Save-Screen 'scroll-bar-again'
+            Push-Mouse
+            Wait-For 'the list to scroll again' { $row.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
+            Start-Sleep -Seconds 1
+            Find 'Message*' 'Edit' | Out-Null
         } finally { Set-Width 1024 }
     }
 

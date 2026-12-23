@@ -13,6 +13,7 @@ on:
       - backend/drover/files/screen_images.py
       - backend/drover/providers/transport.py
       - backend/uv.lock
+      - licenses/allowed.json
       - assets/brandkit/03-platforms/windows/**
       - .github/workflows/windows-app.yml
 
@@ -27,6 +28,7 @@ on:
       - backend/drover/files/screen_images.py
       - backend/drover/providers/transport.py
       - backend/uv.lock
+      - licenses/allowed.json
       - assets/brandkit/03-platforms/windows/**
       - .github/workflows/windows-app.yml
   workflow_dispatch:

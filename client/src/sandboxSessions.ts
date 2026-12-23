@@ -32,6 +32,8 @@ export async function openScreen({ request, bot, signal, receive, onClose }: Sub
 
 // One queue per confirmed grant. Never replay a pending gesture into the next grant.
 const maxPending = 64
+// Scrolling comes faster than a sandbox answers, and more of it is of no use once this much waits.
+const maxScrolls = 8
 export function screenQueue(session: ScreenSession, failed: () => void) {
     let active = true
     let releasing = false
@@ -46,12 +48,12 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
     }
     return {
         /**
-         * Events sent together are one long text and count once. Until it is entered, scrolling is left out,
-         * and more than the queue holds is refused with false instead of ending the session.
+         * Events sent together are one long text and count once. Until it is entered, more than the queue
+         * holds is refused with false instead of ending the session. Scrolling that can't keep up is left out.
          */
         send(...events: ScreenInput[]) {
             if (!active || releasing) return true
-            if (long && events[0]?.kind === 'scroll') return true
+            if (events[0]?.kind === 'scroll' && (long || pending >= maxScrolls)) return true
             if (pending >= maxPending) {
                 if (long) return false
                 stop()
@@ -61,9 +63,9 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
             if (text) long++
             pending++
             tail = tail.then(async () => {
-                for (const [part, event] of events.entries()) {
+                for (const event of events) {
                     // Nothing may follow half a text, such as the key that would run it.
-                    if (releasing && part) cut = true
+                    if (releasing && text) cut = true
                     if (active && !cut) await session.input(event)
                 }
                 pending--

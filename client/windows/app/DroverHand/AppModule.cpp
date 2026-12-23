@@ -290,6 +290,12 @@ struct AppModule {
     }
 
     /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
+    // React Native shows its views in the same queue, so every view sent before is in place by then.
+    REACT_METHOD(ViewsMounted, L"viewsMounted")
+    void ViewsMounted(rn::ReactPromise<void> promise) noexcept {
+        context_.UIDispatcher().Post([promise] { promise.Resolve(); });
+    }
+
     REACT_METHOD(DialogOpened, L"dialogOpened")
     void DialogOpened(int view, int place) noexcept {
         context_.UIDispatcher().Post([dialogs = dialogs_, context = context_.Handle(), view, place] {
