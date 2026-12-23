@@ -92,6 +92,7 @@ jobs:
           key: linux-app-objects-${{ matrix.arch }}-${{ github.run_id }}
           restore-keys: linux-app-objects-${{ matrix.arch }}-
       - name: Build and stage the app
+        id: app
         run: client/linux/build.sh "$VERSION"
       # Also after a failed build, so that the next one starts from there.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -109,9 +110,13 @@ jobs:
           desktop=$PWD/client/linux/dist/app/Desktop
           PYTHONPATH=$desktop:$desktop/packages client/linux/tools/session.sh \
             "$(command -v python3)" -B client/desktop/test_helper.py --program "$desktop/DroverHandDesktop" --driver
+      # These two also run when the step before them failed, so that one run shows every problem.
       - name: Build the packages
+        id: packages
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: client/linux/package.sh "$VERSION"
       - name: Install, sign in, chat, share the screen and remove
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: client/linux/tools/install-check.sh "client/linux/dist/packages/DroverHand-Linux-$ARCHITECTURE.deb" client/linux/dist/pictures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

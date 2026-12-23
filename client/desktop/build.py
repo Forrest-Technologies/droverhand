@@ -85,7 +85,9 @@ def check_code(dest: Path, name: str) -> None:
 
 def compile_program(dest: Path, python: Path) -> None:
     if platform.system() == "Linux":
-        compiler = [os.environ.get("CC", "cc")]
+        # The older kind of search path. LD_LIBRARY_PATH would come before the newer one, and a
+        # person can have another Python there.
+        compiler = [os.environ.get("CC", "cc"), "-Wl,--disable-new-dtags"]
         beside = "$ORIGIN"
     else:
         compiler = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", f"-mmacosx-version-min={MINIMUM_MACOS}"]

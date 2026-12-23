@@ -13,4 +13,8 @@ for file in DroverHand droverhand libhermesvm.so libjsi.so; do
     code=1
   fi
 done
+if ! readelf -d "$stage/Desktop/DroverHandDesktop" | grep -qF '(RPATH)'; then
+  echo "Desktop control could load another Python from LD_LIBRARY_PATH." >&2
+  code=1
+fi
 exit $code
