@@ -14,6 +14,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import aiohttp
 import pytest
@@ -761,3 +762,163 @@ def test_speech_text_takes_time_in_proportion_to_the_reply_whatever_it_holds(
     large = min(took(400_000) for _ in range(3))
     assert large < 1.0
     assert large / max(small, 1e-4) < 16
+
+
+class _Provider:
+    """The provider's end of a realtime socket: its events in order, and what it was sent."""
+
+    def __init__(self, *events: Mapping[str, object]) -> None:
+        self.events = list(events)
+        self.sent: list[dict[str, Any]] = []
+
+    async def receive(self) -> aiohttp.WSMessage:
+        return aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(self.events.pop(0)), None)
+
+    async def send_json(self, value: dict[str, Any], dumps: object) -> None:
+        del dumps
+        self.sent.append(value)
+
+
+def _sound(item: str, milliseconds: int) -> dict[str, object]:
+    return {
+        "type": "response.output_audio.delta",
+        "item_id": item,
+        "content_index": 0,
+        "delta": base64.b64encode(bytes(milliseconds * 48)).decode(),
+    }
+
+
+async def _followed(*events: Mapping[str, object]) -> tuple[OpenAIRealtimeWire, _Provider]:
+    provider = _Provider(*events)
+    wire = OpenAIRealtimeWire(None, provider)  # type: ignore[arg-type]
+    while provider.events:
+        await wire.receive()
+    return wire, provider
+
+
+async def test_an_interruption_leaves_the_model_only_what_was_heard() -> None:
+    wire, provider = await _followed(
+        {"type": "response.created"}, _sound("one", 301), _sound("one", 200)
+    )
+    await wire.interrupt(120)
+    await wire.interrupt(60)
+    cut, cancel, again = provider.sent
+    assert cut | {"event_id": ""} == {
+        "type": "conversation.item.truncate",
+        "event_id": "",
+        "item_id": "one",
+        "content_index": 0,
+        "audio_end_ms": 120,
+    }
+    assert cancel["type"] == again["type"] == "response.cancel"
+
+
+@pytest.mark.parametrize("heard", [500, 900])
+async def test_an_answer_that_was_heard_and_is_over_needs_no_message(heard: int) -> None:
+    wire, provider = await _followed(
+        {"type": "response.created"}, _sound("one", 500), {"type": "response.done"}
+    )
+    await wire.interrupt(heard)
+    assert provider.sent == []
+
+
+async def test_only_an_answer_still_being_made_is_cancelled() -> None:
+    wire, provider = await _followed(
+        {"type": "response.created"},
+        _sound("one", 500),
+        {"type": "response.done"},
+        {"type": "response.created"},
+        _sound("two", 100),
+        {"type": "response.done"},
+    )
+    await wire.interrupt(40)
+    ((kind, item, end),) = [(v["type"], v["item_id"], v["audio_end_ms"]) for v in provider.sent]
+    assert (kind, item, end) == ("conversation.item.truncate", "two", 40)
+
+
+async def test_a_late_interruption_leaves_the_next_answer_alone() -> None:
+    wire, provider = await _followed(
+        {"type": "response.created"},
+        _sound("one", 500),
+        {"type": "input_audio_buffer.speech_started"},
+        {"type": "response.done"},
+        {"type": "response.created"},
+        _sound("two", 100),
+    )
+    await wire.interrupt(40)
+    assert [(v["type"], v["item_id"], v["audio_end_ms"]) for v in provider.sent] == [
+        ("conversation.item.truncate", "one", 40)
+    ]
+    provider.events = [{"type": "input_audio_buffer.speech_started"}]
+    await wire.receive()
+    await wire.interrupt(30)
+    cut, cancel = provider.sent[1:]
+    assert (cut["item_id"], cut["audio_end_ms"]) == ("two", 30)
+    assert cancel["type"] == "response.cancel"
+
+
+async def test_an_answer_that_was_heard_stays_when_the_next_is_talked_over_before_its_sound() -> (
+    None
+):
+    wire, provider = await _followed(
+        {"type": "response.created"},
+        _sound("one", 500),
+        {"type": "response.done"},
+        {"type": "response.created"},
+        {"type": "response.output_audio_transcript.delta", "delta": "Sure"},
+        {"type": "input_audio_buffer.speech_started"},
+    )
+    await wire.interrupt(0)
+    assert [value["type"] for value in provider.sent] == ["response.cancel"]
+
+
+async def test_an_interruption_cuts_every_item_that_was_not_heard_to_its_end() -> None:
+    wire, provider = await _followed(
+        {"type": "response.created"},
+        _sound("one", 100),
+        _sound("two", 200),
+        _sound("three", 300),
+        {"type": "input_audio_buffer.speech_started"},
+        {"type": "response.done"},
+    )
+    await wire.interrupt(150)
+    assert [(v["item_id"], v["audio_end_ms"]) for v in provider.sent] == [("two", 50), ("three", 0)]
+
+
+async def test_an_error_about_our_own_interruption_is_not_shown() -> None:
+    wire, provider = await _followed({"type": "response.created"}, _sound("one", 500))
+    await wire.interrupt(10)
+    ids = [value["event_id"] for value in provider.sent]
+    refused = {"code": "response_cancel_not_active", "message": "No active response."}
+    provider.events = [{"type": "error", "error": {**refused, "event_id": known}} for known in ids]
+    provider.events.append({"type": "error", "error": {**refused, "event_id": None}})
+    seen = [await wire.receive() for _ in range(3)]
+    assert seen[:2] == [{}, {}] and seen[2] is not None and seen[2]["type"] == "error"
+
+
+@pytest.mark.parametrize(
+    ("said_heard", "heard"),
+    # A length that is not a number means that nothing was heard.
+    [(250, 250), (250.9, 250), (-1, 0), ("250", 0), (True, 0), (float("nan"), 0), (None, 0)],
+)
+async def test_what_the_client_says_was_heard_reaches_the_provider(
+    said_heard: object, heard: int
+) -> None:
+    from drover.voice.realtime import _send_inputs
+
+    wire, provider = await _followed(_sound("one", 500), {"type": "response.done"})
+
+    async def said() -> AsyncIterator[bytes | dict[str, object]]:
+        yield {"type": "interrupt", "heardMs": said_heard}
+        yield {"type": "hangup"}
+
+    await _send_inputs(wire, said(), asyncio.Event(), cellular=False)
+    assert [value["audio_end_ms"] for value in provider.sent] == [heard]
+
+
+async def test_a_provider_that_hears_the_person_itself_is_sent_nothing() -> None:
+    from drover.voice.realtime import InterruptWire
+
+    # Its own turn detection is on, and it refuses activity marks then.
+    assert not isinstance(GeminiRealtimeWire(None, None), InterruptWire)  # type: ignore[arg-type]
+    assert isinstance(OpenAIRealtimeWire(None, None), InterruptWire)  # type: ignore[arg-type]

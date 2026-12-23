@@ -230,6 +230,17 @@ try {
     const late = await run({ action: "read" });
     assert.equal(late.elements[0].name, "Late content");
     assert.doesNotMatch(late.text, /Stop|controls this tab/u);
+    // The button is out of view, so reaching it scrolls the page. That is not the page's answer.
+    await page.evaluate(() => {
+        document.body.innerHTML = '<div style="height:3000px">Far</div><button>Load totals</button><p></p>';
+        document.querySelector("button").onclick = () => setTimeout(() => {
+            document.querySelector("p").textContent = "Totals are ready";
+        }, 150);
+    });
+    const far = (await run({ action: "read" })).elements.find(element => element.name === "Load totals");
+    const totals = await run({ action: "click", element: far.ref, read: true });
+    assert.equal(totals.done, true);
+    assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");
 } finally {

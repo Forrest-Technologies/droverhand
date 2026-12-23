@@ -197,6 +197,58 @@ async def test_speech_the_client_drops_after_an_interruption_is_not_said_by_the_
         assert call.face.happened.empty()
 
 
+async def test_the_answer_after_a_finished_one_is_said_even_when_its_end_was_talked_over() -> None:
+    async with Call() as call:
+        assert await call.next() == "speak 3200"
+        call.video.observe(bytes(6))
+        call.video.observe({"type": "bot_said"})
+        assert await call.next() == "speak 4"
+        call.video.observe({"type": "person_started"})
+        assert not await call.video.command({"type": "interrupt"})
+        assert await call.next() == "clear"
+        call.video.observe(bytes(6))
+        assert await call.next() == "speak 4"
+
+
+@pytest.mark.parametrize("said_first", [True, False])
+async def test_a_late_interruption_does_not_silence_the_next_answer(said_first: bool) -> None:
+    async with Call() as call:
+        assert await call.next() == "speak 3200"
+        call.video.observe(bytes(6))
+        assert await call.next() == "speak 4"
+        for kind in (
+            ("bot_said", "person_started") if said_first else ("person_started", "bot_said")
+        ):
+            call.video.observe({"type": kind})
+        call.video.observe({"type": "bot_saying"})
+        assert not await call.video.command({"type": "interrupt"})
+        assert await call.next() == "clear"
+        call.video.observe(bytes(6))
+        async with asyncio.timeout(5):
+            assert await call.next() == "speak 4"
+
+
+@pytest.mark.parametrize("words", [True, False])
+async def test_the_next_answer_does_not_wait_for_a_late_interruption_or_lose_its_start(
+    words: bool,
+) -> None:
+    async with Call() as call:
+        assert await call.next() == "speak 3200"
+        call.video.observe(bytes(48_000))
+        call.video.observe({"type": "bot_said"})
+        assert await call.next() == "speak 32000"
+        call.video.observe({"type": "person_started"})
+        if words:
+            call.video.observe({"type": "person_said", "text": "And then?"})
+        call.video.observe(bytes(6))
+        async with asyncio.timeout(5):
+            assert [await call.next(), await call.next()] == ["clear", "speak 4"]
+        assert not await call.video.command({"type": "interrupt"})
+        call.video.observe(bytes(12))
+        async with asyncio.timeout(5):
+            assert await call.next() == "speak 8"
+
+
 async def test_speech_still_held_after_a_quiet_pause_is_cleared_before_the_next_answer() -> None:
     async with Call() as call:
         assert await call.next() == "speak 3200"

@@ -164,6 +164,43 @@ try {
     assert.equal(await pilotPage.getByRole("textbox", { name: "Message" }).inputValue(), "Queued browser work");
     assert.equal(await isActive(personGroup.tabId), true, "the pilot took focus from a person's tab");
 
+    progress("following the page a plan opens, and an address an app changes by itself");
+    const planned = (await fixture.run(browserJob("open", { url: `${site.origin}/plan`, read: true }))).result;
+    assert.match(planned.page.tree, /^\[e\d+\] link "Orders"/mu);
+    const plan = async (...steps) => (await fixture.run(browserJob("pilot", { tab: planned.tab, steps }))).result;
+    const crossed = await plan({ do: "click", on: '"Orders"' }, { do: "click", on: '"Export orders"' });
+    assert.deepEqual([crossed.ran, crossed.stop], [2, "done"], crossed.note);
+    assert.match(crossed.tree, /button "Exported"/u);
+    const stale = await plan({ do: "click", on: '"Back to plan"' }, { do: "click", x: 40, y: 40 });
+    assert.deepEqual([stale.ran, stale.stop], [1, "timeout"], stale.note);
+    assert.match(stale.tree, /link "Orders"/u);
+    const routed = await plan({ do: "click", on: '"Settings"' }, { do: "click", on: '"Save settings"' });
+    assert.deepEqual([routed.ran, routed.stop], [2, "done"], routed.note);
+    assert.match(routed.tree, /button "Saved"/u);
+
+    progress("returning the page an ordinary action led to");
+    const back = (await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/plan`, read: true }))).result;
+    assert.equal(back.page.url, `${site.origin}/plan`);
+    const orders = /^\[(e\d+)\] link "Orders"/mu.exec(back.page.tree)[1];
+    const followed = (await fixture.run(browserJob("click", { tab: planned.tab, element: orders, read: true }))).result;
+    assert.equal(followed.done, true);
+    assert.match(followed.page.tree, /button "Export orders"/u);
+    const loaded = /^\[(e\d+)\] button "Load totals"/mu.exec(followed.page.tree)[1];
+    const totals = (await fixture.run(browserJob("click", { tab: planned.tab, element: loaded, read: true }))).result;
+    assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
+    const canvas = { tab: planned.tab, x: 200, y: 200, read: true, picture: true };
+    for (const [kind, shown] of [["plain", true], ["label", false], ["labelledby", false], ["shadow", false],
+        ["frame", false], ["foreign", false], ["object", false], ["closed", false]]) {
+        await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/fields?kind=${kind}` }));
+        const point = await fixture.run(browserJob("click", canvas));
+        assert.equal(point.result.done, true, kind);
+        assert.match(point.result.page.tree, /Order form/u, kind);
+        assert.equal(typeof point.picture === "string", shown, `the picture of a page with a ${kind} field`);
+        assert.equal("picture" in point.result.page, shown, kind);
+    }
+    await fixture.run(browserJob("close", { tab: planned.tab }));
+    assert.equal(await isActive(personGroup.tabId), true, "following a page took focus from a person's tab");
+
     progress("typing without taking focus");
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
     assert.equal(await isActive(personGroup.tabId), true, "typing took focus");
@@ -317,6 +354,19 @@ try {
     const modeChange = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "mode", mode: "ask" }));
     await worker.evaluate(() => globalThis.finishResume());
     assert.equal(modeChange.ok, false, "a concurrent mode change was acknowledged while resuming");
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+
+    progress("reporting a click as done when the person pauses while the page it opened loads");
+    const report = (await fixture.run(browserJob("open", { url: `${site.origin}/orders`, read: true }))).result;
+    const slow = /^\[(e\d+)\] link "Slow report"/mu.exec(report.page.tree)[1];
+    const interrupted = fixture.run(browserJob("click", { tab: report.tab, element: slow, read: true }));
+    await site.slow;
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+    const kept = await interrupted;
+    assert.equal(kept.isError, false);
+    assert.deepEqual([kept.result.done, kept.result.reason, kept.result.page], [true, "paused", undefined]);
+    assert.match(kept.result.note, /Do not repeat/u);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
 
     progress("stopping control with Escape");
@@ -720,10 +770,56 @@ function connectorFixture() {
 function testSite() {
     let server;
     let origin;
+    const planPages = {
+        "/plan": `<main><a href="/orders">Orders</a> <button onclick="history.pushState({}, '', '/settings'); setTimeout(() => {
+            document.querySelector('main').innerHTML = '<button onclick=&quot;this.textContent=\\'Saved\\'&quot;>Save settings</button>'; }, 30)">Settings</button></main>`,
+        "/orders": `<main><a href="/plan">Back to plan</a> <button onclick="this.textContent='Exported'">Export orders</button>
+            <button onmouseover="this.dataset.over = 'yes'"
+                onclick="setTimeout(() => { this.nextElementSibling.textContent = 'Totals are ready'; }, 150)">Load totals</button><p></p>
+            <a href="/slow">Slow report</a></main>`,
+    };
+    const code = '<input value="sample 123">';
+    const fields = {
+        plain: `<label>Color ${code}</label>`,
+        label: `<label>Security code ${code}</label>`,
+        labelledby: `<b id="what">Card number</b><input aria-labelledby="what" value="sample 123">`,
+        shadow: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML
+            = '<label>Security code ${code}</label>';</script>`,
+        frame: `<iframe srcdoc='<label>Security code ${code}</label>'></iframe>`,
+    };
+    let reached;
+    const slow = new Promise(resolve => { reached = resolve; });
     return {
         get origin() { return origin; },
+        slow,
         async listen() {
             server = http.createServer((request, response) => {
+                const address = new URL(request.url, origin);
+                if (address.pathname === "/slow") {
+                    reached();
+                    setTimeout(() => response.writeHead(200, { "content-type": "text/html" }).end("<p>Report</p>"), 3_000);
+                    return;
+                }
+                if (address.pathname === "/fields") {
+                    const kind = address.searchParams.get("kind");
+                    const foreign = `http://localhost:${server.address().port}/fields?kind=label`;
+                    const field = {
+                        ...fields,
+                        foreign: `<iframe src="${foreign}"></iframe>`,
+                        object: `<object data="${foreign}" type="text/html" width="300" height="150"></object>`,
+                        closed: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" })
+                            .innerHTML = '<iframe src="${foreign}"></iframe>';</script>`,
+                    }[kind];
+                    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+                        `<!doctype html><html lang="en"><title>Fields</title><body><h1>Order form</h1>${field}</body></html>`);
+                    return;
+                }
+                const planPage = planPages[new URL(request.url, origin).pathname];
+                if (planPage) {
+                    setTimeout(() => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+                        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Plan sample</title><body>${planPage}</body></html>`), 60);
+                    return;
+                }
                 if (new URL(request.url, origin).pathname !== "/") {
                     response.writeHead(404).end();
                     return;

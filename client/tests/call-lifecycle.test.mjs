@@ -33,7 +33,7 @@ function pcm(hex) {
 
 function incoming(frame) {
     if (frame.kind === 'text') return JSON.stringify(frame.frame)
-    if (frame.kind === 'audio') return pcm(frame.pcmHex)
+    if (frame.kind === 'audio') return pcm(frame.pcmHex.repeat(frame.repeat ?? 1))
     if (frame.kind === 'avatar') {
         const packed = writeAvatarFrame(Buffer.from(frame.jpegHex, 'hex'), frame.answer ?? null, frame.audioMs ?? null)
         return new Uint8Array(packed)

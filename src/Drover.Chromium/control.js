@@ -1,4 +1,4 @@
-import { mobileAction, releaseMobile, supportsDebugger } from "./mobile.js";
+import { mobileAction, mobileCall, releaseMobile, supportsDebugger } from "./mobile.js";
 
 const ProtocolVersion = "1.3";
 const StateKey = "drover.chromium.control.v1";
@@ -17,9 +17,29 @@ const MaxConsoleText = 2_000;
 const MaxPilotSteps = 24;
 const MaxPilotMs = 90_000;
 const MaxPilotTree = 16_000;
+const MaxPageTree = 8_000;
+const PictureQuality = 85;
+// How long a page may take to answer an action before it is read: never changed, still changing, gone quiet.
+const SettleLimitMs = 500;
+const SettleBusyMs = 250;
+const SettleQuietMs = 50;
+const NewPageSettleMs = 120;
+const PagePollMs = 20;
+const NewPageLimitMs = 10_000;
+const NewPageStartMs = 1_000;
+// A busy page may hold up its answer. Nothing that only asks about it waits longer than this.
+const PageReplyMs = 1_000;
+const WatchMs = 15_000;
+const StoppedNote = "The person stopped browser access after this action was done. Do not repeat it.";
+const NewPageNote = "The page changed, so the next step was not sent. It was chosen on the page before.";
 const ControlWorld = "DroverChromiumControl";
 const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
+// Actions that can bring the page they lead to back with their own answer.
+const OpensPage = new Set(["navigate", "back", "forward", "reload"]);
+const PageActions = new Set(["activate", "type", "key", "click", "doubleClick", "move", "drag", "scroll", "select", ...OpensPage]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
+const SensitiveLabel = /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i;
+const SensitiveFill = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i;
 const EditableRoles = new Set(["combobox", "searchbox", "spinbutton", "textbox"]);
 const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }],
@@ -57,7 +77,6 @@ let activeSignal;
 let inputTarget;
 const dialogs = new Set();
 const generations = new Map();
-const pointerPositions = new Map();
 const openingTabs = new Set();
 const unsafeTabs = new Set();
 const detachWaiters = new Map();
@@ -126,7 +145,6 @@ function registerListeners() {
     chromeApi().tabs.onRemoved.addListener(tabId => {
         dialogs.delete(tabId);
         generations.delete(tabId);
-        pointerPositions.delete(tabId);
         owners.delete(tabId);
         shared.delete(tabId);
         attached.delete(tabId);
@@ -177,7 +195,6 @@ function registerListeners() {
         if (method === "Page.javascriptDialogClosed") dialogs.delete(source.tabId);
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
             consoleEntries.delete(source.tabId);
-            pointerPositions.delete(source.tabId);
             mainFrames.set(source.tabId, parameters.frame.id);
             const origin = owners.get(source.tabId)?.origin;
             if (origin && !safeUrl(parameters.frame.url, origin)) {
@@ -546,9 +563,10 @@ async function detach(tabId) {
     }
     const contextId = controlContexts.get(tabId);
     if (contextId && !dialogs.has(tabId)) {
-        await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+        // A frozen page never answers. Detaching ends whatever still waits for it.
+        await orAbort(chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
             contextId, expression: "globalThis.__droverRemove?.()",
-        }).catch(() => {});
+        }), AbortSignal.timeout(PageReplyMs)).catch(() => {});
     }
     let observed;
     const detached = new Promise(resolve => { observed = resolve; });
@@ -581,7 +599,7 @@ function overlaySource(bot, stopToken) {
         const fixedStyle = host.getAttribute("style");
         const shadow = host.attachShadow({mode:"closed"});
         const style = document.createElement("style");
-        style.textContent = ":host{all:initial}:host([data-captured]){opacity:0!important;transition:none!important}.p{position:fixed;display:none;width:30px;height:38px;transform:translate3d(-2px,-2px,0) rotate(var(--lean,0deg));transform-origin:3px 2px;filter:drop-shadow(0 0 4px rgba(217,119,87,.9)) drop-shadow(0 0 10px rgba(217,119,87,.45)) drop-shadow(0 0 12px #8f7cff);will-change:left,top,transform}.p.rest{transform:translate3d(-2px,-2px,0) rotate(0deg) scale(.8);opacity:.7}.p svg{position:absolute;inset:0;width:30px;height:38px;overflow:visible}.p .under{fill:#111;stroke:#fff;stroke-width:5}.p .over{fill:#c6613f;stroke:#faf9f5;stroke-width:1.5}.n{position:fixed;display:none;max-width:240px;overflow:hidden;padding:3px 8px;border-radius:3px 10px 10px 10px;background:#b95837;color:#fff;box-shadow:0 1px 3px #0003;font:600 12px/16px system-ui,sans-serif;text-overflow:ellipsis;white-space:nowrap}.n.flip{border-radius:10px 3px 10px 10px}.r{position:fixed;width:28px;height:28px;border:3px solid #c6613f;border-radius:50%;background:#c6613f4d;pointer-events:none;animation:ring 650ms ease-out forwards}.s{position:fixed;left:50%;top:0;display:flex;align-items:center;gap:10px;min-height:30px;padding:7px 10px 8px 12px;border-radius:0 0 14px 14px;background:#b95837;color:#fff;box-shadow:0 3px 12px #0006;font:600 13px system-ui,sans-serif;pointer-events:auto;transform:translateX(-50%)}.s{max-width:calc(100vw - 32px)}.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s button{flex-shrink:0;min-height:32px;border:1px solid #fff;border-radius:7px;padding:5px 10px;background:#2b1711;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer}.s button:focus-visible{outline:3px solid #fff;outline-offset:2px}.c{display:none;background:#fff!important;color:#2b1711!important}.live{position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)}@keyframes ring{from{opacity:.95;transform:translate(-50%,-50%) scale(.22)}to{opacity:0;transform:translate(-50%,-50%) scale(1)}}@media(prefers-reduced-motion:reduce){.p{transition:none}.r{animation-name:ring-fade}@keyframes ring-fade{from{opacity:.95}to{opacity:0}}}@media(pointer:coarse){.s button{min-height:44px}}@media(forced-colors:active){.p{filter:none}.n,.s{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.s button{background:ButtonFace;color:ButtonText}}@media(print){:host{display:none!important}}";
+        style.textContent = ":host{all:initial}:host([data-captured]){opacity:0!important;transition:none!important}.p{position:fixed;display:none;width:30px;height:38px;transition:left 140ms ease-out,top 140ms ease-out;transform:translate3d(-2px,-2px,0) rotate(var(--lean,0deg));transform-origin:3px 2px;filter:drop-shadow(0 0 4px rgba(217,119,87,.9)) drop-shadow(0 0 10px rgba(217,119,87,.45)) drop-shadow(0 0 12px #8f7cff);will-change:left,top,transform}.p.rest{transform:translate3d(-2px,-2px,0) rotate(0deg) scale(.8);opacity:.7}.p svg{position:absolute;inset:0;width:30px;height:38px;overflow:visible}.p .under{fill:#111;stroke:#fff;stroke-width:5}.p .over{fill:#c6613f;stroke:#faf9f5;stroke-width:1.5}.n{position:fixed;display:none;max-width:240px;overflow:hidden;padding:3px 8px;border-radius:3px 10px 10px 10px;background:#b95837;color:#fff;box-shadow:0 1px 3px #0003;font:600 12px/16px system-ui,sans-serif;text-overflow:ellipsis;white-space:nowrap}.n.flip{border-radius:10px 3px 10px 10px}.r{position:fixed;width:28px;height:28px;border:3px solid #c6613f;border-radius:50%;background:#c6613f4d;pointer-events:none;animation:ring 650ms ease-out forwards}.s{position:fixed;left:50%;top:0;display:flex;align-items:center;gap:10px;min-height:30px;padding:7px 10px 8px 12px;border-radius:0 0 14px 14px;background:#b95837;color:#fff;box-shadow:0 3px 12px #0006;font:600 13px system-ui,sans-serif;pointer-events:auto;transform:translateX(-50%)}.s{max-width:calc(100vw - 32px)}.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s button{flex-shrink:0;min-height:32px;border:1px solid #fff;border-radius:7px;padding:5px 10px;background:#2b1711;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer}.s button:focus-visible{outline:3px solid #fff;outline-offset:2px}.c{display:none;background:#fff!important;color:#2b1711!important}.live{position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)}@keyframes ring{from{opacity:.95;transform:translate(-50%,-50%) scale(.22)}to{opacity:0;transform:translate(-50%,-50%) scale(1)}}@media(prefers-reduced-motion:reduce){.p{transition:none}.r{animation-name:ring-fade}@keyframes ring-fade{from{opacity:.95}to{opacity:0}}}@media(pointer:coarse){.s button{min-height:44px}}@media(forced-colors:active){.p{filter:none}.n,.s{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.s button{background:ButtonFace;color:ButtonText}}@media(print){:host{display:none!important}}";
         const pointer = document.createElement("div"); pointer.className = "p rest"; pointer.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true"><path class="under" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke="#352768" stroke-linejoin="round"/></svg><svg viewBox="0 0 30 38" aria-hidden="true"><path class="over" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke-linejoin="round"/></svg>';
         const name = document.createElement("div"); name.className = "n";
         const status = document.createElement("div"); status.className = "s";
@@ -882,7 +900,8 @@ async function pageControls(tabId) {
     const overlay = new Set();
     const controls = new Map();
     if (!contextId) throw new Error("The page is changing. Read this tab again once it loads.");
-    const objectGroup = "drover-read";
+    // A read that was given up may still be on its way, and lets go of its own objects only.
+    const objectGroup = `drover-read-${crypto.randomUUID()}`;
     try {
         const host = await command(tabId, "Runtime.evaluate", {
             contextId, objectGroup, expression: "globalThis.__droverHost",
@@ -906,13 +925,17 @@ async function pageControls(tabId) {
                 objectId: list.result.objectId, ownProperties: true,
             });
             const items = new Map(result.map(entry => [entry.name, entry.value]));
+            const found = [];
             for (let i = 0; i < 160 && items.has(String(i)); i += 2) {
-                const objectId = items.get(String(i)).objectId;
-                const { node } = await command(tabId, "DOM.describeNode", { objectId, depth: 0 });
-                if (node.backendNodeId && !sensitiveField(node)) {
-                    controls.set(node.backendNodeId, items.get(String(i + 1)).value);
-                }
+                found.push({ objectId: items.get(String(i)).objectId, name: items.get(String(i + 1)).value });
             }
+            const described = await Promise.all(found.map(({ objectId }) =>
+                command(tabId, "DOM.describeNode", { objectId, depth: 0 })));
+            described.forEach(({ node }, index) => {
+                if (node.backendNodeId && !sensitiveField(node)) {
+                    controls.set(node.backendNodeId, found[index].name);
+                }
+            });
         }
         return { overlay, controls };
     } finally {
@@ -928,7 +951,7 @@ function linkAddress(node, origin) {
     if (href.length <= 512 && redact(href) === href) return href;
 }
 
-async function pageTree(tabId, owner, generation) {
+async function pageTree(tabId, owner, generation, wordless, held) {
     for (let attempt = 0; ; attempt++) {
         await ensureAccess(tabId, owner, generation);
         const { overlay, controls } = await pageControls(tabId);
@@ -938,6 +961,8 @@ async function pageTree(tabId, owner, generation) {
         const hidden = new Set();
         const nodes = [];
         for (const node of tree.nodes ?? []) {
+            if (isProtected(node) && node.value?.value) held.secret = true;
+            if (/^iframe/iu.test(node.role?.value ?? "")) held.frames = (held.frames ?? 0) + 1;
             if (hidden.has(node.parentId) || overlay.has(node.backendDOMNodeId) || isProtected(node)) {
                 if (node.nodeId) hidden.add(node.nodeId);
                 continue;
@@ -951,7 +976,8 @@ async function pageTree(tabId, owner, generation) {
         for (const [backendDOMNodeId, value] of controls) {
             nodes.push({ backendDOMNodeId, role: { value: "button" }, name: { value } });
         }
-        if (nodes.some(node => node.role?.value !== "RootWebArea" &&
+        // Content that was never there, as in a game, is not waited for.
+        if (wordless || nodes.some(node => node.role?.value !== "RootWebArea" &&
             (interactive(node.role?.value) || clean(node.name?.value)))) return nodes;
         if (attempt === 3) {
             throw new Error("No readable page content appeared yet. Wait for the page to load and read this tab again.");
@@ -960,28 +986,26 @@ async function pageTree(tabId, owner, generation) {
     }
 }
 
-async function read(tabId, request, owner, generation) {
-    const nodes = await pageTree(tabId, owner, generation);
+// `held.secret` is set when a filled field was kept back, and `held.frames` counts the frames in the page.
+async function read(tabId, request, owner, generation, wordless = false, held = {}) {
+    const nodes = (await pageTree(tabId, owner, generation, wordless, held)).filter(node => !node.ignored && !isProtected(node));
+    const fields = nodes.filter(node => node.backendDOMNodeId && EditableRoles.has(node.role?.value));
+    const described = await Promise.all(fields.map(node => command(tabId, "DOM.describeNode", {
+        backendNodeId: node.backendDOMNodeId, depth: 0, pierce: false,
+    })));
+    const sensitive = new Set(fields.filter((_, index) => sensitiveField(described[index].node)));
+    if ([...sensitive].some(node => node.value?.value)) held.secret = true;
     const find = typeof request.find === "string" ? request.find.trim().toLocaleLowerCase() : "";
     const offset = Number.isInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
     const entries = [];
     for (const node of nodes) {
-        if (node.ignored || isProtected(node)) {
+        if (sensitive.has(node)) {
             continue;
         }
         const role = node.role?.value ?? "";
         const name = clean(node.name?.value);
         const raw = node.value?.value;
         const value = role === "spinbutton" && Number.isFinite(raw) ? String(raw) : clean(raw);
-        if (node.backendDOMNodeId
-            && EditableRoles.has(role)
-            && sensitiveField((await command(tabId, "DOM.describeNode", {
-                backendNodeId: node.backendDOMNodeId,
-                depth: 0,
-                pierce: false,
-            })).node)) {
-            continue;
-        }
         if (!name && !value && !interactive(role)) {
             continue;
         }
@@ -1031,7 +1055,7 @@ function pilotText(value) {
         .trim();
 }
 
-function pilotTree(result) {
+function pilotTree(result, limit = MaxPilotTree) {
     const lines = [];
     for (const element of result.elements ?? []) {
         if (!/^[em]\d{1,12}$/u.test(element.ref ?? "")) continue;
@@ -1047,7 +1071,7 @@ function pilotTree(result) {
     let length = 0;
     for (const line of lines) {
         const added = line.length + (kept.length ? 1 : 0);
-        if (length + added > MaxPilotTree) break;
+        if (length + added > limit) break;
         kept.push(line);
         length += added;
     }
@@ -1102,11 +1126,11 @@ function pilotScrollPixels(step) {
     return amount <= 20 ? amount * 100 : amount;
 }
 
-async function pilotRead(tab, owner, signal, generation) {
-    await ensureAccess(tab.id, owner, generation);
+async function pilotRead(tab, owner, signal, generation, wordless = false, held = {}) {
+    const current = await ensureAccess(tab.id, owner, generation);
     const result = supportsDebugger()
-        ? await read(tab.id, {}, owner, generation)
-        : await mobileAction(tab, { action: "read" }, owner, signal);
+        ? await read(tab.id, {}, owner, generation, wordless, held)
+        : { url: current.url, ...await mobileAction(current, { action: "read" }, owner, signal) };
     if (result?.error) throw new Error(result.error);
     await ensureAccess(tab.id, owner, generation);
     return { result, ...pilotTree(result) };
@@ -1127,7 +1151,265 @@ function waitMilliseconds(milliseconds, signal) {
     });
 }
 
-async function pilotTarget(tab, step, owner, signal, generation, deadline) {
+// Runs in the page's isolated world before an action. Notes when the page last changed because of it.
+function watchPage(limit) {
+    globalThis.__droverWatch?.stop();
+    const watch = {
+        first: 0,
+        last: 0,
+        // What changed up to now, as when a control was scrolled to or pointed at, answers nothing.
+        reset() {
+            observer.takeRecords();
+            watch.first = watch.last = 0;
+        },
+    };
+    const presses = ["mousedown", "keydown", "beforeinput", "wheel"];
+    const mark = () => {
+        watch.last = performance.now();
+        watch.first ||= watch.last;
+    };
+    const observer = new MutationObserver(records => {
+        if (records.some(record => record.target.id !== "drover-browser-control")) mark();
+    });
+    const observe = root => {
+        observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+        for (const element of root.querySelectorAll("*")) {
+            if (element.shadowRoot) observe(element.shadowRoot);
+        }
+    };
+    observe(document);
+    for (const type of ["input", "scroll"]) addEventListener(type, mark, { capture: true, passive: true });
+    for (const type of presses) addEventListener(type, watch.reset, { capture: true, passive: true });
+    watch.stop = () => {
+        observer.disconnect();
+        for (const type of presses) removeEventListener(type, watch.reset, { capture: true });
+        for (const type of ["input", "scroll"]) removeEventListener(type, mark, { capture: true });
+        if (globalThis.__droverWatch === watch) delete globalThis.__droverWatch;
+    };
+    globalThis.__droverWatch = watch;
+    // An action that fails or is stopped never comes back to end this.
+    setTimeout(watch.stop, limit);
+    return { done: true, wordless: !document.body?.innerText?.trim() };
+}
+
+// Timers in a background tab run once a second, so the add-on asks and the page only answers.
+function pageAnswer(quiet, busy, last) {
+    const watch = globalThis.__droverWatch;
+    const now = performance.now();
+    const settled = Boolean(watch?.first) && (now - watch.last >= quiet || now - watch.first >= busy);
+    if (settled || last) watch?.stop();
+    return { settled };
+}
+
+function pageReady() {
+    return { ready: document.readyState !== "loading", watched: Boolean(globalThis.__droverWatch) };
+}
+
+async function onPage(tabId, run, ...values) {
+    const answer = supportsDebugger()
+        ? evaluateControl(tabId, `(${run})(...${JSON.stringify(values)})`).then(value => value.result?.value)
+        : mobileCall(tabId, run, values);
+    return await orAbort(answer, AbortSignal.timeout(PageReplyMs));
+}
+
+// Stops waiting for a reading when the signal says so. Never for input, which must not be left on its way.
+function orAbort(reading, signal) {
+    return new Promise((resolve, reject) => {
+        const stopped = () => reject(signal.reason);
+        signal.addEventListener("abort", stopped, { once: true });
+        reading.then(resolve, reject).finally(() => signal.removeEventListener("abort", stopped));
+        if (signal.aborted) stopped();
+    });
+}
+
+async function pageMoved(tabId, page) {
+    return (generations.get(tabId) ?? 0) !== page.generation
+        || Boolean((await chromeApi().tabs.get(tabId)).pendingUrl);
+}
+
+// The browser reports a page that went away a moment after use of it starts to fail.
+async function pageGone(tabId, page, signal) {
+    await waitMilliseconds(PagePollMs, signal);
+    return await pageMoved(tabId, page);
+}
+
+// Waits only as long as the page needs to answer the last action.
+async function settle(tab, signal, page, limit) {
+    const until = Date.now() + limit;
+    for (;;) {
+        await waitMilliseconds(PagePollMs, signal);
+        if (await pageMoved(tab.id, page)) return;
+        const last = Date.now() >= until;
+        const answer = await onPage(tab.id, pageAnswer, SettleQuietMs, SettleBusyMs, last).catch(() => null);
+        if (last || answer?.settled || Date.now() >= until) return;
+    }
+}
+
+// Goes on with the page an action opened, once it can be read. A plan stays on the site it was made for.
+// True when the document is the same one, as in an app that only changes its address.
+async function followPage(tab, owner, signal, page) {
+    const until = pageLimit(page);
+    let before;
+    for (;;) {
+        checkAbort(signal);
+        const generation = generations.get(tab.id) ?? 0;
+        const current = await ensureAccess(tab.id, owner);
+        if (page.origin && new URL(current.pendingUrl || current.url).origin !== page.origin) {
+            throw new Error("The page changed to another site. Read this tab before continuing.");
+        }
+        if (!current.pendingUrl && (!supportsDebugger() || controlContexts.has(tab.id))) {
+            const answer = await onPage(tab.id, pageReady).catch(() => null);
+            checkAbort(signal);
+            // One new page is reported several times over. Go on once the reports have stopped.
+            if (answer?.ready && generation === before && (generations.get(tab.id) ?? 0) === generation) {
+                page.generation = generation;
+                if (inputTarget) inputTarget.generation = generation;
+                return answer.watched;
+            }
+        }
+        before = generation;
+        if (Date.now() >= until) throw new Error("The page changed and is still loading. Read this tab again.");
+        await waitMilliseconds(PagePollMs, signal);
+    }
+}
+
+// A plan's own deadline comes before the time a new page may take.
+function pageLimit(page) {
+    return Math.min(Date.now() + NewPageLimitMs, page.deadline ?? Infinity);
+}
+
+// The page an action led to. One that opens while it is being read is followed and read instead.
+async function pageAfter(tab, owner, signal, page) {
+    const until = pageLimit(page);
+    for (;;) {
+        if (await pageMoved(tab.id, page)) {
+            page.wordless = false;
+            const watched = await followPage(tab, owner, signal, page);
+            if (!watched) await onPage(tab.id, watchPage, WatchMs).catch(() => null);
+            await settle(tab, signal, page, watched ? SettleLimitMs : NewPageSettleMs);
+            if (Date.now() < until && await pageMoved(tab.id, page)) continue;
+        }
+        try {
+            const left = Math.max(PageReplyMs, (page.deadline ?? Infinity) - Date.now());
+            const reading = AbortSignal.any([signal, AbortSignal.timeout(Math.min(NewPageLimitMs, left))]);
+            page.held = {};
+            return await orAbort(pilotRead(tab, owner, reading, page.generation, page.wordless, page.held), reading)
+                .catch(error => { throw error?.name === "TimeoutError" ? new Error(NotRespondingMessage) : error; });
+        } catch (error) {
+            checkAbort(signal);
+            if (Date.now() >= until || !await pageGone(tab.id, page, signal)) throw error;
+        }
+    }
+}
+
+// Whether a step says what to look for before it acts.
+function namesPage(step) {
+    return [step.on, step.see].some(value => value !== undefined && value !== null);
+}
+
+// A step can go on to a page nobody had seen when it was planned only if it says what to look for there, or
+// if a step before it found what it looked for there. An element reference or a point belongs to the first page.
+function fitsNewPage(step, found) {
+    if ([step.element, step.x, step.y].some(value => value !== undefined && value !== null)) return false;
+    return step.do === "wait" || found || namesPage(step);
+}
+
+// What an ordinary action led to, so that the bot need not ask for it. The action has already happened:
+// a page that cannot be read is left out of the answer and never turns it into a failure.
+async function pageNow(tab, request, owner, signal, page) {
+    const reading = AbortSignal.any([signal, AbortSignal.timeout(NewPageLimitMs)]);
+    try {
+        return await orAbort(readNow(tab, request, owner, reading, page), reading);
+    } catch {
+        return {};
+    }
+}
+
+async function readNow(tab, request, owner, signal, page) {
+    const { action } = request;
+    if (OpensPage.has(action)) {
+        const until = Date.now() + NewPageStartMs;
+        while (!await pageMoved(tab.id, page)) {
+            if (Date.now() >= until) return {};
+            await waitMilliseconds(PagePollMs, signal);
+        }
+    } else if (InputActions.has(action)) {
+        await settle(tab, signal, page, page.wordless ? SettleBusyMs : settleLimit(action));
+    }
+    const { result } = await pageAfter(tab, owner, signal, page).catch(error => {
+        // A new page may have no words at all, and its picture still shows it.
+        if (request.picture !== true) throw error;
+        return {};
+    });
+    checkAbort(signal);
+    const pictured = request.picture === true && (Number.isInteger(request.x) || !result?.elements?.length);
+    const seen = pictured ? await pagePicture(tab, owner, page) : null;
+    checkAbort(signal);
+    if (!result && !seen) return {};
+    const now = result
+        ? { title: result.title, url: result.url, ...pilotTree(result, MaxPageTree) }
+        : { title: seen.title, url: seen.url, tree: "", truncated: false };
+    return seen ? { page: { ...now, picture: seen.size }, picture: seen.data } : { page: now };
+}
+
+// A page used by its picture, such as a game or a map, has no words that say what an action did.
+async function pagePicture(tab, owner, page) {
+    if (!supportsDebugger()) return null;
+    try {
+        await ensureAccess(tab.id, owner, page.generation);
+        // The bot did not ask for this picture, so it never shows what `read` keeps back.
+        const { secret, frames = 0 } = page.held ?? {};
+        if (secret || await onPage(tab.id, holdsSecret, SensitiveLabel.source, SensitiveFill.source, frames) !== false) {
+            return null;
+        }
+        await ensureDrawn(tab.id);
+        const { picture: data, width, height, cssWidth, cssHeight } = await screenshot(tab.id);
+        const { title, url } = await ensureAccess(tab.id, owner, page.generation);
+        return { data, size: { width, height, cssWidth, cssHeight }, title: String(title ?? "").slice(0, 512), url };
+    } catch {
+        return null;
+    }
+}
+
+// Whether the page shows a filled protected field, or a frame that cannot be looked into and may hold one.
+// `frames` is how many the browser lists. A page can keep one where this function does not find it.
+function holdsSecret(labels, fills, frames) {
+    const label = new RegExp(labels, "iu");
+    const fill = new RegExp(fills, "iu");
+    const names = field => [
+        ...["name", "id", "aria-label", "placeholder", "title"].map(name => field.getAttribute(name)),
+        ...[...field.labels ?? []].map(item => item.textContent),
+        ...(field.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(Boolean)
+            .map(id => field.getRootNode().getElementById(id)?.textContent),
+    ];
+    const secret = field => Boolean((field.value ?? field.textContent)?.trim()) && field.type !== "hidden"
+        && (field.type === "password" || fill.test(field.getAttribute("autocomplete") ?? "")
+            || names(field).some(name => label.test(name ?? "")));
+    // Smaller than a letter, or out of view, a frame shows nothing.
+    const shows = frame => {
+        const box = frame.getBoundingClientRect();
+        const { innerWidth, innerHeight } = frame.ownerDocument.defaultView;
+        return box.width > 8 && box.height > 8 && box.right > 0 && box.bottom > 0
+            && box.left < innerWidth && box.top < innerHeight && getComputedStyle(frame).visibility === "visible";
+    };
+    let found = 0;
+    const holds = root => [...root.querySelectorAll("*")].some(node => {
+        if (node.shadowRoot && holds(node.shadowRoot)) return true;
+        if (node.matches("iframe, frame, object, embed")) {
+            if (node.ownerDocument === document) found++;
+            return shows(node) && (!node.contentDocument || holds(node.contentDocument));
+        }
+        return node.matches("input, textarea, [contenteditable], [role=textbox], [role=searchbox]") && secret(node);
+    });
+    return holds(document) || found < frames;
+}
+
+// A page already at its end never answers a scroll.
+function settleLimit(action) {
+    return action === "scroll" ? SettleBusyMs : SettleLimitMs;
+}
+
+async function pilotTarget(tab, step, owner, signal, page, deadline) {
     const hasSee = step.see !== undefined && step.see !== null;
     const hasGone = step.gone !== undefined && step.gone !== null;
     const hasOn = step.on !== undefined && step.on !== null;
@@ -1137,7 +1419,7 @@ async function pilotTarget(tab, step, owner, signal, generation, deadline) {
     const waitMs = Number.isInteger(step.waitMs) && step.waitMs >= 0 && step.waitMs <= 30_000 ? step.waitMs : 2_000;
     const until = Math.min(deadline, Date.now() + waitMs);
     do {
-        const screen = await pilotRead(tab, owner, signal, generation);
+        const screen = await pageAfter(tab, owner, signal, page);
         const folded = screen.tree.toLocaleLowerCase();
         const visible = !hasSee || folded.includes(pilotText(step.see).toLocaleLowerCase());
         const gone = !hasGone || !folded.includes(pilotText(step.gone).toLocaleLowerCase());
@@ -1184,11 +1466,10 @@ async function pilotTarget(tab, step, owner, signal, generation, deadline) {
     return { stop: "timeout", note: "The browser pilot wait ended before the page matched the step." };
 }
 
-async function pilotFreshTree(tab, owner, signal, generation) {
+async function pilotFreshTree(tab, owner, signal, page) {
     if (signal?.aborted) return {};
     try {
-        await ensureAccess(tab.id, owner, generation);
-        const screen = await pilotRead(tab, owner, signal, generation);
+        const screen = await pageAfter(tab, owner, signal, page);
         if (signal?.aborted) return {};
         return { tree: screen.tree, truncated: screen.truncated };
     } catch {
@@ -1204,7 +1485,7 @@ async function pilotAction(tab, step, element, owner, signal, generation) {
         direction: step.direction, amount: action === "scroll" ? pilotScrollPixels(step) : step.amount,
     };
     if (!supportsDebugger()) {
-        const result = await mobileAction(tab, request, owner, signal);
+        const result = await mobileAction(await ensureAccess(tab.id, owner, generation), request, owner, signal);
         if (result?.error) throw new Error(result.error);
         return;
     }
@@ -1223,49 +1504,61 @@ async function pilotAction(tab, step, element, owner, signal, generation) {
 
 async function pilot(tab, request, owner, signal, generation) {
     let ran = 0;
+    let sent = 0;
+    const page = { generation, origin: new URL(tab.url).origin };
+    let found = generation;
+    const stopped = async (stop, note, more = {}) =>
+        ({ ran, stop, note, ...more, ...(await pilotFreshTree(tab, owner, signal, page)) });
     try {
         const steps = pilotSteps(request.steps);
         const deadline = Date.now() + MaxPilotMs;
+        page.deadline = deadline;
+        // A server that names no time leaves it to the page. An older one names 0 and reads at once.
+        const settleMs = Number.isInteger(request.settleMs) && request.settleMs >= 0 && request.settleMs <= 2_000
+            ? request.settleMs : settleLimit(steps.at(-1)?.do);
+        const answered = settleMs > 0 && steps.length > 0 && steps.at(-1).do !== "wait";
         for (const step of steps) {
             checkAbort(signal);
+            sent = inputTarget?.sent ?? 0;
             if (Date.now() >= deadline) {
-                return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit.",
-                    ...(await pilotFreshTree(tab, owner, signal, generation)) };
+                return await stopped("timeout", "The browser pilot reached its 90 second limit.");
             }
-            const target = await pilotTarget(tab, step, owner, signal, generation, deadline);
+            if (await pageMoved(tab.id, page)) await followPage(tab, owner, signal, page);
+            const target = await pilotTarget(tab, step, owner, signal, page, deadline);
+            if (page.generation !== generation && !fitsNewPage(step, found === page.generation)) {
+                return await stopped("timeout", NewPageNote);
+            }
             if (target.stop) {
-                return { ran, stop: target.stop, note: target.note,
-                    ...(target.stop === "refused" ? { reason: "needs_person" } : {}),
-                    ...(await pilotFreshTree(tab, owner, signal, generation)) };
+                return await stopped(target.stop, target.note,
+                    target.stop === "refused" ? { reason: "needs_person" } : {});
             }
+            if (namesPage(step)) found = page.generation;
             checkAbort(signal);
-            await ensureAccess(tab.id, owner, generation);
+            await ensureAccess(tab.id, owner, page.generation);
             if (step.do === "wait") {
                 const ms = Number.isInteger(step.ms) && step.ms >= 0 && step.ms <= 30_000 ? step.ms : 0;
                 if (Date.now() + ms > deadline) {
-                    return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit.",
-                        ...(await pilotFreshTree(tab, owner, signal, generation)) };
+                    return await stopped("timeout", "The browser pilot reached its 90 second limit.");
                 }
                 if (ms) await waitMilliseconds(ms, signal);
             } else {
-                await pilotAction(tab, step, target.element, owner, signal, generation);
+                if (answered && ran === steps.length - 1) await onPage(tab.id, watchPage, WatchMs).catch(() => null);
+                await pilotAction(tab, step, target.element, owner, signal, page.generation);
             }
             ran++;
         }
-        const settleMs = Number.isInteger(request.settleMs) && request.settleMs >= 0 && request.settleMs <= 2_000
-            ? request.settleMs : 0;
-        if (settleMs) await waitMilliseconds(settleMs, signal);
-        const screen = await pilotRead(tab, owner, signal, generation);
+        if (answered) await settle(tab, signal, page, settleMs);
+        const screen = await pageAfter(tab, owner, signal, page);
         if (request.picture === true && supportsDebugger()) {
             try {
                 await ensureDrawn(tab.id);
                 const shot = await screenshot(tab.id, request);
-                await ensureAccess(tab.id, owner, generation);
+                await ensureAccess(tab.id, owner, page.generation);
                 checkAbort(signal);
                 return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated, ...shot };
             } catch (error) {
                 if (error?.name === "AbortError" || signal?.aborted) throw error;
-                await ensureAccess(tab.id, owner, generation);
+                await ensureAccess(tab.id, owner, page.generation);
                 checkAbort(signal);
                 return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated };
             }
@@ -1277,8 +1570,13 @@ async function pilot(tab, request, owner, signal, generation) {
         if (error?.name === "AbortError" || signal?.aborted) {
             return { ran, stop: "refused", note, reason: "paused" };
         }
-        return { ran, stop: "refused", note, reason: "needs_person",
-            ...(await pilotFreshTree(tab, owner, signal, generation)) };
+        // The page went away before anything of this step was sent. It can be judged again on the new one.
+        if (ran < (request.steps?.length ?? 0) && inputTarget?.sent === sent
+            && await pageGone(tab.id, page, signal).catch(() => false)) {
+            const answer = await stopped("timeout", NewPageNote);
+            if (answer.tree !== undefined) return answer;
+        }
+        return await stopped("refused", note, { reason: "needs_person" });
     }
 }
 
@@ -1347,16 +1645,12 @@ async function waitForFrame(signal) {
     });
 }
 
-async function startsAt(tabId) {
-    if (pointerPositions.has(tabId)) {
-        return pointerPositions.get(tabId);
-    }
-    const metrics = await command(tabId, "Page.getLayoutMetrics");
-    const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
-    return { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+async function moveTo(tabId, to, bot) {
+    await showPointer(tabId, to.x, to.y, bot);
+    await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y, button: "none" });
 }
 
-async function move(tabId, from, to, bot, button = "none", signal, generation) {
+async function dragTo(tabId, from, to, bot, button, signal, generation) {
     const motion = await evaluateControl(tabId, "globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true");
     const reduced = motion.result?.value === true || !(await chromeApi().tabs.get(tabId)).active;
     const deltaX = to.x - from.x;
@@ -1382,7 +1676,6 @@ async function move(tabId, from, to, bot, button = "none", signal, generation) {
         const lean = reduced ? 0 : Math.tanh((heading - 45) / 45) * 9;
         await showPointer(tabId, x, y, bot, true, "move", lean);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button });
-        pointerPositions.set(tabId, { x, y });
         previous = { x, y };
         if (!reduced && index < steps) {
             await waitForFrame(signal);
@@ -1392,14 +1685,15 @@ async function move(tabId, from, to, bot, button = "none", signal, generation) {
 
 async function mouse(tabId, request, owner, signal, generation) {
     const to = await point(tabId, request);
-    const from = await startsAt(tabId);
     const button = request.button ?? "left";
     if (!AllowedButtons.has(button)) {
         throw new Error("button must be left, middle, or right.");
     }
     await ensureAccess(tabId, owner, generation);
     if (request.action === "move") {
-        await move(tabId, from, to, owner.bot, "none", signal, generation);
+        // No press follows that would tell the page's answer from the scroll to the target.
+        await evaluateControl(tabId, "globalThis.__droverWatch?.reset()");
+        await moveTo(tabId, to, owner.bot);
         return { done: true };
     }
     // Avoid hovering an already protected link. Check again at press time in
@@ -1410,30 +1704,35 @@ async function mouse(tabId, request, owner, signal, generation) {
         if (!Number.isFinite(end.x) || !Number.isFinite(end.y)) {
             throw new Error("drag needs finite toX and toY coordinates.");
         }
-        await move(tabId, from, to, owner.bot, "none", signal, generation);
+        await moveTo(tabId, to, owner.bot);
         await ensureAccess(tabId, owner, generation);
         const landing = await point(tabId, request);
         if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
-            await move(tabId, to, landing, owner.bot, "none", signal, generation);
+            await moveTo(tabId, landing, owner.bot);
         }
         await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount: 1 });
-        await move(tabId, landing, end, owner.bot, button, signal, generation);
-        await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
+        await dragTo(tabId, landing, end, owner.bot, button, signal, generation);
+        await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
         return { done: true };
     }
-    await move(tabId, from, to, owner.bot, "none", signal, generation);
+    await moveTo(tabId, to, owner.bot);
     await ensureAccess(tabId, owner, generation);
     const landing = await point(tabId, request);
     if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
-        await move(tabId, to, landing, owner.bot, "none", signal, generation);
+        await moveTo(tabId, landing, owner.bot);
     }
     const count = request.action === "doubleClick" ? 2 : 1;
     for (let clickCount = 1; clickCount <= count; clickCount++) {
+        if (clickCount > 1 && await pageMoved(tabId, { generation })) {
+            return { done: true, note: "The first click changed the page, so the second was not sent." };
+        }
         await ensureAccess(tabId, owner, generation);
         await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount });
-        await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount });
+        await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount });
     }
     return { done: true };
 }
@@ -1596,7 +1895,7 @@ async function network(tabId) {
 }
 
 function sensitiveLabel(value) {
-    return /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i.test(value);
+    return SensitiveLabel.test(value);
 }
 
 function sensitiveField(node) {
@@ -1607,7 +1906,7 @@ function sensitiveField(node) {
     if ((attributes.get("type") ?? "").toLocaleLowerCase() === "password") {
         return true;
     }
-    if (/(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i.test(attributes.get("autocomplete") ?? "")) {
+    if (SensitiveFill.test(attributes.get("autocomplete") ?? "")) {
         return true;
     }
     return ["name", "id", "aria-label", "placeholder"].some(attribute =>
@@ -1649,6 +1948,30 @@ function moveSelection(direction) {
     return true;
 }
 
+// Ends a press that was delivered. When the press changed the page it is done all the same. The same document
+// under a new address still gets the end of it, and a document that replaced it never does. `world` is the page's
+// from before the press.
+async function letGo(tabId, world, method, parameters) {
+    const { owner, generation } = inputTarget;
+    try {
+        await command(tabId, method, parameters);
+    } catch (error) {
+        checkAbort(activeSignal);
+        if (!await pageMoved(tabId, { generation })) throw error;
+        const tab = await ensureAccess(tabId, owner);
+        // A page too busy to answer is still there. One that went away answers with an error.
+        const kept = !tab.pendingUrl && world && controlContexts.get(tabId) === world
+            && await onPage(tabId, pageReady).then(() => true, error => error?.name === "TimeoutError");
+        if (!kept || controlContexts.get(tabId) !== world) return;
+        inputTarget.generation = generations.get(tabId) ?? 0;
+        try {
+            await command(tabId, method, parameters);
+        } finally {
+            inputTarget.generation = generation;
+        }
+    }
+}
+
 async function pressKeys(tabId, request) {
     const names = request.keys;
     const modifiers = names.filter(name => ModifierKeys.has(name));
@@ -1662,10 +1985,14 @@ async function pressKeys(tabId, request) {
             if (key.key === "ArrowDown" || key.key === "ArrowUp") {
                 const direction = key.key === "ArrowDown" ? 1 : -1;
                 const moved = await evaluateControl(tabId, `(${moveSelection})(${direction})`);
-                if (moved.result?.value === true) continue;
+                if (moved.result?.value === true) {
+                    if (inputTarget) inputTarget.sent++;
+                    continue;
+                }
             }
+            const world = controlContexts.get(tabId);
             await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...key });
-            await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
+            await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
         }
         return { done: true };
     }
@@ -1691,11 +2018,12 @@ async function pressKeys(tabId, request) {
         await command(tabId, "Input.dispatchKeyEvent", { type: "rawKeyDown", ...modifier, modifiers: bits });
     }
     const commands = ordinary[0] === "a" && (bits === 2 || bits === 4) ? ["selectAll"] : [];
+    const world = controlContexts.get(tabId);
     await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...chordKey, modifiers: bits, commands });
-    await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
+    await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
     for (const modifier of held.reverse()) {
         bits &= ~modifier.bit;
-        await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits });
+        await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits });
     }
     return { done: true };
 }
@@ -1772,15 +2100,16 @@ async function screenshot(tabId, options) {
     }
     const reduced = options !== undefined;
     const side = Number.isInteger(options?.side) && options.side >= 256 && options.side <= 4096 ? options.side : 1024;
-    const quality = Number.isInteger(options?.quality) && options.quality >= 1 && options.quality <= 100 ? options.quality : 80;
+    const quality = Number.isInteger(options?.quality) && options.quality >= 1 && options.quality <= 100
+        ? options.quality : reduced ? 80 : PictureQuality;
     const outputScale = reduced ? Math.min(1, side / Math.max(cssWidth, cssHeight)) : 1;
     const contextId = controlContexts.get(tabId);
     let captured;
     try {
         await evaluateControl(tabId, "globalThis.__droverCapture(true)");
         captured = await command(tabId, "Page.captureScreenshot", {
-            format: reduced ? "jpeg" : "png",
-            ...(reduced ? { quality } : {}),
+            format: "jpeg",
+            quality,
             fromSurface: true,
             captureBeyondViewport: false,
             clip: {
@@ -1850,11 +2179,22 @@ async function perform(request, owner, signal) {
         return await list(owner);
     }
     if (request.action === "open") {
-        return await open(request, owner, signal);
+        const opened = await open(request, owner, signal);
+        return request.read === true
+            ? { ...opened, ...(await pageNow({ id: opened.tab, url: opened.url }, request, owner, signal, { generation: -1 })) }
+            : opened;
     }
-    let tab = await tabFor(request, owner);
+    const tab = await tabFor(request, owner);
     const generation = generations.get(tab.id) ?? 0;
     checkAbort(signal);
+    const shows = request.read === true && PageActions.has(request.action);
+    const watch = shows && InputActions.has(request.action) ? await onPage(tab.id, watchPage, WatchMs).catch(() => null) : null;
+    const result = await act(tab, request, owner, signal, generation);
+    const page = { generation, wordless: watch?.wordless === true };
+    return shows ? { ...result, ...(await pageNow(tab, request, owner, signal, page)) } : result;
+}
+
+async function act(tab, request, owner, signal, generation) {
     if (request.action === "key") {
         request = { ...request, keys: normalizedKeys(request.keys) };
     }
@@ -1880,7 +2220,8 @@ async function perform(request, owner, signal) {
         if (result?.error) {
             throw new Error(result.error);
         }
-        await ensureAccess(tab.id, owner, generation);
+        // Input that opens a page is done. Only what was read must still belong to the page it was read from.
+        await ensureAccess(tab.id, owner, InputActions.has(request.action) ? undefined : generation);
         if (request.action === "console") {
             return {
                 entries: (result.entries ?? []).slice(0, MaxConsoleEntries).map(entry => ({
@@ -1938,6 +2279,12 @@ async function perform(request, owner, signal) {
     }
 }
 
+// The answer when the person stops access after an action was done. Called a failure, it would be done again.
+export function doneBeforeStop(request, result) {
+    return result?.done === true || request.action === "open" && Number.isInteger(result?.tab)
+        ? { done: true, reason: "paused", note: StoppedNote } : null;
+}
+
 export async function execute(request, caller) {
     const signal = caller ? AbortSignal.any([caller, session.signal]) : session.signal;
     return await serialized(async () => {
@@ -1956,6 +2303,8 @@ export async function execute(request, caller) {
                     if (typeof result.note === "string") stopped.note = result.note;
                     return stopped;
                 }
+                const done = doneBeforeStop(request, result);
+                if (done) return done;
                 checkAbort(signal);
             }
             return result;
@@ -2002,7 +2351,6 @@ export async function release() {
     await Promise.all(tabs.map(detach));
     // Pending attaches see the cancellation before Page.enable and detach in their catch block.
     await pending;
-    pointerPositions.clear();
     consoleEntries.clear();
     stopTokens.clear();
     await save();
@@ -2015,7 +2363,6 @@ export async function forgetAll() {
         shared.clear();
         controlContexts.clear();
         generations.clear();
-        pointerPositions.clear();
         unsafeTabs.clear();
         await save();
     });

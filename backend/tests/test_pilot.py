@@ -1293,15 +1293,16 @@ _DONE = JobResult({"ran": 1, "stop": "done", "tree": "[ok] Done"}, False, False)
         ("macos", "click", 0),
         ("android", "touch", 0),
         ("android", "wait", 0),
-        ("browser", "click", 0),
+        # The add-on watches the page itself and reads it once it has answered.
+        ("browser", "click", None),
     ],
 )
 async def test_the_screen_is_given_time_to_answer_the_action(
-    platform: str, do: str, settle: int
+    platform: str, do: str, settle: int | None
 ) -> None:
     transport, peer = _wire(platform, _DONE)
     await transport.batch("7", (PilotAction("local.click", {"do": do}),))
-    assert peer.calls[0][1]["settleMs"] == settle
+    assert peer.calls[0][1].get("settleMs") == settle
 
 
 async def test_a_phone_screen_used_by_its_picture_is_not_waited_for_as_long() -> None:

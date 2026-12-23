@@ -12,6 +12,11 @@ async function inject(tabId, func, args, world = "ISOLATED") {
     return frame.result;
 }
 
+// Runs one of the add-on's own functions beside the page, in the world that holds its controls.
+export async function mobileCall(tabId, func, args) {
+    return await inject(tabId, func, args);
+}
+
 export async function mobileAction(tab, request, owner, signal) {
     signal?.throwIfAborted();
     const origin = new URL(tab.url).origin;
@@ -377,6 +382,7 @@ async function webPage(origin, bot, input) {
 
     const node = input.element ? state.refs.get(input.element)?.deref() : null;
     if (input.element && !node?.isConnected) return fail("Read this page again for current element references.");
+    const from = node?.getBoundingClientRect();
     if (node) node.scrollIntoView({ block: "nearest", inline: "nearest" });
     const box = node?.getBoundingClientRect();
     const x = box ? box.left + box.width / 2 : input.x ?? innerWidth / 2;
@@ -393,6 +399,15 @@ async function webPage(origin, bot, input) {
         if (!reduced) await new Promise(resolve => setTimeout(resolve, 165));
     };
     await move(x, y);
+    if (box && (box.top !== from.top || box.left !== from.left)) {
+        // The page is told of the scroll with its next frame, which a hidden page never draws.
+        await new Promise(resolve => {
+            requestAnimationFrame(resolve);
+            setTimeout(resolve, 50);
+        });
+    }
+    // What scrolling to the target changed is not an answer to the action.
+    globalThis.__droverWatch?.reset();
     const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
         && !target.disabled && !target.readOnly;
     if (!live()) return fail("Browser access stopped or the page changed.");
