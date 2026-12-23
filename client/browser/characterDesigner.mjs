@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
-export async function checkCharacterDesigner(browser, origin, storageState) {
+export async function checkCharacterDesigner(browser, origin, storageState, frontOffice = false) {
     for (const width of [360, 1280]) {
         for (const colorScheme of ['dark', 'light']) {
             const context = await browser.newContext({
                 storageState, colorScheme, viewport: { width, height: 800 }, hasTouch: true, reducedMotion: 'reduce',
             })
             try {
-                await exercise(await context.newPage(), origin, width, colorScheme)
+                await exercise(await context.newPage(), origin, width, colorScheme, frontOffice)
             } finally {
                 await context.close()
             }
@@ -19,7 +19,7 @@ export async function checkCharacterDesigner(browser, origin, storageState) {
     }
 }
 
-async function exercise(page, origin, width, scheme) {
+async function exercise(page, origin, width, scheme, frontOffice) {
     page.setDefaultTimeout(6000)
     const errors = []
     page.on('pageerror', error => errors.push(error))
@@ -167,7 +167,16 @@ async function exercise(page, origin, width, scheme) {
     await act('Chats')
     if (phone) await act(/^Sample Scout,/)
     await page.getByLabel('Message ' + bot.name).waitFor()
-    await avatar.nth(1).waitFor()
+    if (frontOffice) {
+        // Only the header and, on desktop, the rail repeat the chosen portrait in direct chats.
+        const history = page.getByTestId('chat-history')
+        await history.getByRole('button', { name: /^Message actions,/ }).first().waitFor()
+        await avatar.nth(phone ? 0 : 1).waitFor()
+        assert.equal(await avatar.count(), phone ? 1 : 2)
+        assert.equal(await history.getByRole('img', { name: 'Jade Fox, wink, tilt right' }).count(), 0)
+    } else {
+        await avatar.nth(1).waitFor()
+    }
     await capture('chat')
     if (phone) await act('Back to chats')
     await act('Crew')

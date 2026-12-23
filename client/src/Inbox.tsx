@@ -1,4 +1,4 @@
-import { Pending } from './Feedback'
+import { focusControl, Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Keyboard, View } from 'react-native'
 import { failure, type Bot, type Thread, type Request } from './client'
@@ -6,9 +6,11 @@ import { Button, Face, Icon, Input, Problem, Row, T, s } from './ui'
 import { activityTime, chatSections, inbox, type Results, type Hit, type Cursor } from './chatIndex'
 import Runs from './Runs'
 import { crewTree } from './crewTree'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 
 type Props = {
+    heading?: React.ReactNode
+    preview?: string
     role: string
     bots: Bot[]
     threads: Thread[]
@@ -19,9 +21,11 @@ type Props = {
     loading: boolean
     wide: boolean
 }
-export default function Inbox({ role, bots, threads, current, request, open, show, loading, wide }: Props) {
+export default function Inbox({ heading, preview, role, bots, threads, current, request, open, show, loading, wide }: Props) {
     const c = useTheme(),
         [journal, showRuns] = useState(false)
+    const [searching, expand] = useState(false)
+    const restoringSearch = useRef(false)
     const [query, setQuery] = useState(''),
         [result, setResult] = useState<Results>()
     const [busy, setBusy] = useState(false),
@@ -71,6 +75,11 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
             if (key === serial.current) setBusy(false)
         }
     }
+    function closeSearch() {
+        restoringSearch.current = true
+        clear('')
+        expand(false)
+    }
     async function jump(hit: Hit) {
         const key = ++serial.current
         setBusy(true)
@@ -85,17 +94,28 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
     }
     return (
         <>
-            <View style={[s.row, { gap: 3 }]}>
+            <View style={[s.row, { gap: layout.tiny }]}>
+                {wide && !searching && !query ? <>
+                    <View style={s.fill}>{heading}</View>
+                    <Button title="Find chats" press={() => expand(true)} ref={node => {
+                        if (node && restoringSearch.current) {
+                            restoringSearch.current = false
+                            focusControl(node)
+                        }
+                    }}>
+                        <Icon name="Search" color={c.sub} />
+                    </Button>
+                </> :
                 <View
                     style={[
                         s.row,
                         {
                             flex: 1,
                             minWidth: 0,
-                            paddingLeft: 13,
-                            gap: 5,
+                            paddingLeft: layout.inset,
+                            gap: layout.small,
                             backgroundColor: c.card,
-                            borderRadius: 15,
+                            borderRadius: layout.control,
                             borderWidth: 1,
                             borderColor: c.edge,
                         },
@@ -103,6 +123,10 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                 >
                     <Icon name="Search" color={c.sub} size={19} />
                     <Input
+                        autoFocus={searching}
+                        onKeyPress={({ nativeEvent }) => {
+                            if (wide && nativeEvent.key === 'Escape') closeSearch()
+                        }}
                         label="Search chats"
                         style={{
                             flex: 1,
@@ -117,11 +141,14 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                         returnKeyType="search"
                         onSubmitEditing={() => search()}
                     />
-                </View>
+                </View>}
+                {wide && searching && (
+                    <Button title="Close search" icon="×" press={closeSearch} />
+                )}
                 {journal && (
                     <Runs key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
                 )}
-                {!query.trim() && (
+                {!query.trim() && (!wide || !searching) && (
                     <Button
                         title="Runs"
                         press={() => {
@@ -205,9 +232,11 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                     contentContainerStyle={{ gap: 3, paddingBottom: 8 }}
                     renderItem={({ item: r }) => {
                         const active = !!current && current.id === r.thread?.id
-                        const moving = !!r.thread?.activeRunId && !r.thread?.attention?.waitingForYou
                         const secondary = r.detailText
-                        const roleColor = r.thread?.attention?.failed ? c.error : c.live
+                        const roleColor = r.thread?.attention?.failed ? c.error
+                            : r.thread?.attention?.waitingForYou ? c.warning : c.live
+                        const time = r.thread && activityTime(r.thread.lastActivityAt, new Date())
+                        const excerpt = active && !query ? preview : undefined
                         const inset = Math.min(3, r.depth) * (wide ? 8 : 14)
                         const line = {
                             borderBottomWidth: wide ? 0 : 1,
@@ -238,7 +267,7 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                                             {
                                                 paddingHorizontal: wide ? 8 : 7,
                                                 gap: wide ? 10 : 13,
-                                                minHeight: wide ? 62 : 76,
+                                                minHeight: layout.row, borderRadius: layout.card,
                                             },
                                         ]}
                                         press={() => {
@@ -249,7 +278,6 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                                     >
                                         <Face
                                             bot={r.bot}
-                                            working={moving}
                                             pose={
                                                 r.thread?.attention?.waitingForYou
                                                     ? 'Waiting'
@@ -257,16 +285,17 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                                                       ? 'Failed'
                                                       : undefined
                                             }
-                                            size={wide ? c.desktop?.portrait ?? 42 : 52}
+                                            size={c.desktop?.portrait ?? layout.portrait}
                                         />
                                         <View style={{ flex: 1, gap: 3 }}>
-                                            <T kind="name" one>
-                                                {r.title}
-                                            </T>
-                                            {!!secondary && (
-                                                <T kind="sub" one>
-                                                    {secondary}
-                                                </T>
+                                            <View style={s.row}>
+                                                <View style={s.fill}><T kind="name" one>{r.title}</T></View>
+                                                {!!time && <View style={{ maxWidth: '44%' }}>
+                                                    <T kind="sub" one color={c.caption}>{time}</T>
+                                                </View>}
+                                            </View>
+                                            {!!(excerpt || secondary) && (
+                                                <T kind="sub" one>{excerpt || secondary}</T>
                                             )}
                                             {!!r.statusText && (
                                                 <T kind="sub" color={roleColor}>
@@ -274,14 +303,7 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                                                 </T>
                                             )}
                                         </View>
-                                        {!wide &&
-                                            (r.thread ? (
-                                                <T kind="sub">
-                                                    {activityTime(r.thread.lastActivityAt, new Date())}
-                                                </T>
-                                            ) : (
-                                                <T color={c.sub}>›</T>
-                                            ))}
+                                        {!wide && !r.thread && <Icon name="Next" color={c.sub} />}
                                     </Button>
                                 </View>
                             </View>

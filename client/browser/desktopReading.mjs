@@ -51,7 +51,7 @@ async function checkText(words) {
     return hex(ink)
 }
 
-async function exercise(page, width, mode) {
+async function exercise(page, width, mode, fresh) {
     page.setDefaultTimeout(5000)
     const errors = []
     page.on('pageerror', error => errors.push(error))
@@ -69,6 +69,7 @@ async function exercise(page, width, mode) {
         if (path === '/api/antiforgery') return route.fulfill({
             status: 204, headers: { 'Set-Cookie': 'XSRF-TOKEN=' + randomUUID() + '; Path=/; SameSite=Strict' },
         })
+        if (path.endsWith('/appearance') && fresh) return route.fulfill({ status: 404, json: {} })
         if (path.endsWith('/appearance')) return reply({
             themeId: 'daybreak', mode, accent: mode === 'black' ? 'orange' : 'theme', liveness: 'trail-ticker',
         })
@@ -86,7 +87,7 @@ async function exercise(page, width, mode) {
     const capture = async name => {
         assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
         if (process.env.DROVER_READING_SHOTS) await page.screenshot({
-            path: join(process.env.DROVER_READING_SHOTS, [name, width, mode].join('-') + '.png'),
+            path: join(process.env.DROVER_READING_SHOTS, [fresh ? 'office-' + name : name, width, mode].join('-') + '.png'),
         })
     }
     await page.goto(origin + '/crew')
@@ -138,14 +139,71 @@ async function exercise(page, width, mode) {
     if (width === 360) await group.tap()
     else await group.click()
     await call.first().waitFor({ state: 'hidden' })
+    if (fresh) {
+        const composer = page.getByTestId('chat-composer')
+        const model = button('Chat settings, model Sample model')
+        const strip = history.locator('[data-actions=message]').last()
+        const opacity = () => strip.evaluate(node => getComputedStyle(node).opacity)
+        await page.mouse.move(1, 1)
+        if (width === 360) {
+            assert.equal(await opacity(), '1')
+            await actions.last().tap()
+        } else {
+            assert.equal(await opacity(), '0')
+            await strong.hover()
+            assert.equal(await opacity(), '1')
+            await page.mouse.move(1, 1)
+            await actions.last().focus()
+            assert.equal(await opacity(), '1')
+            await actions.last().press('Shift+F10')
+        }
+        await button('Close message').waitFor()
+        await capture('message')
+        await button('Edit reply in place').press('Enter')
+        const edit = page.getByLabel('Message text', { exact: true })
+        await edit.fill('Sample wording under review')
+        await page.keyboard.press('Escape')
+        await button('Edit reply in place').press('Enter')
+        assert.equal(await edit.inputValue(), 'Sample wording under review')
+        await button('Back to message').click()
+        await button('Delete reply').press('Enter')
+        await button('Back to message').press('Enter')
+        await button('Ask for another reply').waitFor()
+        await button('Close message').press('Enter')
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Message actions,'))
+        await composer.fill('Add the latest trail conditions to the weekend report.')
+        assert.ok(await send.isEnabled())
+        const ink = await send.locator('feFlood').getAttribute('flood-color')
+        const background = await send.evaluate(node => getComputedStyle(node).backgroundColor)
+        assert.ok(contrast(ink, hex(background)) >= 7)
+        const bounds = await send.boundingBox()
+        assert.ok(bounds.width >= 44 && bounds.height >= 44 && bounds.x + bounds.width <= width)
+        assert.ok(await model.evaluate(node => !!node.parentElement.querySelector('[aria-label=Send]')))
+        if (width < 1000) await checkMetrics(strong, ['16px', '26px'])
+        await button('Jump to latest').waitFor({ state: 'hidden' })
+        await capture('draft')
+        if (width === 360) await model.tap()
+        else await model.press('Enter')
+        await button('Close').waitFor()
+        await capture('model')
+        await page.keyboard.press('Escape')
+        await model.waitFor()
+        assert.match(await composer.inputValue(), /latest trail conditions/)
+        if (width >= 800) {
+            await button('Find chats').press('Enter')
+            const search = page.getByLabel('Search chats', { exact: true })
+            await search.fill('Sample Scout')
+            await button('Search messages').waitFor()
+            await search.press('Escape')
+            await button('Find chats').waitFor()
+            assert.ok(await button('Find chats').evaluate(node => node === document.activeElement))
+        }
+        await composer.fill('')
+    }
     if (width >= 1000) {
-        const metrics = await strong.evaluate(node => {
-            const style = getComputedStyle(node.parentElement)
-            return [style.fontSize, style.lineHeight]
-        })
-        assert.deepEqual(metrics, ['19px', '29px'])
+        await checkMetrics(strong, fresh ? ['17px', '27px'] : ['19px', '29px'])
         const pane = await history.boundingBox()
-        assert.equal(pane.width, width === 2000 ? 1100 : 960)
+        assert.equal(pane.width, fresh ? 776 : width === 2000 ? 1100 : 960)
         const composer = page.getByTestId('chat-composer')
         const frame = await composer.evaluate(input => {
             let node = input
@@ -168,6 +226,11 @@ async function exercise(page, width, mode) {
         await page.getByText('Can’t copy here. Select the text to copy it manually.').waitFor()
         await composer.fill('Sample unsent note')
         await button('Collapse sidebar').press('Space')
+        if (fresh) {
+            for (const name of ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'])
+                await button(name).waitFor()
+            await capture('collapsed')
+        }
         await button('Show sidebar').click()
         assert.equal(await composer.inputValue(), 'Sample unsent note')
         await composer.fill('')
@@ -175,13 +238,31 @@ async function exercise(page, width, mode) {
         await button('Chat on this device').click()
         await button('Roomy').press('Enter')
         await page.locator('[aria-label="Roomy"][aria-pressed="true"]').waitFor()
+        if (fresh) {
+            const modelBar = page.getByRole('switch', { name: 'Show conversation status bar' })
+            await modelBar.press('Space')
+            await page.locator('[aria-label="Show conversation status bar"][aria-checked="false"]').waitFor()
+        }
         await button('Close chat preferences').click()
         await page.goto(origin + '/chats/' + threads[0].id)
         await strong.waitFor()
+        if (fresh) {
+            await button('Chat settings').press('Enter')
+            await button('Close').click()
+            assert.equal(await button('Chat settings, model Sample model').count(), 0)
+        }
         await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').getBoundingClientRect().left >= 340)
-        assert.equal((await history.boundingBox()).width, width === 1280 ? 940 : 1100)
+        assert.equal((await history.boundingBox()).width, fresh ? 776 : width === 1280 ? 940 : 1100)
     }
     assert.deepEqual(errors, [])
+}
+
+async function checkMetrics(strong, expected) {
+    const metrics = await strong.evaluate(node => {
+        const style = getComputedStyle(node.parentElement)
+        return [style.fontSize, style.lineHeight]
+    })
+    assert.deepEqual(metrics, expected)
 }
 
 function hex(rgb) {
@@ -192,13 +273,17 @@ function hex(rgb) {
 const { chromium } = await loadPlaywright()
 const browser = await chromium.launch({ executablePath: await chromiumPath() })
 try {
-    for (const width of [360, 1280, 2000]) for (const mode of ['dark', 'light', 'black']) {
+    const cases = [
+        { fresh: true, widths: [360, 820, 1280], modes: ['dark', 'light'] },
+        { fresh: false, widths: [360, 1280, 2000], modes: ['dark', 'light', 'black'] },
+    ]
+    for (const { fresh, widths, modes } of cases) for (const width of widths) for (const mode of modes) {
         const context = await browser.newContext({
             viewport: { width, height: width === 2000 ? 1144 : 800 }, hasTouch: width === 360,
             colorScheme: mode === 'light' ? 'light' : 'dark', reducedMotion: 'reduce', serviceWorkers: 'block',
         })
         try {
-            await exercise(await context.newPage(), width, mode)
+            await exercise(await context.newPage(), width, mode, fresh)
             console.log('Reading and Crew passed', width, mode)
         } finally {
             await context.close()

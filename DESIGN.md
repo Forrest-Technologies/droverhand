@@ -16,11 +16,14 @@ This file records the current design: identity, palette, type, motion, and what 
 
 ## Themes
 
-Front Office is the default look, a professional one ([ADR 0021](docs/adr/0021-front-office-black-and-accents.md)), and it is one theme of a family ([ADR 0020](docs/adr/0020-a-family-of-themes.md)). Night Yard, the first look, charged and faceted, stays in the app. Each theme has a dark and a light mode, and a black mode worked out from the dark one for screens that turn their pixels off, and may set color, type, density, shape, surfaces, motion and how the characters are drawn, inside the bounds in [09-design-direction.md](docs/architecture/09-design-direction.md#themes). No theme changes what this page holds: the three accent roles, light means live, the four live states and their static equivalents, depth by surface and line only, and everything under "What DroverHand's interface never does". The app ships Front Office, Night Yard, Signal Room, Paper Ledger, Workbench, Blueprint, Quiet Hours, Foundry, Candy Circuit and Green Screen. The rest of this page describes Front Office, and says where Night Yard differs.
+Front Office is the default in the shared client. A new workspace follows the device color scheme. Appearance keeps Daybreak, validated space themes, explicit light, dark and black modes, accent choices and local reading settings. [ADR 0061](docs/adr/0061-quiet-workspace.md) records the decision. The layout and action rules apply across themes.
 
-Appearance shows the mode first. Each theme previews its background, intent, activity and delegation colors in that mode. Names and check marks keep the selection legible without color. The grid uses one column on a phone and two when space permits.
+## Workspace
 
-Workspace titles use the display size on wide screens. A narrow screen gives the smaller heading two lines beside its actions. An empty list starts at the same left edge as its heading, without a surrounding card. The dock replaces the whole top bar below 900 px or when the wordmark, links and account cannot fit together. The title and primary action come first on a phone.
+- Below 800 px give the task the full pane. The workspace dock reaches Chats, Projects, Crew, Connections, Computers and Settings. In a conversation leave room for the composer and a clearly named way back.
+- A wide rail starts with Chats, search, Runs and the inbox. Keep other destinations below, with Settings and the space name at the foot. Wide browsers and Catalyst allow a collapsed rail and a saved expanded width.
+- Use centered entry forms, readable conversations, paired settings columns, and a section list beside the work when it fits. Measure the available pane. Keep the same content mounted across a resize. Use a full pane on phones and a right-hand inspector on wide screens for focused decisions.
+- Use the loaded conversation for the selected preview. Never invent a preview or load another history for a row. Preserve real times, attention states and fallback details.
 
 ## Personality
 
@@ -38,36 +41,37 @@ Not: playful, loud, decorative, stiff, or "AI-themed".
 
 **Light means live.** Glow and motion mark what is working right now. Bot and tool icons can also carry a steady identity hue.
 
-- Warm (`ember`) is a person's intent: the primary action, send, and the tint of their own messages. It is the one color a person may turn: to an accent the theme offers, never to one near the other two.
+- The chosen intent color (`ember`) highlights primary actions. The user's message uses a neutral surface in Front Office. Send uses the strongest ink and background contrast.
 - Cool (`ion`) is a bot working: thinking and streaming. A running tool is the one exception: its tick on the trail takes the theme's own color, `ember`, so it matches the accent a person chose. No frame takes an accent edge while work runs: the trail, the ticker and the card's own words say it.
 - Focus is plain ink, not an accent: a focused field's edge and the keyboard's focus ring are `text-2`. A field a person clicked into shows the edge only; the ring is for the keyboard.
 - Violet is work passing between bots.
-- A live thing blooms: a soft light in its own accent color, around the thing that is working and nothing else.
+- Keep activity color close to the work it describes.
 - At rest, nothing glows. The workspace stays still unless someone explicitly enables a moving texture on this device.
 
 This is the identity motif. It is why a screenshot of DroverHand is recognizable without a logo.
 
 ## Palette
 
-Dark is primary: the app is dark until a person chooses light or asks it to follow their device. Light is supported and must be as good.
+Design dark first. Light and black use the same hierarchy. Front Office follows the device until the person chooses a mode.
 
 | Role | Token | Dark | Light |
 | --- | --- | --- | --- |
-| App background | `--dv-bg-0` | `#16181C` | `#F6F6F7` |
-| Panel | `--dv-bg-1` | `#1C1F24` | `#FFFFFF` |
-| Card, a bot's bubble | `--dv-bg-2` | `#24282E` | `#EEEEF0` |
-| Hover, selected | `--dv-bg-3` | `#2E333B` | `#E2E3E6` |
-| Decorative line | `--dv-line` | `#383E47` | `#D3D5DA` |
-| Text | `--dv-text` | `#EDEEF0` | `#131518` |
-| Secondary text | `--dv-text-2` | `#B6BAC2` | `#454A53` |
-| Captions | `--dv-text-3` | `#9DA2AA` | `#5F636A` |
-| Human intent | `--dv-ember` | `#F08D5F` | `#A24A1C` |
-| A person's bubble | `bubble`, worked out from `ember`, not in the token files | `#4D352D` | `#E6C8BB` |
-| Bot activity | `--dv-ion` | `#6BD8DE` | `#006E73` |
-| Delegation | `--dv-violet` | `#D398E0` | `#8A3D9A` |
-| Success, attention, failure | `--dv-ok`, `--dv-warn`, `--dv-danger` | `#6AD18A`, `#E2C157`, `#F47B76` | `#007338`, `#786101`, `#A83636` |
+| App background | `bg-0` | `#0D0D0E` | `#FFFFFF` |
+| Panel | `bg-1` | `#121213` | `#F8F8F9` |
+| Card | `bg-2` | `#1B1B1C` | `#F6F6F7` |
+| Selected | `bg-3` | `#262628` | `#E8E8EB` |
+| Divider | `line` | `#242426` | `#E7E7E9` |
+| Text | `text` | `#F5F5F6` | `#141416` |
+| Secondary text | `text-2` | `#AAAAB0` | `#515156` |
+| Caption | `text-3` | `#9B9BA2` | `#59595F` |
+| Intent | `ember` | `#98BAFF` | `#2858CD` |
+| Activity | `ion` | `#6BD8DE` | `#006A70` |
+| Delegation | `violet` | `#D398E0` | `#8A3D9A` |
+| Success | `ok` | `#6AD18A` | `#006D38` |
+| Attention | `warn` | `#EDC16C` | `#815107` |
+| Failure | `danger` | `#FF948D` | `#A83636` |
 
-These are Front Office's values, from its theme file (`client/src/theme.ts`). The theme in use is applied before the first frame. The black mode puts the app background at `#000000` and moves each surface one level down. Every text and status color clears 4.5:1 on every surface in every mode, and text clears it on a person's bubble. This is computed for every theme, and a test recomputes it. Each bot also has an identity hue from twelve fixed steps. Its character's head carries the hue, and it is never the only signal.
+The [theme file](client/assets/front-office.json) holds the source values. Black moves the dark fills down one level to a black base. Test ink, status and accent colors at 4.5:1 on each surface, including the neutral bubble.
 
 Three accent colors is the limit, and each has one meaning. No gradients as decoration.
 
@@ -77,7 +81,7 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 | --- | --- |
 | Interface | Inter, variable. Bundled. |
 | Machine text | JetBrains Mono. Bundled. Used for tool arguments, commands, and output, so what the machine did always looks different from what was said. |
-| Scale | 12, 13, 15 (base), 17, 20, 28 px. Night Yard: 12, 13, 14, 16, 20, 28 |
+| Scale | 12, 13, 16, 17, 20, 24 px. Use 16/26 for messages and 17/27 on desktop, with 720 px for the standard desktop reading width before zoom. |
 | Weights | 400 body, 500 labels, 600 headings |
 | Case | Sentence case everywhere. No all-caps labels. |
 
@@ -86,9 +90,9 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 Use a frame where it separates content or clarifies an interactive boundary. A picture attachment uses the picture as its main surface, with a quiet row for the filename and file actions. Review existing colors, outlines, and surfaces when they obscure the hierarchy. Change them where it improves the workflow and check the affected themes.
 
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
-- The frame is round: controls use modest rounded corners, and controls by 8 px, cards, message bubbles and the composer by 14, sheets and dialogs by 20. The three sizes are a scale: a frame is always rounder than what it holds. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
+- Use the shared scale for controls (8 px), cards (12), message bubbles (17), sheets (20) and composer (22).
 - A surface is told apart by its fill first. A resting button, card, note, or chip sits on a lighter fill with the decorative line (`line`). The brighter boundary (`edge`, derived by the theme at 3:1 against the app background and the panel) is for a control a person types in or picks from: fields, text areas, selects, segmented controls, an off switch, an open disclosure. Caption gray (`text-3`) is a text color and never a border.
-- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. The ring of a card is reserved for the live edge of running work and for a failure that stays.
+- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. Only a persistent failure can ring a card. Place the live edge beside the work.
 - A badge is a small filled chip: caption size, label weight, on the hover surface, its words in the state color, no outline, no oval.
 - No frame inside a frame inside a frame. Two boxes deep at most; a third level is spacing, a rule, or a heading.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.
@@ -103,41 +107,31 @@ Use a frame where it separates content or clarifies an interactive boundary. A p
 
 Every bot is a head with a visor: one band of light where a face would be. The visor is dark at rest and lit while the bot works, which is "light means live" made into a character.
 
-- Keep the original drawing until a person chooses a look. The shared editor pairs a live preview with four families (Beacon, Fox, Orbit and Sprout), six shell colors, a resting expression and head tilt. Recognizable silhouettes and a dark visor carry the same identity from a full Crew portrait down to the head in chat. Color choices have names and a check mark.
+- Front Office assigns automatic portraits from the four families and six colors in the editor. Use a simpler silhouette in small spaces and a full portrait in Crew. A chosen character, expression, tilt, picture or sprite keeps its identity.
 - The visor is the state: dark at rest, a slow breath when thinking, steady when writing, a bright bar sweeping across when a tool runs, a pale red when failed. Each state is also said in words.
 - A configured live avatar appears in the expanded voice call. The still picture or drawn character stands in the compact call and everywhere outside the call.
 - Below 24 px the top and the mark drop out; the head and visor remain.
-- In a conversation the bot speaks from its character. The reader can follow the theme or choose a document layout with unframed replies or bubbles in Appearance. By default in Front Office, both sides speak in bubbles: a person's on the right in a tint of their intent, a bot's on the left on the card surface, under its head at 24 px and its name, and the head in the conversation header scales with the available space. In Night Yard the bot’s 48 px head stands beside its document on a faceted plate. In a narrow pane the 32 px head moves beside the name above the document. The plate takes the live color while the bot is thinking or writing.
-- The crew is how a person gets around. The first column is the bot hierarchy, each bot under the one that manages it, and choosing a bot opens its one main conversation. A person talks to a bot, not to a thread. A side chat with the same bot is the exception: it opens beside the main conversation and never replaces it. The conversation's running summary opens in that same place.
+- Show the bot and name in the header. In the default layout, direct replies sit on the page. Show authors for shared chats. Respect explicit document and bubble layouts. Keep the Crew hierarchy and all bot management actions in Crew.
+- Time and message actions appear on hover and keyboard focus with a fine pointer. Keep them visible on touch and for pending, edited, versioned or playing messages. Support context click, Shift+F10 and the labeled actions button. Keep the selected time format, full time in the inspector and local day separators.
+- The composer holds the draft, attachments, model control and Send. Keep Chat settings accessible when the label cannot fit or is hidden by preference. Queue, steering, dictation and recovery keep their own controls.
 - The DroverHand mark is a bot inside a cyan, blue and purple D. The compact mark sits beside the name. During startup the full mark stands alone on the first surface. Both keep their own colors in every theme.
 - Nothing is a soft blob with eye marks, and nothing resembles another product's avatars.
 
 ## Motion
 
-Four things move, because four things are states worth seeing:
-
-| State | Motion |
-| --- | --- |
-| A bot is thinking | A slow breath of light across its visor |
-| Text is streaming | New characters fade in over 120 ms |
-| A tool is running | Its card's edge lies still in the theme's own color. A success seen as it happens turns the edge green for a moment, then it settles back to rest; a failure stays red. Its tick on the trail is lit the same way ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)) |
-| Work passes between bots | One pulse along the connector, out and back |
-
-Durations 120, 220, and 420 ms, one easing curve. Activity indicators stop when the work stops. With reduced motion set, each state has a static equivalent and nothing animates.
-
-In Appearance, the background can follow the theme, stay plain, show dots, grid or ruled lines, or gently fade the dots or grid. Only the last two choices animate. A cycle takes ten breath durations. Reduced motion always keeps the pattern still.
+Give active work one moving cue at a time. A working portrait belongs with the current activity in the transcript. Keep the header and inbox still. Preserve the status words, streaming content, actual tool state, handoff and decisions when motion is reduced. Never animate an idle portrait. Running frames and keyboard focus stay neutral under [ADR 0041](docs/adr/0041-focus-and-running-frames-take-no-accent.md).
 
 A live avatar follows the bot’s spoken audio during a call. With reduced motion enabled, the call shows the still picture or drawn character.
 
 ### The live edge
 
-While a bot works, what it is doing stands at the live edge of the conversation, at its foot just above the composer, in the style the person chose in Appearance ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). Three pieces make the styles:
+The following styles describe the live edge design in ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). Three pieces make the styles:
 
 - **Trail**: one tick for each real step of the turn, laid once as the step begins. The newest live tick glows; a finished tool's tick turns green or red. Never a tick made up to fill the line.
 - **Ticker**: the state in words, typed out once when it changes. Never retyped while the state holds.
 - **Live edge**: a mark where the answer grows. It breathes while the bot thinks, names the tool while one runs, and stands lit while the bot writes.
 
-The styles are Trail and ticker (the default), Ticker, Live edge and ticker, Trail, Live edge, and All three. Nothing circles a frame.
+The account keeps its live style selection. In the shared conversation, show the current activity once. Nothing circles a frame.
 
 ## What DroverHand's interface never does
 

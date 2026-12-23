@@ -1,5 +1,6 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { type Request, failure } from './client'
 import DefinitionComparison, { changeSummary } from './DefinitionComparison'
 import { useOptions } from './EditorChoices'
@@ -56,7 +57,7 @@ function ReviewDialog({ connection, name, request, reload, close }: Props & { cl
         }
     }
     return (
-        <Modal visible accessibilityLabel="Review tool changes" onRequestClose={cancel}>
+        <Inspector visible accessibilityLabel="Review tool changes" onRequestClose={cancel}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <ScrollView style={s.fill} contentContainerStyle={s.page}>
                     <View style={s.group}>
@@ -80,7 +81,7 @@ function ReviewDialog({ connection, name, request, reload, close }: Props & { cl
                     </>}
                 </View>
             </SafeAreaView>
-        </Modal>
+        </Inspector>
     )
 }
 

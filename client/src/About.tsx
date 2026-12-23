@@ -1,10 +1,11 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { FlatList, Modal, Platform, SafeAreaView, ScrollView, View } from 'react-native'
+import { FlatList, Platform, SafeAreaView, ScrollView, View } from 'react-native'
 import AppInstall from './AppInstall'
 import { buildInfo, notices, platformName } from './deviceSettings'
 import { noticeBlocks } from './noticeText'
 import { useTheme } from './theme'
-import { Button, Face, Icon, Problem, Row, T, s } from './ui'
+import { BrandMark, Button, Icon, Problem, Row, T, s } from './ui'
 
 export default function About() {
     const [open, show] = useState(false)
@@ -36,14 +37,19 @@ function AboutScreen({ close }: { close: () => void }) {
         })
         return () => { active = false }
     }, [attempt])
+    const wasReading = useRef(false)
+    React.useLayoutEffect(() => {
+        // Restore focus before a subsequent key press can land on another control.
+        if (Platform.OS === 'web' && wasReading.current && !reading) opener.current?.focus()
+        wasReading.current = reading
+    }, [reading])
     function leave() {
-        if (!reading) return close()
-        read(false)
-        if (Platform.OS === 'web') requestAnimationFrame(() => opener.current?.focus())
+        if (reading) read(false)
+        else close()
     }
     const title = reading ? 'Third-party notices' : 'About'
     return (
-        <Modal visible accessibilityLabel={title} onRequestClose={leave}>
+        <Inspector visible accessibilityLabel={title} onRequestClose={leave}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <View style={[s.bar, { borderColor: c.line }]}>
                     <Button title={reading ? 'Back to About' : 'Close About'} icon={reading ? '‹' : '×'} press={leave} />
@@ -52,7 +58,7 @@ function AboutScreen({ close }: { close: () => void }) {
                 {reading ? <NoticeReader /> : (
                     <ScrollView contentContainerStyle={s.page}>
                         <View style={s.item}>
-                            <Face full size={s.item.minHeight} />
+                            <BrandMark size={s.item.minHeight} />
                             <View style={s.fill}>
                                 <T kind="title">DroverHand</T>
                                 <T kind="sub">{platformName}</T>
@@ -86,7 +92,7 @@ function AboutScreen({ close }: { close: () => void }) {
                     </ScrollView>
                 )}
             </SafeAreaView>
-        </Modal>
+        </Inspector>
     )
 }
 

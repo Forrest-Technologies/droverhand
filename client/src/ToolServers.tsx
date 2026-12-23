@@ -1,3 +1,4 @@
+import SectionPane from './SectionPane'
 import ConnectionReview from './ConnectionReview'
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, ScrollView, useWindowDimensions, View } from 'react-native'
@@ -247,8 +248,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return (
             <View style={s.fill}>
                 {header}
-                <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
-                    {tabs}
+                <SectionPane tabs={tabs}>
                     {list.loading && !list.previous ? <View style={s.inset}><Pending>Loading tool connections…</Pending></View> : (!list.previous && list.notice) || (
                         <FlatList data={list.data ?? list.previous} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
                             ListHeaderComponent={
@@ -262,7 +262,10 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                                 : 'Ask a space owner or admin to add a tool server.'}</T>
                                         </>
                                     )}
-                                    {manage && !list.loading && <Button title="Add tool server" mark="Plus" primary press={() => { clear(); edit('add') }} />}
+                                    {manage && !list.loading && (
+                                        <Button title="Add tool server" mark="Plus" primary style={s.listAction}
+                                            press={() => { clear(); edit('add') }} />
+                                    )}
                                 </View>
                             }
                             renderItem={({ item }) => (
@@ -278,7 +281,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                 </Button>
                             )} />
                     )}
-                </View>
+                </SectionPane>
             </View>
         )
     }

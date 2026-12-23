@@ -1,7 +1,7 @@
+import { Inspector } from './ScreenNavigation'
 import { Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-    Modal,
     SafeAreaView,
     ScrollView,
     StyleSheet,
@@ -310,7 +310,7 @@ export default function Computers({ request, space, origin }: Props) {
                     press={reload}
                 />
             </View>
-            <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
+            <View style={[s.fill, s.workspace]}>
                 <ScrollView contentContainerStyle={s.inset} keyboardShouldPersistTaps="handled">
                     {!!busy && (
                         <View style={[s.row, { flexWrap: 'wrap' }]} accessibilityLiveRegion="polite">
@@ -324,7 +324,7 @@ export default function Computers({ request, space, origin }: Props) {
                     )}
                     {!!problem && <Problem text={problem} />}
                     <Button
-                        title="Add a computer" mark="Plus"
+                        title="Add a computer" mark="Plus" style={s.listAction}
                         primary
                         disabled={!!busy || loading}
                         press={openPairing}
@@ -340,122 +340,124 @@ export default function Computers({ request, space, origin }: Props) {
                             {!computers.length && !loadProblem && (
                                 <T>No computers yet. Pair a phone, computer or browser to get started.</T>
                             )}
-                            {computers.map((computer) => {
-                                const removing = confirmingRemove === computer.id
-                                const status = computerStatusText(computer, now)
-                                return (
-                                    <View
-                                        key={computer.id}
-                                        style={[
-                                            styles.card,
-                                            { backgroundColor: c.panel, borderColor: c.line },
-                                        ]}
-                                    >
-                                        {removing ? (
-                                            <>
-                                                <T kind="name">{computer.name}</T>
-                                                <T>{removeConfirmation(computer.name)}</T>
-                                                <View style={[s.row, { flexWrap: 'wrap' }]}>
-                                                    <Button
-                                                        title="Cancel removal"
-                                                        disabled={!!busy || loading}
-                                                        press={() => setConfirmingRemove(undefined)}
-                                                    >
-                                                        <T>Cancel</T>
-                                                    </Button>
-                                                    <Button
-                                                        title={`Confirm removing ${computer.name}`}
-                                                        label="Confirm removal" primary destructive mark="Trash"
-                                                        disabled={!!busy || loading}
-                                                        press={() => removeComputer(computer)}
-                                                    />
-                                                </View>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <View>
-                                                    <T kind="name" lines={2}>
-                                                        {computer.name}
-                                                    </T>
-                                                    <T kind="sub" one>
-                                                        {computerDetail(computer)}
-                                                    </T>
-                                                    <T kind="sub" color={computer.connected ? c.live : c.sub}>
-                                                        {status}
-                                                    </T>
-                                                </View>
-                                                <T kind="sub">{botAccessText(computer)}</T>
-                                                <View style={{ gap: 4 }}>
-                                                    <T kind="sub" color={c.ink}>
-                                                        Folders
-                                                    </T>
-                                                    {computer.folders.length ? (
-                                                        computer.folders.map((folder) => (
-                                                            <T
-                                                                key={`${folder.name}:${folder.path}`}
-                                                                kind="mono"
-                                                                one
-                                                                select
-                                                            >
-                                                                {folder.path}
-                                                            </T>
-                                                        ))
-                                                    ) : (
-                                                        <T kind="sub">No folders offered.</T>
-                                                    )}
-                                                </View>
-                                                <View style={{ gap: 4 }}>
-                                                    <T kind="sub" color={c.ink}>
-                                                        Agents
-                                                    </T>
-                                                    <T kind="sub">
-                                                        {computer.agents.length
-                                                            ? computer.agents.join(', ')
-                                                            : 'No agents offered.'}
-                                                    </T>
-                                                </View>
-                                                <View style={{ gap: 4 }}>
-                                                    <T kind="sub" color={c.ink}>
-                                                        Screen
-                                                    </T>
-                                                    <T kind="sub">{screenText(computer.screen)}</T>
-                                                    {!!computer.screen && (
-                                                        <T kind="sub">
-                                                            A bot can use it once its tools are turned on in
-                                                            Crew.
-                                                        </T>
-                                                    )}
-                                                </View>
-                                                <View style={[s.row, { flexWrap: 'wrap' }]}>
-                                                    {permissionLabels(computer).map((permission) => (
-                                                        <Badge
-                                                            key={permission.key}
-                                                            label={permission.label}
-                                                            allowed={permission.allowed}
+                            <View style={s.columns}>
+                                {computers.map((computer) => {
+                                    const removing = confirmingRemove === computer.id
+                                    const status = computerStatusText(computer, now)
+                                    return (
+                                        <View
+                                            key={computer.id}
+                                            style={[
+                                                s.column, styles.card,
+                                                { backgroundColor: c.panel, borderColor: c.line },
+                                            ]}
+                                        >
+                                            {removing ? (
+                                                <>
+                                                    <T kind="name">{computer.name}</T>
+                                                    <T>{removeConfirmation(computer.name)}</T>
+                                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                                        <Button
+                                                            title="Cancel removal"
+                                                            disabled={!!busy || loading}
+                                                            press={() => setConfirmingRemove(undefined)}
+                                                        >
+                                                            <T>Cancel</T>
+                                                        </Button>
+                                                        <Button
+                                                            title={`Confirm removing ${computer.name}`}
+                                                            label="Confirm removal" primary destructive mark="Trash"
+                                                            disabled={!!busy || loading}
+                                                            press={() => removeComputer(computer)}
                                                         />
-                                                    ))}
-                                                </View>
-                                                <View style={[s.row, { flexWrap: 'wrap' }]}>
-                                                    <Button
-                                                        title={`Choose the bots that can use ${computer.name}`}
-                                                        disabled={!!busy || loading}
-                                                        press={() => openChooser(computer)}
-                                                    >
-                                                        <T>Choose bots</T>
-                                                    </Button>
-                                                    <Button
-                                                        title={`Remove ${computer.name}`}
-                                                        disabled={!!busy || loading}
-                                                        press={() => askRemove(computer)}
-                                                    >
-                                                        <T color={c.error}>Remove</T>
-                                                    </Button>
-                                                </View>
-                                            </>
-                                        )}
-                                    </View>
-                                )
-                            })}
+                                                    </View>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <View>
+                                                        <T kind="name" lines={2}>
+                                                            {computer.name}
+                                                        </T>
+                                                        <T kind="sub" one>
+                                                            {computerDetail(computer)}
+                                                        </T>
+                                                        <T kind="sub" color={computer.connected ? c.live : c.sub}>
+                                                            {status}
+                                                        </T>
+                                                    </View>
+                                                    <T kind="sub">{botAccessText(computer)}</T>
+                                                    <View style={{ gap: 4 }}>
+                                                        <T kind="sub" color={c.ink}>
+                                                            Folders
+                                                        </T>
+                                                        {computer.folders.length ? (
+                                                            computer.folders.map((folder) => (
+                                                                <T
+                                                                    key={`${folder.name}:${folder.path}`}
+                                                                    kind="mono"
+                                                                    one
+                                                                    select
+                                                                >
+                                                                    {folder.path}
+                                                                </T>
+                                                            ))
+                                                        ) : (
+                                                            <T kind="sub">No folders offered.</T>
+                                                        )}
+                                                    </View>
+                                                    <View style={{ gap: 4 }}>
+                                                        <T kind="sub" color={c.ink}>
+                                                            Agents
+                                                        </T>
+                                                        <T kind="sub">
+                                                            {computer.agents.length
+                                                                ? computer.agents.join(', ')
+                                                                : 'No agents offered.'}
+                                                        </T>
+                                                    </View>
+                                                    <View style={{ gap: 4 }}>
+                                                        <T kind="sub" color={c.ink}>
+                                                            Screen
+                                                        </T>
+                                                        <T kind="sub">{screenText(computer.screen)}</T>
+                                                        {!!computer.screen && (
+                                                            <T kind="sub">
+                                                                A bot can use it once its tools are turned on in
+                                                                Crew.
+                                                            </T>
+                                                        )}
+                                                    </View>
+                                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                                        {permissionLabels(computer).map((permission) => (
+                                                            <Badge
+                                                                key={permission.key}
+                                                                label={permission.label}
+                                                                allowed={permission.allowed}
+                                                            />
+                                                        ))}
+                                                    </View>
+                                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                                        <Button
+                                                            title={`Choose the bots that can use ${computer.name}`}
+                                                            disabled={!!busy || loading}
+                                                            press={() => openChooser(computer)}
+                                                        >
+                                                            <T>Choose bots</T>
+                                                        </Button>
+                                                        <Button
+                                                            title={`Remove ${computer.name}`}
+                                                            disabled={!!busy || loading}
+                                                            press={() => askRemove(computer)}
+                                                        >
+                                                            <T color={c.error}>Remove</T>
+                                                        </Button>
+                                                    </View>
+                                                </>
+                                            )}
+                                        </View>
+                                    )
+                                })}
+                            </View>
                         </>
                     ) : !!loadProblem ? (
                         <Problem text={loadProblem} retry={reload} />
@@ -464,7 +466,7 @@ export default function Computers({ request, space, origin }: Props) {
             </View>
 
             {adding && (
-                <Modal
+                <Inspector
                     visible
                     accessibilityLabel="Add a computer"
                     supportedOrientations={['portrait', 'landscape']}
@@ -535,11 +537,11 @@ export default function Computers({ request, space, origin }: Props) {
                             ) : null}
                         </ScrollView>
                     </SafeAreaView>
-                </Modal>
+                </Inspector>
             )}
 
             {!!choosingId && (
-                <Modal
+                <Inspector
                     visible
                     accessibilityLabel="Choose bots"
                     supportedOrientations={['portrait', 'landscape']}
@@ -725,7 +727,7 @@ export default function Computers({ request, space, origin }: Props) {
                             )}
                         </ScrollView>
                     </SafeAreaView>
-                </Modal>
+                </Inspector>
             )}
         </View>
     )

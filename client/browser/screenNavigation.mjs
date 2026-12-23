@@ -6,21 +6,21 @@ import { fileURLToPath } from 'node:url'
 import { shellFiles } from './build.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 
-export async function checkScreenNavigation(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url))) {
+export async function checkScreenNavigation(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url)), fresh = false) {
     const policy = await contentSecurityPolicy()
-    for (const width of [360, 1280]) for (const colorScheme of ['dark', 'light']) {
+    for (const width of fresh ? [360, 820, 1280] : [360, 1280]) for (const colorScheme of ['dark', 'light']) {
         const context = await browser.newContext({
             colorScheme, viewport: { width, height: 800 }, hasTouch: width === 360, reducedMotion: 'reduce',
         })
         try {
-            await exercise(await context.newPage(), width, colorScheme, out, policy)
+            await exercise(await context.newPage(), width, colorScheme, out, policy, fresh)
         } finally {
             await context.close()
         }
     }
 }
 
-async function exercise(page, width, theme, out, policy) {
+async function exercise(page, width, theme, out, policy, fresh) {
     page.setDefaultTimeout(5500)
     const origin = 'https://sample.example.test'
     const errors = []
@@ -32,6 +32,14 @@ async function exercise(page, width, theme, out, policy) {
     const project = { id: randomUUID(), name: 'Sample survey ' + 'field notes '.repeat(10), instructions: '' }
     const main = { id: randomUUID(), botId: bot.id, isMain: true, title: bot.name, lastActivityAt: '2026-12-18T12:00:00Z' }
     const side = { ...main, id: randomUUID(), projectId: project.id, isMain: false, title: 'Sample route review' }
+    const shared = { ...side, id: randomUUID(), title: 'Sample group', isShared: true }
+    const other = randomUUID()
+    const computers = ['Sample desktop', 'Sample notebook'].map((name, index) => ({
+        id: randomUUID(), name, platform: 'linux', version: null, pairedAt: main.lastActivityAt,
+        connected: index === 0, lastSeenAt: null, allowRoutines: false, allowShared: false,
+        folders: [{ name: 'Sample notes', path: '/sample/' + 'long-folder-name/'.repeat(8) }],
+        agents: [], screen: index === 0 ? { width: 1280, height: 800, platform: 'linux' } : null,
+    }))
     const password = randomUUID()
     const unavailable = randomUUID()
     const pending = randomUUID()
@@ -63,6 +71,7 @@ async function exercise(page, width, theme, out, policy) {
             signed = request.postDataJSON().password === password
             return signed ? reply(user) : reply({}, 401)
         }
+        if (name === '/api/account/appearance' && fresh) return reply({}, 404)
         if (name === '/api/account/appearance') return reply({
             themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker',
         })
@@ -75,11 +84,31 @@ async function exercise(page, width, theme, out, policy) {
         if (request.method() !== 'GET') writes.push(endpoint)
         reads.push(endpoint)
         if (endpoint === '/bots') return reply([bot])
+        if (endpoint === '/connectors') return reply(fresh ? computers : [])
         if (endpoint === '/threads') return reply([main, side])
+        if (endpoint === '/projects/' + project.id + '/threads') return reply([side])
+        if (endpoint === '/bots/' + bot.id + '/side-chats') return reply({ chats: [side] })
+        if (endpoint === '/bots/' + bot.id + '/memory') return reply({
+            enabled: true, nearlyFull: false, notes: [{
+                id: randomUUID(), writtenBy: 'person', text: 'Sample note for the survey', changedAt: main.lastActivityAt,
+            }],
+        })
         if (endpoint === '/threads/' + unavailable) return reply({}, 403)
         if (endpoint === '/threads/' + pending) {
             await release.promise
             return reply({ ...side, id: pending })
+        }
+        if (endpoint === '/threads/' + shared.id) return reply(shared)
+        if (endpoint === '/threads/' + shared.id + '/messages/page') {
+            const row = (position, role, authorUserId, text) => ({
+                id: randomUUID(), createdAt: shared.lastActivityAt, position, role, authorUserId,
+                parts: [{ kind: 'text', text }],
+            })
+            return reply({ hasEarlier: false, messages: [
+                row(1, 'user', other, 'Sample project question'),
+                row(2, 'user', user.userId, 'Sample follow-up'),
+                row(3, 'assistant', null, 'Sample shared answer'),
+            ] })
         }
         for (const chat of [main, side]) {
             const root = '/threads/' + chat.id
@@ -110,7 +139,7 @@ async function exercise(page, width, theme, out, policy) {
                 return !box.width || (box.left >= -1 && box.right <= innerWidth + 1 && box.height >= 44)
             })), state + ' at ' + width)
         if (process.env.DROVER_NAV_SHOTS) await page.screenshot({
-            path: path.join(process.env.DROVER_NAV_SHOTS, width + '-' + theme + '-' + state + '.png'),
+            path: path.join(process.env.DROVER_NAV_SHOTS, (fresh ? 'office-' : '') + width + '-' + theme + '-' + state + '.png'),
         })
     }
     const chat = '/chats/' + side.id
@@ -118,14 +147,15 @@ async function exercise(page, width, theme, out, policy) {
     try {
         await page.goto(origin + '/threads/' + side.id + '?return=https://example.invalid/#sample')
         await page.getByLabel('Email address').fill(user.email)
+        await capture('sign-in')
         await at('/threads/' + side.id)
         assert.deepEqual(reads, [])
         await page.getByLabel('Password').fill(password)
         await key('Sign in')
-        await page.getByText('Sample private reply').waitFor()
+        await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await at(chat)
         await page.reload()
-        await page.getByText('Sample private reply').waitFor()
+        await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await capture('chat')
         await key(/^Chat settings/)
         await act('Export')
@@ -145,7 +175,11 @@ async function exercise(page, width, theme, out, policy) {
         await key(/^Sample survey/)
         await button('All projects').waitFor()
         await at(detail)
+        await button('New chat').waitFor()
         await capture('project')
+        await act('Files')
+        await button('Upload file').waitFor()
+        await capture('project-files')
         await page.goBack()
         await at('/projects')
         await page.goForward()
@@ -164,16 +198,43 @@ async function exercise(page, width, theme, out, policy) {
         await key('Crew')
         await button('New bot').waitFor()
         await at('/crew')
+        await capture('crew')
         await act('Connections')
         await key('Tools')
         await at('/connections/tools')
         await page.reload()
         await button('Add tool server').waitFor()
+        await capture('connections')
+        await act('Computers')
+        await button('Add a computer').waitFor()
+        if (fresh) {
+            await button('Choose the bots that can use Sample desktop').waitFor()
+            await button('Remove Sample notebook').waitFor()
+        } else {
+            await page.getByText('No computers yet.', { exact: false }).waitFor()
+        }
+        await capture('computers')
+        if (fresh) {
+            await act('Choose the bots that can use Sample desktop')
+            await key(bot.name + ', not chosen')
+            await page.getByRole('switch', { name: 'Only chosen bots can use this computer' }).press('Space')
+            await act('Review bot access')
+            await button('Confirm bot access for Sample desktop').waitFor()
+            await capture('access')
+            await key('Cancel bot access change')
+            await act('Back to computers')
+            await key('Remove Sample notebook')
+            await button('Confirm removing Sample notebook').waitFor()
+            await act('Cancel removal')
+        }
         await act('Settings')
         await at('/settings')
+        await button('Chat on this device').waitFor()
+        await capture('settings')
         await key('Status')
         await at('/settings/status')
         await button('Close status').waitFor()
+        await capture('status')
         await page.goBack()
         await button('Close status').waitFor({ state: 'hidden' })
         await at('/settings')
@@ -182,11 +243,50 @@ async function exercise(page, width, theme, out, policy) {
         await page.keyboard.press('Escape')
         await at('/settings')
         await page.goto(origin + '/projects/' + project.id + '/chat/' + bot.id + '/' + side.id)
-        await page.getByText('Sample private reply').waitFor()
+        await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await at(chat)
         await page.goto(origin + '/talk/' + bot.id)
-        await page.getByText('Sample main reply').waitFor()
+        await page.getByTestId('chat-history').getByText('Sample main reply').waitFor()
         await at('/chats/' + main.id)
+        await page.goto(origin + '/chats/' + shared.id)
+        const history = page.getByTestId('chat-history')
+        await history.getByText('Sample shared answer', { exact: true }).waitFor()
+        for (const author of ['Member', 'You', bot.name]) {
+            await history.getByText(author, { exact: true }).waitFor()
+        }
+        assert.equal(await history.getByRole('button', { name: /^Message actions,/ }).count(), 3)
+        assert.equal(await page.getByText('Sample private reply', { exact: true }).count(), 0)
+        await capture('shared')
+        await act('All chats')
+        const records = '/talk/' + bot.id
+        await at(records + '/side')
+        await button('Main chat').waitFor()
+        await button('Delete ' + side.title).waitFor()
+        await capture('side')
+        await act('Delete ' + side.title)
+        await button('Delete side chat').waitFor()
+        await key('Keep chat')
+        await button('Delete ' + side.title).waitFor()
+        await key('Files')
+        await at(records + '/files')
+        await page.getByText('No files exchanged with ' + bot.name + ' yet.').waitFor()
+        await act('Memory')
+        await at(records + '/memory')
+        await button('Edit note').waitFor()
+        await capture('memory')
+        await key('Edit note')
+        const note = page.getByLabel('Memory note', { exact: true })
+        assert.equal(await note.inputValue(), 'Sample note for the survey')
+        await note.fill('Sample unsaved note')
+        if (width === 1280) {
+            await page.setViewportSize({ width: 820, height: 800 })
+            assert.equal(await note.inputValue(), 'Sample unsaved note')
+            await page.setViewportSize({ width, height: 800 })
+        }
+        await act('Cancel')
+        await page.getByText('Sample note for the survey', { exact: true }).waitFor()
+        await key('Conversations')
+        await at(records + '/side')
         await page.goto(origin + '/chats/' + pending)
         await page.getByLabel('Loading', { exact: true }).first().waitFor()
         await capture('loading')
@@ -231,7 +331,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const browser = await chromium.launch({ executablePath: await chromiumPath(), headless: true })
     try {
         await checkScreenNavigation(browser)
-        console.log('Screen navigation passed at 360 and 1280 px, dark and light.')
+        await checkScreenNavigation(browser, undefined, true)
+        console.log('Screen navigation passed with saved and default themes, including tablet, dark and light.')
     } finally {
         await browser.close()
     }

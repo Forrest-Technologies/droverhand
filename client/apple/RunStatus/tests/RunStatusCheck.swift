@@ -54,7 +54,7 @@ struct RunStatusCheck {
             struct Mode: Decodable { let color: [String: String] }
             let dark, light: Mode
         }
-        let url = URL(fileURLWithPath: "../../assets/daybreak.json")
+        let url = URL(fileURLWithPath: "../../assets/front-office.json")
         let theme = try JSONDecoder().decode(Theme.self, from: Data(contentsOf: url))
         for scheme in [ColorScheme.dark, .light] {
             let palette = RunPalette(scheme: scheme)

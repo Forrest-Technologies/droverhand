@@ -112,7 +112,7 @@ export default function SandboxConsole(props: Props) {
                 </View>
                 {manage && !screen && <Button title="Refresh sandbox" icon="↻" disabled={busy} press={refresh} />}
             </View>
-            <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
+            <ScrollView key={title} contentContainerStyle={[s.page, !!screen && s.workspace]} keyboardShouldPersistTaps="handled"
                 automaticallyAdjustKeyboardInsets>
                 {screen === 'terminal' ? <SandboxTerminal request={request} bot={bot.id} working={!!status?.botWorking} fallback={close} />
                     : screen === 'live' ? <LiveSandboxScreen request={request} bot={bot.id} name={bot.name}

@@ -31,7 +31,7 @@ export default function Extensions({ request, space, manage, tabs }: ServiceProp
             {list.data && <>
                 {!list.data.length && <T>{manage ? 'Preview a file to see the tools, themes and rules it offers.'
                     : 'Ask an owner or admin to import an extension.'}</T>}
-                {manage && <Button title="Add extension" primary press={() => add(true)} />}
+                {manage && <Button title="Add extension" primary mark="Plus" style={s.listAction} press={() => add(true)} />}
                 {list.data.map(entry => <Row key={entry.id} title={entry.name} detail={entry.packageId}
                     press={() => select(entry)} />)}
             </>}

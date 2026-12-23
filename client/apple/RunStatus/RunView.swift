@@ -18,7 +18,7 @@ enum RunDisplay: CaseIterable {
     var label: String { "DroverHand, " + title }
 }
 
-// Daybreak roles from client/assets/daybreak.json, also used by src/theme.ts.
+// Front Office roles from client/assets/front-office.json, also used by src/theme.ts.
 // The island always has a black background, even with the light appearance.
 struct RunPalette {
     let scheme: ColorScheme
@@ -31,13 +31,13 @@ struct RunPalette {
         )
     }
 
-    var panel: Color { color(0x10172C, 0xF4F7FE) }
-    var secondary: Color { color(0xC1CFE9, 0x40516B) }
+    var panel: Color { color(0x121213, 0xF8F8F9) }
+    var secondary: Color { color(0xAAAAB0, 0x515156) }
 
     func ink(_ display: RunDisplay) -> Color {
         switch display {
-        case .running: color(0x00E5FF, 0x006A7A)
-        case .waiting: color(0xFFC37E, 0x88460A)
+        case .running: color(0x6BD8DE, 0x006A70)
+        case .waiting: color(0xEDC16C, 0x815107)
         case .stale: secondary
         }
     }
