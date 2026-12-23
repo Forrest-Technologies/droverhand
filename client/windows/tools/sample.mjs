@@ -111,10 +111,12 @@ async function connector(request, response, path, reply) {
         console.log('unpaired')
         return reply(undefined, 204)
     }
-    if (path === '/claim' && jobs.length) {
+    if (path === '/jobs/claim' && jobs.length) {
         const [kind, body] = jobs.shift()
         return reply({ id: kind, claimId: randomUUID(), kind, request: body, unattended: false, shared: false })
     }
+    if (path.endsWith('/heartbeat')) return reply({ cancel: false })
+    if (path.endsWith('/output')) return reply(undefined, 204)
     if (path.endsWith('/result')) {
         console.log(`result ${path.split('/').at(-2)} ${JSON.stringify((await read(request)).result)}`)
         return reply(undefined, 204)

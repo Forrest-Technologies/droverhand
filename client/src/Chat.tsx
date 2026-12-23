@@ -83,7 +83,6 @@ import {
     typeText,
     type Draft,
 } from './composerReferences'
-import { watchWheel } from './wheel'
 import type { BotSkill, BotSkills } from './skills'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
@@ -264,8 +263,6 @@ export default function Chat({
         dragging.current = false
         if (follow.current) settleStream()
     }
-    // The Windows host reports the wheel wherever the mouse is in the app.
-    const outside = useRef(false)
     function webScroll() {
         beginGesture()
         clearTimeout(gesture.current)
@@ -285,18 +282,14 @@ export default function Chat({
                   },
               }
             : Platform.OS === 'windows' ? {
-                  onPointerLeave: () => { outside.current = true },
                   // Dragging the scroll bar moves the mouse with its button down.
                   onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
-                      outside.current = false
                       if (e.nativeEvent.buttons === 1) webScroll()
                   },
                   onKeyDown: (e: { nativeEvent: { key: string } }) => {
                       if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
                   },
               } : {}
-    const wheeled = React.useEffectEvent(() => { if (!outside.current) webScroll() })
-    useEffect(() => watchWheel(() => wheeled()), [])
     useEffect(() => () => clearTimeout(gesture.current), [])
     const input = useRef<Draft>(emptyDraft),
         caret = useRef<number | undefined>(undefined),

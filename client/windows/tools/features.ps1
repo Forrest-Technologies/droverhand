@@ -293,9 +293,6 @@ try {
         $picture = Find '*screen, exclusive control'
         Start-Sleep -Seconds 1
         Save-Picture 'sandbox-screen'
-        Move-Mouse ($picture.Current.BoundingRectangle.X + 200) ($picture.Current.BoundingRectangle.Y + 100)
-        Turn-Wheel 1
-        Start-Sleep -Seconds 1
         Click $picture
         Wait-Server 'screen .*"click".*"left"'
         Click $picture 'right'

@@ -144,15 +144,13 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     const over = useRef<ScreenPoint | undefined>(undefined)
     const rest = useRef({ turn: 0, sideways: false })
     const turned = React.useEffectEvent(({ turn, sideways }: WheelTurn) => {
-        console.warn('wheel', turn, sideways, JSON.stringify(over.current))
         if (!over.current) return
         const lines = wheelLinesOf(rest.current, turn, sideways)
         if (!lines) return
         send({ kind: 'scroll', ...over.current, amount: Math.min(20, Math.abs(lines)),
             direction: sideways ? lines < 0 ? 'left' : 'right' : lines < 0 ? 'down' : 'up' })
     })
-    function hover(at?: ScreenPoint, why = 'end') {
-        console.warn('hover', why, JSON.stringify(at))
+    function hover(at?: ScreenPoint) {
         if (!over.current !== !at) holdWheel(!!at)
         over.current = at
     }
@@ -216,8 +214,8 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
             if (isPrimary) finish(webPoint(e), pointerType === 'touch')
         },
         onPointerCancel() { gesture.current = undefined },
-        onPointerMove(e: React.PointerEvent<Pointer>) { hover(webPoint(e), 'move ' + JSON.stringify([(e.nativeEvent as unknown as { pointerId: number }).pointerId, (e.nativeEvent as unknown as { offsetX: number }).offsetX, size.current])) },
-        onPointerLeave(e: React.PointerEvent<Pointer>) { hover(undefined, 'leave ' + (e.nativeEvent as unknown as { pointerId: number }).pointerId) },
+        onPointerMove(e: React.PointerEvent<Pointer>) { hover(webPoint(e)) },
+        onPointerLeave() { hover() },
     } : {
         onStartShouldSetResponder: () => true,
         onResponderGrant: (e: GestureResponderEvent) => start(nativePoint(e)),
