@@ -8,6 +8,7 @@ import {
     readRuleSuggestionNotice,
     type RuleSuggestionNotice,
 } from './chatCards.ts'
+import type { SkillMark } from './composerReferences.ts'
 import type { RunEnvelope } from './sse.ts'
 import type { WireSession } from './session.ts'
 import type { Sheet } from './poses.ts'
@@ -147,6 +148,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     const record = recordOf(value, 'message')
     const parts = Array.isArray(record.parts) ? record.parts : []
     const text: string[] = []
+    const skills: SkillMark[] = []
     const files: StoredFile[] = []
     const tools: string[] = []
     const links: { title: string; site: string; address: string }[] = []
@@ -155,7 +157,14 @@ export function projectMessage(value: unknown, userId: string): Message {
         if (!part || typeof part !== 'object') continue
         const item = part as Record<string, unknown>
         if (item.kind === 'text' && typeof item.text === 'string') text.push(item.text)
-        if (item.kind === 'tool_call' && typeof item.toolName === 'string') tools.push(item.toolName)
+        if (item.kind === 'skill_reference') {
+            const skill = item.skillReference as { skillId?: unknown; name?: unknown } | null
+            if (typeof skill?.skillId === 'string' && typeof skill.name === 'string') {
+                skills.push({ id: skill.skillId, name: skill.name, start: text.join('').length })
+                text.push('@' + skill.name)
+            }
+        }
+        if (item.kind === 'tool_call' && typeof item.toolName === 'string') tools.push(toolLabel(item.toolName, item.arguments))
         if ((item.kind === 'file' || item.kind === 'image') && item.file && typeof item.file === 'object') {
             files.push(projectFile(item.file as Record<string, unknown>))
         }
@@ -197,6 +206,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     if (record.withheld === true) message.withheld = true
     if (links.length) message.links = links
     if (quote) message.quote = quote
+    if (skills.length) message.skills = skills
     if (Array.isArray(record.versions)) message.versions = record.versions.filter((item): item is string => typeof item === 'string')
     if (Array.isArray(record.reactions)) message.reactions = record.reactions.filter(isReaction).map(projectReaction)
     if (record.outreach != null) message.outreach = readOutreachCard(record.outreach)
@@ -208,6 +218,16 @@ export function projectMessage(value: unknown, userId: string): Message {
         message.suggestion = suggestion
     }
     return message
+}
+
+// A skill the bot read is named, as the live run names it. Every other tool keeps its own name.
+function toolLabel(name: string, given: unknown) {
+    if (name !== 'skill_load') return name
+    try {
+        const skill = JSON.parse(String(given))?.name
+        if (typeof skill === 'string') return `Read the skill "${skill.trim().replace(/^@/, '')}"`
+    } catch {}
+    return 'Read a skill'
 }
 
 export function projectHistory(thread: Thread, page: unknown, userId: string): History {

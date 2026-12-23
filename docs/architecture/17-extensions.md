@@ -4,7 +4,7 @@ An extension is one file of data that adds things a space can pick up: a tool se
 
 Built and tested: version 2 of the file format and its strict reader; the preview; the import; the list of what is installed with what each holds; removing an extension; a tool server connected from the extension's row with the extension's settings filled in; themes offered to the space's members on the Appearance choices, checked on the server and again on the device; rules offered as starters where a bot's rules are edited; a bot written down as a bot file and imported on the Bots screen.
 
-Not built yet: skills as a kind of part (DroverHand has no skills yet, [issue 153](https://github.com/Forrest-Technologies/droverhand/issues/153)); turning an extension off without removing it; updating one in place; pinning a sign-in service and its scopes for a server that is signed in to; a space default theme ([issue 782](https://github.com/Forrest-Technologies/droverhand/issues/782)).
+Not built yet: skills as a kind of part (a skill from outside the space needs the review step of [issue 1298](https://github.com/Forrest-Technologies/droverhand/issues/1298), which adds the part); turning an extension off without removing it; updating one in place; pinning a sign-in service and its scopes for a server that is signed in to; a space default theme ([issue 782](https://github.com/Forrest-Technologies/droverhand/issues/782)).
 
 ## The one rule
 

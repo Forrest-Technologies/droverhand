@@ -126,9 +126,14 @@ def result_loader(
         if not 0 < len(call) <= 200:
             return False, None
         async with claim.begin(pool) as work:
+            # A lookup tool's call has no row, so a long skill is read from the reply that kept it.
             row = await work.connection.fetchrow(
-                """SELECT result FROM tool_calls WHERE run_id=$1 AND model_call_id=$2
-                   AND status IN ('completed','failed')""",
+                """SELECT coalesce(
+                     (SELECT result FROM tool_calls WHERE run_id=$1 AND model_call_id=$2
+                        AND status IN ('completed','failed')),
+                     (SELECT part->'result' FROM messages m, jsonb_array_elements(m.parts) part
+                       WHERE m.run_id=$1 AND m.role='tool' AND part->>'type'='tool_result'
+                         AND part->>'call_id'=$2 LIMIT 1)) result""",
                 claim.run,
                 call,
             )
@@ -202,8 +207,8 @@ async def note_memory_unavailable(
 
 
 class LookupCalls:
-    """Records the calls no governor sees: tools_find, tools_use and tool_result_read, and a call
-    to a name no run tool has (the framework answers it as not found).
+    """Records the calls no governor sees: tools_find, tools_use, tool_result_read and skill_load,
+    and a call to a name no run tool has (the framework answers it as not found).
 
     They have no tool_calls row. Their tool.requested is noted as the model asks for them
     (CallRecorder: "allow" for a lookup tool, "deny" for any other name, as RunSession.Effect

@@ -54,6 +54,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Grant tools, set approvals and review changed tools](../capabilities.md#botstools) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Write, test and switch rules for a bot](../capabilities.md#botsrules) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
+| [Write skills and give them to bots](../capabilities.md#botsskills) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

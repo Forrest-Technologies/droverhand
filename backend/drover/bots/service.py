@@ -523,6 +523,12 @@ class Bots:
                 identifier,
                 access.user_id,
             )
+            await work.connection.execute(
+                """INSERT INTO bot_skills(space_id, bot_id, skill_id)
+                   SELECT space_id, $2, skill_id FROM bot_skills WHERE bot_id=$1""",
+                bot_id,
+                identifier,
+            )
             await self._audit(work.connection, access, "bot.duplicated", identifier)
             await work.commit()
         return await self.detail(access, identifier)

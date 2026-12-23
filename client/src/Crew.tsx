@@ -4,6 +4,8 @@ import Initiative, { InitiativePanel } from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
+import BotSkills from './BotSkills'
+import { skillsOn, type BotSkills as SkillsOn } from './skills'
 import SandboxAccess, { type Sandbox } from './SandboxAccess'
 import { policies, sandboxDraft, type SandboxFields } from './sandboxDraft'
 import { type StagedGrants, SandboxGrantError } from './botSandbox'
@@ -67,6 +69,7 @@ type Props = {
     loading: boolean
     git: () => void
     connections: () => void
+    skills: () => void
 }
 export type CrewPanel = Panel | { view: 'initiative'; bot: Bot }
 type Panel =
@@ -89,6 +92,7 @@ export default function Crew({
     loading,
     git,
     connections,
+    skills,
 }: Props) {
     const c = useTheme(),
         { width } = useWindowDimensions()
@@ -114,6 +118,7 @@ export default function Crew({
             <Profile
                 key={panel.view === 'create' ? 'new' : panel.bot.id}
                 {...{ beforeLeave, panel, request, bots, back, connections, space, role, origin }}
+                manageSkills={skills}
                 saved={(copy) => {
                     if (copy) setPanel({ view: 'edit', bot: copy, copied: true })
                     else back()
@@ -354,6 +359,7 @@ function Profile({
     back,
     saved,
     connections,
+    manageSkills,
 }: {
     beforeLeave: Guard
     space: string
@@ -365,6 +371,7 @@ function Profile({
     back: () => void
     saved: (copy?: Bot) => void
     connections: () => void
+    manageSkills: () => void
 }) {
     const c = useTheme()
     const characters = React.useContext(Characters)
@@ -528,6 +535,7 @@ function Profile({
     const fallbackProblem = fallbacks?.dirty
         ? fallbacks.problem
         : primaryChanged && listProblem(baseline.modelSettings.fallbacks, { connectionId: connection, model })
+    const skills = useOptions<SkillsOn>(request, 'botSkills', original && bot ? { bot: bot.id } : null)
     const sandboxOptions = useOptions<Sandbox>(
         request,
         'sandbox',
@@ -1374,6 +1382,8 @@ function Profile({
                             <Button title="Review pending grants" press={() => select('sandbox')} />
                         </>
                     )
+                case 'skills':
+                    return <BotSkills request={request} bot={bot} skills={skills} manage={manageSkills} />
                 case 'sandbox':
                     return baseline && sandbox && sandboxOptions.data ? (
                         <SandboxAccess
@@ -1516,6 +1526,7 @@ function Profile({
                         behavior: current.memoryEnabled ? 'Personal memory on' : 'Personal memory off',
                         approvals: (follows ? 'Space default — ' : '') + (applied?.title || approval),
                         tools: 'Review access and grants',
+                        skills: skills.data ? skillsOn(skills.data.skills.length) : 'Choose which skills this bot has',
                         rules: 'This bot and inherited rules',
                         routines: 'Schedules and incoming calls',
                         sandbox: sandbox?.policy === 'named'

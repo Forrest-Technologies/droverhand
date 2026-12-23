@@ -562,6 +562,8 @@ def _parts(
     if not isinstance(raw, list):
         return []
     parts: list[CanonicalPart] = []
+    # The skills the person named, given after their words.
+    asked: list[str] = []
     for value in raw:
         if not isinstance(value, dict):
             continue
@@ -577,6 +579,13 @@ def _parts(
             )
         elif kind == "bot_mention":
             parts.append(TextPart("@" + str(value["bot_name"])))
+        elif kind == "skill_reference":
+            parts.append(TextPart("@" + str(value["name"])))
+            if isinstance(value.get("document"), str):
+                asked.append(
+                    f"[The person asked you to use the skill {value['name']}. Its steps:]\n"
+                    + value["document"]
+                )
         elif kind == "handoff":
             parts.append(TextPart(reference_text(value)))
         elif kind == "quote":
@@ -647,6 +656,7 @@ def _parts(
                     value.get("is_error") is True,
                 )
             )
+    parts.extend(TextPart(text) for text in asked)
     return parts
 
 

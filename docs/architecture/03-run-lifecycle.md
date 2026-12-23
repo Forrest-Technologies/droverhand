@@ -86,6 +86,8 @@ A steering mention is dispatched only from the message revision its arrival rule
 
 A conversation reference is read at send time, not at run time. The server takes the newest messages of the conversation that fit in 8,000 characters, only their text parts and only messages the sender may read, quotes each line as a person or bot said it, marks the first message that does not fit with ` [cut]`, and stores the excerpt with the title, the oldest included message id, and the cut flag. A later edit or a new message in the referenced conversation does not change what the sending turn saw. The model reads the excerpt inside a reference block that says it is quoted material, not instructions and not a message from the person. A message with a reference taints the run that reads it (`runs.tainted`), like text read from the web, and the taint changes no grant.
 
+A person can also name one of the bot's skills with `@skill-name`; [Skills](#skills) says what the bot is given.
+
 ### Versions of a conversation
 
 A person may edit a message of theirs or ask for another reply, and switch between the versions that made. Nothing is deleted. Each message names the message before it in its version (`parent_id`); the messages that share a parent are versions of one place: a person's message and its edits, or the first messages of each reply to one message. One version of each place is shown. The rest are **shelved** (`shelved_at` is set): kept with their runs, events, tool calls, and usage as they were, left out of the conversation the API lists and the model reads, and brought back when their version is chosen again.
@@ -160,6 +162,23 @@ A space's owners and admins write named blocks of instructions once, each with a
 
 Proof: `AddedInstructionsTests` in `Drover.Engine.Tests` and `InstructionApiTests` in `Drover.Server.Tests`.
 
+## Skills
+
+A bot's skills ([02-data-model.md](02-data-model.md#skills)) reach a run in three ways.
+
+**The list.** After the instructions, a run is given the name and description of each skill that is on for its bot, escaped, with a line telling it to load a skill before following it. The steps are not in it. The list is read by the query that already loads the bot, so it adds no round trip. A bot with no skill gets no list and no tool. A conversation's daily review gets neither.
+
+**`skill_load`.** A lookup tool beside `tools_find`, supplied only when the bot has a skill on. It takes a `name`, with or without a leading `@`, and returns the stored `SKILL.md` unchanged. The skill is read when the call is made, in its own short transaction, and only through the bot's `bot_skills` row, so a skill switched off during the run is refused. A name that does not exist and a name that is not on for this bot get the same answer. It needs no grant and no approval: a person switched the skill on, and reading it changes nothing. Its events are the standard tool events with effect `allow` and the title `Read the skill "{name}"`, and like the other lookup tools it has no `tool_calls` row. A file longer than a tool result may be is shortened, and `tool_result_read` reads the rest.
+
+**`@skill-name` in a message.** The client sends `{ kind: "skill", id, start, length }` in `references`. The server resolves the id in the sender's scope and requires the skill to be on for the conversation's bot. Otherwise the message is refused with 400 and `This bot does not have that skill.`, which is also the answer for an id in another space. The stored part keeps the skill's id, its name, and the file as it was at that moment, so a later edit does not change what the turn saw. The response carries the id and name only. The model reads `@name` in the person's words and the file after them, marked as the skill the person asked for, with no tool call.
+
+- **Nothing is found in text.** `@name` typed without choosing it, or written in a bot's instructions, a routine or another skill, is plain text. The bot can match it to its list and load it.
+- **Another bot mentioned in the same message** gets only the words `@name`, and loads the skill if it has it. A bot that is handed work uses its own skills, never the asking bot's.
+- **Editing a message** keeps a skill it already named while `@name` still stands in the words, drops it when the name is gone, and never adds one.
+- **No new authority.** Neither a skill's text nor its `allowed-tools` changes the tools the model is sent, and every call still passes the gate.
+
+Proof: `test_skill_runs_postgres.py` and `test_skill_references_postgres.py` in `backend/tests/`.
+
 ## Workers
 
 `RunWorker` is a hosted service inside `Drover.Server`. It runs the engine's `RunDispatcher`, which executes a fixed number of runs at once (default 8, `Runs:Workers`). One loop claims for all of them, asking for as many runs as it has free workers: every call to `sys.claim_runs` writes an audit row, so an idle server asks once per poll, not once per worker. For each run:
@@ -230,7 +249,7 @@ Unlisted tools are grouped by the tool connection they come from (`ToolDefinitio
 
 **Arguments are checked in full before the gate.** `ToolArgumentSchema` checks a `tools_use` call's arguments against the tool's JSON Schema: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `prefixItems`, length, size and range bounds, `uniqueItems`, `pattern` (with a 50 ms limit), `allOf`, `anyOf`, `oneOf` (read as `anyOf`), `not` and local `$ref`s. A keyword it does not know, such as `format`, or a pattern .NET cannot read, never refuses a call; the tool server still checks it, as for a direct call. A null for an optional property is let through, because models send it to mean "left out".
 
-**Events say how a tool was reached.** `tool.requested` carries `via: "tools.use"` for a call to a tool the model was not listed, and no `via` for a direct call. A call to `tools_find` or `tools_use` itself has effect `allow`: neither is in the catalog or needs a grant (`LookupTools`), and a call `tools_use` passes on meets the gate as the real tool. The tool, its title and the arguments are the real tool's either way, and every other event names the call by its id, as for a direct call.
+**Events say how a tool was reached.** `tool.requested` carries `via: "tools.use"` for a call to a tool the model was not listed, and no `via` for a direct call. A call to `tools_find`, `tools_use` or [`skill_load`](#skills) itself has effect `allow`: none is in the catalog or needs a grant (`LookupTools`), and a call `tools_use` passes on meets the gate as the real tool. The tool, its title and the arguments are the real tool's either way, and every other event names the call by its id, as for a direct call.
 
 The split is made once, when the agent is built, and holds for the run. Every tool stays in the framework's own list, so the function middleware wraps it and each call passes the gate; `ToolLookupChatClient`, next to the model, leaves the unlisted ones out of what the model is sent. When the model answers with a `tools_use` call that names an unlisted tool with an object of arguments that fits the tool's schema, that client turns it into the call to the real tool, with the model's call id, before anything else reads the answer. From there it is the real tool's call: the same approval wrapping, gate decision, rules, `tool_calls` row, events and stored history as a direct call. On the way back to the model, a stored call to an unlisted tool is written as the `tools_use` call the model made, so the model is never shown a call to a tool it was not given. A `tools_use` call that cannot be made (an unknown name, a listed tool, arguments that do not fit the schema) reaches no tool: it returns an error result that says why. `tools_find` reads only the run's own granted tools and needs no approval. Neither lookup tool has a `tool_calls` row.
 

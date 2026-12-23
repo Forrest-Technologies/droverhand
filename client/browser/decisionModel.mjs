@@ -155,7 +155,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
     state.kinds = []
     state.judgedRulesAllowed = false
     state.fastComputerUseAllowed = false
-    await button('Reload decision model').click()
+    await button('Reload saved connections').click()
     await text('This server no longer offers the saved provider.').waitFor()
     await text('This server does not allow the model to check sentence rules.').waitFor()
     await text('This server does not allow fast computer use.').waitFor()
@@ -189,8 +189,18 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
     for (const title of ['Test connection', 'Replace key', 'Change decision model', 'Remove decision model']) {
         assert.equal(await button(title).count(), 0)
     }
-    await button('All connections').press('Enter')
-    await button('Models').waitFor()
+    // The other sections stay in reach, in the same menu as everywhere else in Connections.
+    const sections = ['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Skills', 'Extensions']
+    for (const width of [360, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        for (const section of sections) assert.ok(await button(section).isVisible(), `${section} at ${width}`)
+        assert.equal(await button('All connections').count(), 0)
+        const menu = await button('Decision model').boundingBox()
+        const content = await text('Ready').boundingBox()
+        assert.ok(width === 1280 ? menu.x + menu.width <= content.x : menu.y + menu.height <= content.y)
+    }
+    await button('Models').press('Enter')
+    await text('Ready').waitFor({ state: 'detached' })
     switching = true
     await button('Decision model').click()
     await text('Loading decision model…').waitFor()

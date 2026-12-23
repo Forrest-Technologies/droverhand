@@ -424,6 +424,22 @@ SEEDERS: Mapping[str, Seeder] = {
             "installed_at": datetime(1970, 1, 1, tzinfo=UTC),
         },
     ),
+    "skills": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "name": unique("skill"),
+            "description": "A sample skill.",
+            "document": "---\nname: sample\ndescription: A sample skill.\n---\n\nSteps.\n",
+            "content_hash": "0" * 64,
+            "source": "person",
+            "trust": "trusted",
+        },
+    ),
+    "bot_skills": Seeder(
+        S,
+        lambda seed: {"bot_id": seed.parent("bots"), "skill_id": seed.parent("skills")},
+    ),
     "look_jobs": Seeder(
         S,
         lambda seed: {

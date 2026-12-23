@@ -8,7 +8,7 @@ The original adoption map used version 1.28.0 and upstream source on 2026-11-10.
 
 **The framework runs the agent. DroverHand governs it.**
 
-- The framework owns: the model and tool loop, sessions, history handling, compaction, context and memory injection, skills, multi-agent orchestration, checkpoints, human-in-the-loop requests, telemetry, evaluation.
+- The framework owns: the model and tool loop, sessions, history handling, compaction, context and memory injection, multi-agent orchestration, checkpoints, human-in-the-loop requests, telemetry, evaluation.
 - DroverHand owns: who may do what (grants, hierarchy, audience), where state is stored (PostgreSQL, under row-level security), the run as a job (claim, lease, cancel, cost), and the event log clients read.
 
 DroverHand does this the way the framework intends: by implementing its storage abstractions on PostgreSQL and by placing middleware and agent wrappers at its extension points. DroverHand does not re-implement the loop.
@@ -67,14 +67,14 @@ The owner chose the lead's conversation as the room for teams ([ADR 0019](../adr
 
 | Framework feature | Status | How DroverHand uses it |
 | --- | --- | --- |
-| Agent Skills (`AgentSkillsProvider`, custom `AgentSkillsSource`, script runner delegate) | stable | Skill import. A DroverHand source serves skills attached to the bot from the database. The script runner executes only inside the bot's sandbox. Loading, reading resources, and running scripts each require approval by default, which DroverHand keeps. |
+| Agent Skills (`SkillsProvider`, `FileSkillsSource`) | stable | Not used in a run. The provider's tools never reach the tool gate, and it offers file and script tools for a skill that is only text, so DroverHand serves skills through its own `skill_load` ([ADR 0062](../adr/0062-a-skill-is-a-skill-md-file.md)). Tests read the downloaded folder with `FileSkillsSource`, to show the file is standard. |
 | A2A client (remote agent as an `AIAgent`) | preview | An external agent can be added to a team as a member, wrapped in `GovernedAgent` like any bot. |
 | A2A server | preview | A bot can be published as an A2A agent. Message-only since 1.28. |
 | AG-UI endpoint | preview | A bot can be reached by any AG-UI client. Optional surface, off by default. |
 | OpenAI-compatible chat completions endpoint | alpha | "Use your bot from any compatible client." Stateless facade only; its conversation storage is in-memory and not pluggable, so DroverHand does not use that part. |
 | Declarative agents (YAML) | release candidate | Export and import of a bot definition. DroverHand's schema stays the source of truth. |
 | Declarative workflows | stable | Evaluated for user-defined routines. Its agent actions are tied to one cloud service today, so this waits. |
-| MCP-sourced skills | alpha | Skills offered by a connected MCP server, treated as untrusted like any import. |
+| MCP-sourced skills | alpha | Not used. Skills offered by a connected MCP server, treated as untrusted like any import. |
 
 ### Development only
 
@@ -103,7 +103,7 @@ The framework does not provide these, so DroverHand does:
 | Limits a person writes, enforced without asking the model | Bot rules. They run on the framework's own extension points, never beside them: the tool gate for a call and its result, a delegating chat client for a reply, the history provider for a message that steers ([03-run-lifecycle.md](03-run-lifecycle.md)). |
 | Rules written as a sentence, judged and enforced in code | No new seam. The judged check runs inside the governor calls the existing seams already make: `ReplyRules` calling `IRunGovernor.RuleOnCallArguments` for a call (once per call id and arguments), and `IRunGovernor.RuleOnReply` for a reply. `ToolGate` carries out block and stop as for any rule. The decision model sits behind `IDecisionModel` in `Drover.Domain` and is never given to the framework ([03-run-lifecycle.md](03-run-lifecycle.md#rules), ADR 0026). |
 | Prompt-injection containment | The framework's proposed design for this has no .NET implementation. DroverHand has no escalation of its own, since the owner removed it on 2026-11-20 (allow means allow, see [03-run-lifecycle.md](03-run-lifecycle.md)); definition pinning stays ([06-mcp.md](06-mcp.md)). |
-| Skill content is injected unsanitized | The framework's own source notes this. DroverHand keeps approval on, treats imports as untrusted, and runs scripts only in a sandbox. |
+| Skill content is injected unsanitized | Only skills a person in the space wrote exist today. Their names and descriptions are escaped in the list, and the steps reach the model when a skill is loaded or named. Skills from outside wait for [issue 1298](https://github.com/Forrest-Technologies/droverhand/issues/1298), and scripts for a sandbox. |
 | Cost | Usage arrives in responses; pricing, roll-up, and budgets are DroverHand's. |
 
 Added for versions of a conversation ([03-run-lifecycle.md](03-run-lifecycle.md#versions-of-a-conversation)), at the history seam: `PostgresChatHistoryProvider` reads only the messages of the version shown, so a run that answers a message again, or answers an edit, is given the conversation up to that message and nothing of the version left. Versions are DroverHand's own rows in `messages`; nothing about them is read from or written to a framework session. Changing the version shown deletes the thread's `agent_sessions` row, which the framework treats as a session it never had: the next run starts a new one from the messages. Proof: `MessageVersionTests` in `Drover.Engine.Tests`, which read what the scripted model was given.

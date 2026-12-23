@@ -1,10 +1,12 @@
-"""Tools a run reaches without listing them: ``tools_find``, ``tools_use`` and ``tool_result_read``.
+"""What a run reaches without a grant: ``tools_find``, ``tools_use``, ``tool_result_read`` and
+``skill_load``.
 
 Port of ListedTools.cs, ToolIndex.cs, ToolLookup.cs and ToolResultReader.cs. Past the run's
 direct limit, the tool servers' tools that do not fit are left out of what the model is sent.
 ``tools_find`` searches them, and a ``tools_use`` call becomes the call to the real tool where
 the model's answer arrives, so the gate, the approval, the ledger row and every event see the
 real tool. The lookup reaches only tools this run was granted, so it widens nothing.
+``skill_load`` returns the text of a skill a person switched on for this bot, and calls nothing.
 """
 
 import json
@@ -16,11 +18,13 @@ from typing import cast
 
 from drover.agents.arguments import problem as argument_problem
 from drover.agents.governance import JsonValue, ToolDefinition, ToolOutcome
+from drover.skills.document import is_name
 
 FIND_NAME = "tools_find"
 USE_NAME = "tools_use"
 READ_RESULT_NAME = "tool_result_read"
-LOOKUP_NAMES = frozenset({FIND_NAME, USE_NAME, READ_RESULT_NAME})
+SKILL_LOAD_NAME = "skill_load"
+LOOKUP_NAMES = frozenset({FIND_NAME, USE_NAME, READ_RESULT_NAME, SKILL_LOAD_NAME})
 # What a tool event says about a call the model made through tools_use.
 VIA = "tools.use"
 
@@ -103,6 +107,18 @@ READ_DESCRIPTION = (
     "Reads more of a long result one of your tools returned in this conversation turn, when you "
     "were shown only its opening and end. Pass the id the result names, and an offset to read "
     "from, or find to get the lines that contain a word."
+)
+SKILL_SCHEMA: Mapping[str, object] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "description": "The skill's name, from your list of skills."}
+    },
+    "required": ["name"],
+    "additionalProperties": False,
+}
+SKILL_DESCRIPTION = (
+    "Reads the steps of one of your skills. Load a skill when the work matches what it is for, "
+    "and before you follow it."
 )
 READ_MAX_LENGTH = 12_000
 READ_MAX_MATCHES = 40
@@ -608,3 +624,28 @@ async def read_result(arguments: Mapping[str, object], load: LoadResult) -> Tool
             "next_offset": end if end < len(text) else None,
         }
     )
+
+
+# ----------------------------------------------------------------------------------- skills
+
+# The whole SKILL.md of a skill that is on for the run's bot now, or None.
+type LoadSkill = Callable[[str], Awaitable[str | None]]
+
+
+def lookup_title(name: str, arguments: object) -> str:
+    """How a person sees a call that is in no catalog. A skill is named; the rest go by name."""
+    if name != SKILL_LOAD_NAME:
+        return name
+    asked = _text(arguments.get("name")) if isinstance(arguments, Mapping) else None
+    skill = (asked or "").strip().removeprefix("@")
+    return f'Read the skill "{skill}"' if is_name(skill) else "Read a skill"
+
+
+async def load_skill(arguments: Mapping[str, object], load: LoadSkill) -> ToolOutcome:
+    """skill_load: a skill as it is stored. A name that does not exist and one that is not on for
+    this bot get the same answer, so the answer tells nothing about the space's other skills."""
+    name = (_text(arguments.get("name")) or "").strip().removeprefix("@")
+    document = await load(name)
+    if document is None:
+        return refusal("You have no skill with that name. Use a name from your list of skills.")
+    return ToolOutcome(document)

@@ -43,6 +43,7 @@ _PYTHON = (
     ("20261221100000_MessageSendKeys", True),
     ("20261221120000_SandboxScreenControls", True),
     ("20261221130000_SandboxScreenViewer", True),
+    ("20261222100000_Skills", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

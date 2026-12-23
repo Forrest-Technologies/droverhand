@@ -1,16 +1,18 @@
 import type { StoredFile } from './client'
+import { readMarks, type SkillMark } from './composerReferences.ts'
 export type Attachment = Pick<StoredFile, 'id' | 'name' | 'size'> & Partial<StoredFile>
 export function previewOf(item: Attachment): StoredFile | undefined {
     if (typeof item.kind !== 'string' || typeof item.contentType !== 'string') return
     return { ...item, kind: item.kind, contentType: item.contentType }
 }
 export type Quoted = { id: string; text: string }
-export type Parts = { files: Attachment[]; quote?: Quoted }
+/** What a draft holds beside its text. The skills are saved with it and kept in step with the text. */
+export type Parts = { files: Attachment[]; quote?: Quoted; skills?: SkillMark[] }
 
 export const empty: Parts = { files: [] }
 
 export function encode(parts: Parts) {
-    return parts.files.length || parts.quote ? JSON.stringify(parts) : ''
+    return parts.files.length || parts.quote || parts.skills?.length ? JSON.stringify(parts) : ''
 }
 
 export function decode(raw: string | null): Parts {
@@ -27,7 +29,7 @@ export function decode(raw: string | null): Parts {
     ) {
         throw new Error('The saved attachment list could not be read.')
     }
-    return p
+    return p.skills === undefined ? p : { ...p, skills: readMarks(p.skills) }
 }
 
 export function canSend(input: string, parts: Parts) {

@@ -21,7 +21,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 115
+    assert len(overrides) == 118
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -55,6 +55,9 @@ MATRIX = (
     ("AllowBotMessaging", "true", "true"),
     ("MaxBotsPerSpace", "1000", "100"),
     ("MaxRulesPerBot", "50", "50"),
+    ("MaxSkillCharacters", "20000", "10000"),
+    ("MaxSkillsPerBot", "No limit", "20"),
+    ("MaxSkillsPerSpace", "No limit", "200"),
     ("LoosestApprovalLevel", "NeverAsk", "AskBeforeWrites"),
     ("MinScheduleIntervalMinutes", "1", "15"),
     ("InitiativeCheckMinutes", "15", "15"),

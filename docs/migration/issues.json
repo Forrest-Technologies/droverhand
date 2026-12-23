@@ -73,6 +73,10 @@
       "state": "OPEN",
       "title": "test: end-to-end check of a bot using a person's own screen on each system"
     },
+    "153": {
+      "state": "OPEN",
+      "title": "feat: skills, how-tos a person writes once and gives to any bot"
+    },
     "1535": {
       "state": "OPEN",
       "title": "feat: local tools and the once-per-conversation approval (661 1d)"
