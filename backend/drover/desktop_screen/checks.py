@@ -54,6 +54,7 @@ class ScreenFinding(StrEnum):
     NO_DESKTOP_SESSION = "no_desktop_session"
     PROTECTED_FOLDER = "protected_folder"
     UNSIGNED_BUILD = "unsigned_build"
+    SYSTEM_TOO_OLD = "system_too_old"
     ACCESSIBILITY_MISSING = "accessibility_missing"
     SCREEN_RECORDING_MISSING = "screen_recording_missing"
     SCREEN_RECORDING_NEEDS_RESTART = "screen_recording_needs_restart"
@@ -233,7 +234,11 @@ def _readiness_of(finding: ScreenFinding) -> ScreenReadiness:
         return ScreenReadiness.PROTECTED_FOLDER
     if finding is ScreenFinding.UNSIGNED_BUILD:
         return ScreenReadiness.UNSIGNED_BUILD
-    if finding in (ScreenFinding.NO_SESSION, ScreenFinding.DESKTOP_NOT_SUPPORTED):
+    if finding in (
+        ScreenFinding.NO_SESSION,
+        ScreenFinding.DESKTOP_NOT_SUPPORTED,
+        ScreenFinding.SYSTEM_TOO_OLD,
+    ):
         return ScreenReadiness.DESKTOP_NOT_SUPPORTED
     if finding is ScreenFinding.SCREEN_RECORDING_NEEDS_RESTART:
         return ScreenReadiness.RESTART_NEEDED

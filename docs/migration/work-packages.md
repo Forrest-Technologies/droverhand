@@ -384,7 +384,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Connector programs.** A computer offers folders, commands or a screen to a bot again, where maintainers choose to keep that.
 
 - [drover-connector program: folders and commands](capabilities.md#connectorcli): missing. Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.
-- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): partial. The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
+- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): partial. The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.
 - [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension): partial. The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 
 Decide first: [What offers a desktop screen and folders to a bot?](decisions.md#decide-desktop-connector)

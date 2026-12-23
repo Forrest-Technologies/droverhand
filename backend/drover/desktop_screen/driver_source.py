@@ -167,14 +167,7 @@ class DriverScreenSource:
         if self.process_factory is not None:
             driver = await self.process_factory(program, self.pin)
         else:
-            logger = self.logger or _LOGGER
-            driver = await DriverProcess.start(
-                program,
-                self.pin.arguments,
-                self.pin.environment,
-                logger=logger,
-                inherited=self.inherited,
-            )
+            driver = await self._launch(program)
         try:
             await driver.initialize(self.client_version, START_LIMIT_SECONDS)
         except BaseException:
@@ -187,6 +180,16 @@ class DriverScreenSource:
             self.hold(False)
 
         return CuaDriverScreen(driver, self.system, on_end)
+
+    async def _launch(self, program: str) -> DriverProcess:
+        arguments, environment = self.pin.launch(self.store.artifact)
+        return await DriverProcess.start(
+            program,
+            arguments,
+            environment,
+            logger=self.logger or _LOGGER,
+            inherited=self.inherited,
+        )
 
     def hold(self, held: bool) -> None:
         if self.stop_key is not None:

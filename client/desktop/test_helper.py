@@ -3,40 +3,79 @@
 python test_helper.py [--program PATH] [--driver]
 
 --program runs the packaged program instead of the source file. --driver also offers the real
-screen of the signed-in Windows session through the pinned driver.
+screen of the signed-in session through the pinned driver.
 """
 
 import argparse
 import asyncio
+import ctypes
 import json
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from unittest.mock import patch
 
 import helper
 from aiohttp import web
 
-from drover.desktop_screen.checks import ScreenAppRequest, ScreenReadiness, ScreenState
+from drover.connector_cli.api import ConnectorCredential
+from drover.desktop_screen.checks import (
+    ScreenAppRequest,
+    ScreenCheck,
+    ScreenCheckKind,
+    ScreenFinding,
+    ScreenReadiness,
+    ScreenState,
+)
 from drover.desktop_screen.models import ScreenAppAnswer
 
 
 # A command that starts a program and does not wait for it.
+WINDOWS = sys.platform == "win32"
 LEFT_RUNNING = (
     "(Start-Process ping -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru).Id"
     " | Set-Content -Encoding ascii left.txt"
+    if WINDOWS
+    else "sleep 600 >/dev/null 2>&1 & echo $! > left.txt"
+)
+# A command that still runs when the person stops. Only its process id is needed from it.
+STILL_RUNNING = (
+    "Set-Content -Encoding ascii still.txt $PID; Start-Sleep 600"
+    if WINDOWS
+    else "echo $$ > still.txt; sleep 600"
 )
 
 
 def is_running(process: int) -> bool:
+    if not WINDOWS:
+        try:
+            os.kill(process, 0)
+        except ProcessLookupError:
+            return False
+        return True
     listed = subprocess.run(
         ["tasklist", "/FI", f"PID eq {process}", "/NH"], capture_output=True, text=True, check=True
     )
-    return "PING.EXE" in listed.stdout.upper()
+    return f" {process} " in listed.stdout
+
+
+def responsible(process: int) -> int:
+    """The process that macOS asks for permission when this one uses the screen or a private folder."""
+    library = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    return int(library.responsibility_get_pid_responsible_for_pid(process))
+
+
+async def number(path: Path) -> int:
+    """The process id that a command wrote."""
+    async with asyncio.timeout(20):
+        while not path.exists() or not path.read_text().strip():
+            await asyncio.sleep(0.02)
+    return int(path.read_text())
 
 
 class Server:
@@ -44,11 +83,18 @@ class Server:
 
     def __init__(self) -> None:
         self.code = "ABCD-EFGH-JKLM"
-        self.token = secrets.token_urlsafe()
-        self.refresh = secrets.token_urlsafe()
-        self.jobs = {"shared": "sample.txt", "outside": "../outside.txt"}
-        if sys.platform == "win32":
-            self.jobs["left"] = LEFT_RUNNING
+        # Each pairing and each refresh gives two new tokens. The refresh token before stays valid
+        # until the new access token is used, for an answer that never arrived.
+        self.token = ""
+        self.refresh = ""
+        self.issued: list[str] = []
+        self.valid: set[str] = set()
+        self.jobs = {
+            "shared": "sample.txt",
+            "outside": "../outside.txt",
+            "left": LEFT_RUNNING,
+            "still": STILL_RUNNING,
+        }
         self.states: list[dict] = []
         self.results: dict[str, dict] = {}
         self.removed = asyncio.Event()
@@ -68,29 +114,34 @@ class Server:
         await self.runner.cleanup()
 
     async def respond(self, request: web.Request) -> web.Response:
-        tokens = {"accessToken": self.token, "refreshToken": self.refresh, "expiresIn": 1200}
         if request.path.endswith("/pair"):
             if (await request.json())["code"] != self.code:
                 return web.Response(status=401)
             names = {"connectorName": "Test", "accountName": "Tester", "spaceName": "Local space"}
-            return web.json_response({**tokens, **names, "connectorId": "1"})
+            return web.json_response({**self.renew(), **names, "connectorId": "1"})
         if self.revoked:
             return web.Response(status=401)
         if request.path.endswith("/refresh"):
-            return web.json_response(tokens)
-        assert request.headers.get("Authorization") == "Bearer " + self.token
+            used = (await request.json())["refreshToken"]
+            if used not in self.valid:
+                return web.Response(status=401)
+            return web.json_response(self.renew(used))
+        if request.headers.get("Authorization") != "Bearer " + self.token:
+            return web.Response(status=401)
+        self.valid = {self.refresh}
         if request.path.endswith("/state"):
             self.states.append(await request.json())
         elif request.path.endswith("/claim") and self.jobs:
             key = next(iter(self.jobs))
             name = self.jobs.pop(key)
+            command = key in ("left", "still")
             return web.json_response(
                 {
                     "id": key,
                     "claimId": secrets.token_hex(8),
-                    "kind": "run" if key == "left" else "read_file",
-                    "request": {"command": name, "timeoutSeconds": 60}
-                    if key == "left"
+                    "kind": "run" if command else "read_file",
+                    "request": {"command": name, "timeoutSeconds": 0}
+                    if command
                     else {"path": name},
                     "unattended": False,
                     "shared": False,
@@ -106,13 +157,22 @@ class Server:
         return web.Response(status=204)
 
 
+    def renew(self, *used: str) -> dict:
+        self.token, self.refresh = secrets.token_urlsafe(), secrets.token_urlsafe()
+        self.issued += (self.token, self.refresh)
+        self.valid = {self.refresh, *used}
+        return {"accessToken": self.token, "refreshToken": self.refresh, "expiresIn": 1200}
+
+
 class Program:
     """The helper as the app sees it: a process with two pipes."""
 
     def __init__(self, command: list[str], home: Path) -> None:
         self.command = command
         self.home = home
+        self.packaged = command[0] != sys.executable
         self.state: dict = {}
+        self.states: asyncio.Queue[dict] = asyncio.Queue()
         self.text = ""
 
     async def __aenter__(self) -> "Program":
@@ -120,14 +180,18 @@ class Program:
             *self.command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            env={**os.environ, "LOCALAPPDATA": str(self.home)},
+            env={**os.environ, "LOCALAPPDATA": str(self.home), "HOME": str(self.home)},
+            # The app starts it in this way, and ends the whole group of a helper that hangs.
+            **({} if WINDOWS else {"process_group": 0}),
         )
+        self.reader = asyncio.create_task(self._read())
         return self
 
     async def __aexit__(self, *_error: object) -> None:
         if self.process.returncode is None:
             self.process.kill()
             await self.process.wait()
+        self.reader.cancel()
 
     def send(self, do: str, **values: object) -> None:
         self.process.stdin.write(json.dumps({"do": do, **values}).encode() + b"\n")
@@ -135,11 +199,32 @@ class Program:
     async def until(self, ready: Callable[[dict], bool], seconds: float = 15) -> dict:
         async with asyncio.timeout(seconds):
             while not self.state or not ready(self.state):
-                line = await self.process.stdout.readline()
-                assert line, f"The helper ended in {self.state}"
-                self.text += line.decode()
-                self.state = json.loads(line)
+                state = await self.states.get()
+                assert state, f"The helper ended in {self.state}"
+                self.state = state
         return self.state
+
+    async def _read(self) -> None:
+        """Reads all the time, because the helper can ask for its pairing at any moment."""
+        while line := await self.process.stdout.readline():
+            value = json.loads(line)
+            if request := value.get("pairing"):
+                self._keep(request)
+            else:
+                self.text += line.decode()
+                self.states.put_nowait(value)
+        self.states.put_nowait({})
+
+    def _keep(self, request: dict) -> None:
+        """Keeps the pairing the way the Mac app does, with a file in place of its Keychain."""
+        assert helper.APP_PAIRING in self.command
+        kept = self.home / "keychain"
+        if request["do"] == "save":
+            kept.write_text(request["value"], encoding="utf8")
+        elif request["do"] == "delete":
+            kept.unlink(missing_ok=True)
+        value = kept.read_text(encoding="utf8") if kept.exists() else None
+        self.send("pairing", id=request["id"], ok=True, value=value)
 
     async def phase(self, name: str, seconds: float = 15) -> dict:
         return await self.until(lambda state: state["phase"] == name, seconds)
@@ -147,6 +232,7 @@ class Program:
     async def end(self) -> None:
         self.process.stdin.close()
         assert await asyncio.wait_for(self.process.wait(), 15) == 0
+        await self.reader
 
 
 async def check_program(command: list[str], home: Path, driver: bool) -> None:
@@ -180,36 +266,52 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert state["screen"] is None and [Path(path).name for path in state["folders"]] == [
                 "My folder"
             ]
-            expected = 2 + (sys.platform == "win32")
             async with asyncio.timeout(45):
-                while len(server.results) < expected:
+                while len(server.results) < 3:
                     await asyncio.sleep(0.02)
             shared, outside = server.results["shared"], server.results["outside"]
             assert shared["result"].get("content") == "shared", shared
             assert outside["isError"] and "content" not in outside["result"]
             assert server.states[0]["version"] == "1.2.3"
             assert server.states[0]["screen"] is None and not server.states[0]["allowRoutines"]
-            left = folder / "left.txt"
-            if sys.platform == "win32":
-                assert not server.results["left"]["isError"], server.results["left"]
-                assert is_running(int(left.read_text())), "The command left nothing running"
+            assert not server.results["left"]["isError"], server.results["left"]
+            commands = [await number(folder / "left.txt"), await number(folder / "still.txt")]
+            assert all(map(is_running, commands)), "A command is not running"
+            if sys.platform == "darwin" and app.packaged:
+                # The packaged program shares the permissions of the app that started it, and a
+                # command must not.
+                assert responsible(app.process.pid) == responsible(os.getpid())
+                assert responsible(commands[1]) not in (app.process.pid, responsible(os.getpid()))
             app.send("stop")
             state = await app.phase("ready")
-            if sys.platform == "win32":
-                assert not is_running(int(left.read_text())), "A program outlived the session"
+            assert not any(map(is_running, commands)), "A command outlived the session"
             assert not state["folders"] and state["person"]
             if driver:
                 await check_screen(app, server)
             await app.end()
-            for secret in (server.token, server.refresh, server.code):
+            for secret in (*server.issued, server.code):
                 assert secret not in app.text
+
+        files = [path for path in home.rglob("*") if path.is_file() and path.name != "keychain"]
+        written = any(server.refresh.encode() in path.read_bytes() for path in files)
+        assert written == (helper.APP_PAIRING not in command), "The pairing is in the wrong place"
 
         # The pairing is kept, and closing the pipe while sharing ends the program.
         async with Program(command, home) as app:
             await app.phase("ready")
+            async with Program(command, home) as second:
+                assert await asyncio.wait_for(second.process.wait(), 20) == helper.BUSY
+            renewed = len(server.issued)
             app.send("start", folders=[str(folder)])
             await app.phase("sharing")
+            # Only the newest kept token gets an answer here.
+            async with asyncio.timeout(15):
+                while len(server.issued) == renewed or len(server.valid) > 1:
+                    await asyncio.sleep(0.02)
             await app.end()
+
+        if WINDOWS or app.packaged:
+            await check_crash(command, home, folder, server)
 
         async with Program(command, home) as app:
             await app.phase("ready")
@@ -223,6 +325,31 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             await app.phase("starting")
             assert "removed" in (await app.phase("unpaired"))["notice"]
             await app.end()
+
+
+async def check_crash(command: list[str], home: Path, folder: Path, server: Server) -> None:
+    """A helper that ends without its own cleaning up leaves no command behind."""
+    for file in ("left.txt", "still.txt"):
+        (folder / file).unlink()
+    server.results.clear()
+    server.jobs.update(left=LEFT_RUNNING, still=STILL_RUNNING)
+    async with Program(command, home) as app:
+        await app.phase("ready")
+        app.send("start", folders=[str(folder)])
+        await app.phase("sharing")
+        commands = [await number(folder / "left.txt"), await number(folder / "still.txt")]
+        async with asyncio.timeout(20):
+            while "left" not in server.results:
+                await asyncio.sleep(0.02)
+        assert all(map(is_running, commands)), "A command is not running"
+        if WINDOWS:
+            app.process.kill()
+        else:
+            os.killpg(app.process.pid, signal.SIGKILL)
+        await app.process.wait()
+        async with asyncio.timeout(10):
+            while any(map(is_running, commands)):
+                await asyncio.sleep(0.05)
 
 
 async def check_screen(app: Program, server: Server) -> None:
@@ -253,11 +380,18 @@ class FakeHost:
         self.paused = False
         self.answers: list[tuple[str, ScreenAppAnswer]] = []
         self.asking = (ScreenAppRequest("q1", "Bot", "Editor", True),)
+        self.checks: tuple[ScreenCheck, ...] = ()
 
     @property
     def state(self) -> ScreenState:
         return ScreenState(
-            ScreenReadiness.READY, True, True, (), paused=self.paused, asking=self.asking
+            ScreenReadiness.READY,
+            True,
+            True,
+            (),
+            paused=self.paused,
+            asking=self.asking,
+            checks=self.checks,
         )
 
     def pause(self) -> None:
@@ -317,6 +451,54 @@ async def check_retry(home: Path) -> None:
     assert desktop.phase == "unpaired" and not desktop.notice
 
 
+async def check_app_pairing(home: Path) -> None:
+    """The app keeps the pairing. It can refuse, stay silent or end."""
+    sent: list[dict] = []
+    tokens = helper.AppTokenStore(lambda text: sent.append(json.loads(text)["pairing"]))
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0", tokens=tokens)
+    credential = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Bür\u2028ō", "A", "S")
+
+    async def answered(action: Awaitable[object], **reply: object) -> object:
+        task = asyncio.ensure_future(action)
+        await asyncio.sleep(0)
+        # The app's JavaScript can write to the same pipe, but it cannot know the id.
+        for guess in (*range(20), None, "1"):
+            tokens.answer({"id": guess, "ok": True, "value": "another"})
+        await asyncio.sleep(0)
+        assert not task.done() and len({item["id"] for item in sent}) == len(sent)
+        tokens.answer({"id": sent[-1]["id"], **reply})
+        return await task
+
+    assert await answered(tokens.load(), ok=True, value=None) is None
+    assert await answered(tokens.save(credential), ok=True, value=None) is None
+    assert sent[-1]["do"] == "save"
+    assert await answered(tokens.load(), ok=True, value=sent[-1]["value"]) == credential
+    for reply in ({"ok": False}, {"ok": True, "value": "{}"}):
+        await answered(desktop.load(), **reply)
+        assert desktop.phase == "unavailable" and "Unlock" in desktop.notice
+    with patch.object(helper, "PAIRING_SECONDS", 0.01):
+        await desktop.load()
+    assert desktop.phase == "unavailable"
+    waiting = asyncio.ensure_future(tokens.save(credential))
+    await asyncio.sleep(0)
+    tokens.close()
+    for action in (waiting, tokens.save(credential)):
+        try:
+            await action
+        except OSError:
+            continue
+        raise AssertionError("A save without an answer passed")
+    assert not list(home.rglob("*"))
+
+
+async def check_old_system(home: Path) -> None:
+    """The app says what the Mac needs, and not only that there is no screen."""
+    host = FakeHost()
+    host.checks = (ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.SYSTEM_TOO_OLD),)
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    assert "macOS 14.4" in await desktop._unavailable(host)  # type: ignore[arg-type]
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -331,12 +513,20 @@ async def main() -> None:
     command = [str(options.program)] if options.program else [sys.executable, "-B", str(source)]
     command.append("1.2.3")
     check_names()
-    for check in (check_answers, check_stop_before_start, check_retry):
+    for check in (
+        check_answers,
+        check_stop_before_start,
+        check_retry,
+        check_app_pairing,
+        check_old_system,
+    ):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))
     # The driver can hold its program file for a moment after it ends.
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
-        await check_program(command, Path(home).resolve(), options.driver)
+    ways = [command] if WINDOWS else [command, [*command, helper.APP_PAIRING]]
+    for way in ways:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            await check_program(way, Path(home).resolve(), options.driver)
     print("pairing, folders, approvals, stop and removal passed")
 
 

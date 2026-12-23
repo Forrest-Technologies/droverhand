@@ -82,7 +82,7 @@ jobs:
         run: |
           $desktop = Resolve-Path "client/windows/dist/$env:ARCHITECTURE/Desktop"
           $env:PYTHONPATH = "$desktop;$desktop\packages"
-          python -B client/windows/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
+          python -B client/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
       - name: Build the installer
         shell: pwsh
         run: client/windows/tools/installer.ps1 -Architecture $env:ARCHITECTURE -Version $env:VERSION

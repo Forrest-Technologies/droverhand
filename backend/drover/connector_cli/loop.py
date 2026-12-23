@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
 from typing import Final, cast
 
 import aiohttp
@@ -16,7 +17,7 @@ from drover.connector_cli.errors import (
 )
 from drover.connector_cli.folder_guard import FolderGuard
 from drover.connector_cli.local_jobs import LocalJobs
-from drover.connector_cli.local_process import StartedCallback
+from drover.connector_cli.local_process import POSIX_SHELL, StartedCallback
 from drover.connector_cli.logger import Logger, NullLogger
 from drover.connector_cli.models import (
     ConnectorSettings,
@@ -55,6 +56,7 @@ class ConnectorLoop:
         heartbeat_every: float = HEARTBEAT_EVERY,
         screen: ScreenHost | None = None,
         started: StartedCallback | None = None,
+        shell: Sequence[str] = POSIX_SHELL,
     ) -> None:
         self._api = api
         self._settings = settings
@@ -65,6 +67,7 @@ class ConnectorLoop:
         self._heartbeat_every = heartbeat_every
         self._screen = screen
         self._started = started
+        self._shell = shell
         self._caller: ScreenCaller | None = None
         self._failed_claims = 0
 
@@ -205,7 +208,11 @@ class ConnectorLoop:
 
     async def _execute(self, job: JobAssignment) -> JobOutcome:
         jobs = LocalJobs(
-            self._guard, screen=self._screen, caller=self._caller, started=self._started
+            self._guard,
+            screen=self._screen,
+            caller=self._caller,
+            started=self._started,
+            shell=self._shell,
         )
 
         async def send_output(stream: str, text: str) -> None:

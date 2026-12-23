@@ -623,15 +623,16 @@
     "decide-desktop-connector": {
       "status": "open",
       "title": "What offers a desktop screen and folders to a bot?",
-      "detail": "The Windows app does both under ADR 0061. The command-line connector offers folders, commands and the screen on every desktop. The Mac app and a Linux app have no answer yet.",
+      "detail": "The Windows app does both under ADR 0063, and the Mac app under ADR 0064. The command-line connector offers folders, commands and the screen on every desktop. A Linux app has no answer yet.",
       "sources": [
         "docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md",
         "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md",
-        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md"
+        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md",
+        "docs/adr/0064-the-mac-app-controls-the-computer-itself.md"
       ],
       "options": [
-        "Give each desktop app the job, as on Windows",
-        "Keep the command-line connector on macOS and Linux"
+        "Give each desktop app the job, as on Windows and macOS",
+        "Keep the command-line connector on Linux"
       ]
     },
     "decide-push-channels": {
@@ -6057,16 +6058,18 @@
           "role": "tracks"
         }
       ],
-      "gap": "The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.",
+      "gap": "The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.",
       "package": "connector",
       "decision": "decide-desktop-connector",
       "sources": [
-        "client/windows/desktop/helper.py",
-        "client/src/ThisComputer.tsx"
+        "client/desktop/helper.py",
+        "client/src/ThisComputer.tsx",
+        "client/apple/Desktop/DroverDesktop.mm"
       ],
       "tests": [
-        "client/windows/desktop/test_helper.py",
-        "client/tests/desktopSharing.test.mjs"
+        "client/desktop/test_helper.py",
+        "client/tests/desktopSharing.test.mjs",
+        "client/apple/Desktop/tests/DroverDesktopCheck.mm"
       ]
     },
     {

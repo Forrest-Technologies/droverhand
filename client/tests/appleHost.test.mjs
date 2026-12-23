@@ -90,3 +90,16 @@ test('Keychain reports availability before the first secret write', () => {
     assert.match(bridge, /available: false, sessionOnly: true/)
     assert.doesNotMatch(bridge, /if \(!native.secureStatus\) return \{ available: true, sessionOnly: false \}/)
 })
+
+test('only the Mac app carries desktop control', () => {
+    const entry = readFileSync(resolve(root, 'index.apple.js'), 'utf8')
+    assert.match(entry, /const helper = NativeModules\.DroverDesktop\nif \(helper\) \{/)
+    assert.match(entry, /bindDesktopSharing\(/)
+    const build = readFileSync(resolve(root, 'apple/tools/build.sh'), 'utf8')
+    assert.match(build, /if \[\[ \$rid == maccatalyst-arm64 \]\]; then\n\s+sources\+=\("\$apple_root\/Desktop\/DroverDesktop\.mm"/)
+    const catalyst = readFileSync(resolve(root, 'apple/tools/package-catalyst.sh'), 'utf8')
+    assert.match(catalyst, /Desktop\/DroverDesktop\.mm/)
+    assert.match(catalyst, /desktop\/build\.py/)
+    const testflight = readFileSync(resolve(root, 'apple/tools/package-testflight.sh'), 'utf8')
+    assert.doesNotMatch(testflight, /DroverDesktop|desktop\/build\.py/)
+})

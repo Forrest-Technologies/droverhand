@@ -78,3 +78,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0061](0061-quiet-workspace.md) | Front Office opens on conversations | Proposed for review. Supersedes the presentation choices in parts of 0021 and 0036 |
 | [0062](0062-a-skill-is-a-skill-md-file.md) | A skill is a SKILL.md file, loaded through DroverHand's own tool | Proposed in its pull request; amends 0023 |
 | [0063](0063-windows-gets-a-native-app-with-desktop-control.md) | Windows gets a native app with desktop control inside it | Accepted; amends 0058, extends 0038, 0042 and 0053 |
+| [0064](0064-the-mac-app-controls-the-computer-itself.md) | The Mac app controls the computer itself | Accepted; amends 0042, extends 0063 |

@@ -3,6 +3,7 @@
 
 gate     lists every open license gate, and with --build every missing build tool
 prepare  checks the unsigned candidate, profile and identity, then writes entitlements
+desktop  lists the code of the desktop helper in signing order
 check    verifies a signed app: payload, nested signatures, team, entitlements
 
 This command never signs, uploads, or talks to Apple.
@@ -31,9 +32,11 @@ from apple_signing import (
 )
 from catalyst_release import (
     CATALYST_SLICE,
+    DESKTOP_IDENTITY,
     FORBIDDEN_ENTITLEMENTS,
     MAC_APS,
     MAC_IDENTITY,
+    desktop_code,
     framework_binary,
     inspect_layout,
     load_plist,
@@ -73,12 +76,16 @@ def signing_entitlements(profile: dict) -> dict:
 
 
 def inspect_code(app: Path) -> list[Path]:
-    """Allow only the app and its three frameworks to hold code. Returns the frameworks."""
+    """Allow only the app, its three frameworks and the desktop helper to hold code. Returns the frameworks."""
     paths = inspect_layout(app)
     if {path.name for path in paths["frameworks"].iterdir()} != set(REQUIRED_FRAMEWORKS):
         fail("The Mac app has unexpected items in Frameworks.")
     frameworks = [paths["frameworks"] / name for name in REQUIRED_FRAMEWORKS]
-    expected = {paths["executable"].resolve(), *(framework_binary(path).resolve() for path in frameworks)}
+    expected = {
+        paths["executable"].resolve(),
+        *(framework_binary(path).resolve() for path in frameworks),
+        *(path.resolve() for path in desktop_code(app)),
+    }
     found = {path.resolve() for path in nested_macho_files(app)}
     if found != expected:
         names = sorted(str(path.relative_to(app.resolve())) for path in found ^ expected)
@@ -119,6 +126,8 @@ def check(app: Path, *, version: str) -> None:
     run("codesign", "--verify", "--deep", "--strict", str(app))
     for framework in frameworks:
         require_signature(framework, identifier=framework_identifier(framework), profile=profile, entitlements={})
+    for path in desktop_code(app):
+        require_signature(path, identifier=DESKTOP_IDENTITY, profile=profile, entitlements={})
     require_signature(app, identifier=MAC_IDENTITY, profile=profile, entitlements=entitlements)
     print(f"{app.name}: {MAC_IDENTITY} {version}, team {profile_team(profile)}")
 
@@ -135,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     preparing.add_argument("--identity", required=True)
     preparing.add_argument("--keychain", type=Path, required=True)
     preparing.add_argument("--entitlements-out", type=Path, required=True)
+    commands.add_parser("desktop").add_argument("app", type=Path)
     checking = commands.add_parser("check")
     checking.add_argument("app", type=Path)
     checking.add_argument("--version", required=True)
@@ -152,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
             keychain=args.keychain,
             entitlements_out=args.entitlements_out,
         )
+    elif args.command == "desktop":
+        print("\n".join(map(str, desktop_code(args.app))))
     else:
         check(args.app, version=args.version)
     return 0

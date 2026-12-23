@@ -83,6 +83,15 @@ Shared React and React Native client dependencies under [ADR 0053](../adr/0053-s
 
 For Android native release classpath license decisions, see [android-license-decisions.md](android-license-decisions.md).
 
+## Mac desktop helper (`client/desktop`)
+
+The Mac app carries a helper for desktop control under [ADR 0064](../adr/0064-the-mac-app-controls-the-computer-itself.md). `client/desktop/python.json` pins its Python, and `client/desktop/components.json` lists what that Python contains. `client/desktop/desktop_notices.py` checks every term against `licenses/allowed.json` and writes the notices. The Mac preview pin covers both files and the license texts. No part needs an exception.
+
+| Dependency | License | Use |
+| --- | --- | --- |
+| CPython 3.13.18 from `python-build-standalone` 20261215, with OpenSSL, bzip2, Expat, libffi, liblzma, libuuid and mpdecimal | Python-2.0, CNRI-Python, Apache-2.0, bzip2-1.0.6, MIT, 0BSD, BSD-3-Clause, BSD-2-Clause | Runs the connector and screen host. Shipped without its test, Tk, terminal and database parts |
+| `aiohttp` and its dependencies, `pillow` | Apache-2.0, MIT, PSF-2.0, BSD-3-Clause, MIT-CMU | Desktop control, at the versions in `backend/uv.lock` |
+
 ## Windows app (`client/windows`)
 
 The Windows app has its own lockfile under [ADR 0063](../adr/0063-windows-gets-a-native-app-with-desktop-control.md). `client/windows/bundle.cjs` checks every package that enters the bundle against `licenses/allowed.json`, and `client/windows/tools/notices.py` writes the notices of everything the app ships.

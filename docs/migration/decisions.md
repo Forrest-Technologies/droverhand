@@ -17,12 +17,12 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 ### decide-desktop-connector
 
-**What offers a desktop screen and folders to a bot?** The Windows app does both under ADR 0061. The command-line connector offers folders, commands and the screen on every desktop. The Mac app and a Linux app have no answer yet.
+**What offers a desktop screen and folders to a bot?** The Windows app does both under ADR 0063, and the Mac app under ADR 0064. The command-line connector offers folders, commands and the screen on every desktop. A Linux app has no answer yet.
 
-- Option: Give each desktop app the job, as on Windows
-- Option: Keep the command-line connector on macOS and Linux
+- Option: Give each desktop app the job, as on Windows and macOS
+- Option: Keep the command-line connector on Linux
 - Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
-- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md)
+- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md), [docs/adr/0064-the-mac-app-controls-the-computer-itself.md](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md)
 
 ### decide-push-channels
 

@@ -1395,11 +1395,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
+- Gap: The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.
 - Work package: [connector](work-packages.md#connector)
 - Decision: [decide-desktop-connector](decisions.md#decide-desktop-connector)
-- Tests: [client/windows/desktop/test_helper.py](../../client/windows/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs)
-- Current source: [client/windows/desktop/helper.py](../../client/windows/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx)
+- Tests: [client/desktop/test_helper.py](../../client/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs), [client/apple/Desktop/tests/DroverDesktopCheck.mm](../../client/apple/Desktop/tests/DroverDesktopCheck.mm)
+- Current source: [client/desktop/helper.py](../../client/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx), [client/apple/Desktop/DroverDesktop.mm](../../client/apple/Desktop/DroverDesktop.mm)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopConnector.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopConnector.cs), [src/Drover.Native/Platforms/Desktop/Screen](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen), [src/Drover.Native/Platforms/Desktop/ScreenPictures.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenPictures.cs), [src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs)
 - Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599)

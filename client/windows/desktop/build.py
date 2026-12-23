@@ -11,58 +11,16 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "client/desktop"))
+
+import package
+
 BASE = Path(sys.base_prefix)
 PROGRAM = "DroverHandDesktop.exe"
-
-
-def dependencies(dest: Path) -> None:
-    lock = tomllib.loads((ROOT / "backend/uv.lock").read_text(encoding="utf8"))
-    names = {"aiohttp", "pillow"}
-    packages = {entry["name"]: entry for entry in lock["package"]}
-    pending = list(names)
-    while pending:
-        package = packages[pending.pop()]
-        for item in package.get("dependencies", []):
-            if item["name"] not in names:
-                names.add(item["name"])
-                pending.append(item["name"])
-    with tempfile.TemporaryDirectory() as tmp:
-        requirements = Path(tmp) / "wheels.txt"
-        requirements.write_text(
-            "\n".join(
-                name
-                + "=="
-                + packages[name]["version"]
-                + " "
-                + " ".join("--hash=" + wheel["hash"] for wheel in packages[name]["wheels"])
-                for name in sorted(names)
-            ),
-            encoding="utf8",
-        )
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-compile",
-                "--target",
-                str(dest),
-                "--only-binary",
-                ":all:",
-                "--require-hashes",
-                "--no-deps",
-                "-r",
-                str(requirements),
-            ],
-            check=True,
-        )
 
 
 def build(dest: Path) -> None:
@@ -73,38 +31,11 @@ def build(dest: Path) -> None:
     dest.mkdir(parents=True)
     for path in [*BASE.glob("*.dll"), BASE / "LICENSE.txt"]:
         shutil.copy(path, dest)
-    ignore = shutil.ignore_patterns(
-        "__pycache__",
-        "site-packages",
-        "test",
-        "tests",
-        "idlelib",
-        "ensurepip",
-        "tkinter",
-        "turtle.py",
-        "turtledemo",
-        "_tkinter*",
-        "tcl*.dll",
-        "tk*.dll",
-        "_test*",
-        "*.pdb",
-        "*.lib",
-    )
+    ignore = shutil.ignore_patterns(*package.UNUSED, "tcl*.dll", "tk*.dll", "*.pdb", "*.lib")
     for part in ("DLLs", "Lib"):
         shutil.copytree(BASE / part, dest / part, ignore=ignore)
     (dest / "python313._pth").write_text(".\nDLLs\nLib\npackages\n", encoding="ascii")
-    dependencies(dest / "packages")
-    for name in ("connector_cli", "desktop_screen"):
-        shutil.copytree(ROOT / "backend/drover" / name, dest / "drover" / name, ignore=ignore)
-    for file in (
-        "providers/transport.py",
-        "files/screen_images.py",
-        "connectors/clipboard_text.py",
-    ):
-        target = dest / "drover" / file
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / "backend/drover" / file, target)
-    shutil.copy(HERE / "helper.py", dest)
+    package.add(dest)
     compile_program(dest)
 
 

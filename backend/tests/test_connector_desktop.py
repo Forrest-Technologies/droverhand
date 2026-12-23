@@ -26,6 +26,7 @@ from drover.connector_cli.desktop import (
     require_interactive_terminal,
 )
 from drover.connector_cli.errors import CliUsageError, ConnectorRefusedError, ConnectorRemovedError
+from drover.connector_cli.local_process import screen_shell
 from drover.connector_cli.models import (
     CliSettings,
     ConnectorCredential,
@@ -498,8 +499,10 @@ class FakeLoop:
         logger: object,
         *,
         screen: object = None,
+        shell: object = None,
     ) -> None:
         self.screen = screen
+        self.shell = shell
         self.stop: asyncio.Event | None = None
         self.started = asyncio.Event()
         FakeLoop.instances.append(self)
@@ -585,6 +588,8 @@ async def test_cli_opt_in_shows_prompt_answers_it_and_cleans_up(
     try:
         await _wait_until(lambda: len(FakeLoop.instances) == 1)
         loop = FakeLoop.instances[0]
+        # On a Mac a command must not have this program's use of the screen.
+        assert loop.shell == screen_shell()
         assert host.opened == [USER_ID]
         assert host.allowed_calls == [True]
         assert isinstance(loop.screen, DesktopConnector)
