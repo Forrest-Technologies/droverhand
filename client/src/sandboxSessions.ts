@@ -36,6 +36,8 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
     let active = true
     let releasing = false
     let pending = 0
+    let long = 0
+    let cut = false
     let tail = Promise.resolve()
     function stop() {
         if (!active) return
@@ -43,16 +45,34 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
         failed()
     }
     return {
-        /** Events sent together count once, so typing goes on while a long text is entered. */
+        /**
+         * Events sent together are one long text and count once. Until it is entered, scrolling is left out,
+         * and more than the queue holds is refused with false instead of ending the session.
+         */
         send(...events: ScreenInput[]) {
-            if (!active || releasing) return
-            if (pending >= maxPending) return stop()
+            if (!active || releasing) return true
+            if (long && events[0]?.kind === 'scroll') return true
+            if (pending >= maxPending) {
+                if (long) return false
+                stop()
+                return true
+            }
+            const text = events.length > 1
+            if (text) long++
             pending++
             tail = tail.then(async () => {
-                for (const event of events) if (active) await session.input(event)
+                for (const [part, event] of events.entries()) {
+                    // Nothing may follow half a text, such as the key that would run it.
+                    if (releasing && part) cut = true
+                    if (active && !cut) await session.input(event)
+                }
                 pending--
+                if (text) long--
             }).catch(stop)
+            return true
         },
+        /** Whether handing back ended a long text early. */
+        wasCut: () => cut,
         cancel() { active = false },
         async release() {
             if (releasing) return false

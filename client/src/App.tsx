@@ -453,8 +453,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
-    // Closing the window can leave the app running, and nothing says what is shared then.
+    // On Windows, closing the window can leave the app running, and nothing says what is shared then.
+    // Elsewhere a minimized window is in the background too, and there sharing goes on.
     useEffect(() => {
+        if (Platform.OS !== 'windows') return
         const observer = AppState.addEventListener('change', (next) => {
             if (next === 'background') void thisComputer?.stop()
         })

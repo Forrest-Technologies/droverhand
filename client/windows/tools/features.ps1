@@ -240,8 +240,13 @@ try {
     }
 
     Check 'a click on a scroll bar scrolls and presses nothing' {
+        # Without a bar, the whole row works.
+        $row = Find 'Projects' 'Button'
+        Move-Mouse ($row.Current.BoundingRectangle.Right - 3) ($row.Current.BoundingRectangle.Y + 20)
+        Push-Mouse
+        Find '*group related chats*' | Out-Null
         Open-Chat
-        # The list in the sidebar scrolls only in a low window.
+        # The list in the sidebar scrolls only in a low window, so its bar has to come back.
         Set-Width 1024 400
         try {
             $row = Find 'Projects' 'Button'

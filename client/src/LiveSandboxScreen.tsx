@@ -79,21 +79,28 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
             if (!await queue.release() || current.current !== session) return
             queued.current = undefined
             change('watch')
+            if (queue.wasCut()) {
+                report('You handed back before all of the text was typed.')
+                // Half a text isn't done, so the person answers again.
+                if (done) return
+            }
             if (done !== undefined) answer?.(done)
         } catch {
             if (current.current === session) fail()
         }
     }
+    function enter(...events: ScreenInput[]) {
+        const taken = queued.current?.send(...events) ?? true
+        report(taken ? '' : 'The text is still being typed. Wait a moment and try again.')
+    }
     function send(event?: ScreenInput) {
         if (!event) return report('That key isn’t supported. Try another key.')
-        report('')
-        queued.current?.send(event)
+        enter(event)
     }
     function type(value: string) {
         const pieces = typedPieces(value)
         if (!pieces) return report('That text can’t be typed here. It’s over 4,000 characters or has unsupported ones.')
-        report('')
-        queued.current?.send(...pieces.map((text) => ({ kind: 'type' as const, text })))
+        enter(...pieces.map((text) => ({ kind: 'type' as const, text })))
     }
     const state = {
         connecting: 'Connecting to the screen…', reconnecting: 'The connection dropped. Reconnecting in view-only mode…',
