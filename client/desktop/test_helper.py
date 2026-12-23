@@ -18,7 +18,7 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import helper
 from aiohttp import web
@@ -29,6 +29,7 @@ from drover.desktop_screen.checks import (
     ScreenCheck,
     ScreenCheckKind,
     ScreenFinding,
+    ScreenFix,
     ScreenReadiness,
     ScreenState,
 )
@@ -363,6 +364,11 @@ async def check_screen(app: Program, server: Server) -> None:
     state = await app.phase("starting")
     # The first use downloads the pinned driver.
     state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
+    if state["notice"] == helper.ACCESSIBILITY_OFF:
+        # Many Linux desktops start with it off. The second start turns it on.
+        app.send("start", folders=[], screen=True, control=False)
+        await app.phase("starting")
+        state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
     assert state["phase"] == "sharing", state["notice"]
     assert not state["screen"]["control"]
     async with asyncio.timeout(10):
@@ -504,6 +510,37 @@ async def check_old_system(home: Path) -> None:
     assert "macOS 14.4" in await desktop._unavailable(host)  # type: ignore[arg-type]
 
 
+async def check_accessibility(home: Path) -> None:
+    """The first start only says that the service is off. The second turns it on."""
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    desktop.person = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Name", "A", "S")
+    fixes: list[ScreenFix] = []
+
+    async def share(finding: ScreenFinding) -> str:
+        host = FakeHost()
+        host.checks = (ScreenCheck(ScreenCheckKind.LINUX_ACCESSIBILITY, finding),)
+        host.fix = AsyncMock(side_effect=fixes.append)
+        host.open = host.set_allowed = host.close = AsyncMock()
+        host.add_changed, host.dispose, host.jobs = Mock(), Mock(), None
+        with patch.object(helper, "create_host", return_value=host):
+            try:
+                await desktop._share([], True, False)
+            except helper.ConnectorRefusedError as error:
+                return str(error)
+        raise AssertionError("A screen without its accessibility service was shared")
+
+    off = ScreenFinding.ACCESSIBILITY_NOT_RUNNING
+    assert await share(off) == helper.ACCESSIBILITY_OFF and not fixes
+    assert await share(off) == helper.ACCESSIBILITY_STAYS_OFF
+    assert fixes == [ScreenFix.TURN_ON_ACCESSIBILITY]
+    # Each time needs its own notice.
+    assert await share(off) == helper.ACCESSIBILITY_OFF and len(fixes) == 1
+    missing = await share(ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
+    assert "at-spi2-core" in missing
+    for notice in (helper.ACCESSIBILITY_OFF, helper.ACCESSIBILITY_STAYS_OFF, missing):
+        assert len(notice) <= 240
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -524,6 +561,7 @@ async def main() -> None:
         check_retry,
         check_app_pairing,
         check_old_system,
+        check_accessibility,
     ):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))

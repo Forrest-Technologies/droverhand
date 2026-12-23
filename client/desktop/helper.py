@@ -69,6 +69,18 @@ PERMISSIONS = {
         ScreenFix.SCREEN_RECORDING_SETTINGS,
     ),
 }
+ACCESSIBILITY_OFF = (
+    "A bot reads windows through your desktop's accessibility service, which is off. "
+    "Start sharing again to turn it on."
+)
+ACCESSIBILITY_STAYS_OFF = (
+    "Your desktop's accessibility service could not be turned on. "
+    "Sign out of your desktop and in again, then start sharing."
+)
+ACCESSIBILITY_NOT_INSTALLED = (
+    "The accessibility service (AT-SPI) is not installed. "
+    "Install at-spi2-core with your system's packages, then sign in again."
+)
 ANSWERS = {
     "deny": ScreenAppAnswer.DONT_ALLOW,
     "once": ScreenAppAnswer.ALLOW_ONCE,
@@ -431,9 +443,14 @@ class Desktop:
                 # The screen host also reports from the driver's own threads.
                 self.host.add_changed(lambda: loop.call_soon_threadsafe(self.show))
                 await self.host.open(person.connector_id)
+                # The notice said that this start turns it on.
+                turned_on = ScreenFix.TURN_ON_ACCESSIBILITY in self.asked
+                if turned_on:
+                    self.asked.remove(ScreenFix.TURN_ON_ACCESSIBILITY)
+                    await self.host.fix(ScreenFix.TURN_ON_ACCESSIBILITY)
                 await self.host.set_allowed(True)
                 if self.host.jobs is None:
-                    raise ConnectorRefusedError(await self._unavailable(self.host))
+                    raise ConnectorRefusedError(await self._unavailable(self.host, turned_on))
                 await self.host.set_take_over(control)
                 bridge = DesktopConnector(self.host, person.connector_id)
             async with ConnectorApi(person.origin, self.tokens) as api:
@@ -473,11 +490,19 @@ class Desktop:
             finally:
                 await self._close_screen()
 
-    async def _unavailable(self, host: DesktopScreenHost) -> str:
+    async def _unavailable(self, host: DesktopScreenHost, turned_on: bool = False) -> str:
         """Says why the screen cannot be shared, and opens the settings page of a permission."""
         state = host.state
-        if any(check.finding is ScreenFinding.SYSTEM_TOO_OLD for check in state.checks):
+        findings = {check.finding for check in state.checks}
+        if ScreenFinding.SYSTEM_TOO_OLD in findings:
             return MACOS_TOO_OLD_SENTENCE
+        if ScreenFinding.ACCESSIBILITY_NOT_INSTALLED in findings:
+            return ACCESSIBILITY_NOT_INSTALLED
+        if ScreenFinding.ACCESSIBILITY_NOT_RUNNING in findings:
+            if turned_on:
+                return ACCESSIBILITY_STAYS_OFF
+            self.asked.add(ScreenFix.TURN_ON_ACCESSIBILITY)
+            return ACCESSIBILITY_OFF
         missing = [
             PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
         ]

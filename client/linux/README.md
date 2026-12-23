@@ -60,7 +60,7 @@ Each module has the methods of the Windows module of the same name, so shared co
 Open **Computers** and choose **Pair this computer**. It works as in the [Windows app](../windows/README.md#desktop-control).
 
 - **The screen needs an X11 session.** Under Wayland the app says that the desktop does not let apps control other windows yet, and offers folders only. On the sign-in screen of Ubuntu, the gear button offers "Ubuntu on Xorg" where it is installed.
-- **Windows are read through AT-SPI**, the accessibility service. The package installs it.
+- **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
 - **Esc pauses the screen** from any app while a bot uses it.
 - **Clicks and keys need a desktop that says whether it is locked.** Without that answer a bot can look and cannot act.
 
