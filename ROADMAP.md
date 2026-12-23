@@ -48,7 +48,7 @@ Bot hierarchy and delegation, teams, cost roll-up, sandboxes, push, attachments,
 
 The native apps start with an [Android sideload preview](https://github.com/Forrest-Technologies/droverhand/issues/218), followed by Windows, macOS, and then iOS. Phase 1 covers native sign-in, Android push, and the Windows shell.
 
-Until signing exists, each `develop` merge attaches unsigned Windows (x64, arm64), macOS (arm64), and Linux (x64) builds to the Android preview release. A macOS x64 build is not planned yet.
+Until signing exists, each `develop` merge that changes the client updates unsigned Windows installers (x64 and arm64, always together). Linux has no app yet.
 
 ### Phase 2: full product · [tracking issue #19](https://github.com/Forrest-Technologies/droverhand/issues/19)
 

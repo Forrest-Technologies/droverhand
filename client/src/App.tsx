@@ -35,7 +35,7 @@ import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
-import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
+import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
@@ -45,7 +45,10 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
+import { alertsFor, appAlerts, sendAlert } from './appAlerts'
 import Computers from './Computers'
+import { desktopSharing } from './desktopSharing'
+import { SharingBar } from './ThisComputer'
 import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
 import { Connect, ServerChoice } from './ServerChoice'
@@ -417,11 +420,16 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
         wide = width >= layout.phone
-    const catalyst = Platform.OS === 'ios' && Platform.isMacCatalyst
+    const catalyst = Platform.OS === 'ios' && !!Platform.isMacCatalyst
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
-    const desktop = Platform.OS === 'web' || catalyst
+    const thisComputer = desktopSharing()
+    const alerts = appAlerts()
+    const unalerted = React.useRef<Signal[]>([])
+    // Signing out removes this screen, so nothing may stay shared behind it.
+    useEffect(() => () => void thisComputer?.stop(), [thisComputer])
+    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
@@ -645,18 +653,23 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
         if (!delta.inbox) return
+        if (alerts) unalerted.current.push(...batch)
         const number = ++readNumber.current
         const revision = serial.current
         request<Thread[]>('inbox')
             .then((list) => {
-                if (number === readNumber.current && revision === serial.current) setRecent(list)
+                if (number !== readNumber.current || revision !== serial.current) return
+                setRecent(list)
+                const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
+                unalerted.current = []
+                if (alerts && news.length) void sendAlert(request, alerts, news, bots)
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = !guide && (tab === 'Chats' || wide)
+    const watching = !guide && (tab === 'Chats' || wide || !!alerts)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined
@@ -809,6 +822,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         return (
             <>
                 {shared.dialog}
+                {thisComputer && <SharingBar desktop={thisComputer} />}
                 <FirstBot
                     request={request}
                     space={space.name}
@@ -1092,8 +1106,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
                                 <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
-                                    borderTopWidth: layout.line, borderColor: c.line }}
-                                    contentContainerStyle={{ paddingVertical: layout.gap }} keyboardShouldPersistTaps="handled">
+                                    borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
+                                    contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
                                     {compact ? nav : nav.slice(1, -1)}
                                 </ScrollView>
                                 {!compact && <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,
@@ -1105,6 +1119,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         </Theme.Provider>
                     )}
                     <View style={s.fill}>
+                        {thisComputer && <SharingBar desktop={thisComputer} />}
                         {loading && (
                             <View accessibilityLabel="Loading" style={s.center}>
                                 <Pending>{operation || (creating ? 'Creating…' : 'Loading ' + tab.toLowerCase() + '…')}</Pending>

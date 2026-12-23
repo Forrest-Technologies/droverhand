@@ -1,6 +1,6 @@
 import { Inspector } from './ScreenNavigation'
 import { Pending } from './Feedback'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     SafeAreaView,
     ScrollView,
@@ -31,6 +31,8 @@ import {
     type BotChoice,
 } from './computerScreen'
 import Copy from './Copy'
+import { desktopSharing } from './desktopSharing'
+import { ThisComputer } from './ThisComputer'
 import { Button, Input, Problem, SettingSwitch, T, s } from './ui'
 import { useTheme } from './theme'
 
@@ -74,6 +76,7 @@ function Badge({ label, allowed }: { label: string; allowed: boolean }) {
 
 export default function Computers({ request, space, origin }: Props) {
     const c = useTheme()
+    const desktop = desktopSharing()
     const pending = useRef(false)
     const [computers, setComputers] = useState<ConnectorComputer[]>()
     const [loading, setLoading] = useState(true)
@@ -162,6 +165,8 @@ export default function Computers({ request, space, origin }: Props) {
         setPairing({ ...pairing, code: '' })
     }, [pairing, expired])
 
+    const refresh = useCallback(() => setAttempt((value) => value + 1), [])
+
     function reload() {
         if (pending.current) return
         setConfirmingRemove(undefined)
@@ -225,6 +230,8 @@ export default function Computers({ request, space, origin }: Props) {
             setComputers((rows) => rows?.filter((row) => row.id !== computer.id))
             setConfirmingRemove(undefined)
             setNotice(`Removed ${computer.name}.`)
+            // The server no longer accepts this computer's pairing, so its copy here goes too.
+            if (desktop?.get().person?.computer === computer.id) void desktop.unpair()
             setAttempt((value) => value + 1)
         })
     }
@@ -323,9 +330,13 @@ export default function Computers({ request, space, origin }: Props) {
                         </View>
                     )}
                     {!!problem && <Problem text={problem} />}
+                    {desktop && (
+                        <ThisComputer desktop={desktop} request={request} origin={origin}
+                            listed={computers?.map((computer) => computer.id)} changed={refresh} />
+                    )}
                     <Button
                         title="Add a computer" mark="Plus" style={s.listAction}
-                        primary
+                        primary={!desktop}
                         disabled={!!busy || loading}
                         press={openPairing}
                     />
@@ -337,7 +348,7 @@ export default function Computers({ request, space, origin }: Props) {
                     ) : computers ? (
                         <>
                             {!!loadProblem && <Problem text={loadProblem} retry={reload} />}
-                            {!computers.length && !loadProblem && (
+                            {!computers.length && !loadProblem && !desktop && (
                                 <T>No computers yet. Pair a phone, computer or browser to get started.</T>
                             )}
                             <View style={s.columns}>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
-import { Platform, Pressable, ScrollView, View } from 'react-native'
+import { Platform, ScrollView, View } from 'react-native'
+import { Pressable } from './Pressable'
 import type { BotSkill } from './skills'
 import { useTheme } from './theme'
 import { T, s } from './ui'
@@ -45,7 +46,8 @@ export default function ComposerSkills({ skills, active, choose }: {
                 <Pressable
                     key={skill.id}
                     nativeID={skillOptionId(skill)}
-                    role="option"
+                    // Windows does not know the option role and would call each row a group.
+                    role={Platform.OS === 'windows' ? 'button' : 'option'}
                     aria-selected={index === active}
                     accessibilityLabel={'@' + skill.name + ', ' + skill.description}
                     {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})}

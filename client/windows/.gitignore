@@ -1,0 +1,6 @@
+node_modules/
+dist/
+app/**/x64/
+app/**/ARM64/
+app/**/Generated Files/
+*.binlog

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useImperativeHandle } from 'react'
-import { Modal, View, useWindowDimensions } from 'react-native'
+import { Platform, View, useWindowDimensions } from 'react-native'
+import { Modal } from './Modal'
 import { layout, useTheme } from './theme'
 import type { Setting } from './screenRoutes'
 
@@ -27,7 +28,8 @@ export function ScreenModal(props: Omit<React.ComponentProps<typeof Modal>, 'onR
 export function Inspector({ children, ...props }: React.ComponentProps<typeof Modal>) {
     const c = useTheme()
     const { width, fontScale } = useWindowDimensions()
-    const side = width / fontScale >= layout.phone
+    // A Windows dialog is already a window of this width.
+    const side = Platform.OS !== 'windows' && width / fontScale >= layout.phone
     return (
         <Modal {...props} transparent={side} presentationStyle={side ? 'overFullScreen' : props.presentationStyle}>
             <View style={{ flex: 1, backgroundColor: c.surfaces?.scrim ?? c.panel }}>

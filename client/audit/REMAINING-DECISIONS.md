@@ -2,7 +2,7 @@
 
 Brian approved N1, N2, N4 and N5 on 2026-12-19 and approved N3 subject to data verification and notices. The verification is below. This audit grants no license approval. The [policy merged in #1860](https://github.com/Forrest-Technologies/droverhand/pull/1860) settled all five entries without a separate vote. N1 uses the general 0BSD allowance. N2–N5 are cleared by name under the [dependency policy](../../docs/architecture/05-dependencies.md#metadata-gaps-and-packages-cleared-by-name).
 
-The scope is the five [pinned artifacts](pins.json), their listed parents and the two recorded lockfiles. The general package allowlist, vulnerability checks and native distribution gates are unchanged.
+The scope is the five [pinned artifacts](pins.json), their listed parents and the recorded lockfiles. The general package allowlist, vulnerability checks and native distribution gates are unchanged.
 
 | Decision | Scope and conditions |
 |---|---|

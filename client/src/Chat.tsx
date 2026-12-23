@@ -68,6 +68,7 @@ import {
     suggestionFor,
     type Decision,
 } from './conversationDecisions'
+import { composerKeys } from './composerKeys'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
 import {
@@ -389,7 +390,7 @@ export default function Chat({
     }
     function scrollToNewest() {
         if (!follow.current || dragging.current) return
-        const native = list.current?.getScrollResponder()
+        const native = list.current?.getScrollResponder() as { scrollToEnd(options: { animated: boolean }): void } | null | undefined
         if (native) native.scrollToEnd({ animated: false })
         else list.current?.scrollToEnd({ animated: false })
     }
@@ -912,6 +913,8 @@ export default function Chat({
         setOutgoing(draft)
         submitting.current = true
         show(emptyDraft)
+        // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
+        if (Platform.OS === 'windows') composer.current?.focus()
         try {
             const result = await ordered(key, async () => {
                 let accepted = false
@@ -1156,9 +1159,9 @@ export default function Chat({
         )
         return (
             <View
-                {...(Platform.OS === 'web' && !sending && !fileBusy ? {
+                {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: MessageContextEvent) => {
-                        if (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString()) return
+                        if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
                         event.preventDefault()
                         setActionId(m.id)
                     },
@@ -1296,6 +1299,15 @@ export default function Chat({
     const reconnecting = !!run && !!activity?.reconnecting
     const offered = choices(written, skills)
     const highlighted = Math.min(pointed, offered.length - 1)
+    /** Moves through the skills an @ word could mean, picks one or closes the list. */
+    function steer(key: string) {
+        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+        if (step) point((highlighted + step + offered.length) % offered.length)
+        else if (key === 'Enter' || key === 'Tab') pick(offered[highlighted])
+        else if (key === 'Escape') show(closeList(input.current))
+        else return false
+        return true
+    }
     const onHardwareReturn = React.useEffectEvent((text: string) => {
         if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
         if (
@@ -1917,6 +1929,11 @@ export default function Chat({
                             onBlur={() => editFocus(false)}
                             label={'Message ' + name}
                             multiline
+                            {...composerKeys(prefs.shortcut, () => {
+                                if (enable) send(run ? preferred : undefined)
+                            }, () => {
+                                if (parts.quote && !sending && !fileBusy) saveParts({ ...parts, quote: undefined })
+                            }, offered.length ? steer : undefined)}
                             onKeyPress={(event) => {
                                 if (Platform.OS !== 'web') return
                                 const press = event.nativeEvent as {
@@ -1930,15 +1947,9 @@ export default function Chat({
                                     repeat?: boolean
                                 }
                                 if (offered.length && !press.isComposing && press.keyCode !== 229 &&
-                                    !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey) {
-                                    const step = press.key === 'ArrowDown' ? 1 : press.key === 'ArrowUp' ? -1 : 0
-                                    if (step) point((highlighted + step + offered.length) % offered.length)
-                                    else if (press.key === 'Enter' || press.key === 'Tab') pick(offered[highlighted])
-                                    else if (press.key === 'Escape') show(closeList(input.current))
-                                    if (step || ['Enter', 'Tab', 'Escape'].includes(press.key)) {
-                                        event.preventDefault()
-                                        return
-                                    }
+                                    !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey && steer(press.key)) {
+                                    event.preventDefault()
+                                    return
                                 }
                                 if (
                                     press.key === 'Escape' &&

@@ -1,0 +1,344 @@
+"""Tests the desktop helper. No person's profile, server or input is used.
+
+python test_helper.py [--program PATH] [--driver]
+
+--program runs the packaged program instead of the source file. --driver also offers the real
+screen of the signed-in Windows session through the pinned driver.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from unittest.mock import patch
+
+import helper
+from aiohttp import web
+
+from drover.desktop_screen.checks import ScreenAppRequest, ScreenReadiness, ScreenState
+from drover.desktop_screen.models import ScreenAppAnswer
+
+
+# A command that starts a program and does not wait for it.
+LEFT_RUNNING = (
+    "(Start-Process ping -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru).Id"
+    " | Set-Content -Encoding ascii left.txt"
+)
+
+
+def is_running(process: int) -> bool:
+    listed = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {process}", "/NH"], capture_output=True, text=True, check=True
+    )
+    return "PING.EXE" in listed.stdout.upper()
+
+
+class Server:
+    """A local stand-in for the connector routes of a DroverHand server."""
+
+    def __init__(self) -> None:
+        self.code = "ABCD-EFGH-JKLM"
+        self.token = secrets.token_urlsafe()
+        self.refresh = secrets.token_urlsafe()
+        self.jobs = {"shared": "sample.txt", "outside": "../outside.txt"}
+        if sys.platform == "win32":
+            self.jobs["left"] = LEFT_RUNNING
+        self.states: list[dict] = []
+        self.results: dict[str, dict] = {}
+        self.removed = asyncio.Event()
+        self.revoked = False
+        self.origin = ""
+
+    async def __aenter__(self) -> "Server":
+        app = web.Application()
+        app.router.add_route("*", "/api/connector{rest:.*}", self.respond)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", 0).start()
+        self.origin = f"http://127.0.0.1:{self.runner.addresses[0][1]}"
+        return self
+
+    async def __aexit__(self, *_error: object) -> None:
+        await self.runner.cleanup()
+
+    async def respond(self, request: web.Request) -> web.Response:
+        tokens = {"accessToken": self.token, "refreshToken": self.refresh, "expiresIn": 1200}
+        if request.path.endswith("/pair"):
+            if (await request.json())["code"] != self.code:
+                return web.Response(status=401)
+            names = {"connectorName": "Test", "accountName": "Tester", "spaceName": "Local space"}
+            return web.json_response({**tokens, **names, "connectorId": "1"})
+        if self.revoked:
+            return web.Response(status=401)
+        if request.path.endswith("/refresh"):
+            return web.json_response(tokens)
+        assert request.headers.get("Authorization") == "Bearer " + self.token
+        if request.path.endswith("/state"):
+            self.states.append(await request.json())
+        elif request.path.endswith("/claim") and self.jobs:
+            key = next(iter(self.jobs))
+            name = self.jobs.pop(key)
+            return web.json_response(
+                {
+                    "id": key,
+                    "claimId": secrets.token_hex(8),
+                    "kind": "run" if key == "left" else "read_file",
+                    "request": {"command": name, "timeoutSeconds": 60}
+                    if key == "left"
+                    else {"path": name},
+                    "unattended": False,
+                    "shared": False,
+                }
+            )
+        elif request.path.endswith("/result"):
+            # Jobs run at the same time, so results can arrive in any order.
+            self.results[request.path.split("/")[-2]] = await request.json()
+        elif request.method == "DELETE":
+            self.removed.set()
+        else:
+            await asyncio.sleep(0.05)
+        return web.Response(status=204)
+
+
+class Program:
+    """The helper as the app sees it: a process with two pipes."""
+
+    def __init__(self, command: list[str], home: Path) -> None:
+        self.command = command
+        self.home = home
+        self.state: dict = {}
+        self.text = ""
+
+    async def __aenter__(self) -> "Program":
+        self.process = await asyncio.create_subprocess_exec(
+            *self.command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            env={**os.environ, "LOCALAPPDATA": str(self.home)},
+        )
+        return self
+
+    async def __aexit__(self, *_error: object) -> None:
+        if self.process.returncode is None:
+            self.process.kill()
+            await self.process.wait()
+
+    def send(self, do: str, **values: object) -> None:
+        self.process.stdin.write(json.dumps({"do": do, **values}).encode() + b"\n")
+
+    async def until(self, ready: Callable[[dict], bool], seconds: float = 15) -> dict:
+        async with asyncio.timeout(seconds):
+            while not self.state or not ready(self.state):
+                line = await self.process.stdout.readline()
+                assert line, f"The helper ended in {self.state}"
+                self.text += line.decode()
+                self.state = json.loads(line)
+        return self.state
+
+    async def phase(self, name: str, seconds: float = 15) -> dict:
+        return await self.until(lambda state: state["phase"] == name, seconds)
+
+    async def end(self) -> None:
+        self.process.stdin.close()
+        assert await asyncio.wait_for(self.process.wait(), 15) == 0
+
+
+async def check_program(command: list[str], home: Path, driver: bool) -> None:
+    folder = home / "My folder"
+    folder.mkdir()
+    (folder / "sample.txt").write_text("shared", encoding="utf8")
+    (home / "outside.txt").write_text("private", encoding="utf8")
+    async with Server() as server:
+        async with Program(command, home) as app:
+            assert (await app.phase("unpaired"))["person"] is None
+            app.process.stdin.write(b"not json\n[]\n")
+            app.send("start", folders=[str(folder)])
+            app.send("pair", origin=server.origin, code="WRON-GWRO-NGWR")
+            await app.phase("pairing")
+            assert "wrong" in (await app.phase("unpaired"))["notice"]
+            app.send("pair", origin=server.origin, code=server.code)
+            state = await app.until(lambda state: bool(state["person"]))
+            assert state["person"] == {
+                "computer": "1",
+                "name": "Test",
+                "account": "Tester",
+                "space": "Local space",
+                "origin": server.origin,
+            }
+            assert not server.states and state["screen"] is None and not state["folders"]
+
+            app.send("start", folders=[], screen=False)
+            assert "Choose" in (await app.until(lambda state: bool(state["notice"])))["notice"]
+            app.send("start", folders=[str(folder)], screen=False, control=True)
+            state = await app.phase("sharing")
+            assert state["screen"] is None and [Path(path).name for path in state["folders"]] == [
+                "My folder"
+            ]
+            expected = 2 + (sys.platform == "win32")
+            async with asyncio.timeout(45):
+                while len(server.results) < expected:
+                    await asyncio.sleep(0.02)
+            shared, outside = server.results["shared"], server.results["outside"]
+            assert shared["result"].get("content") == "shared", shared
+            assert outside["isError"] and "content" not in outside["result"]
+            assert server.states[0]["version"] == "1.2.3"
+            assert server.states[0]["screen"] is None and not server.states[0]["allowRoutines"]
+            left = folder / "left.txt"
+            if sys.platform == "win32":
+                assert not server.results["left"]["isError"], server.results["left"]
+                assert is_running(int(left.read_text())), "The command left nothing running"
+            app.send("stop")
+            state = await app.phase("ready")
+            if sys.platform == "win32":
+                assert not is_running(int(left.read_text())), "A program outlived the session"
+            assert not state["folders"] and state["person"]
+            if driver:
+                await check_screen(app, server)
+            await app.end()
+            for secret in (server.token, server.refresh, server.code):
+                assert secret not in app.text
+
+        # The pairing is kept, and closing the pipe while sharing ends the program.
+        async with Program(command, home) as app:
+            await app.phase("ready")
+            app.send("start", folders=[str(folder)])
+            await app.phase("sharing")
+            await app.end()
+
+        async with Program(command, home) as app:
+            await app.phase("ready")
+            app.send("unpair")
+            await app.phase("unpaired")
+            assert server.removed.is_set()
+            app.send("pair", origin=server.origin, code=server.code)
+            await app.until(lambda state: bool(state["person"]))
+            server.revoked = True
+            app.send("start", folders=[str(folder)])
+            await app.phase("starting")
+            assert "removed" in (await app.phase("unpaired"))["notice"]
+            await app.end()
+
+
+async def check_screen(app: Program, server: Server) -> None:
+    before = len(server.states)
+    app.send("start", folders=[], screen=True, control=False)
+    state = await app.phase("starting")
+    # The first use downloads the pinned driver.
+    state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
+    assert state["phase"] == "sharing", state["notice"]
+    assert not state["screen"]["control"]
+    async with asyncio.timeout(10):
+        while len(server.states) == before:
+            await asyncio.sleep(0.05)
+    assert server.states[-1]["screen"]["width"] > 0 and not server.states[-1]["folders"]
+    app.send("pause")
+    await app.until(lambda state: bool(state["screen"] and state["screen"]["paused"]))
+    app.send("resume")
+    await app.until(lambda state: bool(state["screen"] and not state["screen"]["paused"]))
+    app.send("stop")
+    assert (await app.phase("ready", 30))["screen"] is None
+    print("screen offer, pause, resume and stop passed")
+
+
+class FakeHost:
+    """Holds one approval the way DesktopScreenHost reports it."""
+
+    def __init__(self) -> None:
+        self.paused = False
+        self.answers: list[tuple[str, ScreenAppAnswer]] = []
+        self.asking = (ScreenAppRequest("q1", "Bot", "Editor", True),)
+
+    @property
+    def state(self) -> ScreenState:
+        return ScreenState(
+            ScreenReadiness.READY, True, True, (), paused=self.paused, asking=self.asking
+        )
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+    def answer(self, key: str, choice: ScreenAppAnswer) -> None:
+        self.answers.append((key, choice))
+        self.asking = ()
+
+
+async def check_answers(home: Path) -> None:
+    sent: list[dict] = []
+    desktop = helper.Desktop(home, lambda text: sent.append(json.loads(text)), "1.0.0")
+    await desktop.load()
+    host = desktop.host = FakeHost()  # type: ignore[assignment]
+    desktop.show()
+    assert sent[-1]["screen"]["asking"] == {
+        "id": "q1",
+        "bot": "Bot",
+        "app": "Editor",
+        "canRemember": True,
+    }
+    count = len(sent)
+    desktop.show()
+    assert len(sent) == count
+    desktop.do({"do": "answer", "id": "q1", "choice": "always"})
+    assert not host.answers
+    desktop.do({"do": "pause"})
+    assert sent[-1]["screen"]["paused"] and sent[-1]["screen"]["asking"] is None
+    desktop.do({"do": "answer", "id": "q1", "choice": "once"})
+    assert not host.answers
+    desktop.do({"do": "resume"})
+    desktop.do({"do": "answer", "id": "q1", "choice": "session"})
+    assert host.answers == [("q1", ScreenAppAnswer.ALWAYS_ALLOW)]
+
+
+async def check_stop_before_start(home: Path) -> None:
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    await desktop.load()
+    with patch.object(desktop, "_register") as register:
+        desktop.do({"do": "pair", "origin": "http://127.0.0.1:1", "code": "A"})
+        desktop.do({"do": "stop"})
+        await asyncio.sleep(0.01)
+    assert desktop.phase == "unpaired" and desktop.task is None and not register.called
+
+
+async def check_retry(home: Path) -> None:
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    with patch.object(desktop.tokens, "load", side_effect=OSError):
+        await desktop.load()
+    assert desktop.phase == "unavailable" and desktop.notice
+    desktop.do({"do": "load"})
+    await desktop.task
+    assert desktop.phase == "unpaired" and not desktop.notice
+
+
+def check_names() -> None:
+    folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
+    assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--program", type=Path)
+    parser.add_argument("--driver", action="store_true")
+    options = parser.parse_args()
+    source = Path(__file__).with_name("helper.py")
+    command = [str(options.program)] if options.program else [sys.executable, "-B", str(source)]
+    command.append("1.2.3")
+    check_names()
+    for check in (check_answers, check_stop_before_start, check_retry):
+        with tempfile.TemporaryDirectory() as home:
+            await check(Path(home))
+    # The driver can hold its program file for a moment after it ends.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        await check_program(command, Path(home).resolve(), options.driver)
+    print("pairing, folders, approvals, stop and removal passed")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

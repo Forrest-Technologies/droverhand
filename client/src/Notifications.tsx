@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AccessibilityInfo, Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { AccessibilityInfo, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { Modal } from './Modal'
 import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
-import { Pending } from './Feedback'
+import { Pending, movesFocus } from './Feedback'
 import type { Request } from './client'
 import {
     notificationActions,
@@ -16,7 +17,7 @@ import { Button, Row, T, s } from './ui'
 
 type Intent = NotificationAction | 'chooseDistributor' | { distributor: string }
 
-const host = notificationHost(Platform.OS, Platform.OS === 'ios' && Platform.isMacCatalyst)
+const host = notificationHost(Platform.OS, Platform.OS === 'ios' && !!Platform.isMacCatalyst)
 const progress = {
     notifications: 'Checking notifications…',
     enableNotifications: 'Turning notifications on…',
@@ -43,7 +44,7 @@ export default function Notifications({ request, crew }: { request: Request; cre
         const choose = intent === 'chooseDistributor'
         const action = typeof intent === 'object' ? 'enableNotifications' : choose ? 'notifications' : intent
         // The action button leaves the tab order while the request is pending.
-        if (Platform.OS === 'web') dismiss.current?.focus()
+        if (movesFocus) dismiss.current?.focus()
         setPending(action)
         try {
             const state = typeof intent === 'object'

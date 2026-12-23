@@ -241,8 +241,9 @@ export function createAttachmentHandlers(gateway: AttachmentGateway, files?: Hos
         ensure(gateway, scope)
         if ((args.signal as AbortSignal | undefined)?.aborted) throw cancelled()
         onEvent?.({ kind: 'saving' })
-        await files.save({ name, bytes, contentType })
+        const saved = await files.save({ name, bytes, contentType })
         ensure(gateway, scope)
+        if (saved === false) return null
         return { fileId: args.file }
     }
 

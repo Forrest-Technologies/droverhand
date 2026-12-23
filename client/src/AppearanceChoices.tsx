@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react'
-import { Platform, Pressable, View, useWindowDimensions } from 'react-native'
+import { Platform, View, useWindowDimensions } from 'react-native'
+import { Pressable } from './Pressable'
 import { editor, useTheme, type Choice } from './theme'
 import { themeGroups } from './appearanceSettings'
 import { ThemeMiniature } from './ThemeMiniature'

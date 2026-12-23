@@ -44,6 +44,24 @@ def _jobs(tmp_path: Path) -> LocalJobs:
     return LocalJobs(guard)
 
 
+@pytest.mark.asyncio
+async def test_a_started_command_is_reported_and_a_refusal_stops_it(tmp_path: Path) -> None:
+    seen: list[int] = []
+    site = _site(tmp_path)
+    guard = FolderGuard([ConnectorFolder("site", str(site))], str(tmp_path / "config"))
+    request = {"command": "echo hello", "timeoutSeconds": 30}
+    done = await LocalJobs(guard, started=seen.append).do("run", request, Collector())
+    assert not done.is_error and len(seen) == 1
+
+    def refuse(_process: int) -> None:
+        raise OSError("no group")
+
+    request = {"command": "sleep 30", "timeoutSeconds": 60}
+    begun = time.monotonic()
+    stopped = await LocalJobs(guard, started=refuse).do("run", request, Collector())
+    assert stopped.is_error and time.monotonic() - begun < 20
+
+
 def _site(tmp_path: Path) -> Path:
     site = tmp_path / "site"
     site.mkdir(exist_ok=True)

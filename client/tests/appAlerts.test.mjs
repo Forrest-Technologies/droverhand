@@ -1,0 +1,54 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { alertsFor, sendAlert } from '../src/appAlerts.ts'
+
+const alertFor = (...args) => alertsFor(...args)[0]
+
+const quiet = { waitingForYou: false, hasNew: false, failed: false }
+const chat = (attention, more) => ({ id: 't1', botId: 'b1', attention: { ...quiet, ...attention }, ...more })
+const ended = [{ kind: 'run.finished', threadId: 't1' }]
+const waiting = [{ kind: 'approval.waiting', threadId: 't1' }]
+
+test('a new reply, a failure and a waiting approval each give one notice', () => {
+    assert.deepEqual(alertFor(ended, [chat()], [chat({ hasNew: true })]), { bot: 'b1', kind: 'finished' })
+    assert.deepEqual(alertFor(ended, [chat()], [chat({ failed: true })]), { bot: 'b1', kind: 'failed' })
+    assert.deepEqual(alertFor(waiting, [chat()], [chat({ waitingForYou: true })]), { bot: 'b1', kind: 'waiting' })
+    // The open chat can already be read, so its run says how it ended.
+    assert.deepEqual(alertFor(ended, [chat({}, { activeRunId: 'r1' })], [chat()], 't1'), { bot: 'b1', kind: 'finished', run: 'r1' })
+})
+
+test('an approval comes before a finished run in one burst', () => {
+    const other = { ...chat({ waitingForYou: true }), id: 't2', botId: 'b2' }
+    assert.equal(alertFor([...ended, { kind: 'approval.waiting', threadId: 't2' }], [chat()], [chat({ hasNew: true }), other]).bot, 'b2')
+})
+
+test('stopped runs, helper runs, waiting on a helper and old news stay quiet', () => {
+    assert.equal(alertFor(ended, [chat()], [chat()]), undefined)
+    assert.equal(alertFor([{ kind: 'run.finished', threadId: 'hidden' }], [chat()], [chat()]), undefined)
+    assert.equal(alertFor(ended, [chat()], [chat({ hasNew: true }, { activeRunId: 'r1' })]), undefined)
+    assert.equal(alertFor(waiting, [chat()], [chat({}, { activeRunId: 'r1' })]), undefined)
+    assert.equal(alertFor(waiting, [chat({ waitingForYou: true })], [chat({ waitingForYou: true })]), undefined)
+    assert.equal(alertFor([{ kind: 'thread.changed', threadId: 't2' }], [], [chat({ waitingForYou: true })]), undefined)
+})
+
+test('a reconnection reports only what changed while it was away', () => {
+    const again = [{ kind: 'reconnected' }]
+    assert.equal(alertFor(again, [chat()], [chat({ waitingForYou: true })]).kind, 'waiting')
+    assert.equal(alertFor(again, [chat()], [chat({ hasNew: true })]).kind, 'finished')
+    assert.equal(alertFor(again, [chat({ hasNew: true })], [chat({ hasNew: true })]), undefined)
+})
+
+test('muted bots and stopped runs are passed over for the next notice', async () => {
+    const shown = []
+    const request = async (action, args) => action === 'run' ? { status: args.run === 'done' ? 'completed' : 'cancelled' }
+        : args.bot === 'unknown' ? Promise.reject(new Error('offline')) : { notifies: args.bot !== 'muted' }
+    const bots = [{ id: 'b1', name: 'Rowan' }, { id: 'b2', name: 'Wren' }]
+    const send = (...alerts) => sendAlert(request, (...words) => shown.push(words), alerts, bots)
+    await send({ bot: 'muted', kind: 'waiting' })
+    await send({ bot: 'unknown', kind: 'waiting' })
+    await send({ bot: 'b1', kind: 'finished', run: 'stopped' })
+    assert.deepEqual(shown, [])
+    await send({ bot: 'muted', kind: 'waiting' }, { bot: 'b1', kind: 'waiting' }, { bot: 'b2', kind: 'finished' })
+    await send({ bot: 'b2', kind: 'finished', run: 'done' })
+    assert.deepEqual(shown, [['Rowan needs your approval', 'Open DroverHand to answer.'], ['Wren finished', 'Open DroverHand to read the reply.']])
+})

@@ -146,7 +146,9 @@ Every merge to `develop` builds and signs it with the DroverHand Android release
 [Android Companion release workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop)
 and expires after 30 days. The companion installs beside DroverHand, not over it, and is never submitted to Google Play.
 
-Every merge to `develop` also attaches unsigned desktop builds to that preview release: Windows x64 and arm64 exe, a macOS arm64 DMG, and a Linux x64 AppImage, each with a SHA-256 file. They are not signed or notarized, so macOS blocks a normal install and Windows SmartScreen warns. A macOS x64 DMG is not built. See [desktop installers](docs/desktop-installers.md).
+#### Windows
+
+The Windows app runs on x64 and ARM64. It has the same screens as the other apps and lets bots use folders or the screen of your computer when you share them. Every merge to `develop` that changes the client updates both installers in the [Windows preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows), each with a SHA-256 file. They are not signed, so Windows SmartScreen warns before the first start. See the [Windows guide](client/windows/README.md).
 
 The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file from the [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.
 

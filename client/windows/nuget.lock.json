@@ -1,0 +1,21 @@
+{
+  "boost/1.84.0": "Wj5WCL1yTexKubRbwynq8ifxagX+HPagEvl1mogRhl3XvhHQTPL/+VmhfvZJBDyvKFvPipMu3ZLlDiVR5hc+Bg==",
+  "microsoft.javascript.hermes/0.0.0-2608.12001-35d34796": "X8A5Y6v2Tpgu+CkaNgHEosY6q3hf9wKyHv2LmNxu3YXsqcG+OnLugT9jPccuTiwA2Hl8eSo1gbmiPnPu+rUijw==",
+  "microsoft.reactnative.cxx/0.85.4": "C5oL3sLlCQREWj8OQD+hmeaxkBn6JimkOekwh65xlY96elpjwvOz0yKqi513ay89vqh47KUNMTzwQdzY5+wIuQ==",
+  "microsoft.reactnative/0.85.4": "D4KijY66qN2pVq/63WiWJobTHHhmDb6QAr2RXKb3dxl/pEoGGf4maJyGsusGK7ooyvGBGSwaPujRguxN8J5thg==",
+  "microsoft.vcrtforwarders.140/1.0.2-rc": "gsWP2x2dtCLy0+dA4i6KN0Cz/zB9wgoTqODbuyCy6lqEIO6gKUB3zXEXd8gKzVBrc9OkQJe3b+5zfNYKyKKKww==",
+  "microsoft.web.webview2/1.0.3179.45": "AqvMjM6eGVbfvi4k/dTOYlqz4f8BOcm6mr7SZDOxnxZw9RNrpxwq+R8pjd5QeynZ3MZfCQ5d2bXrzsIZvk6A6Q==",
+  "microsoft.windows.cppwinrt/2.0.230706.1": "YzHHDqet/cfQ5JPcSaMLL8Oco0LAZ/f3AHZXICOEIEfsTn3XfsbTCRgXU5WdGRdCxmfbj5V0nKcpnYNXxPeSzg==",
+  "microsoft.windows.sdk.buildtools.msix/1.7.20250829.1": "OoKxwzDL1nbqM5rBpB5h05wXsvmKff31Or5KBxjJiKfiUP9rSeqhC8FqZBJQZHOW75Ffn559MuM+J5C3Ulwa0g==",
+  "microsoft.windows.sdk.buildtools/10.0.26100.4654": "kXdAbJ9Vu1gFheVpgqdxFqbamlponIVeVEnnkIzuvLkcaGrQOoJwaZSRcrhwICgc1UZCoPUE4FWZKxHWTW4s3Q==",
+  "microsoft.windowsappsdk.ai/1.8.76": "tPjftJt5dZHBaJEDWNpLeHNhulhf+JNTYD1KPlapcRrP48TdXPEz0EEr9NLC7ba66jPquvHCfsTWYJCZe2Bgmw==",
+  "microsoft.windowsappsdk.base/1.8.251216001": "zzCRDsJNk6MlzZexe17+h+EDCtF5NfOaKodmkX6tsCB63ETlu4/Mp60fI20lsv+7G5ShF7BZlsvVBcevCbD6uw==",
+  "microsoft.windowsappsdk.dwrite/1.8.25122902": "5oKIKDYnc8ENNRCKb8D8jbNB0b2GLtq9rzVlnWUFpSvulW51zzsIdOZ8NW0H5WXI/cmJt4pquHOYyV3HVPaWUw==",
+  "microsoft.windowsappsdk.foundation/1.8.260505001": "HZRcocFQ3RNMFGED0nwfZaNyDW/TFiLaGtLjH1pCTqD7shMLc8MJMOMe5vGj4u57t8vBCtmoos5+uQ6VV7NNvg==",
+  "microsoft.windowsappsdk.interactiveexperiences/1.8.260430001": "aJFZ9Br4YNFXXUDbNpro7UYKokgqvi0mKBDKkkREUq+YZyITLGGNbVgH2W+PedlApovxEY+PfJNrh4yAGjOVeg==",
+  "microsoft.windowsappsdk.ml/1.8.2197": "VcO+QwtwdEWOErcCKopeR0haSa4sUG09GP1ptTaVBpfwTaQ/VKCHDtijLmx3ndWeTqwwILarLKWVMJHoPmGjUw==",
+  "microsoft.windowsappsdk.runtime/1.8.260508005": "wKz1Gu/q2hguUx8+/4zmHe69wHo1soM6OmN1/Rt0AicRhfrgWcWMk6PaLlh786oBu41jq9GPTRG60qMt0UR5Og==",
+  "microsoft.windowsappsdk.widgets/1.8.251231004": "PzZZVN7gMty4Goaz4zjpvQOXYdQqAPD3AbRbUJIXJ8CmiHqHjPqJ52J3fR8vJnK5zrN6xBZa2KymbRyn8UTLPw==",
+  "microsoft.windowsappsdk.winui/1.8.260505002": "itxying9CV+u4LeUboGdnt1lJ4Mtec1bMha7Wv0RegxdQxO97P3TSC9ag3Rw+euruRvUrUxqGy80riRXik6BOQ==",
+  "microsoft.windowsappsdk/1.8.260508005": "6kov2fFAk6g0Ius6KiJfq6XJ3tYkc9qx4bAz9i4tN2juQMiruz/mI2rvbc4CTTAITtwwFrCOucmXdf86wIVWog=="
+}

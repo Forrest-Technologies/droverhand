@@ -6,16 +6,6 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 ## Open
 
-### decide-windows-app
-
-**Does Windows get an app, or stay on the browser?** ADR 0058 removed the only Windows app and does not say what replaces it. A new ADR should settle this before any host work.
-
-- Option: Stay on the browser client
-- Option: Build the proposed small host that shows the React build
-- Option: Wait for a compatible React Native release on Windows
-- Affects: [Windows app](capabilities.md#hostwindows), [Windows installer](capabilities.md#releasewindows-installer)
-- Record: [client/windows/README.md](../../client/windows/README.md)
-
 ### decide-linux-app
 
 **Does Linux get an app?** No document proposes a replacement for the AppImage.
@@ -27,13 +17,12 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 ### decide-desktop-connector
 
-**What offers a desktop screen and folders to a bot?** The old desktop app did both. The planned command-line port covers folders and commands. The screen driver has no new home.
+**What offers a desktop screen and folders to a bot?** The Windows app does both under ADR 0061. The command-line connector offers folders, commands and the screen on every desktop. The Mac app and a Linux app have no answer yet.
 
-- Option: Extend the ported connector program
-- Option: Give each desktop host the job
-- Option: Retire desktop screen use in an ADR
+- Option: Give each desktop app the job, as on Windows
+- Option: Keep the command-line connector on macOS and Linux
 - Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
-- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md)
+- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md)
 
 ### decide-push-channels
 
@@ -110,3 +99,10 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 - Affects: [Sign-ins made by the .NET server](capabilities.md#accesslegacy-sign-ins)
 - Record: [docs/adr/0057-compose-runs-the-python-server-and-upgrades-dotnet-installs.md](../../docs/adr/0057-compose-runs-the-python-server-and-upgrades-dotnet-installs.md), [docs/python-backend/upgrade.md](../../docs/python-backend/upgrade.md), [client/apple/MAC-UPGRADE.md](../../client/apple/MAC-UPGRADE.md)
+
+### decide-windows-app
+
+**Windows gets a native app** ADR 0061 adds a React Native for Windows app for x64 and ARM64 with its own package versions. It draws the shared screens and includes desktop control.
+
+- Affects: [Windows app](capabilities.md#hostwindows), [Windows installer](capabilities.md#releasewindows-installer)
+- Record: [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md), [client/windows/README.md](../../client/windows/README.md)

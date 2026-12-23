@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react'
-import { Platform, TextInput, View } from 'react-native'
+import { Platform, type TextInput, View } from 'react-native'
+import { movesFocus } from './Feedback'
 import { cardLayout, editor, useTheme } from './theme'
 import { Button, s, T } from './ui'
+import { TextField } from './TextField'
 import type { Key } from './sandboxKeys'
 
 export type KeyboardRef = React.ComponentRef<typeof TextInput>
@@ -29,7 +31,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
     const releasing = useRef(false)
     React.useLayoutEffect(() => {
         active.current = true
-        if (Platform.OS === 'web') field.current?.focus()
+        if (movesFocus) field.current?.focus()
         return () => { active.current = false }
     }, [field])
     function key(event: Key) {
@@ -74,7 +76,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
         <View style={s.group}>
             <View style={[s.row, { flexWrap: 'wrap', gap: cardLayout.space }]}>
                 <View {...web as React.ComponentProps<typeof View>}>
-                    <TextInput ref={field} accessibilityLabel={label} placeholder="Keyboard"
+                    <TextField ref={field} accessibilityLabel={label} placeholder="Keyboard"
                         placeholderTextColor={c.sub} secureTextEntry autoCorrect={false}
                         autoComplete="off" textContentType="none" importantForAutofill="no"
                         spellCheck={false} autoCapitalize="none" submitBehavior="submit"

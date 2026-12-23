@@ -1,6 +1,5 @@
 import React from 'react'
 import {
-    Modal,
     SafeAreaView,
     Text,
     View,
@@ -12,6 +11,7 @@ import {
 import { useTheme, type TypeFace } from './theme'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
+import { Modal } from './Modal'
 import { replyBlocks } from './replyBlocks'
 import { s, T, Button, Icon } from './ui'
 import type { SkillMark } from './composerReferences'
@@ -33,7 +33,7 @@ export type ReplyBlock = {
 
 const styles = StyleSheet.create({
     heading: { fontWeight: '700', fontSize: 19, lineHeight: 26, letterSpacing: -0.3 },
-    code: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 21 },
+    code: { fontFamily: Platform.select({ ios: 'Menlo', windows: 'Consolas', default: 'monospace' }), fontSize: 14, lineHeight: 21 },
     snippet: { padding: 13, borderRadius: 12, gap: 5 },
     number: { minWidth: 19, textAlign: 'right', fontWeight: '600' },
     group: { gap: 10 },
@@ -167,7 +167,7 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                 {block.code?.preview ?? source}
             </Text>
             {open && (
-                <Modal onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
+                <Modal presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>
                             <Button title="Close full screen" icon="‹" press={close} />

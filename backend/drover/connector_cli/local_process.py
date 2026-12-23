@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from typing import Final
 
 OutputCallback = Callable[[str, str], Awaitable[None]]
+# Receives the process id of a command before it runs. On Windows the process is suspended, and
+# the callback lets it run. An OSError stops the command.
+StartedCallback = Callable[[int], None]
 
 _SECRET_NAME_PARTS: Final = (
     "TOKEN",
@@ -29,6 +32,8 @@ _WINDOWS_CREATION_FLAGS = (
     if sys.platform == "win32"
     else 0
 )
+_WINDOWS_SUSPENDED = 0x4
+_TASKKILL_SECONDS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,16 +70,22 @@ async def run_command(
     folder: str,
     timeout_seconds: float | None,
     output: OutputCallback,
+    started: StartedCallback | None = None,
 ) -> ProcessResult:
     if sys.platform == "win32":
         return await _run(
-            "powershell",
+            # The full path, so a program of that name elsewhere is never run instead.
+            os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"),
+                r"System32\WindowsPowerShell\v1.0\powershell.exe",
+            ),
             ["-NoProfile", "-NonInteractive", "-Command", command],
             folder,
             timeout_seconds,
             output,
+            started,
         )
-    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output)
+    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output, started)
 
 
 async def run(
@@ -94,8 +105,10 @@ async def _run(
     folder: str,
     timeout_seconds: float | None,
     output: OutputCallback,
+    started: StartedCallback | None = None,
 ) -> ProcessResult:
     windows = sys.platform == "win32"
+    held = windows and started is not None
     try:
         process = await asyncio.create_subprocess_exec(
             program,
@@ -106,10 +119,18 @@ async def _run(
             stderr=asyncio.subprocess.PIPE,
             env=_command_environment(),
             start_new_session=not windows,
-            creationflags=_WINDOWS_CREATION_FLAGS,
+            # Held until the callback has grouped it, so nothing it starts can be missed.
+            creationflags=_WINDOWS_CREATION_FLAGS | (_WINDOWS_SUSPENDED if held else 0),
         )
     except OSError as error:
         raise OSError(f"{program} could not be started on this computer: {error}") from error
+
+    if started is not None:
+        try:
+            started(process.pid)
+        except OSError:
+            await _kill_tree(process)
+            raise
 
     gate = asyncio.Lock()
 
@@ -184,13 +205,14 @@ async def _kill_tree(process: asyncio.subprocess.Process) -> None:
         taskkill = os.path.join(
             os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"
         )
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             await asyncio.to_thread(
                 subprocess.run,
                 [taskkill, "/F", "/T", "/PID", str(process.pid)],
                 check=False,
                 capture_output=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=_TASKKILL_SECONDS,
             )
         with contextlib.suppress(ProcessLookupError, OSError):
             if process.returncode is None:

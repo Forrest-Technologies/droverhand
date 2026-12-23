@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
+import { SafeAreaView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
+import { Modal } from './Modal'
 import { failure, type Bot, type Request } from './client'
 import type { BotNotifySetting } from './botNotifyHandlers'
 import { sizeWords } from './attachmentBounds'
