@@ -185,12 +185,12 @@ The proposed process prefers removal of unused code, then an allowed license whe
 
 ## Firebase Cloud Messaging (#1856)
 
-Opt-in Expo push adds `com.google.firebase:firebase-messaging` 26.0.3 (Apache-2.0). Its Maven dependency closure was read from the published POMs on 2026-12-19. Seven artifacts declare the Android Software Development Kit License (`https://developer.android.com/studio/terms.html`) instead of an allowlisted license:
+Opt-in Expo push adds `com.google.firebase:firebase-messaging` 26.0.3 (Apache-2.0). The initial review used the published POMs on 2026-12-19. The versions below follow the [resolved release classpath](../../client/android/audit/release-runtime-classpath.txt). Seven artifacts declare the Android Software Development Kit License (`https://developer.android.com/studio/terms.html`) instead of an allowlisted license:
 
 | Artifact | Version in the 26.0.3 closure |
 | --- | --- |
 | `com.google.android.gms:play-services-base` | 18.9.0 |
-| `com.google.android.gms:play-services-basement` | 18.9.0 |
+| `com.google.android.gms:play-services-basement` | 18.10.0 |
 | `com.google.android.gms:play-services-cloud-messaging` | 17.4.0 |
 | `com.google.android.gms:play-services-stats` | 17.0.2 |
 | `com.google.android.gms:play-services-tasks` | 18.4.1 |
