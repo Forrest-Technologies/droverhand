@@ -592,7 +592,12 @@ def program() -> list[str]:
 def home_folder() -> Path:
     if sys.platform == "win32":
         return Path(os.environ["LOCALAPPDATA"]) / "DroverHand" / "Companion"
-    return Path.home() / "Library/Application Support/DroverHand/Desktop"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/DroverHand/Desktop"
+    chosen = os.environ.get("XDG_CONFIG_HOME", "")
+    # The standard for this folder ignores a path that is not absolute.
+    config = Path(chosen) if os.path.isabs(chosen) else Path.home() / ".config"
+    return config / "droverhand" / "desktop"
 
 
 def watcher() -> IO[bytes] | None:
@@ -651,10 +656,11 @@ def main() -> None:
 
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
     tokens = AppTokenStore(send) if APP_PAIRING in sys.argv[2:] else None
-    # A command must not have the app's screen and keyboard permissions. The packaged program also
-    # stays beside it, see main.c.
-    packaged = sys.platform == "darwin" and program() == [sys.executable]
-    shell = (sys.executable, "--command", *POSIX_SHELL) if packaged else screen_shell()
+    # The packaged program also watches the commands, see main.c. On a Mac it runs them too, because a
+    # command must not have the app's screen and keyboard permissions.
+    packaged = program() == [sys.executable]
+    separated = packaged and sys.platform == "darwin"
+    shell = (sys.executable, "--command", *POSIX_SHELL) if separated else screen_shell()
     commands = Commands() if sys.platform == "win32" else Groups(watcher() if packaged else None)
     try:
         desktop = Desktop(home, send, version, commands, shell, tokens)

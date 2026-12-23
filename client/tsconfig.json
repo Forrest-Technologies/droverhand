@@ -14,5 +14,5 @@
     "types": ["react", "react-native"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["src/**/*.windows.ts", "src/**/*.windows.tsx"]
+  "exclude": ["src/**/*.windows.ts", "src/**/*.windows.tsx", "src/**/*.linux.ts", "src/**/*.linux.tsx"]
 }

@@ -61,6 +61,7 @@ import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
+import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
 import { ScreenNavigation } from './ScreenNavigation'
 import {
@@ -429,7 +430,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
-    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
+    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || linux || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c

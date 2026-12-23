@@ -1,0 +1,26 @@
+#!/bin/bash
+# Runs a command in a desktop session of its own. Usage: session.sh COMMAND...
+#
+# The session has a screen without a monitor, a window manager, a session bus with the accessibility
+# service, an unlocked keyring and an empty home folder. So the command cannot reach the windows,
+# sign-ins or settings of the person who starts it. README.md lists the packages it needs.
+set -euo pipefail
+
+if [ "${1:-}" != --inside ]; then
+  home=$(mktemp -d)
+  trap 'rm -rf "$home"' EXIT
+  mkdir -m 700 "$home/run"
+  # Nothing of the outer session goes in.
+  env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u DESKTOP_SESSION -u AT_SPI_BUS_ADDRESS \
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_CACHE_HOME="$home/.cache" \
+    XDG_STATE_HOME="$home/.local/state" XDG_RUNTIME_DIR="$home/run" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Generic GDK_BACKEND=x11 \
+    xvfb-run -a -s '-screen 0 1360x900x24 -nolisten tcp' dbus-run-session -- "$0" --inside "$@"
+  exit
+fi
+shift
+
+dbus-update-activation-environment --all
+printf sample | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+openbox >"$HOME/openbox.log" 2>&1 &
+gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+"$@"

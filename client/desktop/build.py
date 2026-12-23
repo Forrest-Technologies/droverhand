@@ -1,9 +1,9 @@
-"""Builds the desktop helper with its own Python for the Mac app.
+"""Builds the desktop helper with its own Python for the Mac and Linux apps.
 
 python3 build.py DESTINATION
 
-It needs the Xcode command line tools and network access. Every download is checked against a
-committed hash. Windows has its own build, in client/windows/desktop.
+It needs a C compiler, which is Xcode's on a Mac, and network access. Every download is checked
+against a committed hash. Windows has its own build, in client/windows/desktop.
 """
 from __future__ import annotations
 
@@ -24,14 +24,17 @@ PIN = json.loads((HERE / "python.json").read_text(encoding="utf8"))
 SOURCE = "https://github.com/astral-sh/python-build-standalone/releases/download"
 PROGRAM = "DroverHandDesktop"
 MINIMUM_MACOS = "14.0"
-MACHO_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
+CODE_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf",
+                                                 "7f454c46")}
+PYTHON_LIBRARY = {"Darwin": "libpython3.13.dylib", "Linux": "libpython3.13.so.1.0"}
 # Terminal screens and on-disk databases, each with a library of its own. The helper uses none.
 LEFT_OUT = (*UNUSED, "config-3.13-*", "pydoc_data", "curses", "_curses*", "readline*", "dbm", "_dbm*",
             "sqlite3", "_sqlite3*", "xx*", "_xx*")
 
 
 def system() -> str:
-    name = f"{platform.system().replace('Darwin', 'macos').lower()}-{platform.machine()}"
+    machine = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    name = f"{platform.system().replace('Darwin', 'macos').lower()}-{machine}"
     if name not in PIN["runtimes"]:
         raise SystemExit(f"There is no desktop helper for {name}.")
     return name
@@ -68,7 +71,7 @@ def is_code(path: Path) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
     with path.open("rb") as file:
-        return file.read(4) in MACHO_MAGIC
+        return file.read(4) in CODE_MAGIC
 
 
 def check_code(dest: Path, name: str) -> None:
@@ -81,11 +84,16 @@ def check_code(dest: Path, name: str) -> None:
 
 
 def compile_program(dest: Path, python: Path) -> None:
+    if platform.system() == "Linux":
+        compiler = [os.environ.get("CC", "cc")]
+        beside = "$ORIGIN"
+    else:
+        compiler = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", f"-mmacosx-version-min={MINIMUM_MACOS}"]
+        beside = "@executable_path"
     subprocess.run(
-        ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", f"-mmacosx-version-min={MINIMUM_MACOS}",
-         "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+        [*compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
          "-isystem", str(python / "include/python3.13"), str(HERE / "main.c"),
-         "-L", str(python / "lib"), "-lpython3.13", "-Wl,-rpath,@executable_path/python/lib",
+         "-L", str(python / "lib"), "-lpython3.13", f"-Wl,-rpath,{beside}/python/lib",
          "-o", str(dest / PROGRAM)],
         check=True,
     )
@@ -103,7 +111,7 @@ def build(dest: Path) -> None:
         shutil.copytree(
             python / "lib/python3.13", library / "python3.13", ignore=shutil.ignore_patterns(*LEFT_OUT)
         )
-        shutil.copy(python / "lib/libpython3.13.dylib", library)
+        shutil.copy(python / "lib" / PYTHON_LIBRARY[platform.system()], library)
         compile_program(dest, python)
         interpreter = [str(python / "bin/python3.13"), "-I", "-B"]
         subprocess.run([*interpreter, str(HERE / "package.py"), str(dest), PIN["runtimes"][name]["wheels"]], check=True)

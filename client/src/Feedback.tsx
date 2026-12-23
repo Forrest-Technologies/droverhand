@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, View } from 'react-native'
+import { linux } from './hostPlatform'
 import { feedback, useTheme } from './theme'
 import { Button, Problem, T, s } from './ui'
 
@@ -54,8 +55,8 @@ export function Disclosure({ title, children }: { title: string; children: React
     )
 }
 
-/** Browsers and Windows leave the keyboard nowhere when a focused control goes away. */
-export const movesFocus = Platform.OS === 'web' || Platform.OS === 'windows'
+/** Browsers, Windows and Linux leave the keyboard nowhere when a focused control goes away. */
+export const movesFocus = Platform.OS === 'web' || Platform.OS === 'windows' || linux
 
 // Restore focus only to a mounted control. Passive refreshes must not move it.
 export function focusControl(target: object | null) {

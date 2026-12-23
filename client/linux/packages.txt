@@ -1,0 +1,9 @@
+# What building and testing the Linux app needs on Ubuntu 24.04. README.md shows the command.
+build-essential ccache clang cmake ninja-build pkg-config
+libboost-dev libboost-regex-dev libcurl4-openssl-dev libdouble-conversion-dev libfmt-dev libgflags-dev
+libglib2.0-dev libgoogle-glog-dev libgtk-4-dev libicu-dev libpango1.0-dev libsecret-1-dev libsoup-3.0-dev libssl-dev
+# Packing
+desktop-file-utils dpkg-dev
+# The desktop session of the checks
+at-spi2-core dbus gir1.2-atspi-2.0 gnome-keyring imagemagick libgl1-mesa-dri libglib2.0-bin
+openbox python3-gi wmctrl xauth xdotool xvfb

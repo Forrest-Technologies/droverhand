@@ -69,6 +69,7 @@ import {
     type Decision,
 } from './conversationDecisions'
 import { composerKeys } from './composerKeys'
+import { linux } from './hostPlatform'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
 import {
@@ -913,8 +914,8 @@ export default function Chat({
         setOutgoing(draft)
         submitting.current = true
         show(emptyDraft)
-        // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
-        if (Platform.OS === 'windows') composer.current?.focus()
+        // Send can't be pressed again yet, and Windows and Linux would move focus to another control.
+        if (Platform.OS === 'windows' || linux) composer.current?.focus()
         try {
             const result = await ordered(key, async () => {
                 let accepted = false
