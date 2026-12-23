@@ -282,27 +282,39 @@ async def test_a_program_that_macos_says_nothing_about_is_ended(
 
 
 @only_macos
-async def test_a_process_id_that_is_no_child_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The program ended at once, and another one got its id before anyone looked."""
+@pytest.mark.parametrize("related", [False, True])
+async def test_a_program_that_got_the_process_id_before_the_first_look_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch, related: bool
+) -> None:
+    """The checked program ended at once. The next one can be another child of this process."""
     send = macos_spawn._Foundation.send
-    foreign = os.getppid()
+    other = await asyncio.create_subprocess_exec("/bin/sleep", "600")
 
     def reused(self: Any, target: Any, message: str, *arguments: Any, **named: Any) -> Any:
-        answer = send(self, target, message, *arguments, **named)
-        return foreign if message == "processIdentifier" else answer
+        if message != "processIdentifier":
+            return send(self, target, message, *arguments, **named)
+        # Only then its id is free.
+        send(self, target, "waitUntilExit", result=None)
+        return other.pid if related else os.getppid()
 
     ended: list[tuple[int, int]] = []
-    monkeypatch.setattr(macos_spawn._Foundation, "send", reused)
-    monkeypatch.setattr(os, "kill", lambda *arguments: ended.append(arguments))
-
-    with pytest.raises(NotPinnedError):
-        await start_checked("/usr/bin/true", [], {}, _code_hashes("/usr/bin/true"))
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(macos_spawn._Foundation, "send", reused)
+            patched.setattr(os, "kill", lambda *arguments: ended.append(arguments))
+            with pytest.raises(NotPinnedError):
+                await start_checked("/usr/bin/true", [], {}, _code_hashes("/usr/bin/true"))
+    finally:
+        other.kill()
+        await other.wait()
 
     assert not ended
 
 
 @only_macos
-async def test_a_late_end_does_not_reach_a_program_that_got_the_same_process_id() -> None:
+async def test_a_late_end_does_not_reach_a_program_that_got_the_same_process_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     process, _, writer = await start_checked("/bin/cat", [], {}, _code_hashes("/bin/cat"))
     other = await asyncio.create_subprocess_exec("/bin/sleep", "600")
     try:
@@ -312,6 +324,8 @@ async def test_a_late_end_does_not_reach_a_program_that_got_the_same_process_id(
             time.sleep(0.01)  # noqa: ASYNC251 - the loop must not hear of the end yet
         assert not _is_known(process.pid) and process.returncode is None
 
+        # Foundation can collect the process a moment before it says so.
+        monkeypatch.setattr(process, "_is_held", lambda: True)
         process.pid = other.pid
         process.kill()
 

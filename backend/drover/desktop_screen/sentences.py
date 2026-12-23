@@ -112,8 +112,8 @@ DRIVER_WRONG_FILE_SENTENCE: Final = (
     "and the file was removed. Try again to fetch it."
 )
 DRIVER_NOT_CONFIRMED_SENTENCE: Final = (
-    "macOS did not confirm that the screen driver it started is the one Drover expects, so the "
-    "driver was ended. Try again."
+    "Drover could not confirm the screen driver's identity, so screen sharing did not start. "
+    "Try again."
 )
 ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
 NO_TREE_AVAILABLE_SENTENCE: Final = (
