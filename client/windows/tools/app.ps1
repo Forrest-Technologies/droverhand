@@ -127,9 +127,11 @@ function Set-Width([int]$Width) {
 # A real pointer and a real keyboard, for what assistive software does not do.
 function Move-Mouse([double]$X, [double]$Y) {
     [Drover.Native]::SetCursorPos([int]$X, [int]$Y) | Out-Null
-    # Windows sends a move only when the mouse itself moves.
-    [Drover.Native]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
+    # Windows sends a move only when the mouse itself moves, and the first one only says that it came in.
+    foreach ($step in 1, -1, 1) {
+        [Drover.Native]::mouse_event(1, $step, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 50
+    }
 }
 
 function Push-Mouse([ValidateSet('left', 'right')][string]$Button = 'left') {

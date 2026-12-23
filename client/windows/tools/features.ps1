@@ -158,9 +158,12 @@ try {
         Press '*Sample Planner*computer.handover*' 'Button'
         Find 'Back to waiting' 'Button' | Out-Null
         Start-Sleep -Seconds 1
+        Push-Keys 0x09
+        Wait-For 'Tab to find a control' { (Find 'Back to waiting' 'Button').Current.HasKeyboardFocus } | Out-Null
         Push-Keys 0x1B
         Wait-Gone 'Back to waiting'
         Find 'Close runs' 'Button' | Out-Null
+        Start-Sleep -Seconds 1
         Push-Keys 0x1B
         Wait-Gone 'Close runs'
     }

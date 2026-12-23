@@ -30,10 +30,12 @@ export function MessageRow({ quiet, ...props }: Props) {
     const touch = React.useSyncExternalStore(subscribe, () => touched)
     return (
         <Shown.Provider value={!quiet || over || focused || touch}>
+            // A collapsed view is part of its parent, so it would never hear the mouse.
             <View
                 {...props}
+                collapsable={false}
                 {...{ onMouseEnter: () => point(true), onMouseLeave: () => point(false) }}
-                onPointerDownCapture={press}
+                onPointerDown={press}
                 onFocus={() => focus(true)}
                 onBlur={() => focus(false)}
             />

@@ -34,8 +34,8 @@ struct HostEvents {
     /** A held key, as HoldKeys takes them, and text typed or pasted while keys are held. */
     std::function<void(int key)> key;
     std::function<void(std::string text)> text;
-    /** Escape was pressed in a window of the app, and is about to arrive there. */
-    std::function<void()> escape;
+    /** Escape or Tab is about to arrive in a window of the app. Returns whether a lost focus was found again. */
+    std::function<bool()> refocus;
     /** The person opened a notification. The chat is empty when several chats sent one. */
     std::function<void(std::string chat)> notice;
 };

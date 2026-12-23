@@ -333,17 +333,19 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
         Shared().lastKey_ = message->time;
     }
     if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnHeldKey(*message)) message->message = WM_NULL;
-    if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE) {
+    if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN &&
+        (message->wParam == VK_ESCAPE || message->wParam == VK_TAB)) {
         // A question of Windows keeps its focus.
         wchar_t kind[16]{};
         GetClassNameW(GetAncestor(message->hwnd, GA_ROOT), kind, ARRAYSIZE(kind));
-        std::function<void()> escape;
+        std::function<bool()> refocus;
         {
             // Moving the focus can send this window messages, which take the lock too.
             const std::lock_guard lock(Shared().gate_);
-            escape = Shared().events_.escape;
+            refocus = Shared().events_.refocus;
         }
-        if (escape && std::wstring_view(kind) != L"#32770") escape();
+        // Tab has then done its work.
+        if (refocus && std::wstring_view(kind) != L"#32770" && refocus() && message->wParam == VK_TAB) message->message = WM_NULL;
     }
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
         GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {

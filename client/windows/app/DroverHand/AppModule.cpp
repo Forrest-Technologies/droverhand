@@ -90,11 +90,18 @@ void TakeKeyboard(const comp::RootComponentView &root) noexcept {
     }
 }
 
+/** Whether a control of this window has the focus. React Native can leave it with one that is gone. */
+bool HasFocus(const comp::RootComponentView &root) noexcept {
+    auto view = root.GetFocusedComponent();
+    while (view && view != root.as<rn::ComponentView>()) view = view.Parent();
+    return view != nullptr;
+}
+
 /** A dialog without a focus hears no key. It starts so, and is so again when its content changes. */
 void FocusContent(const comp::ComponentView &content) noexcept {
     const auto root = content.Root();
     if (!root) return;
-    if (root.GetFocusedComponent()) TakeKeyboard(root);
+    if (HasFocus(root)) TakeKeyboard(root);
     else content.TryFocus(Host::Shared().ByKeyboard() ? rn::FocusState::Keyboard : rn::FocusState::Pointer);
 }
 
@@ -198,10 +205,12 @@ struct AppModule {
             .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
             .key = [this](int key) { keyed(key); },
             .text = [this](std::string text) { typed(std::move(text)); },
-            .escape = [dialogs = dialogs_] {
-                if (dialogs->empty()) return;
+            .refocus = [dialogs = dialogs_] {
+                if (dialogs->empty()) return false;
                 const auto root = dialogs->back().content.Root();
-                if (root && !root.GetFocusedComponent()) FocusContent(dialogs->back().content);
+                if (!root || HasFocus(root)) return false;
+                FocusContent(dialogs->back().content);
+                return true;
             },
             .notice = [this](std::string chat) { noticeOpened(std::move(chat)); },
         });
