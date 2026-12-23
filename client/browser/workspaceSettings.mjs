@@ -94,6 +94,8 @@ async function check(page, origin, width, colorScheme) {
     await fit('Save on this device')
     assert.equal(await ink(), selected)
     await act('Discard')
+    await button('Discard').waitFor({ state: 'hidden' })
+    assert.ok(await button('Choose theme').evaluate(node => node === document.activeElement))
     assert.equal(await ink(), builtin)
     await alternate('Choose theme')
     await act(option)

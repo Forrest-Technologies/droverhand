@@ -28,7 +28,7 @@ async function checkCards(page, origin, width, colorScheme) {
     const alternate = name => width === 360 ? enabled(name).press('Space') : enabled(name).click()
     const history = page.getByTestId('chat-history')
     const fit = async label => {
-        await text(label).waitFor()
+        await history.getByText(label, { exact: true }).waitFor()
         assert.ok(await history.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
             [...node.querySelectorAll('[role=button],[role=switch]')].every(item => {
                 const box = item.getBoundingClientRect()

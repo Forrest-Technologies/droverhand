@@ -13,6 +13,7 @@ Each file here is the design for one group of roadmap issues. A spec is written 
 | [sign-in.md](sign-in.md) | #524, #860 |
 | [audit-log.md](audit-log.md) | #590 |
 | [conversation-display.md](conversation-display.md) | #862, #863, #594, #598, #600 |
+| [Workspace verification](quiet-workspace.md) | #1829 covers navigation and panes |
 | [model-picker.md](model-picker.md) | #1277, #1278 |
 | [agent-cards.md](agent-cards.md) | #905, #924, #880, #925, #926, #927, #928, #929, #930, #544; the slots of #207, #885, #158, #488, #490, #510 |
 | [pretty-display.md](pretty-display.md) | #783, #595, #565, #931, #932, #933, #934, #935, #936, #596 |

@@ -34,7 +34,7 @@ export function ThemeMiniature({ colors: c }: { colors: Colors }) {
                 }]}>
                     <Icon name="Plus" size={editor.inset} color={c.sub} />
                     <View style={s.fill} />
-                    <Icon name="Send" size={editor.compact} color={c.intent} />
+                    <Icon name="Send" size={editor.compact} color={c.ink} />
                 </View>
             </View>
         </Theme.Provider>

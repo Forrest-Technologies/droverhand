@@ -1,3 +1,4 @@
+import office from '../assets/front-office.json' with { type: 'json' }
 import day from '../assets/daybreak.json' with { type: 'json' }
 import { themeFileOf } from './themeFile.ts'
 import { choiceFromTheme } from './themeTokens.ts'
@@ -6,12 +7,16 @@ import type { Choice } from './themeTypes.ts'
 const checked = themeFileOf(day)
 if (!checked) throw new Error('Daybreak failed the theme gates.')
 const daybreak = checked
+const defaultFile = themeFileOf(office)
+if (!defaultFile) throw new Error('Front Office failed the theme gates.')
+const frontOffice = defaultFile
+export const defaultThemeId = frontOffice.id
 
 type ThemeColor = Record<string, string>
 
 /** The built-in catalog the startup screen asks for before a space is chosen. */
 export function builtinThemes(): Choice[] {
-    return [choiceFromTheme(daybreak)]
+    return [choiceFromTheme(daybreak), choiceFromTheme(frontOffice)]
 }
 
 export function builtinTheme() {

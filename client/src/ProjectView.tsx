@@ -1,3 +1,4 @@
+import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FlatList, ScrollView, StyleSheet, View } from 'react-native'
@@ -293,7 +294,7 @@ export default function ProjectView({
                     <Button title="Refresh project" icon="↻" press={() => reload((v) => v + 1)} />
                 )}
             </View>
-            <View style={[s.fill, { width: '100%', maxWidth: 746, alignSelf: 'center' }]}>
+            <View style={[s.fill, s.workspace]}>
                 {feedback}
                 {removal && (
                     <Confirmation
@@ -406,23 +407,20 @@ export default function ProjectView({
                         ListEmptyComponent={<T>No active bots are available.</T>}
                     />
                 ) : (
-                    <>
-                        <View style={[s.row, { paddingHorizontal: 12, gap: 4 }]}>
-                            {(['Chats', 'Files', 'Details'] as const).map((t) => (
-                                <Button
-                                    title={t}
-                                    active={tab === t}
-                                    key={t}
-                                    disabled={busy}
-                                    style={{ flex: 1, paddingHorizontal: 4 }}
-                                    press={() => {
-                                        report('')
-                                        if (ready) setError('')
-                                        select(t)
-                                    }}
-                                />
-                            ))}
-                        </View>
+                    <SectionPane tabs={(['Chats', 'Files', 'Details'] as const).map((t) => (
+                            <Button
+                                title={t}
+                                active={tab === t}
+                                key={t}
+                                disabled={busy}
+                                style={{ flexGrow: 1 }}
+                                press={() => {
+                                    report('')
+                                    if (ready) setError('')
+                                    select(t)
+                                }}
+                            />
+                        ))}>
                         {!ready ? null : tab === 'Chats' ? (
                             <FlatList
                                 data={threads}
@@ -430,7 +428,8 @@ export default function ProjectView({
                                 keyExtractor={(t) => t.id}
                                 ListHeaderComponent={
                                     error ? undefined : available.length ? (
-                                        <Button title="New chat" disabled={loading} primary press={() => setAdding(true)} />
+                                        <Button title="New chat" mark="Plus" style={s.listAction}
+                                            disabled={loading} primary press={() => setAdding(true)} />
                                     ) : (
                                         <View style={s.group}>
                                             <T kind="name">No active bots for new chats</T>
@@ -477,6 +476,7 @@ export default function ProjectView({
                                             <T kind="sub">Files here are shared in this project.</T>
                                             <Button
                                                 title="Upload file"
+                                                style={s.listAction}
                                                 primary
                                                 disabled={busy || loading}
                                                 press={upload}
@@ -519,7 +519,8 @@ export default function ProjectView({
                         ) : (
                             <ScrollView contentContainerStyle={s.inset}>
                                 {manage && (
-                                    <Button title="Edit project" disabled={loading} primary press={() => edit(item)} />
+                                    <Button title="Edit project" style={s.listAction}
+                                        disabled={loading} primary press={() => edit(item)} />
                                 )}
                                 {!!item.description && <T select>{item.description}</T>}
                                 <T kind="name">Shared instructions</T>
@@ -537,7 +538,7 @@ export default function ProjectView({
                                 {manage && removeButton()}
                             </ScrollView>
                         )}
-                    </>
+                    </SectionPane>
                 )}
             </View>
         </View>
