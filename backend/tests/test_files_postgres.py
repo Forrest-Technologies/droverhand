@@ -17,6 +17,8 @@ from drover.app import create_app
 from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.files.preview import sanitize_html
+from drover.files.service import FileCleanupError
+from drover.files.storage import LocalFiles
 
 
 async def _client(
@@ -274,3 +276,61 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         assert (
             await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
         )
+
+
+async def test_a_removed_projects_files_are_all_deleted_and_a_repeat_finishes_the_rest(
+    tmp_path: Path,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, member, space, _ = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    settings = FileSettings(tmp_path / "stored")
+    app = create_app(app_pool, tickets, file_settings=settings)
+    async with (
+        await _client(app, tickets, owner) as client,
+        await _client(app, tickets, member) as member_client,
+    ):
+        made = await client.post(
+            f"/api/spaces/{space}/projects",
+            json={"name": "Many files", "description": "", "instructions": "", "botIds": []},
+        )
+        path = f"/api/spaces/{space}/projects/{made.json()['id']}"
+        added = await client.post(f"{path}/files?name=first.txt", content=b"kept")
+        first = UUID(added.json()["file"]["id"])
+        # One claim takes 100 files, so a project of 151 needs a second one.
+        folder = settings.root / space.hex
+        others = [uuid4() for _ in range(150)]
+        for other in others:
+            (folder / other.hex).write_bytes(b"kept")
+        async with database.transaction():
+            # The rows are copies, so the triggers that check who adds a file stay out of it.
+            await database.execute("SET LOCAL session_replication_role=replica")
+            await database.execute(
+                """INSERT INTO files
+                   SELECT (jsonb_populate_record(f, jsonb_build_object('id',other,
+                     'storage_key',replace(f.storage_key,replace(f.id::text,'-',''),
+                                           replace(other::text,'-',''))))).*
+                     FROM files f, unnest($2::uuid[]) other WHERE f.id=$1""",
+                first,
+                others,
+            )
+        stuck = folder / first.hex
+        delete = LocalFiles.delete
+
+        def refuse_one(store: LocalFiles, owner_space: UUID, key: str) -> None:
+            if stuck.name in key:
+                raise OSError("The disk refused.")
+            delete(store, owner_space, key)
+
+        monkeypatch.setattr(LocalFiles, "delete", refuse_one)
+        with pytest.raises(FileCleanupError):
+            await client.delete(path)
+        assert [file.name for file in folder.iterdir()] == [stuck.name]
+        monkeypatch.setattr(LocalFiles, "delete", delete)
+        assert (await member_client.delete(path)).status_code == 403
+        assert stuck.is_file()
+        assert (await client.delete(path)).status_code == 404
+        assert not list(folder.iterdir())
+        assert await database.fetchval("SELECT count(*) FROM pending_file_deletions") == 0

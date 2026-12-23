@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import time
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 from uuid import UUID, uuid4
@@ -39,7 +40,13 @@ from drover.sandboxes.protocol import (
     TerminalSize,
 )
 from drover.sandboxes.runtime import SandboxRefusal
-from drover.sandboxes.terminals import SandboxTerminals, TokenScrubber, reset_terminals
+from drover.sandboxes.terminals import (
+    _LIVE,
+    _QUEUE,
+    SandboxTerminals,
+    TokenScrubber,
+    reset_terminals,
+)
 from drover.vault import Vault
 
 _STATUS_TERMINAL = "terminal"
@@ -831,3 +838,45 @@ async def _until(changed: asyncio.Event, predicate: Any) -> None:
             if predicate():
                 return
             await changed.wait()
+
+
+async def test_a_reader_that_falls_behind_is_let_go_and_the_terminal_carries_on(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    provider = TerminalProvider()
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        opened = await client.post(path, json={"columns": 80, "rows": 24})
+        assert opened.status_code == 201, opened.text
+        [live] = _LIVE.values()
+        [shell] = provider.shells.values()
+        # Keeping the sandbox alive waits for the database, and the lines would pile up behind it.
+        live.last_keep = time.monotonic()
+        terminals = SandboxTerminals(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+        slow = terminals.subscribe(live)
+        while (await anext(slow)).kind != "ready":
+            pass
+
+        async def read_to_the_mark() -> bytes:
+            read = b""
+            async for event in terminals.subscribe(live):
+                read += event.data if event.kind == "data" else b""
+                if read.endswith(b"mark"):
+                    break
+            return read
+
+        quick = asyncio.create_task(read_to_the_mark())
+        for number in range(_QUEUE + 1):
+            await shell.output.put(f"line {number}\n".encode())
+            await asyncio.sleep(0)
+        await shell.output.put(b"mark")
+        async with asyncio.timeout(10):
+            assert f"line {_QUEUE}\nmark".encode() in await quick
+            behind = [event async for event in slow]
+        assert len(behind) == _QUEUE - 1
+        assert behind[0].data == b"line 1\n"
+        assert len((await client.get(path)).json()) == 1

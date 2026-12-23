@@ -16,6 +16,7 @@ from drover.accounts.credentials import Tickets
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.files import FileSettings
+from drover.files.preview import sanitize_html
 
 _HTML = b"<html><body><script>alert(1)</script><p>safe</p></body></html>"
 _DOWNLOAD_POLICY = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
@@ -290,3 +291,12 @@ async def test_native_preview_http_refusals_use_the_frozen_integer_contract(
                 "diagram": None,
                 "refusal": refusal,
             }
+
+
+def test_an_element_with_no_end_hides_only_itself() -> None:
+    shown = sanitize_html(
+        "<p>one</p><embed src='x'><p>two</p><svg/><p>three</p><math /><p>four</p>"
+        "<svg><text>hidden</text></svg><p>five</p>"
+    )
+    assert shown == "<p>one</p><p>two</p><p>three</p><p>four</p><p>five</p>"
+    assert "<script" not in sanitize_html("<svg/><script>alert(1)</script><embed><script>x")

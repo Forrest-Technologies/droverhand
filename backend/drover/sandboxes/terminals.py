@@ -412,6 +412,8 @@ class SandboxTerminals:
         for queue in stale:
             if queue in live.listeners:
                 live.listeners.remove(queue)
+            # The reader is behind by a full queue: its oldest item makes way for the end.
+            queue.get_nowait()
             queue.put_nowait(None)
 
     async def _finish(self, live: _Live, exit_code: int | None) -> None:

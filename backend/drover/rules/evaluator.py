@@ -230,6 +230,8 @@ def _within(condition: RuleCondition, now: datetime | None) -> bool:
         local = (now or datetime.now(UTC)).astimezone(zone)
         start = time.fromisoformat(condition.from_ or "")
         end = time.fromisoformat(condition.to or "")
+        if start.tzinfo or end.tzinfo:
+            raise ValueError
     except (ValueError, ZoneInfoNotFoundError):
         return True
     weekday = local.strftime("%A").lower()

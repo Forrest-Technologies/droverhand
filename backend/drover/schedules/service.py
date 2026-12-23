@@ -837,7 +837,8 @@ class Schedules:
             )
             await db.execute(
                 """UPDATE bot_schedules SET cron=$2,time_zone=$3,prompt=$4,thread_mode=$5,enabled=$6,
-                   next_run_at=$7,event_filter=$8::jsonb,max_calls_per_day=$9 WHERE id=$1""",
+                   next_run_at=$7,event_filter=$8::jsonb,max_calls_per_day=$9,failed_attempts=0
+                   WHERE id=$1""",
                 schedule_id,
                 (body.cron or "").strip() if trigger == "time" else "",
                 (body.timeZone or "").strip() if trigger == "time" else "",
@@ -1440,7 +1441,9 @@ async def _queue(
     message_id, run_id = uuid7(), uuid7()
     parts: list[dict[str, str]] = [{"type": "text", "text": schedule["prompt"]}]
     if call_body is not None:
-        parts.append({"type": "call_body", "text": call_body.decode("utf-8", "replace")})
+        # A body is any bytes, and PostgreSQL text holds no NUL.
+        text = call_body.decode("utf-8", "replace").replace("\0", "\ufffd")
+        parts.append({"type": "call_body", "text": text})
     position = (
         None
         if active

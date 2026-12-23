@@ -6,6 +6,7 @@ import posixpath
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Literal
 from uuid import UUID
 
@@ -20,7 +21,7 @@ from drover.connectors.contracts import (
 )
 from drover.connectors.pictures import receive_picture
 from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, storable
 from drover.data.wakes import JOB_CHANNEL
 from drover.decisions.client import KINDS
 from drover.http import Problem
@@ -57,6 +58,17 @@ _KINDS = frozenset(
     }
 )
 _SCREEN_KINDS = frozenset(kind for kind in _KINDS if kind.startswith("screen_"))
+# Jobs that change nothing, so one whose claim ran out may be handed out again.
+_READ_KINDS = frozenset(
+    {
+        "read_file",
+        "list_files",
+        "screen_windows",
+        "screen_look",
+        "screen_clipboard_read",
+        "screen_notifications",
+    }
+)
 _BROWSER_PILOT_STEPS = frozenset({"click", "type", "key", "scroll", "wait"})
 
 
@@ -211,6 +223,8 @@ class ConnectorBroker:
         self._wakes = pool.job_wakes
         self._outputs: dict[UUID, list[tuple[str, str]]] = defaultdict(list)
         self._output_bytes: dict[UUID, int] = defaultdict(int)
+        # When the claim each buffer belongs to runs out, unless a heartbeat renews it.
+        self._output_until: dict[UUID, float] = {}
         self._truncated: set[UUID] = set()
         self._output_total_bytes = 0
         self._output_total_entries = 0
@@ -293,7 +307,7 @@ class ConnectorBroker:
                 connector_id,
                 tool_call_id,
                 kind,
-                encoded.replace("\\u0000", "\\ufffd"),
+                storable(encoded),
                 unattended,
                 shared,
             )
@@ -373,6 +387,8 @@ class ConnectorBroker:
             )
             await self._touch(work.connection, identity.connector_id, now)
             await work.commit()
+        if job_id in self._output_until:
+            self._output_until[job_id] = monotonic() + LEASE.total_seconds()
         return False
 
     async def output(
@@ -389,6 +405,12 @@ class ConnectorBroker:
         await self._require_active(identity, job_id, request.claimId)
         if not request.text:
             return
+        now = monotonic()
+        # A computer that vanished never ends its job here, and its output would count
+        # against every other job's room for as long as the server runs.
+        for lapsed in [job for job, until in self._output_until.items() if until <= now]:
+            self._clear_output(lapsed)
+        self._output_until[job_id] = now + LEASE.total_seconds()
         encoded_size = len(request.text.encode())
         size = self._output_bytes[job_id] + encoded_size
         entries = len(self._outputs[job_id])
@@ -439,7 +461,7 @@ class ConnectorBroker:
             await work.connection.execute(
                 """UPDATE connector_jobs SET status='done',result=$1::jsonb,lease_expires_at=NULL
                      WHERE id=$2""",
-                json.dumps(stored, ensure_ascii=False).replace("\\u0000", "\\ufffd"),
+                storable(json.dumps(stored, ensure_ascii=False)),
                 job_id,
             )
             await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
@@ -463,9 +485,17 @@ class ConnectorBroker:
         job_id: UUID,
         *,
         timeout_seconds: float = 90.0,
+        running_seconds: float = 0.0,
     ) -> JobResult | None:
+        """The job's result, or none after ``timeout_seconds``.
+
+        A computer that took the job has ``running_seconds`` from then, if that is longer, for
+        as long as it holds the job.
+        """
         async with self._wakes.listen(job_id, remote=timeout_seconds > 0) as wake:
-            return await self._poll_result(space_id, user_id, job_id, timeout_seconds, wake)
+            return await self._poll_result(
+                space_id, user_id, job_id, timeout_seconds, running_seconds, wake
+            )
 
     async def _poll_result(
         self,
@@ -473,10 +503,11 @@ class ConnectorBroker:
         user_id: UUID,
         job_id: UUID,
         timeout_seconds: float,
+        running_seconds: float,
         wake: asyncio.Event,
     ) -> JobResult | None:
         try:
-            deadline = asyncio.get_running_loop().time() + max(timeout_seconds, 0)
+            deadline, running_until = monotonic() + max(timeout_seconds, 0), 0.0
             while True:
                 wake.clear()
                 async with self._scope(space_id, user_id).begin() as work:
@@ -487,9 +518,11 @@ class ConnectorBroker:
                                DELETE FROM connector_jobs WHERE id=$1 AND status='done'
                                RETURNING status,tool_call_id,result::text AS result
                            )
-                           SELECT status,tool_call_id,result FROM consumed
+                           SELECT status,tool_call_id,result,false AS held FROM consumed
                            UNION ALL
-                           SELECT status,tool_call_id,NULL::text FROM connector_jobs
+                           SELECT status,tool_call_id,NULL::text,
+                                  status='claimed' AND lease_expires_at>now()
+                             FROM connector_jobs
                             WHERE id=$1 AND status<>'done'""",
                         job_id,
                     )
@@ -517,7 +550,9 @@ class ConnectorBroker:
                     )
                 if row is None:
                     return None
-                remaining = deadline - asyncio.get_running_loop().time()
+                now = monotonic()
+                running_until = running_until or (now + running_seconds if row["held"] else 0.0)
+                remaining = (max(deadline, running_until) if row["held"] else deadline) - now
                 if remaining <= 0:
                     async with self._scope(space_id, user_id).begin() as work:
                         await work.connection.execute(
@@ -548,6 +583,7 @@ class ConnectorBroker:
     def _clear_output(self, job_id: UUID) -> None:
         output = self._outputs.pop(job_id, ())
         size = self._output_bytes.pop(job_id, 0)
+        self._output_until.pop(job_id, None)
         self._truncated.discard(job_id)
         self._output_total_bytes = max(0, self._output_total_bytes - size)
         self._output_total_entries = max(0, self._output_total_entries - len(output))
@@ -579,19 +615,13 @@ class ConnectorBroker:
                 )
                 if candidate is None:
                     break
-                # An expired claim does not establish that input was never delivered.
-                # A second peer must not repeat a click, typing or a partial queue.
-                expired_input = candidate["status"] == "claimed" and candidate["kind"] in {
-                    "browser",
-                    "screen_click",
-                    "screen_type",
-                    "screen_key",
-                    "screen_scroll",
-                    "screen_open",
-                    "screen_clipboard_write",
-                }
+                # An expired claim does not establish that the job was never done. A second peer
+                # must not repeat a command, a written file, a click or a partial queue.
+                may_have_acted = (
+                    candidate["status"] == "claimed" and candidate["kind"] not in _READ_KINDS
+                )
                 if (
-                    expired_input
+                    may_have_acted
                     or not self._allowed(candidate["kind"])
                     or not connector_job_allowed(connector, candidate)
                     or not await self._authorized(

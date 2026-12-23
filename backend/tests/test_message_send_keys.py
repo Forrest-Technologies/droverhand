@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Identity, Tickets
@@ -330,3 +331,52 @@ async def test_another_user_or_space_cannot_reuse_or_read_a_send_key(
         )
         assert stolen.status_code == 404
         assert "Elsewhere" not in stolen.text
+
+
+async def test_text_the_database_cannot_hold_is_refused_and_stores_nothing(
+    database: asyncpg.Connection, app_pool: DatabasePool, tmp_path: Path
+) -> None:
+    client, _account, space, bot, path = await _ready(database, app_pool, tmp_path)
+    try:
+        for refused in (
+            await client.post(path, json={"text": "Hel\x00lo"}),
+            await client.post(
+                f"/api/spaces/{space}/bots/{bot}/threads", json={"title": "Sam\x00ple"}
+            ),
+        ):
+            assert refused.status_code == 400, refused.text
+            assert refused.headers["content-type"] == "application/problem+json"
+        assert await database.fetchval("SELECT count(*) FROM messages") == 0
+        assert (await client.post(path, json={"text": "Hello"})).status_code == 202
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+async def test_a_conversation_opened_with_a_file_alone_is_named_by_its_first_words(
+    database: asyncpg.Connection, app_pool: DatabasePool, tmp_path: Path, keyed: bool
+) -> None:
+    client, _account, space, bot, _path = await _ready(database, app_pool, tmp_path)
+    try:
+        thread = (await client.post(f"/api/spaces/{space}/bots/{bot}/threads", json={})).json()
+        path = f"/api/spaces/{space}/threads/{thread['id']}/messages"
+        uploaded = await client.post(
+            f"/api/spaces/{space}/threads/{thread['id']}/files?name=notes.txt", content=b"Notes"
+        )
+        assert uploaded.status_code == 201, uploaded.text
+
+        async def send(body: dict[str, object]) -> str | None:
+            headers = {"Idempotency-Key": str(uuid4())} if keyed else {}
+            sent = await client.post(path, json=body, headers=headers)
+            assert sent.status_code == 202, sent.text
+            await database.execute("UPDATE runs SET status='completed',finished_at=now()")
+            title: str | None = await database.fetchval(
+                "SELECT title FROM threads WHERE id=$1", UUID(thread["id"])
+            )
+            return title
+
+        assert await send({"text": "", "fileIds": [uploaded.json()["id"]]}) is None
+        assert await send({"text": "Read my notes"}) == "Read my notes"
+        assert await send({"text": "And again"}) == "Read my notes"
+    finally:
+        await client.aclose()

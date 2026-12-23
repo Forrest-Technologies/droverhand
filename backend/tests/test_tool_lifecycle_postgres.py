@@ -11,10 +11,11 @@ from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 from test_mcp_postgres import _seed_execution
 from test_run_stream import Seed, Timers, events, scripted, seed_runs
 
-from drover.agents import ToolCallRequest
+from drover.agents import ToolCallRequest, ToolOutcome
 from drover.agents.events import AgentEvent, RunFinished
 from drover.agents.governance import JsonValue
 from drover.catalog import seed_tools
@@ -289,3 +290,35 @@ async def test_a_governed_call_is_requested_and_kept_without_the_runs_secrets(
     assert all(
         isinstance(done["durationMs"], int) and done["durationMs"] >= 0 for done in completed
     )
+
+
+async def test_a_result_with_a_nul_is_kept_and_handed_over_as_it_is_stored(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed_execution(database, Vault([b"t" * 32]))
+    claim = Claim(
+        seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user
+    )
+    async with claim.begin(app_pool) as work:
+        await seed_tools(work, seed.space)
+        await work.connection.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+            SELECT space_id,$1,id,'allow','current' FROM tools WHERE name='time.now'""",
+            seed.bot,
+        )
+        await work.commit()
+    monkeypatch.setattr(
+        "drover.worker.tools.read_time",
+        lambda _: ToolOutcome({"text": "one\0two", "path": "C:\\u0000"}),
+    )
+    governor = Governor(app_pool, claim)
+    [clock] = [tool for tool in (await governor.prepare())[0] if tool.name == "time_now"]
+    answer = await governor.invoke(
+        ToolCallRequest(str(seed.run), "clock", clock.tool_id, "time_now", {}, False)
+    )
+    kept = {"text": "one\ufffdtwo", "path": "C:\\u0000"}
+    assert answer.result == kept
+    row = await database.fetchrow(
+        "SELECT status,result FROM tool_calls WHERE run_id=$1 AND model_call_id='clock'", seed.run
+    )
+    assert row is not None and row["status"] == "completed" and json.loads(row["result"]) == kept

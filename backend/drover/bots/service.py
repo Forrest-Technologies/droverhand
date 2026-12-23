@@ -530,6 +530,12 @@ class Bots:
     async def move(
         self, access: Access, bot_id: UUID, new_parent_id: UUID | None
     ) -> BotDetail | None:
+        if not await self._move(access, bot_id, new_parent_id):
+            return None
+        return await self.detail(access, bot_id)
+
+    async def _move(self, access: Access, bot_id: UUID, new_parent_id: UUID | None) -> bool:
+        """Whether the space has the bot, which is then beneath the asked parent."""
         async with self._scope(access).begin() as work:
             settings = _json(
                 await work.connection.fetchval(
@@ -542,10 +548,10 @@ class Bots:
             )
             if bot is None:
                 await work.commit()
-                return None
+                return False
             if bot["parent_bot_id"] == new_parent_id:
                 await work.commit()
-                return await self.detail(access, bot_id)
+                return True
             parent = None
             if new_parent_id is not None:
                 if new_parent_id == bot_id or await work.connection.fetchval(
@@ -619,7 +625,7 @@ class Bots:
             await self._constrain_grants(work.connection, bot_id, effective_before)
             await self._audit(work.connection, access, "bot.moved", bot_id)
             await work.commit()
-        return await self.detail(access, bot_id)
+        return True
 
     async def remove(
         self, access: Access, bot_id: UUID, beneath: Literal["remove", "keep"] | None

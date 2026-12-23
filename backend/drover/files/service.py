@@ -892,40 +892,46 @@ async def cleanup_pending_project_files(
     """Claim and remove staged project bytes after the deleting transaction commits."""
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     store = LocalFiles(settings.root)
-    async with scope.begin() as work:
-        rows = await work.connection.fetch(
-            """UPDATE pending_file_deletions SET cleanup_claim_until=now()+interval '5 minutes'
-               WHERE id IN (
-                   SELECT id FROM pending_file_deletions
-                   WHERE ($1::uuid IS NULL OR project_id=$1)
-                     AND (cleanup_claim_until IS NULL OR cleanup_claim_until<=now())
-                   ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 100)
-               RETURNING id,storage_key""",
-            project_id,
-        )
-        await work.commit()
-    failed = False
     removed = 0
-    for row in rows:
-        try:
-            await asyncio.wait_for(
-                asyncio.to_thread(store.delete, space_id, row["storage_key"]), timeout=15
+    refused: list[UUID] = []
+    while True:
+        async with scope.begin() as work:
+            rows = await work.connection.fetch(
+                """UPDATE pending_file_deletions SET cleanup_claim_until=now()+interval '5 minutes'
+                   WHERE id IN (
+                       SELECT id FROM pending_file_deletions
+                       WHERE ($1::uuid IS NULL OR project_id=$1) AND id<>ALL($2::uuid[])
+                         AND (cleanup_claim_until IS NULL OR cleanup_claim_until<=now())
+                       ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 100)
+                   RETURNING id,storage_key""",
+                project_id,
+                refused,
             )
-            async with scope.begin() as work:
-                await work.connection.execute(
-                    "DELETE FROM pending_file_deletions WHERE id=$1", row["id"]
+            await work.commit()
+        if not rows:
+            break
+        deleted: list[UUID] = []
+        for row in rows:
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(store.delete, space_id, row["storage_key"]), timeout=15
                 )
-                await work.commit()
-            removed += 1
-        except (OSError, TimeoutError, UnsafeStorageError):
-            failed = True
-            async with scope.begin() as work:
-                await work.connection.execute(
-                    """UPDATE pending_file_deletions SET cleanup_claim_until=NULL
-                       WHERE id=$1""",
-                    row["id"],
-                )
-                await work.commit()
-    if failed:
+                deleted.append(row["id"])
+            except (OSError, TimeoutError, UnsafeStorageError):
+                refused.append(row["id"])
+        async with scope.begin() as work:
+            await work.connection.execute(
+                "DELETE FROM pending_file_deletions WHERE id=ANY($1::uuid[])", deleted
+            )
+            await work.commit()
+        removed += len(deleted)
+    if refused:
+        async with scope.begin() as work:
+            await work.connection.execute(
+                """UPDATE pending_file_deletions SET cleanup_claim_until=NULL
+                   WHERE id=ANY($1::uuid[])""",
+                refused,
+            )
+            await work.commit()
         raise FileCleanupError("Stored bytes for a removed project file could not be deleted.")
     return removed

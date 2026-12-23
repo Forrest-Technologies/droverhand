@@ -341,6 +341,7 @@ async def test_duplicate_move_and_remove_preserve_tree_invariants(
     assert moved is not None
     assert moved.parentBotId is None
     assert moved.depth == 0
+    assert await bots.move(access, child.id, None) == moved
 
     kept = await bots.create(
         access,

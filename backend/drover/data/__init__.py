@@ -1,5 +1,6 @@
 """PostgreSQL access with fail-closed tenant transactions."""
 
+from drover.data.jsonb import storable
 from drover.data.migrations import (
     MigrationState,
     MigrationVerdict,
@@ -37,5 +38,6 @@ __all__ = [
     "migration_readiness_problem",
     "read_migration_state",
     "require_safe_runtime_role",
+    "storable",
     "tenant_scope_is_open",
 ]

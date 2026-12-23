@@ -796,7 +796,8 @@ class Threads:
                 if request_key is None:
                     await db.execute(
                         """UPDATE threads SET last_activity_at=clock_timestamp(),
-                        title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
+                        title=CASE WHEN is_main OR $2 THEN title
+                          ELSE coalesce(nullif(title,''),nullif($3,'')) END WHERE id=$1""",
                         thread,
                         bool(active),
                         text.strip()[:80],
@@ -805,7 +806,8 @@ class Threads:
                     await db.execute(
                         """WITH touched AS (
                                UPDATE threads SET last_activity_at=clock_timestamp(),
-                               title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END
+                               title=CASE WHEN is_main OR $2 THEN title
+                                 ELSE coalesce(nullif(title,''),nullif($3,'')) END
                                WHERE id=$1 RETURNING id)
                            INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
                            payload_hash,message_id,run_id)

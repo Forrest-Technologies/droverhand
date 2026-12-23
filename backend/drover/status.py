@@ -5,6 +5,8 @@ The one live question is the sandbox provider's readiness, answered from its 30-
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -22,11 +24,13 @@ from drover.data import (
     inspect_database_role,
     read_migration_state,
 )
+from drover.data.wakes import RECONNECT_SECONDS, gone
 from drover.http import Problem
 from drover.policy import Policy
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 
 CHANNEL = "drover_scheduler_pass"
+_LOG = logging.getLogger(__name__)
 
 
 class SchedulerStatus:
@@ -42,6 +46,33 @@ class SchedulerStatus:
     ) -> None:
         if channel == CHANNEL and payload == "ok":
             self.last = datetime.now(UTC)
+
+    async def listen(self, pool: DatabasePool) -> None:
+        """Hear of every scheduler pass until cancelled, on a new connection when one drops."""
+        while True:
+            dropped = asyncio.Event()
+
+            def ended(connection: object, dropped: asyncio.Event = dropped) -> None:
+                del connection
+                dropped.set()
+
+            try:
+                async with pool.acquire() as connection:
+                    connection.add_termination_listener(ended)
+                    await connection.add_listener(CHANNEL, self.receive)
+                    try:
+                        await dropped.wait()
+                    finally:
+                        if not gone(connection):
+                            connection.remove_termination_listener(ended)
+                            await connection.remove_listener(CHANNEL, self.receive)
+                _LOG.warning("The scheduler status connection dropped; reconnecting")
+            except Exception as error:  # noqa: BLE001 - the listener reconnects after any failure.
+                _LOG.warning(
+                    "Listening for scheduler passes failed (%s); reconnecting",
+                    type(error).__name__,
+                )
+            await asyncio.sleep(RECONNECT_SECONDS)
 
 
 def _row(

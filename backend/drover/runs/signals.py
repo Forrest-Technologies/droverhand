@@ -23,6 +23,8 @@ SIGNAL_KINDS = frozenset(
     {"thread.changed", "message.changed", "run.finished", "approval.waiting", "thread.seen"}
 )
 
+# A database host that answers nothing would hold the lock, and every reader that leaves, for longer.
+_ATTEMPT_SECONDS = 10.0
 _LOG = logging.getLogger(__name__)
 
 
@@ -159,7 +161,7 @@ class Notifications:
     async def _listen_again(self) -> None:
         while True:
             try:
-                async with self._lock:
+                async with self._lock, asyncio.timeout(_ATTEMPT_SECONDS):
                     # A failed attempt, this one's or a new reader's, leaves no connection.
                     if self._readers and (self._connection is None or gone(self._connection)):
                         await self._start()

@@ -12,6 +12,7 @@ from drover.files.inspection import _OFFICE_TYPES
 _FORMATS = {mime: suffix[1:] for suffix, mime in _OFFICE_TYPES.items()}
 _FORMATS["application/pdf"] = "pdf"
 _READERS = asyncio.Semaphore(2)
+_READ_SECONDS = 7
 _DAMAGED = "it is damaged, or not the kind of file its name says"
 _EXPANDED = "it unpacks to more than the server will read"
 _MAX_IMAGES = 20
@@ -124,7 +125,7 @@ async def extract(
     limit = min(max_bytes, 64 << 20)
     image_limit = min(_MAX_IMAGES, max(0, max_images)) if kind == "pdf" else 0
     try:
-        async with asyncio.timeout(7), _READERS:
+        async with _READERS, asyncio.timeout(_READ_SECONDS):
             content = await asyncio.to_thread(_load, path, limit)
             if len(content) > limit:
                 return Reading(reason=_EXPANDED)

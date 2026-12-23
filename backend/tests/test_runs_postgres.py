@@ -562,10 +562,53 @@ async def test_readers_leave_cleanly_while_the_listener_is_down(
             await _drop_listener(database)
             async with asyncio.timeout(5):
                 await outage.refused.wait()
+            trying = listeners._listening_again
+    assert trying is not None and trying.cancelling()
     assert pool.get_size() == pool.get_idle_size()
     async with listeners.user(uuid4(), uuid4()) as signals:
         assert signals.empty()
     assert pool.get_size() == pool.get_idle_size()
+
+
+async def test_readers_leave_while_a_reconnect_hangs(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = asyncio.Event()
+
+    @asynccontextmanager
+    async def hang() -> AsyncIterator[None]:
+        asked.set()
+        await asyncio.Event().wait()
+        yield
+
+    monkeypatch.setattr("drover.runs.signals._ATTEMPT_SECONDS", 0.01, raising=False)
+    async with asyncio.timeout(5):
+        async with Notifications(app_pool).run(uuid4()):
+            monkeypatch.setattr(app_pool, "acquire", hang)
+            await _drop_listener(database)
+            await asked.wait()
+    assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
+
+
+async def test_a_connection_lost_as_it_starts_to_listen_is_reported_as_that(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listen = asyncpg.Connection.add_listener
+
+    async def lose(
+        connection: asyncpg.Connection[asyncpg.Record], channel: str, callback: Any
+    ) -> None:
+        await database.execute("SELECT pg_terminate_backend($1)", connection.get_server_pid())
+        await listen(connection, channel, callback)
+
+    with monkeypatch.context() as losing:
+        losing.setattr(asyncpg.Connection, "add_listener", lose)
+        with pytest.raises((asyncpg.PostgresError, OSError)):
+            async with Notifications(app_pool).run(uuid4()):
+                raise AssertionError("Nothing listens")
+    assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
+    async with Notifications(app_pool).run(uuid4()):
+        pass
 
 
 async def test_a_signal_stream_ends_when_signals_were_missed(

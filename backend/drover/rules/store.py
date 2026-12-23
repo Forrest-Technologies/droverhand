@@ -388,6 +388,8 @@ def _validate_time(condition: RuleCondition) -> None:
         start = time.fromisoformat(condition.from_ or "")
         end = time.fromisoformat(condition.to or "")
         ZoneInfo(condition.timeZone or "")
+        if start.tzinfo or end.tzinfo:
+            raise ValueError
     except (ValueError, ZoneInfoNotFoundError):
         raise RuleProblem("Choose two HH:mm times and an IANA time zone.") from None
     if start == end:
