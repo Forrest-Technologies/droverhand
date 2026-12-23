@@ -95,7 +95,7 @@ The Windows app has its own lockfile under [ADR 0062](../adr/0062-windows-gets-a
 | Windows App SDK 1.8 | Microsoft Software License Terms | Window, composition and input runtime, shipped unmodified beside the app. Outside `licenses/allowed.json`. See [Windows preview](#windows-preview). |
 | Microsoft Visual C++ runtime | Visual Studio redistributable terms | C++ runtime, shipped unmodified beside the app. See [Windows preview](#windows-preview). |
 | CPython 3.13, `aiohttp` and its dependencies, `pillow` | PSF-2.0, Apache-2.0, MIT, BSD-3-Clause, MIT-CMU | Desktop control, at the versions in `backend/uv.lock` |
-| `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, and for `caniuse-lite` CC-BY-4.0 | Development-only. `caniuse-lite` and `unicode-match-property-value-ecmascript` are the versions reviewed for the main client. See [Windows preview](#windows-preview). |
+| `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, BlueOak-1.0.0, and for `caniuse-lite` CC-BY-4.0 | Development-only. `overrides` in `client/windows/package.json` holds `minimatch` and `fast-xml-parser` at patched versions, because the React Native command line tools ask for older ones. Remove them when those tools move on. `caniuse-lite` and `unicode-match-property-value-ecmascript` are the versions reviewed for the main client. See [Windows preview](#windows-preview). |
 | Inno Setup 6 | Inno Setup License | Builds the installer. Its setup program is part of the installer. See [Windows preview](#windows-preview). |
 
 ## Android companion (`companion/android`)
