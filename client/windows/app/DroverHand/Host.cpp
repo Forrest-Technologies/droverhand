@@ -37,12 +37,15 @@ constexpr UINT kMenuOpen = 1;
 constexpr UINT kMenuQuit = 2;
 constexpr UINT_PTR kRunTimer = 1;
 constexpr UINT_PTR kSizeTimer = 2;
+constexpr UINT_PTR kIconTimer = 3;
+constexpr UINT kIconRetryMs = 5000;
 constexpr UINT kSizeDelayMs = 50;
 constexpr UINT kRunLifetimeMs = 120000;
 constexpr size_t kMaxArguments = 64 * 1024;
 constexpr size_t kMaxFiles = 20;
 // Longer than the wait for desktop control when the app closes.
 constexpr int kHandOverAttempts = 80;
+constexpr int kTitleReach = 16;
 constexpr int kMinZoom = -2;
 constexpr int kMaxZoom = 5;
 
@@ -180,15 +183,18 @@ void Host::Forget(const void *owner) {
 
 LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM data, UINT_PTR, DWORD_PTR context) {
     const auto host = reinterpret_cast<Host *>(context);
-    if (message == host->taskbarCreated_ && host->notice_) {
-        // Explorer restarted and forgot the icon.
+    if (message == host->taskbarCreated_) {
+        // Explorer started, or restarted and forgot the icon.
         host->notice_ = false;
         host->ClearNotice();
     }
     switch (message) {
     case WM_ACTIVATE:
         // The person is here, so a waiting notice has done its job.
-        if (LOWORD(word) != WA_INACTIVE) host->ClearNotice();
+        if (LOWORD(word) == WA_INACTIVE) break;
+        // Windows keeps old notifications until the icon goes, and a click does not say which one it was.
+        if (!host->noticed_.empty()) host->RemoveIcon();
+        host->ClearNotice();
         break;
     case WM_COPYDATA: {
         const auto copied = reinterpret_cast<const COPYDATASTRUCT *>(data);
@@ -216,7 +222,8 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         if (LOWORD(data) == WM_CONTEXTMENU) host->ShowMenu();
         if (LOWORD(data) == NIN_BALLOONUSERCLICK) {
             const std::lock_guard lock(host->gate_);
-            if (!host->noticeChat_.empty() && host->events_.notice) host->events_.notice(host->noticeChat_);
+            // A click does not say which notification it was, so with several chats the list opens.
+            if (!host->noticed_.empty() && host->events_.notice) host->events_.notice(host->noticed_.size() == 1 ? *host->noticed_.begin() : "");
         }
         if (LOWORD(data) == NIN_BALLOONUSERCLICK || LOWORD(data) == NIN_SELECT || LOWORD(data) == NIN_KEYSELECT) host->Raise();
         return 0;
@@ -235,7 +242,7 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         host->Hide();
         return 0;
     case WM_ENDSESSION:
-        // An installer or a sign-out ends the app, so a close that follows is final.
+        // Signing out of Windows ends the app, so a close that follows is final.
         if (word) {
             host->SavePlace();
             host->quitting_ = true;
@@ -264,6 +271,10 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
             host->measuring_ = false;
             const std::lock_guard lock(host->gate_);
             if (host->events_.resize) host->events_.resize();
+            return 0;
+        }
+        if (word == kIconTimer) {
+            host->ClearNotice();
             return 0;
         }
         if (word != kRunTimer) break;
@@ -406,13 +417,18 @@ std::vector<std::filesystem::path> Host::TakeShared() {
 }
 
 void Host::Raise() {
-    if (std::exchange(hidden_, false)) ShowWindow(window_, std::exchange(maximize_, false) ? SW_MAXIMIZE : SW_SHOW);
+    if (hidden_.exchange(false)) {
+        ShowWindow(window_, std::exchange(maximize_, false) ? SW_MAXIMIZE : SW_SHOW);
+        ShowOwnedPopups(window_, TRUE);
+    }
     if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
     SetForegroundWindow(window_);
     ReportState();
 }
 
 void Host::Hide() {
+    // A dialog has a window of its own.
+    ShowOwnedPopups(window_, FALSE);
     ShowWindow(window_, SW_HIDE);
     hidden_ = true;
     ReportState();
@@ -455,7 +471,9 @@ void Host::RestorePlace() {
     maximize_ = place.showCmd == SW_SHOWMAXIMIZED || (place.showCmd == SW_SHOWMINIMIZED && place.flags & WPF_RESTORETOMAXIMIZED);
     place.showCmd = SW_HIDE;
     place.flags = 0;
-    // Windows moves a place that is on no display any more back into view.
+    // The display it was on can be gone. The title bar has to be in reach.
+    const RECT &saved = place.rcNormalPosition;
+    if (!MonitorFromPoint({(saved.left + saved.right) / 2, saved.top + kTitleReach}, MONITOR_DEFAULTTONULL)) return;
     SetWindowPlacement(window_, &place);
 }
 
@@ -465,19 +483,26 @@ void Host::SavePlace() const {
     RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, kPlace, REG_BINARY, &place, sizeof(place));
 }
 
+bool Host::StartWithWindows(bool start) {
+    if (!start) {
+        const LSTATUS removed = RegDeleteKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct);
+        return removed == ERROR_SUCCESS || removed == ERROR_FILE_NOT_FOUND;
+    }
+    std::wstring program(32768, L'\0');
+    program.resize(GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size())));
+    const std::wstring command = L"\"" + program + L"\" " + kBackground;
+    const auto size = static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t));
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct, REG_SZ, command.c_str(), size) == ERROR_SUCCESS;
+}
+
 void Host::SetStays(bool stays) {
     const DWORD value = stays;
-    LSTATUS saved = RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, kStays, REG_DWORD, &value, sizeof(value));
-    if (saved == ERROR_SUCCESS && stays) {
-        std::wstring program(32768, L'\0');
-        program.resize(GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size())));
-        const std::wstring command = L"\"" + program + L"\" " + kBackground;
-        saved = RegSetKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct, REG_SZ, command.c_str(), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-    } else if (saved == ERROR_SUCCESS) {
-        saved = RegDeleteKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct);
-        if (saved == ERROR_FILE_NOT_FOUND) saved = ERROR_SUCCESS;
+    const bool saved = StartWithWindows(stays) &&
+        RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, kStays, REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
+    if (!saved) {
+        StartWithWindows(stays_);
+        throw std::runtime_error("Windows could not save this setting.");
     }
-    if (saved != ERROR_SUCCESS) throw std::runtime_error("Windows could not save this setting.");
     stays_ = stays;
     ClearNotice();
 }
@@ -491,8 +516,9 @@ void Host::Notify(const std::wstring &title, const std::wstring &body, bool urge
     const HWND front = GetForegroundWindow();
     DWORD process = 0;
     GetWindowThreadProcessId(front, &process);
-    if (urgent ? front == window_ : process == GetCurrentProcessId()) return;
-    noticeChat_ = std::move(chat);
+    // A closed window can still be the one in front.
+    if (!hidden_ && (urgent ? front == window_ : process == GetCurrentProcessId())) return;
+    if (!chat.empty()) noticed_.insert(std::move(chat));
     ShowIcon(NIF_INFO, title, body);
 }
 
@@ -510,9 +536,13 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
     wcsncpy_s(icon.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(icon.szInfo, body.c_str(), _TRUNCATE);
     if (!notice_) {
-        notice_ = Shell_NotifyIconW(NIM_ADD, &icon);
+        // A busy taskbar can add the icon and still report a failure. Then only a change succeeds.
+        notice_ = Shell_NotifyIconW(NIM_ADD, &icon) || Shell_NotifyIconW(NIM_MODIFY, &icon);
         icon.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &icon);
+        // Right after signing in to Windows, the taskbar may not take icons yet.
+        if (notice_) KillTimer(window_, kIconTimer);
+        else SetTimer(window_, kIconTimer, kIconRetryMs, nullptr);
     } else {
         Shell_NotifyIconW(NIM_MODIFY, &icon);
     }
@@ -520,6 +550,12 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
 
 void Host::ClearNotice() {
     if ((sharing_ || stays_) && IsWindow(window_)) return ShowIcon(0, {}, {});
+    RemoveIcon();
+}
+
+void Host::RemoveIcon() {
+    noticed_.clear();
+    KillTimer(window_, kIconTimer);
     if (!std::exchange(notice_, false)) return;
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);

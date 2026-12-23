@@ -5,9 +5,10 @@ import { createWindowsFileOperations } from '../src/windowsFiles.ts'
 import { composerKeys } from '../src/composerKeys.windows.ts'
 import { fillStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
-import { announcer, textOf } from '../src/windowsLive.ts'
+import { added, announcer, textOf } from '../src/windowsLive.ts'
 import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
 import { screenKeys } from '../src/screenKeys.windows.ts'
+import { wheelLinesOf } from '../src/screenAccess.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
     const calls = []
@@ -143,6 +144,25 @@ test('text that changes in a live region is said once, after it settles', () => 
         mock.timers.reset()
     }
     assert.equal(textOf(['Zoom ', 120, null, false, { props: { children: [' percent'] } }]), 'Zoom 120 percent')
+})
+
+test('a growing caption is read on from where it stopped', () => {
+    assert.equal(added('', 'The trail'), 'The trail')
+    assert.equal(added('The trail', 'The trail is closed'), 'is closed')
+    assert.equal(added('The tra', 'The trail is closed'), 'trail is closed')
+    assert.equal(added('The', 'Then'), 'Then')
+    assert.equal(added('Saved', 'Saved'), '')
+    assert.equal(added('Saving', 'Saved'), 'Saved')
+})
+
+test('small turns of a touchpad add up to whole lines', () => {
+    const rest = { turn: 0, sideways: false }
+    assert.equal(wheelLinesOf(rest, 120, false), 3)
+    assert.deepEqual([15, 15, 15].map((turn) => wheelLinesOf(rest, turn, false)), [0, 0, 1])
+    assert.equal(wheelLinesOf(rest, -36, false), 0)
+    assert.equal(wheelLinesOf(rest, -4, false), -1)
+    assert.equal(wheelLinesOf(rest, 39, false), 0)
+    assert.equal(wheelLinesOf(rest, 39, true), 0)
 })
 
 test('the Windows sandbox keyboard sends keys that type nothing, and only its own chord leaves', () => {

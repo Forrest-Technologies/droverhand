@@ -40,6 +40,8 @@ let computer
 let code = ''
 const runs = new Map()
 const signals = new Set()
+let offlineUntil = 0
+let refused = 0
 
 async function read(request) {
     let text = ''
@@ -135,11 +137,22 @@ const server = http.createServer(async (request, response) => {
         response.writeHead(status, { 'Content-Type': 'application/json' })
         return response.end(JSON.stringify(value))
     }
+    // A computer that has just started may not reach the server yet.
+    if (pathname === '/sample/offline') {
+        offlineUntil = Date.now() + Number(searchParams.get('seconds')) * 1000
+        return reply({})
+    }
+    if (pathname === '/sample/listening') return reply({ listening: signals.size, refused })
+    if (Date.now() < offlineUntil) {
+        ++refused
+        return request.destroy()
+    }
     if (pathname.startsWith('/api/connector')) return connector(request, response, pathname.slice('/api/connector'.length), reply)
-    // The check asks for a finished run in the first chat, as if a routine had run.
+    // The check asks for a finished run in a chat, as if a routine had run.
     if (pathname === '/sample/finish') {
-        threads[0].attention = { waitingForYou: false, hasNew: true, failed: false }
-        for (const open of signals) open.write(`data: ${JSON.stringify({ kind: 'run.finished', threadId: threads[0].id })}\n\n`)
+        const thread = threads[Number(searchParams.get('chat') ?? 0)]
+        thread.attention = { waitingForYou: false, hasNew: true, failed: false }
+        for (const open of signals) open.write(`data: ${JSON.stringify({ kind: 'run.finished', threadId: thread.id })}\n\n`)
         return reply({ listening: signals.size })
     }
     if (pathname === '/api/setup' || pathname === '/api/register') return reply({}, 404)
@@ -173,7 +186,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (pathname === '/api/account/style') return reply({ text: style })
     if (pathname.endsWith('/notify')) {
-        console.log('notify read')
+        console.log(`notify read ${bots.find((bot) => pathname.includes(bot.id))?.name}`)
         return reply({ notifies: true })
     }
     if (pathname.endsWith('/sandbox')) return reply({

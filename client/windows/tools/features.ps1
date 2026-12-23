@@ -55,6 +55,8 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 # desktop, where they would take every click and key.
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
 Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
+# The Start menu may be open too.
+Push-Keys 0x1B
 Start-Sleep -Seconds 2
 $automation::RootElement.FindAll('Children', $everything) | ForEach-Object {
     "window: $((Get-Process -Id $_.Current.ProcessId -ErrorAction SilentlyContinue).Name) $($_.Current.ClassName) '$($_.Current.Name)'"
@@ -103,7 +105,8 @@ try {
     Check 'the right mouse button opens the message menu' {
         Open-Chat
         # Text a person can select has the menu of Windows, with Copy and Select All.
-        Click (Find '12:00 PM') 'right'
+        # The time depends on the computer's time zone.
+        Click (Find '[0-9]*:00?[AP]M') 'right'
         Find 'Close message' 'Button' | Out-Null
         Save-Screen 'message-menu'
         Push-Keys 0x1B
@@ -211,13 +214,28 @@ try {
         Start-Sleep -Seconds 2
         if ($app.HasExited) { throw 'The app ended with its window.' }
         Invoke-RestMethod "http://127.0.0.1:$Port/sample/finish" | Out-Host
-        Wait-Server 'notify read'
+        Wait-Server 'notify read Sample Planner'
         Start-Sleep -Seconds 2
         Save-Screen 'notification'
         # What Windows sends when the person clicks the notification.
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         Find 'Message*' 'Edit' | Out-Null
+        Find '*northern trail is closed*' | Out-Null
+
+        # A click does not say which notification it was, so with two chats it opens Chats, which
+        # starts with the newest chat and not with the one that sent the last notification.
+        Press 'Projects' 'Button'
+        Wait-Gone 'Message*'
+        Close-Window $handle
+        Wait-For 'the window to close' { ![Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        foreach ($chat in @(1, 'Scout'), @(2, 'Archivist')) {
+            Invoke-RestMethod "http://127.0.0.1:$Port/sample/finish?chat=$($chat[0])" | Out-Null
+            Wait-Server "notify read Sample $($chat[1])"
+            Start-Sleep -Seconds 1
+        }
+        [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
+        Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         Find '*northern trail is closed*' | Out-Null
     }
 
@@ -237,12 +255,18 @@ try {
         Push-Keys 0x26
         Push-Keys 0x0D
         if (!$app.WaitForExit(15000)) { throw 'Quit left the app open.' }
+        # Windows starts the app before the network is there.
+        Invoke-RestMethod "http://127.0.0.1:$Port/sample/offline?seconds=10" | Out-Null
         Start-App '--background'
         foreach ($second in 1..8) {
             Start-Sleep -Seconds 1
             if ($app.HasExited) { throw 'The app did not stay in the background.' }
             if (Get-Window) { throw 'The app opened its window in the background.' }
         }
+        Wait-For 'the hidden app to sign in' {
+            $sample = Invoke-RestMethod "http://127.0.0.1:$Port/sample/listening"
+            $sample.refused -and $sample.listening
+        } 60 | Out-Null
         $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
         if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
         Find 'Chats' 'Button' | Out-Null
@@ -280,7 +304,12 @@ try {
         Wait-Server 'screen control false'
     }
 
-    Check 'a shared folder is read and an app needs permission' {
+    Check 'a shared folder is read, an app needs permission and closing the window ends both' {
+        Press 'Settings' 'Button'
+        Press 'Notifications*' 'Button'
+        Press 'Turn on notifications' 'Button'
+        Find 'Turn off notifications' 'Button' | Out-Null
+        Press 'Close notifications' 'Button'
         $folder = New-Item (Join-Path $env:TEMP 'drover-shared') -ItemType Directory -Force
         [IO.File]::WriteAllText("$folder\shared.txt", 'words from this computer')
         Press 'Computers' 'Button'
@@ -299,8 +328,18 @@ try {
         Press 'Allow in this chat' 'Button'
         Wait-Server 'result screen_open' 60
         Save-Screen 'folder-and-app'
-        Press 'Stop sharing' 'Button'
+        $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
+        Close-Window $handle
+        Wait-For 'the window to close' { ![Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        Start-Sleep -Seconds 3
+        $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
+        if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
         Find 'Stopped. No access is active.' | Out-Null
+        Press 'Settings' 'Button'
+        Press 'Notifications*' 'Button'
+        Press 'Turn off notifications' 'Button'
+        Find 'Turn on notifications' 'Button' | Out-Null
+        Press 'Close notifications' 'Button'
     }
 
     Press 'Settings' 'Button'

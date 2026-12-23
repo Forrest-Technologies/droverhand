@@ -23,11 +23,11 @@ function list(codes: string[], held: Held[]): Listed[] {
 }
 
 // The field matches the modifiers exactly. Ctrl+Alt with a letter types a character on many keyboards,
-// and Ctrl+V pastes into the field, which then sends the text.
+// and Ctrl+V pastes into the field, which then sends the text. Ctrl+0 sets the zoom of the app.
 const taken = [
     ...list(named, [{}, shift, ctrl, alt, { ...ctrl, ...shift }]),
     ...list([...letters, ...digits, 'Space'], [ctrl, alt, { ...ctrl, ...shift }]),
-].filter((key) => key.code !== 'KeyV' || !key.ctrlKey || key.shiftKey)
+].filter((key) => !['KeyV', 'Digit0'].includes(key.code) || !key.ctrlKey || key.shiftKey)
 
 function nameOf(code: string) {
     if (code === 'Space') return ' '

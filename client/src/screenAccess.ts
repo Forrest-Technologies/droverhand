@@ -1,6 +1,7 @@
 // Contract v1 sandbox screen: what a person needs to see a bot's screen and use it.
 // Wire payloads stay in this module. No problem message here repeats typed text.
 
+import type { WheelTurn } from './wheel.ts'
 import { readSandboxStatus } from './botSandbox.ts'
 import { idOf } from './waitingResponses.ts'
 
@@ -227,4 +228,18 @@ export function screenUnavailable(status: ScreenStatus): string | undefined {
     if (status.state === 'starting') return 'The sandbox is starting.'
     if (status.state === 'replacing') return 'The sandbox is being replaced.'
     return 'There’s no running sandbox to show.'
+}
+
+// Windows counts 120 for one notch of a wheel, which scrolls three lines.
+const lineTurn = 40
+
+/** Whole lines for a turn. A touchpad sends many small ones, so `rest` keeps what is left. */
+export function wheelLinesOf(rest: WheelTurn, turn: number, sideways: boolean): number {
+    if (rest.sideways !== sideways || rest.turn * turn < 0) rest.turn = 0
+    rest.sideways = sideways
+    rest.turn += turn
+    // Adding zero turns -0 into 0.
+    const lines = Math.trunc(rest.turn / lineTurn) + 0
+    rest.turn -= lines * lineTurn
+    return lines
 }

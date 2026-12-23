@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 
 namespace drover {
 
@@ -25,7 +26,7 @@ struct HostEvents {
     std::function<void()> motion;
     /** The person turned the mouse wheel. A positive turn is up or right. */
     std::function<void(int turn, bool sideways)> wheel;
-    /** The person opened the notification about this chat. */
+    /** The person opened a notification. The chat is empty when several chats sent one. */
     std::function<void(std::string chat)> notice;
 };
 
@@ -80,6 +81,9 @@ private:
     void SavePlace() const;
     void ReportState();
     bool OnWheel(MSG &message);
+    /** Adds or removes the entry that starts the app with Windows. */
+    static bool StartWithWindows(bool start);
+    void RemoveIcon();
     void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
 
     HWND window_ = nullptr;
@@ -88,15 +92,17 @@ private:
     bool notice_ = false;
     bool measuring_ = false;
     bool sharing_ = false;
-    bool stays_ = false;
-    bool hidden_ = false;
-    bool locked_ = false;
-    bool minimized_ = false;
+    // JavaScript reads these on its own thread.
+    std::atomic<bool> stays_ = false;
+    std::atomic<bool> hidden_ = false;
+    std::atomic<bool> locked_ = false;
+    std::atomic<bool> minimized_ = false;
     bool maximize_ = false;
     bool quitting_ = false;
     std::atomic<bool> wheelHeld_ = false;
     std::string reported_ = "active";
-    std::string noticeChat_;
+    /** The chats that sent a notification since the person was last here. */
+    std::set<std::string> noticed_;
     std::mutex gate_;
     const void *owner_ = nullptr;
     HostEvents events_;

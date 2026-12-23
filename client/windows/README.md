@@ -49,7 +49,7 @@ Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is 
 
 ## Notifications
 
-**Settings → Notifications** turns them on for this computer. The app then starts with Windows and keeps running when its window closes, with an icon beside the clock. A notification opens its conversation. **Quit DroverHand** in the icon's menu ends the app, and notifications stop until it starts again. Turning them off, or removing the app, also removes it from the programs that start with Windows. Without them, closing the window ends the app.
+**Settings → Notifications** turns them on for this computer. The app then starts with Windows and keeps running when its window closes, with an icon beside the clock. A notification opens its conversation, or Chats when several conversations sent one. **Quit DroverHand** in the icon's menu ends the app, and notifications stop until it starts again, by hand or at the next sign-in to Windows. Turning them off, or removing the app, also removes it from the programs that start with Windows. Without them, closing the window ends the app.
 
 Screen and folder sharing never continue without a window. Closing it stops the session.
 
@@ -79,7 +79,7 @@ These scripts use the Windows account they run in, so they refuse to run unless 
 
 A merge to `develop` updates the fixed [Windows preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows) with both installers and their checksums. If either processor family fails, neither is published.
 
-The installer needs no administrator rights. It refuses the wrong processor family, registers the app's link address and adds DroverHand to **Send to** in Explorer. It has a new identity, so it does not replace the retired Windows app. People can remove that one in Windows settings.
+The installer needs no administrator rights. It never replaces an open app, and says how to quit one that has only its icon beside the clock. It refuses the wrong processor family, registers the app's link address and adds DroverHand to **Send to** in Explorer. It has a new identity, so it does not replace the retired Windows app. People can remove that one in Windows settings.
 
 ## Known limits
 

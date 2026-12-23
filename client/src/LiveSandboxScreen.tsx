@@ -6,7 +6,7 @@ import { SandboxKeyboard, type KeyboardRef } from './SandboxKeyboard'
 import { screenKey } from './sandboxKeys'
 import { leaveChord } from './screenKeys'
 import { openScreen, screenQueue } from './sandboxSessions'
-import { screenPoint, type ScreenFrame, type ScreenInput, type ScreenPoint } from './screenAccess'
+import { screenPoint, wheelLinesOf, type ScreenFrame, type ScreenInput, type ScreenPoint } from './screenAccess'
 import { cardLayout, useTheme } from './theme'
 import { Button, T, s } from './ui'
 import { useSandboxSession } from './useSandboxSession'
@@ -131,9 +131,6 @@ type Pointer = { setPointerCapture(id: number): void }
 type WindowsPointer = { isPrimary: boolean; button: number; pointerType: string }
 type Gesture = { point: ScreenPoint; button: string; time: number }
 const longPress = 500
-// Windows counts 120 for one notch of a wheel, which scrolls three lines.
-const wheelNotch = 120
-const wheelLines = 3
 
 function Picture({ frame, input, send, ready, failed, name, field }: {
     frame: ScreenFrame; input: boolean; send: (event: ScreenInput) => void
@@ -145,10 +142,13 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     useLayoutEffect(() => { gesture.current = undefined }, [input])
     // Windows reports a wheel turn without its place, so the picture keeps where the mouse is.
     const over = useRef<ScreenPoint | undefined>(undefined)
+    const rest = useRef({ turn: 0, sideways: false })
     const turned = React.useEffectEvent(({ turn, sideways }: WheelTurn) => {
-        if (!over.current || !turn) return
-        send({ kind: 'scroll', ...over.current, amount: Math.min(20, Math.ceil(Math.abs(turn) / wheelNotch * wheelLines)),
-            direction: sideways ? turn < 0 ? 'left' : 'right' : turn < 0 ? 'down' : 'up' })
+        if (!over.current) return
+        const lines = wheelLinesOf(rest.current, turn, sideways)
+        if (!lines) return
+        send({ kind: 'scroll', ...over.current, amount: Math.min(20, Math.abs(lines)),
+            direction: sideways ? lines < 0 ? 'left' : 'right' : lines < 0 ? 'down' : 'up' })
     })
     function hover(at?: ScreenPoint) {
         if (!over.current !== !at) holdWheel(!!at)

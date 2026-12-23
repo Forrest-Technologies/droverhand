@@ -36,6 +36,8 @@ RestartApplications=no
 
 [Messages]
 OnlyOnTheseArchitectures=This download is for a different kind of Windows computer.%n%nGet the other DroverHand download: ARM64 for Windows on Arm, x64 for every other computer.
+SetupAppRunningError=DroverHand is open.%n%nClose its window. If its icon is still beside the clock, right-click the icon and choose Quit DroverHand. Then choose OK to continue, or Cancel to exit.
+UninstallAppRunningError=DroverHand is open.%n%nClose its window. If its icon is still beside the clock, right-click the icon and choose Quit DroverHand. Then choose OK to continue, or Cancel to exit.
 
 [Tasks]
 Name: desktop; Description: "Add a desktop shortcut"; Flags: unchecked

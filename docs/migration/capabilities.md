@@ -1330,7 +1330,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Windows app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
 - Tests: [client/windows/tools/journey.ps1](../../client/windows/tools/journey.ps1), [client/tests/windowsRuntime.test.mjs](../../client/tests/windowsRuntime.test.mjs)

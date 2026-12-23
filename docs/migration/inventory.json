@@ -5827,7 +5827,7 @@
           "role": "tracks"
         }
       ],
-      "gap": "Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.",
+      "gap": "Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.",
       "package": "desktop-direction",
       "decision": "decide-windows-app",
       "platforms": [

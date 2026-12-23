@@ -90,3 +90,47 @@ export async function sendAlert(request: Request, host: Pick<AlertHost, 'show' |
         return host.show(`${bots.find((bot) => bot.id === alert.bot)?.name ?? 'A bot'} ${verb}`, body, alert.chat)
     }
 }
+
+type AppStates = {
+    currentState: string | null | undefined
+    addEventListener(event: 'change', listener: (state: string) => void): { remove(): void }
+}
+
+/** Repeats a failed start while nobody can see it, and once more when the window opens. */
+export function whileHidden<T>(app: AppStates, start: () => Promise<T>, done: (result: T) => void, first = 5_000, longest = 60_000) {
+    let stopped = false
+    let trying = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let wait = first
+    function plan() {
+        clearTimeout(timer)
+        if (stopped || trying || app.currentState !== 'background') return
+        timer = setTimeout(attempt, wait)
+        wait = Math.min(longest, wait * 2)
+    }
+    async function attempt() {
+        clearTimeout(timer)
+        if (trying) return
+        trying = true
+        try {
+            const result = await start()
+            if (stopped) return
+            stop()
+            done(result)
+        } catch {
+            trying = false
+            plan()
+        }
+    }
+    function stop() {
+        stopped = true
+        clearTimeout(timer)
+        observer.remove()
+    }
+    const observer = app.addEventListener('change', (state) => {
+        if (state === 'active') void attempt()
+        else plan()
+    })
+    plan()
+    return stop
+}
