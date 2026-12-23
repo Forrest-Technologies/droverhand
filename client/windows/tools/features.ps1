@@ -172,14 +172,20 @@ try {
         Open-Chat
         $more = Find 'Message actions, reply*' 'Button'
         $window = (Get-Window).Current.BoundingRectangle
-        Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
-        Wait-For 'the actions to hide' { (Measure-Colors $more) -eq 1 } | Out-Null
+        Wait-For 'the actions to hide' {
+            Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
+            (Measure-Colors $more) -eq 1
+        } | Out-Null
         $area = $more.Current.BoundingRectangle
-        Move-Mouse ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2)
-        Wait-For 'the actions to show under the mouse' { (Measure-Colors $more) -gt 8 } | Out-Null
+        Wait-For 'the actions to show under the mouse' {
+            Move-Mouse ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2)
+            (Measure-Colors $more) -gt 8
+        } | Out-Null
         Save-Picture 'message-actions'
-        Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
-        Wait-For 'the actions to hide again' { (Measure-Colors $more) -eq 1 } | Out-Null
+        Wait-For 'the actions to hide again' {
+            Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
+            (Measure-Colors $more) -eq 1
+        } | Out-Null
         $more.SetFocus()
         Wait-For 'the actions to show for the keyboard' { (Measure-Colors $more) -gt 8 } | Out-Null
         # Showing them once took the focus away.
@@ -368,6 +374,11 @@ try {
         Save-Picture 'sandbox-screen'
         Click $picture
         Wait-Server 'screen .*"click".*"left"'
+        # The middle of the picture is the middle of the sandbox's screen, which is 1024 by 768.
+        $sent = (Select-String -Path $serverLog -Pattern '"click","x":(\d+),"y":(\d+)' | Select-Object -Last 1).Matches[0].Groups
+        if ([Math]::Abs([int]$sent[1].Value - 512) -gt 4 -or [Math]::Abs([int]$sent[2].Value - 384) -gt 4) {
+            throw "A click in the middle arrived at $($sent[1].Value),$($sent[2].Value)."
+        }
         Click $picture 'right'
         Wait-Server 'screen .*"click".*"right"'
         # A drag that ends off the picture is dropped. It once ended at a wrong place in the sandbox.

@@ -6,7 +6,7 @@ import { SandboxKeyboard, type KeyboardRef } from './SandboxKeyboard'
 import { screenKey } from './sandboxKeys'
 import { leaveChord } from './screenKeys'
 import { openScreen, screenQueue } from './sandboxSessions'
-import { screenPoint, wheelLinesOf, type ScreenFrame, type ScreenInput, type ScreenPoint } from './screenAccess'
+import { screenPoint, typedPieces, wheelLinesOf, type ScreenFrame, type ScreenInput, type ScreenPoint } from './screenAccess'
 import { cardLayout, useTheme } from './theme'
 import { Button, T, s } from './ui'
 import { useSandboxSession } from './useSandboxSession'
@@ -88,6 +88,11 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
         if (!event) return report('That key isn’t supported. Try another key.')
         queued.current?.send(event)
     }
+    function type(value: string) {
+        const pieces = typedPieces(value)
+        report(pieces ? '' : 'That text can’t be typed here. It’s too long or has unsupported characters.')
+        for (const text of pieces ?? []) send({ kind: 'type', text })
+    }
     const state = {
         connecting: 'Connecting to the screen…', reconnecting: 'The connection dropped. Reconnecting in view-only mode…',
         closed: 'The screen disconnected.', hidden: 'Disconnected while the app was hidden.',
@@ -116,7 +121,7 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
                 </View>
             </>}
             {input && <SandboxKeyboard field={field} label="Screen keyboard" send={key => send(screenKey(key))}
-                text={text => send({ kind: 'type', text })} leave={() => release()} />}
+                text={type} leave={() => release()} />}
             {phase === 'open' && frame && <Picture {...{ frame, input, send, name, field }} ready={() => loaded(true)} failed={fail} />}
             {['closed', 'hidden', 'failed'].includes(phase) && <>
                 <Button title="Reconnect" press={retry} />
@@ -174,8 +179,9 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     // Once control ends, the picture no longer hears the mouse leave.
     useEffect(() => input ? () => hover() : undefined, [input])
     const point = (x: number, y: number) => screenPoint(x, y, size.current.width, size.current.height)
-    function start(at?: ScreenPoint, button = 'left') {
-        if (!at) return
+    // The other buttons of a mouse have no name here, and do nothing.
+    function start(at?: ScreenPoint, button?: string) {
+        if (!at || !button) return
         gesture.current = { point: at, button, time: Date.now() }
     }
     function finish(at?: ScreenPoint, touch = false) {
@@ -240,7 +246,7 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
         onPointerLeave() { hover() },
     } : {
         onStartShouldSetResponder: () => true,
-        onResponderGrant: (e: GestureResponderEvent) => start(nativePoint(e)),
+        onResponderGrant: (e: GestureResponderEvent) => start(nativePoint(e), 'left'),
         onResponderRelease: (e: GestureResponderEvent) => finish(nativePoint(e), true),
         onResponderTerminate: () => { gesture.current = undefined },
     }

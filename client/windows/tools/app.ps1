@@ -11,7 +11,6 @@ Add-Type -Namespace Drover -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr word, IntPtr data);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint value, IntPtr data, uint flags);
@@ -126,11 +125,14 @@ function Set-Width([int]$Width) {
 
 # A real pointer and a real keyboard, for what assistive software does not do.
 function Move-Mouse([double]$X, [double]$Y) {
-    [Drover.Native]::SetCursorPos([int]$X, [int]$Y) | Out-Null
-    # Windows sends a move only when the mouse itself moves, and the first one only says that it came in.
-    foreach ($step in 1, -1, 1) {
-        [Drover.Native]::mouse_event(1, $step, 0, 0, [UIntPtr]::Zero)
-        Start-Sleep -Milliseconds 50
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    # The app hears only moves that change the place, and the first one into a window only says that the
+    # mouse came in. Moves by a distance are scaled by Windows, so a short one can change nothing.
+    foreach ($left in 9, 6, 3, 0) {
+        $across = [Math]::Ceiling(([int]$X - $left) * 65536 / $screen.Width)
+        $down = [Math]::Ceiling([int]$Y * 65536 / $screen.Height)
+        [Drover.Native]::mouse_event(0x8001, $across, $down, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 40
     }
 }
 

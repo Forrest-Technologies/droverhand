@@ -79,10 +79,21 @@ struct OpenDialog {
 
 namespace {
 
+/** The content of a view's window, or null once the view is taken out of it. View::Root() would crash then. */
+comp::RootComponentView RootOf(rn::ComponentView view) noexcept {
+    while (view) {
+        if (const auto root = view.try_as<comp::RootComponentView>()) return root;
+        view = view.Parent();
+    }
+    return nullptr;
+}
+
 /** Gives a window's content the keyboard. React Native only remembers which control had it. */
 void TakeKeyboard(const comp::RootComponentView &root) noexcept {
     try {
-        if (const auto island = root ? root.ReactNativeIsland().Island() : nullptr) {
+        // A closed window's content has no island any more.
+        const auto host = root ? root.ReactNativeIsland() : nullptr;
+        if (const auto island = host ? host.Island() : nullptr) {
             winrt::Microsoft::UI::Input::InputFocusController::GetForIsland(island).TrySetFocus();
         }
     } catch (const winrt::hresult_error &) {
@@ -99,7 +110,7 @@ bool HasFocus(const comp::RootComponentView &root) noexcept {
 
 /** A dialog without a focus hears no key. It starts so, and is so again when its content changes. */
 void FocusContent(const comp::ComponentView &content) noexcept {
-    const auto root = content.Root();
+    const auto root = RootOf(content);
     if (!root) return;
     if (HasFocus(root)) TakeKeyboard(root);
     else content.TryFocus(Host::Shared().ByKeyboard() ? rn::FocusState::Keyboard : rn::FocusState::Pointer);
@@ -207,7 +218,7 @@ struct AppModule {
             .text = [this](std::string text) { typed(std::move(text)); },
             .refocus = [dialogs = dialogs_] {
                 if (dialogs->empty()) return false;
-                const auto root = dialogs->back().content.Root();
+                const auto root = RootOf(dialogs->back().content);
                 if (!root || HasFocus(root)) return false;
                 FocusContent(dialogs->back().content);
                 return true;
@@ -283,8 +294,8 @@ struct AppModule {
         context_.UIDispatcher().Post([dialogs = dialogs_, context = context_.Handle(), view, place] {
             const auto content = comp::CompositionUIService::ComponentFromReactTag(context, view).try_as<comp::ComponentView>();
             if (!content) return;
-            const auto opener = comp::CompositionUIService::ComponentFromReactTag(context, place).try_as<comp::ComponentView>();
-            dialogs->push_back({view, content, opener ? opener.Root() : nullptr});
+            const auto opener = comp::CompositionUIService::ComponentFromReactTag(context, place);
+            dialogs->push_back({view, content, RootOf(opener)});
             FocusContent(content);
         });
     }
