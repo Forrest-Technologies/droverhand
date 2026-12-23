@@ -1,10 +1,34 @@
 import React from 'react'
-import { Modal as Base, ScrollView, View, useWindowDimensions, type ModalProps } from 'react-native'
+import { Modal as Base, ScrollView, StyleSheet, View, findNodeHandle, useWindowDimensions, type ModalProps } from 'react-native'
 import Host from 'react-native/Libraries/Modal/RCTModalHostViewNativeComponent'
 import { layout, useTheme } from './theme'
+import { windowsModule } from './windowsNative'
+
+const native = windowsModule<{ focusDialog(view: number): void }>('Drover')
 
 // The part of the app's window that a dialog covers.
 const share = 0.92
+
+let open = 0
+const listeners = new Set<() => void>()
+
+function subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => void listeners.delete(listener)
+}
+
+function count(change: number) {
+    open += change
+    for (const listener of listeners) listener()
+}
+
+/** Dims the window of the app behind a dialog, which is a window of its own. */
+export function DialogShade() {
+    const c = useTheme()
+    const shown = React.useSyncExternalStore(subscribe, () => open > 0)
+    if (!shown || !c.surfaces) return null
+    return <View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, { backgroundColor: c.surfaces.scrim }]} />
+}
 
 /**
  * Windows opens a dialog as a window of its own. React Native's Modal makes that window nearly as
@@ -13,6 +37,12 @@ const share = 0.92
 export function Modal({ children, visible = true, presentationStyle, accessibilityLabel, onRequestClose, onShow }: ModalProps) {
     const c = useTheme()
     const { width, height } = useWindowDimensions()
+    const content = React.useRef<React.ComponentRef<typeof View>>(null)
+    React.useEffect(() => {
+        if (!visible) return
+        count(1)
+        return () => count(-1)
+    }, [visible])
     if (!visible) return null
     const wide = presentationStyle === 'fullScreen' ? width * share : layout.inspector
     return (
@@ -22,12 +52,17 @@ export function Modal({ children, visible = true, presentationStyle, accessibili
             title={accessibilityLabel}
             presentationStyle="fullScreen"
             onRequestClose={onRequestClose}
-            onShow={onShow}
+            onShow={(event) => {
+                // Without a focus inside, a dialog hears no key and Escape does not close it.
+                native.focusDialog(findNodeHandle(content.current) ?? 0)
+                onShow?.(event)
+            }}
             style={{ position: 'absolute' }}
         >
             <Base.Context>
                 <ScrollView.Context.Provider value={null}>
                     <View
+                        ref={content}
                         collapsable={false}
                         style={{
                             position: 'absolute', left: 0, top: 0, backgroundColor: c.base,

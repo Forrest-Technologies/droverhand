@@ -235,6 +235,17 @@ struct AppModule {
         context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
     }
 
+    /** Gives the first control of a dialog the focus, unless one has it. A dialog does not do so itself. */
+    REACT_METHOD(FocusDialog, L"focusDialog")
+    void FocusDialog(int view) noexcept {
+        context_.UIDispatcher().Post([context = context_.Handle(), view] {
+            const auto content = comp::CompositionUIService::ComponentFromReactTag(context, view).try_as<comp::ComponentView>();
+            if (!content) return;
+            const auto root = content.Root();
+            if (root && !root.GetFocusedComponent()) content.TryFocus(rn::FocusState::Programmatic);
+        });
+    }
+
     /** Reports wheel turns over one view, in any window of the app. The view 0 ends it. */
     REACT_METHOD(WatchWheel, L"watchWheel")
     void WatchWheel(int view) noexcept {

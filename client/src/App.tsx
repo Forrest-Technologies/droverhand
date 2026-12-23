@@ -39,6 +39,7 @@ import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Ro
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
+import { DialogShade } from './Modal'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
@@ -430,6 +431,7 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
                 <Workspace {...props} {...{ styles, request }} />
+                <DialogShade />
             </SafeAreaView>
         </Theme.Provider>
     )

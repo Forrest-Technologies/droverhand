@@ -126,7 +126,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
-- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
+- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/MessageRow.tsx](../../client/src/MessageRow.tsx), [client/src/MessageRow.windows.tsx](../../client/src/MessageRow.windows.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
 - Server operations: `ChangeMessage`, `EditMessage`, `DeleteMessage`, `RestoreMessage`, `RegenerateReply`, `ShowMessageVersion`, `RetryRun`
 - Client actions: `rewrite`, `resend`, `regenerate`, `removeTurn`, `undoTurn`, `showVersion`, `retryRun`
 

@@ -130,6 +130,21 @@ try {
         Wait-Gone 'Close message'
     }
 
+    Check 'a dialog takes the focus and Escape closes it' {
+        Press 'Settings' 'Button'
+        Press 'Change password*' 'Button'
+        $field = Find 'Current password' 'Edit'
+        Wait-For 'the first field to take the focus' { $field.Current.HasKeyboardFocus } | Out-Null
+        Save-Screen 'dialog-focus'
+        Push-Keys 0x1B
+        Wait-Gone 'Keep password'
+        Press 'About*' 'Button'
+        Find 'Read third-party notices*' | Out-Null
+        Start-Sleep -Seconds 1
+        Push-Keys 0x1B
+        Wait-Gone 'Read third-party notices*'
+    }
+
     Check 'message actions show for the mouse and the keyboard' {
         Open-Chat
         $more = Find 'Message actions, reply*' 'Button'

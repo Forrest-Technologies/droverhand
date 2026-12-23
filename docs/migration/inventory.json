@@ -1496,6 +1496,8 @@
       ],
       "sources": [
         "client/src/MessagePanel.tsx",
+        "client/src/MessageRow.tsx",
+        "client/src/MessageRow.windows.tsx",
         "client/src/Copy.tsx"
       ],
       "tests": [
