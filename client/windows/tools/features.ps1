@@ -138,11 +138,31 @@ try {
         Save-Screen 'dialog-focus'
         Push-Keys 0x1B
         Wait-Gone 'Keep password'
+        # The keyboard is back in the window, on the control that had it.
+        (Find 'Change password*' 'Button').SetFocus()
+        foreach ($time in 1, 2) {
+            Push-Keys 0x0D
+            Find 'Keep password' 'Button' | Out-Null
+            Start-Sleep -Seconds 1
+            Push-Keys 0x1B
+            Wait-Gone 'Keep password'
+        }
         Press 'About*' 'Button'
         Find 'Read third-party notices*' | Out-Null
         Start-Sleep -Seconds 1
         Push-Keys 0x1B
         Wait-Gone 'Read third-party notices*'
+        # Each step replaces the control that had the focus.
+        Press 'Runs' 'Button'
+        Press 'Waiting for me' 'Button'
+        Press '*Sample Planner*computer.handover*' 'Button'
+        Find 'Back to waiting' 'Button' | Out-Null
+        Start-Sleep -Seconds 1
+        Push-Keys 0x1B
+        Wait-Gone 'Back to waiting'
+        Find 'Close runs' 'Button' | Out-Null
+        Push-Keys 0x1B
+        Wait-Gone 'Close runs'
     }
 
     Check 'message actions show for the mouse and the keyboard' {

@@ -4,7 +4,7 @@ import Host from 'react-native/Libraries/Modal/RCTModalHostViewNativeComponent'
 import { layout, useTheme } from './theme'
 import { windowsModule } from './windowsNative'
 
-const native = windowsModule<{ focusDialog(view: number): void }>('Drover')
+const native = windowsModule<{ dialogOpened(view: number, place: number): void; dialogClosed(view: number): void }>('Drover')
 
 // The part of the app's window that a dialog covers.
 const share = 0.92
@@ -38,15 +38,21 @@ export function Modal({ children, visible = true, presentationStyle, accessibili
     const c = useTheme()
     const { width, height } = useWindowDimensions()
     const content = React.useRef<React.ComponentRef<typeof View>>(null)
+    const place = React.useRef<React.ComponentRef<typeof View>>(null)
+    const shown = React.useRef(0)
     React.useEffect(() => {
         if (!visible) return
         count(1)
-        return () => count(-1)
+        return () => {
+            count(-1)
+            native.dialogClosed(shown.current)
+        }
     }, [visible])
     if (!visible) return null
     const wide = presentationStyle === 'fullScreen' ? width * share : layout.inspector
     return (
         <Host
+            ref={place}
             visible
             hideTitleBar
             title={accessibilityLabel}
@@ -54,7 +60,8 @@ export function Modal({ children, visible = true, presentationStyle, accessibili
             onRequestClose={onRequestClose}
             onShow={(event) => {
                 // Without a focus inside, a dialog hears no key and Escape does not close it.
-                native.focusDialog(findNodeHandle(content.current) ?? 0)
+                shown.current = findNodeHandle(content.current) ?? 0
+                native.dialogOpened(shown.current, findNodeHandle(place.current) ?? 0)
                 onShow?.(event)
             }}
             style={{ position: 'absolute' }}

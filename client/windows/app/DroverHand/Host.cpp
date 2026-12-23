@@ -329,12 +329,33 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
 
 LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     const auto message = reinterpret_cast<MSG *>(data);
+    if (code == HC_ACTION && removed == PM_REMOVE && message->message >= WM_KEYFIRST && message->message <= WM_KEYLAST) {
+        Shared().lastKey_ = message->time;
+    }
     if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnHeldKey(*message)) message->message = WM_NULL;
+    if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE) {
+        // A question of Windows keeps its focus.
+        wchar_t kind[16]{};
+        GetClassNameW(GetAncestor(message->hwnd, GA_ROOT), kind, ARRAYSIZE(kind));
+        std::function<void()> escape;
+        {
+            // Moving the focus can send this window messages, which take the lock too.
+            const std::lock_guard lock(Shared().gate_);
+            escape = Shared().events_.escape;
+        }
+        if (escape && std::wstring_view(kind) != L"#32770") escape();
+    }
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
         GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {
         message->message = WM_NULL;
     }
     return CallNextHookEx(nullptr, code, removed, data);
+}
+
+bool Host::ByKeyboard() const {
+    LASTINPUTINFO last{sizeof(last)};
+    constexpr DWORD kSame = 100;
+    return GetLastInputInfo(&last) && last.dwTime - lastKey_ < kSame;
 }
 
 void Host::HoldKeys(std::set<int> keys) {
@@ -347,6 +368,10 @@ void Host::HoldKeys(std::set<int> keys) {
 }
 
 bool Host::OnHeldKey(const MSG &message) {
+    // Windows opens the menu of a window for an Alt key that seems pressed alone.
+    if ((message.message == WM_SYSKEYUP || message.message == WM_KEYUP) && message.wParam == VK_MENU && std::exchange(altUsed_, false)) {
+        return true;
+    }
     if (held_.empty() || message.message < WM_KEYFIRST || message.message > WM_KEYLAST) return false;
     const HWND window = GetAncestor(message.hwnd, GA_ROOT);
     if (!heldIn_) heldIn_ = window;
@@ -354,6 +379,7 @@ bool Host::OnHeldKey(const MSG &message) {
     const auto send = [this](int key) {
         const std::lock_guard lock(gate_);
         if (events_.key) events_.key(key);
+        if (key & kAlt) altUsed_ = true;
         return true;
     };
     if (message.message == WM_SYSCHAR) {
@@ -394,6 +420,9 @@ bool Host::OnKey(WPARAM key, bool main) {
         SetZoom(zoom_ + 1);
         return true;
     case VK_OEM_MINUS:
+        // Ctrl+_ is undo in many programs of a terminal.
+        if (!held_.empty() && GetKeyState(VK_SHIFT) < 0) return false;
+        [[fallthrough]];
     case VK_SUBTRACT:
         SetZoom(zoom_ - 1);
         return true;

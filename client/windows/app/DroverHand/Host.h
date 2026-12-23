@@ -34,6 +34,8 @@ struct HostEvents {
     /** A held key, as HoldKeys takes them, and text typed or pasted while keys are held. */
     std::function<void(int key)> key;
     std::function<void(std::string text)> text;
+    /** Escape was pressed in a window of the app, and is about to arrive there. */
+    std::function<void()> escape;
     /** The person opened a notification. The chat is empty when several chats sent one. */
     std::function<void(std::string chat)> notice;
 };
@@ -57,6 +59,8 @@ public:
      * A key is a virtual key plus kShift, kControl and kAlt, or a character plus kCharacter. No keys gives everything back.
      */
     void HoldKeys(std::set<int> keys);
+    /** Whether the last thing the person used was the keyboard. A focus ring helps only then. */
+    bool ByKeyboard() const;
     void SetLightTheme(bool light);
     /** active, inactive while minimized or locked, or background while the window is closed. */
     const char *State() const;
@@ -115,6 +119,9 @@ private:
     std::set<int> held_;
     HWND heldIn_ = nullptr;
     std::wstring typed_;
+    /** Whether the Alt key that is down took part in a held key. */
+    bool altUsed_ = false;
+    DWORD lastKey_ = 0;
     std::string reported_ = "active";
     /** The chats that sent a notification since the person was last here. */
     std::set<std::string> noticed_;

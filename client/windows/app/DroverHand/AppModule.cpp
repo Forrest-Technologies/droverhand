@@ -5,6 +5,7 @@
 #include "Version.h"
 #include "Work.h"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <set>
@@ -68,7 +69,34 @@ struct TransferEvent {
     std::optional<std::string> problem;
 };
 
+/** The open dialogs, the last one in front. Only the UI thread uses it. */
+struct OpenDialog {
+    int view;
+    comp::ComponentView content;
+    /** The content of the window that opened it. */
+    comp::RootComponentView opener;
+};
+
 namespace {
+
+/** Gives a window's content the keyboard. React Native only remembers which control had it. */
+void TakeKeyboard(const comp::RootComponentView &root) noexcept {
+    try {
+        if (const auto island = root ? root.ReactNativeIsland().Island() : nullptr) {
+            winrt::Microsoft::UI::Input::InputFocusController::GetForIsland(island).TrySetFocus();
+        }
+    } catch (const winrt::hresult_error &) {
+        // Its window is closing.
+    }
+}
+
+/** A dialog without a focus hears no key. It starts so, and is so again when its content changes. */
+void FocusContent(const comp::ComponentView &content) noexcept {
+    const auto root = content.Root();
+    if (!root) return;
+    if (root.GetFocusedComponent()) TakeKeyboard(root);
+    else content.TryFocus(Host::Shared().ByKeyboard() ? rn::FocusState::Keyboard : rn::FocusState::Pointer);
+}
 
 constexpr char kSecure[] = "secure";
 constexpr char kSecureFailed[] = "Secure storage is unavailable.";
@@ -170,6 +198,11 @@ struct AppModule {
             .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
             .key = [this](int key) { keyed(key); },
             .text = [this](std::string text) { typed(std::move(text)); },
+            .escape = [dialogs = dialogs_] {
+                if (dialogs->empty()) return;
+                const auto root = dialogs->back().content.Root();
+                if (root && !root.GetFocusedComponent()) FocusContent(dialogs->back().content);
+            },
             .notice = [this](std::string chat) { noticeOpened(std::move(chat)); },
         });
     }
@@ -235,14 +268,30 @@ struct AppModule {
         context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
     }
 
-    /** Gives the first control of a dialog the focus, unless one has it. A dialog does not do so itself. */
-    REACT_METHOD(FocusDialog, L"focusDialog")
-    void FocusDialog(int view) noexcept {
-        context_.UIDispatcher().Post([context = context_.Handle(), view] {
+    /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
+    REACT_METHOD(DialogOpened, L"dialogOpened")
+    void DialogOpened(int view, int place) noexcept {
+        context_.UIDispatcher().Post([dialogs = dialogs_, context = context_.Handle(), view, place] {
             const auto content = comp::CompositionUIService::ComponentFromReactTag(context, view).try_as<comp::ComponentView>();
             if (!content) return;
-            const auto root = content.Root();
-            if (root && !root.GetFocusedComponent()) content.TryFocus(rn::FocusState::Programmatic);
+            const auto opener = comp::CompositionUIService::ComponentFromReactTag(context, place).try_as<comp::ComponentView>();
+            dialogs->push_back({view, content, opener ? opener.Root() : nullptr});
+            FocusContent(content);
+        });
+    }
+
+    /** Gives the keyboard back to the window that opened the dialog. */
+    REACT_METHOD(DialogClosed, L"dialogClosed")
+    void DialogClosed(int view) noexcept {
+        context_.UIDispatcher().Post([dialogs = dialogs_, view] {
+            const auto dialog = std::ranges::find(*dialogs, view, &OpenDialog::view);
+            if (dialog == dialogs->end()) return;
+            const auto opener = dialog->opener;
+            const bool front = std::next(dialog) == dialogs->end();
+            dialogs->erase(dialog);
+            DWORD process = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &process);
+            if (front && process == GetCurrentProcessId()) TakeKeyboard(opener);
         });
     }
 
@@ -321,6 +370,7 @@ struct AppModule {
 
 private:
     rn::ReactContext context_;
+    std::shared_ptr<std::vector<OpenDialog>> dialogs_ = std::make_shared<std::vector<OpenDialog>>();
     std::shared_ptr<WatchedView> watched_ = std::make_shared<WatchedView>();
     std::shared_ptr<SecretFiles> secrets_ = std::make_shared<SecretFiles>(DataFolder() / L"Secrets");
 };
