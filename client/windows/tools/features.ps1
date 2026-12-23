@@ -51,6 +51,16 @@ function Answer-Dialog([string]$Field, [string]$Path) {
     [Drover.Native]::PostMessageW([IntPtr]$accept.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
 
+# GitHub's ARM64 computers show the privacy questions of a new Windows account over the whole
+# desktop, where they would take every click and key.
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
+Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
+Start-Sleep -Seconds 2
+$automation::RootElement.FindAll('Children', $everything) | ForEach-Object {
+    "window: $((Get-Process -Id $_.Current.ProcessId -ErrorAction SilentlyContinue).Name) $($_.Current.ClassName) '$($_.Current.Name)'"
+}
+Save-Screen 'desktop'
+
 try {
     # A runner has Windows animations off, which is also how a person asks for less motion.
     [Drover.Native]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3) | Out-Null
