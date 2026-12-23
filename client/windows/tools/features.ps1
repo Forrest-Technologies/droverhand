@@ -59,8 +59,9 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 # desktop, where they would take every click and key.
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
 Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
-# The Start menu may be open too.
-Push-Keys 0x1B
+Start-Sleep -Seconds 2
+# The Start menu opens behind those questions and ignores Esc. Windows starts it again, closed.
+Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 $automation::RootElement.FindAll('Children', $everything) | ForEach-Object {
     "window: $((Get-Process -Id $_.Current.ProcessId -ErrorAction SilentlyContinue).Name) $($_.Current.ClassName) '$($_.Current.Name)'"
