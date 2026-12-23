@@ -11,6 +11,7 @@ from uuid import UUID
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.mcp.client import McpError
 from drover.mcp.oauth import OAuthMetadata, OAuthRefreshError, discover_oauth, refresh_tokens
 from drover.mcp.service import McpConnections
 from drover.policy import Policy
@@ -140,12 +141,13 @@ class SignInRenewal:
             minutes=max(1, _policy_int(self._policy, "MaxToolSignInRenewalLeadMinutes"))
         )
         limit = _policy_int(self._policy, "MaxToolSignInRenewalsPerPass")
+        not_tried_since, not_renewed_since = now - lead / 3, now - lead
         async with TenantScope(self._pool.raw_pool, TenantContext()).begin() as work:
             rows = await work.connection.fetch(
                 "SELECT * FROM sys.tool_sign_ins_running_out($1,$2,$3,$4)",
                 now + lead,
-                now - lead / 3,
-                now - lead,
+                not_tried_since,
+                not_renewed_since,
                 limit,
             )
         unanswering: set[UUID] = set()
@@ -155,7 +157,7 @@ class SignInRenewal:
             connection = cast("UUID", item["tool_connection_id"])
             prepared: _ToolRenewal | None = None
             try:
-                prepared = await self._prepare_tool(item)
+                prepared = await self._prepare_tool(item, not_tried_since, not_renewed_since)
                 if prepared is None or connection in unanswering:
                     continue
                 if await self._refresh_tool(prepared):
@@ -176,16 +178,23 @@ class SignInRenewal:
                             continue
                 else:
                     unanswering.add(connection)
+            except McpError:
+                # Whoever stored this sign-in left the space. Others of the connection may work.
+                continue
             except (asyncpg.PostgresError, OSError, TypeError, ValueError):
                 unanswering.add(connection)
         return renewed
 
-    async def _prepare_tool(self, item: dict[str, object]) -> _ToolRenewal | None:
+    async def _prepare_tool(
+        self, item: dict[str, object], not_tried_since: datetime, not_renewed_since: datetime
+    ) -> _ToolRenewal | None:
         space = cast("UUID", item["space_id"])
         audience = cast("UUID", item["audience_user_id"])
         connection = cast("UUID", item["tool_connection_id"])
         credential = cast("UUID", item["credential_id"])
-        async with TenantScope(self._pool.raw_pool, TenantContext(space, audience)).begin() as work:
+        # A shared sign-in belongs to nobody, and is read as the space alone.
+        person = None if audience == _SHARED else audience
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, person)).begin() as work:
             row = await work.connection.fetchrow(
                 """SELECT c.secret_id,c.status,s.ciphertext,s.created_by_user_id,t.oauth,t.url,
                           t.status AS connection_status
@@ -194,10 +203,16 @@ class SignInRenewal:
                      JOIN secrets s ON s.id=c.secret_id AND s.space_id=c.space_id
                       AND s.audience_user_id=c.audience_user_id
                     WHERE c.id=$1 AND c.tool_connection_id=$2 AND c.audience_user_id=$3
-                      AND t.auth_kind='oauth' FOR UPDATE""",
+                      AND t.auth_kind='oauth'
+                      -- Another server may have taken or renewed it since it was listed.
+                      AND (c.renew_attempted_at IS NULL OR c.renew_attempted_at<$4)
+                      AND (c.renewed_at IS NULL OR c.renewed_at<$5)
+                      FOR UPDATE""",
                 credential,
                 connection,
                 audience,
+                not_tried_since,
+                not_renewed_since,
             )
             if row is None or row["status"] != "active" or row["connection_status"] == "disabled":
                 return None

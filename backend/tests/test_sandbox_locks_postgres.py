@@ -20,7 +20,7 @@ from drover.data import DatabasePool
 from drover.policy import DEFAULT
 from drover.sandboxes import runtime as runtime_module
 from drover.sandboxes.locks import COMMANDS, CommandLimits, CommandLocks, SandboxBusyError
-from drover.sandboxes.protocol import Command
+from drover.sandboxes.protocol import Command, Handle, SandboxGoneError
 from drover.sandboxes.runtime import SandboxBusy, SandboxRuntime
 from drover.sandboxes.sweeper import SandboxSweeper
 
@@ -287,3 +287,129 @@ async def test_a_busy_sandbox_answers_a_person_409_and_tells_a_bot_without_taint
 
 def _later() -> datetime:
     return datetime.now(UTC) + timedelta(days=30)
+
+
+class FailingProvider(RecordingProvider):
+    """Fails each power control of one sandbox."""
+
+    failing = ""
+    failure: Exception = OSError("synthetic")
+
+    async def pause(self, handle: Handle) -> None:
+        if handle.provider_id == self.failing:
+            raise self.failure
+        await super().pause(handle)
+
+    async def destroy(self, handle: Handle) -> None:
+        if handle.provider_id == self.failing:
+            raise self.failure
+        await super().destroy(handle)
+
+
+async def test_a_sandbox_that_cannot_be_destroyed_waits_an_hour_and_the_others_go_on(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FailingProvider()
+    owner, _, space, bot, vault, first = await _started(database, app_pool, provider)
+    retire = "UPDATE sandboxes SET state='retiring',retire_after=now(),expires_at=NULL"
+    await database.execute(retire)
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await runtime.run(bot, "true")
+    await database.execute(retire)
+    # The sweep takes them in the order they were made, so the failing one comes first.
+    provider.failing = await database.fetchval(
+        "SELECT provider_sandbox_id FROM sandboxes WHERE id=$1", first
+    )
+    sweeper = SandboxSweeper(app_pool, app_pool, vault, provider)
+    assert await sweeper.sweep() == 1
+    rows = await database.fetch(
+        """SELECT state,access_secret_id IS NOT NULL AS token,
+                  retire_after BETWEEN now()+interval '55 minutes' AND now()+interval '65 minutes'
+                    AS later
+             FROM sandboxes ORDER BY id"""
+    )
+    assert [tuple(row) for row in rows] == [("retiring", True, True), ("destroyed", False, None)]
+    assert str(first) in caplog.text and "OSError" in caplog.text
+    assert "synthetic" not in caplog.text
+    assert await sweeper.sweep() == 0
+
+    provider.failing = ""
+    await database.execute("UPDATE sandboxes SET retire_after=now() WHERE id=$1", first)
+    assert await sweeper.sweep() == 1
+    assert await database.fetchval("SELECT count(*) FROM sandboxes WHERE state='destroyed'") == 2
+
+
+async def test_an_idle_sandbox_the_provider_lost_makes_way_for_a_new_one(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = FailingProvider()
+    owner, _, space, bot, vault, lost = await _started(database, app_pool, provider)
+    provider.failing = await database.fetchval("SELECT provider_sandbox_id FROM sandboxes")
+    provider.failure = SandboxGoneError("The sandbox no longer exists.")
+    await database.execute("UPDATE sandboxes SET expires_at=now()")
+    assert await SandboxSweeper(app_pool, app_pool, vault, provider).sweep() == 1
+    row = await database.fetchrow("SELECT state,access_secret_id FROM sandboxes WHERE id=$1", lost)
+    assert row is not None and tuple(row) == ("destroyed", None)
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await runtime.run(bot, "true")
+    assert await database.fetchval("SELECT count(*) FROM sandboxes WHERE state='running'") == 1
+
+
+async def test_a_sandbox_of_another_provider_is_never_named_to_this_one(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FailingProvider()
+    _, _, _, _, vault, sandbox = await _started(database, app_pool, provider)
+    provider.failing = await database.fetchval("SELECT provider_sandbox_id FROM sandboxes")
+    provider.failure = SandboxGoneError("The sandbox no longer exists.")
+    sweeper = SandboxSweeper(app_pool, app_pool, vault, provider)
+    await database.execute("UPDATE sandboxes SET provider='another',expires_at=now()")
+    assert await sweeper.sweep() == 0
+    assert await database.fetchval("SELECT state FROM sandboxes") == "running"
+
+    provider.failure = AssertionError("The provider was asked about another's sandbox.")
+    # Its token is not needed, so one that no longer opens is no obstacle.
+    await database.execute("UPDATE secrets SET ciphertext='\\x00' WHERE kind='sandbox_token'")
+    await database.execute("UPDATE sandboxes SET state='retiring',retire_after=now()")
+    assert await sweeper.sweep() == 1
+    row = await database.fetchrow("SELECT state,access_secret_id FROM sandboxes")
+    assert row is not None and tuple(row) == ("destroyed", None)
+    assert f"Sandbox {sandbox} was made by another" in caplog.text
+
+
+async def test_a_failed_start_shows_whatever_the_ids_of_older_sandboxes_are(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = FailingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    await database.execute(
+        "UPDATE sandboxes SET state='destroyed',provider_sandbox_id='',access_secret_id=NULL"
+    )
+    await database.execute(
+        """INSERT INTO sandboxes(id,space_id,owner_bot_id,policy,provider,provider_sandbox_id,state)
+           SELECT $2,space_id,owner_bot_id,policy,provider,'older','destroyed'
+             FROM sandboxes WHERE id=$1""",
+        sandbox,
+        UUID("ffffffff-ffff-4fff-bfff-ffffffffffff"),
+    )
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    assert (await runtime.status(bot))["startFailed"] is True
+
+
+async def test_a_creation_a_stopped_server_left_behind_is_cleared_after_ten_minutes(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = FailingProvider()
+    _, _, _, _, vault, sandbox = await _started(database, app_pool, provider)
+    await database.execute(
+        """UPDATE sandboxes SET state='creating',provider_sandbox_id='',access_secret_id=NULL,
+           expires_at=NULL"""
+    )
+    sweeper = SandboxSweeper(app_pool, app_pool, vault, provider)
+    assert await sweeper.sweep() == 0
+    # Its age is in its id, a version 7 UUID: the first 48 bits are milliseconds.
+    assert sandbox.version == 7
+    old = UUID(int=sandbox.int - ((11 * 60 * 1000) << 80))
+    await database.execute("UPDATE sandboxes SET id=$1", old)
+    assert await sweeper.sweep() == 1
+    assert await database.fetchval("SELECT state FROM sandboxes") == "destroyed"

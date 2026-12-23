@@ -112,3 +112,28 @@ async def test_identical_statements_cannot_share_a_judgment() -> None:
         RuleSubject("before_tool", "publish", "write", {}), {first.id: 0.01, second.id: 0.99}
     )
     assert outcome is not None and outcome.effect == "stop"
+
+
+async def test_a_time_with_an_offset_is_refused_and_a_saved_one_still_guards() -> None:
+    hours = RuleCondition.model_validate(
+        {"kind": "time_is", "from": "22:00Z", "to": "06:00", "timeZone": "UTC"}
+    )
+    with pytest.raises(RuleProblem, match="HH:mm"):
+        validate(
+            RuleBody(
+                name="Quiet hours",
+                enabled=True,
+                checkpoint="before_tool",
+                effect="block",
+                conditions=[hours],
+            ),
+            DEFAULT,
+        )
+    found = await evaluate(
+        [_rule(conditions=(hours,))],
+        RuleSubject("before_tool", "publish", "write", {}),
+        written_patterns=False,
+        judged_rules=True,
+        judge=None,
+    )
+    assert found is not None and found.effect == "block"

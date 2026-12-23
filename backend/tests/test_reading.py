@@ -1,3 +1,4 @@
+import asyncio
 import io
 import zipfile
 from pathlib import Path
@@ -7,7 +8,8 @@ from PIL import Image
 from pypdf import PdfWriter, Transformation
 from test_documents import pdf
 
-from drover.files.inspection import inspect
+from drover.files import reading
+from drover.files.inspection import HEAD_BYTES, inspect
 from drover.files.reading import extract
 from drover.files.settings import FileSettings
 from drover.policy import Policy
@@ -187,3 +189,32 @@ async def test_scanned_pdf_picture_opt_in_and_hostile_dimensions(tmp_path: Path)
     path.write_bytes(b"%PDF-1.7\nnot a pdf")
     damaged = await extract(path, "application/pdf", 4096, 1, max_images=1)
     assert damaged.reason == "it is damaged, or not the kind of file its name says"
+
+
+def test_a_long_text_cut_inside_a_character_is_still_text() -> None:
+    long = ("a" + "\u20ac" * 100_000).encode()
+    for cut in range(HEAD_BYTES - 3, HEAD_BYTES + 1):
+        # Every place a three-byte character can be cut.
+        head = b"b" * (HEAD_BYTES - cut) + long
+        assert inspect(head[:HEAD_BYTES], "note.md").content_type == "text/markdown"
+    assert inspect("\u20ac".encode()[:2], "note.md").kind == "other"
+    assert inspect(b"\xff" + long[: HEAD_BYTES - 1], "note.md").kind == "other"
+
+
+async def test_waiting_for_another_document_is_not_counted_as_reading_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "file.pdf"
+    path.write_bytes(b"%PDF-")
+
+    async def read(*_: object) -> dict[str, object]:
+        return {"text": "hello", "unit": "pages", "read": 1, "total": 1, "cut": False}
+
+    readers = asyncio.Semaphore(0)
+    monkeypatch.setattr(reading, "isolated", read)
+    monkeypatch.setattr(reading, "_READERS", readers)
+    monkeypatch.setattr(reading, "_READ_SECONDS", 1)
+    waiting = asyncio.create_task(extract(path, "application/pdf", 1 << 20, 1))
+    await asyncio.sleep(1.2)
+    readers.release()
+    assert (await waiting).text == "hello"

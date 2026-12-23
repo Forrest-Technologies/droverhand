@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from drover.files.inspection import HEAD_BYTES
+
 _KEY = re.compile(r"^[0-9a-f]{32}/[0-9a-f]{32}$", re.ASCII)
-_HEAD_BYTES = 256 * 1024
 # Request bodies arrive in pieces of about 64 KiB. One worker-thread hop per piece cost as
 # much as the hashing and writing together, so pieces are written a batch at a time.
 _WRITE_BYTES = 1024 * 1024
@@ -87,8 +88,8 @@ class LocalFiles:
                 if total > limit:
                     raise FileTooLargeError
                 digest.update(chunk)
-                if len(head) < _HEAD_BYTES:
-                    head.extend(chunk[: _HEAD_BYTES - len(head)])
+                if len(head) < HEAD_BYTES:
+                    head.extend(chunk[: HEAD_BYTES - len(head)])
                 waiting.append(chunk)
                 waiting_bytes += len(chunk)
                 if waiting_bytes >= _WRITE_BYTES:

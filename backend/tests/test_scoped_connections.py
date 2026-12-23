@@ -107,6 +107,31 @@ async def test_a_statement_after_the_end_still_gets_the_reset_on_release(
     assert await _state(pool) == _CLEAN
 
 
+async def test_a_statement_beside_the_end_still_gets_the_reset_on_release(
+    pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = await _log(pool)
+    execute = asyncpg.Connection.execute
+
+    async def beside(
+        connection: asyncpg.Connection[asyncpg.Record],
+        query: str,
+        *args: object,
+        timeout: float | None = None,  # noqa: ASYNC109 - asyncpg's own signature.
+    ) -> str:
+        status = await execute(connection, query, *args, timeout=timeout)
+        if query.startswith("COMMIT;"):
+            await execute(connection, "SET statement_timeout = '7s'")
+        return status
+
+    monkeypatch.setattr(asyncpg.Connection, "execute", beside)
+    async with _scope(pool).begin() as work:
+        await work.commit()
+
+    assert sent[-1].startswith(_RESET)
+    assert await _state(pool) == _CLEAN
+
+
 async def test_a_commit_the_database_refuses_raises_and_leaves_nothing(
     pool: DatabasePool,
 ) -> None:

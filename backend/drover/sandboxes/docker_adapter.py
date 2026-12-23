@@ -536,8 +536,15 @@ class DockerSandboxProvider:
             return handle
 
     async def pause(self, handle: Handle) -> None:
-        await self._verified(handle)
         self._displays.forget(handle.provider_id)
+        try:
+            await self._verified(handle)
+        except DockerSandboxGoneError:
+            # A prune takes a stopped container and leaves its home folder: that is a paused
+            # sandbox, and only one whose folder went too is gone.
+            if await self._home(handle) is None:
+                raise
+            return
         await self._expect(
             await self._engine.request(
                 "POST", f"{_API}/containers/{_segment(handle.provider_id)}/stop?t=10"
@@ -593,14 +600,7 @@ class DockerSandboxProvider:
             "DELETE", f"{_API}/containers/{_segment(handle.provider_id)}?force=true"
         )
         await self._expect(reply, {204, 404})
-        volume = await self._inspect_volume(handle.provider_id)
-        if volume is not None and not _volume_matches(
-            volume,
-            handle.space_id,
-            handle.group_id,
-            handle.access_token,
-        ):
-            raise DockerAdapterError("The sandbox volume identity did not match its record.")
+        await self._home(handle)
         await self._remove_volume(handle.provider_id)
         await self._networks.remove(handle.provider_id)
         self._recent.pop(handle.provider_id, None)
@@ -1102,6 +1102,15 @@ class DockerSandboxProvider:
     async def _inspect_volume(self, name: str) -> dict[str, Any] | None:
         reply = await self._engine.request("GET", f"{_API}/volumes/{_segment(name)}")
         return None if reply.status == 404 else reply.json()
+
+    async def _home(self, handle: Handle) -> dict[str, Any] | None:
+        """The volume of the sandbox's home folder, refused when it is another sandbox's."""
+        volume = await self._inspect_volume(handle.provider_id)
+        if volume is not None and not _volume_matches(
+            volume, handle.space_id, handle.group_id, handle.access_token
+        ):
+            raise DockerAdapterError("The sandbox volume identity did not match its record.")
+        return volume
 
     async def _ensure_volume(
         self,

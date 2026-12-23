@@ -318,7 +318,7 @@ class Remote:
                 self.taints = False
                 try:
                     broker = ConnectorBroker(self.pool, ScreenPreviews(), self.policy)
-                    execution = ConnectorExecution(self.pool, broker)
+                    execution = ConnectorExecution(self.pool, broker, self.policy)
                     outcome = await execution.execute(local)
                     # What the computer answered is its own text, an error it reports included.
                     self.taints = execution.answered

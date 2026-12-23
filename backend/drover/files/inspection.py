@@ -1,9 +1,12 @@
 """Bounded content inspection independent of caller-supplied media types."""
 
+import codecs
 import re
 from dataclasses import dataclass
 from pathlib import PurePath
 
+# How much of a stored file is kept for `inspect`.
+HEAD_BYTES = 256 * 1024
 _TEXT_TYPES = {
     ".md": "text/markdown",
     ".markdown": "text/markdown",
@@ -60,7 +63,8 @@ def inspect(head: bytes, name: str) -> FileFacts:
         return FileFacts("document", _OFFICE_TYPES[suffix])
     if b"\x00" not in head:
         try:
-            text = head.decode("utf-8", "strict")
+            # The head of a longer file can end inside a character, which is no damage.
+            text = codecs.getincrementaldecoder("utf-8")().decode(head, len(head) < HEAD_BYTES)
         except UnicodeDecodeError:
             pass
         else:

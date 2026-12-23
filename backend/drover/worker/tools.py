@@ -29,7 +29,7 @@ from drover.connectors.browser import valid_command
 from drover.connectors.execution import without_screen
 from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
-from drover.data import DatabasePool, TenantWork
+from drover.data import DatabasePool, TenantWork, storable
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
@@ -1553,6 +1553,11 @@ class Governor:
         # RunGovernor.Run and CallServer: a result is redacted, by shape and of the run's key,
         # before it is stored, shown or handed back (session.Redactor.Redact).
         result = replace(result, result=cast("JsonValue", redact_json(result.result, self.secrets)))
+        encoded = json.dumps(result.result)
+        if (kept := storable(encoded)) != encoded:
+            # What a file, a page or another server said can hold a NUL. The model is handed
+            # what is stored.
+            encoded, result = kept, replace(result, result=json.loads(kept))
         if request.call_id in self.again:
             # A call run outside the model's turn (run again, or a delegation resumed) has its
             # result stored by itself (PostgresChatHistoryProvider.RunAgain). The framework hands
@@ -1570,7 +1575,6 @@ class Governor:
             )
         if request.tool_name in _SANDBOX_MODEL_NAMES and call not in self.streamed:
             await _output(work, c, call, result.result)
-        encoded = json.dumps(result.result)
         # RunSession.CompleteTool: "failed" for an error, and the time since the call started.
         # The row says the same (ToolGate.Finish: Failed for an error, Completed otherwise).
         duration = await db.fetchval(
