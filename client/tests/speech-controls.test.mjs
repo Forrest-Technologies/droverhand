@@ -172,8 +172,35 @@ test('replacing a playback aborts only the old clip, with no message text sent, 
     assert.match(controls.snapshot().error, /PCM/)
 })
 
+test('voice previews distinguish provider credit, throttling and service failures from playback', async () => {
+    for (const [status, hint] of [[402, /billing/i], [429, /try again/i], [502, /speech service/i]]) {
+        const controls = createSpeechControls({
+            platform: 'device',
+            playback: {
+                play: (load) => ({ done: load(new AbortController().signal) }),
+                stop() {},
+            },
+        })
+        const privateText = randomUUID()
+        const choice = { connectionId: randomUUID(), model: 'sample', voice: 'warm' }
+        await controls.play(async (action, args) => {
+            assert.equal(action, 'speakText')
+            assert.equal(args.format, 'pcm')
+            assert.equal(args.model, choice.model)
+            throw new ApiError(status, privateText)
+        }, { sample: 'speak', choice }, {})
+        const state = controls.snapshot()
+        assert.equal(state.phase, 'idle')
+        assert.match(state.error, hint)
+        assert.ok(!state.error.includes(privateText))
+        assert.doesNotMatch(state.error, /play this audio/)
+        await controls.play(async () => ({}), { sample: 'speak', choice }, {})
+        assert.equal(controls.snapshot().error, undefined)
+    }
+})
+
 test('recording limits and provider errors leave the draft alone and never echo private text', async () => {
-    for (const status of [413, 502]) {
+    for (const [status, hint] of [[413, /12 bytes/], [502, /transcribe/], [402, /billing/i], [429, /try again/i]]) {
         const fixture = capture()
         const controls = createSpeechControls(fixture.host)
         const work = fixture.begin(controls)
@@ -184,7 +211,7 @@ test('recording limits and provider errors leave the draft alone and never echo 
         fixture.upload.reject(new ApiError(status, privateText))
         await work
         assert.ok(!controls.snapshot().error.includes(privateText))
-        assert.match(controls.snapshot().error, status === 413 ? /12 bytes/ : /transcribe/)
+        assert.match(controls.snapshot().error, hint)
         assert.deepEqual(fixture.words, [])
     }
 })

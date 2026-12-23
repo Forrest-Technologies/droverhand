@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import aiohttp
 import pytest
 from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from drover.models.discovery import speech_marks
 from drover.providers import ProviderConfig
@@ -36,6 +37,7 @@ from drover.voice.realtime import (
     RealtimePlan,
     RealtimeTool,
     _live_voices,
+    _sample,
     _translate,
     open_realtime_wire,
 )
@@ -223,6 +225,42 @@ async def _read_while_quiet(
         assert outputs is not None
         read.extend(outputs)
     return read
+
+
+async def test_realtime_preview_uses_the_current_protocol_and_the_chosen_voice() -> None:
+    key = secrets.token_urlsafe(24)
+    model = "gpt-realtime-2.1"
+    received: list[str] = []
+
+    async def serve(request: web.Request) -> web.StreamResponse:
+        assert request.headers.get("Authorization") == f"Bearer {key}"
+        assert request.query["model"] == model
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        if "OpenAI-Beta" in request.headers:
+            await socket.send_json({"type": "error", "error": {"code": "beta_api_shape_disabled"}})
+        else:
+            async for message in socket:
+                event = message.json()
+                received.append(event["type"])
+                if event["type"] == "session.update":
+                    assert event["session"]["audio"]["output"]["voice"] == "marin"
+                if event["type"] == "response.create":
+                    await socket.send_json({"type": "response.output_audio.delta", "delta": "AQI="})
+                    await socket.send_json({"type": "response.done"})
+                    break
+        await socket.close()
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/v1/realtime", serve)
+    async with TestServer(app, host="127.0.0.1") as server:
+        config = ProviderConfig(
+            "openai_compatible", model, str(server.make_url("/v1")), key, allow_private_network=True
+        )
+        plan = RealtimePlan(config, model, "marin", "Read the sample.", max_seconds=2)
+        assert await _sample(plan, open_realtime_wire) == bytes([1, 2])
+    assert received == ["session.update", "conversation.item.create", "response.create"]
 
 
 async def test_a_live_sample_seeds_a_greeting_and_sends_silence(

@@ -103,6 +103,7 @@ export async function checkChatSpeech(page, origin) {
         if (path === 'speak' || path === 'live-sample') {
             played.push(req.postData() && req.postDataJSON())
             if (problem === 'play') return reply({ title: key }, 502)
+            if (problem === 'quota') return reply({ title: key }, 402)
             if (path === 'live-sample') {
                 return route.fulfill({
                     contentType: 'audio/pcm',
@@ -234,7 +235,7 @@ export async function checkChatSpeech(page, origin) {
     })
     problem = 'play'
     await read.first().click()
-    await page.getByText(/Couldn’t play/).waitFor()
+    await page.getByText(/The speech service couldn’t provide audio/).waitFor()
     await inspect('play-failure')
     problem = 'transcribe'
     await record.click()
@@ -274,8 +275,14 @@ export async function checkChatSpeech(page, origin) {
     await page.getByRole('button', { name: /Speech model, Sample studio/ }).press('Space')
     await text('On your network').first().waitFor()
     await button('Voice, Warm').click()
+    problem = 'quota'
+    await play.click()
+    await page.getByText(/This speech connection has reached its quota/).waitFor()
+    await inspect('sample-quota')
+    problem = ''
     await play.press('Enter')
     await page.waitForFunction(() => window.starts === 3)
+    assert.equal(await page.getByText(/has reached its quota/).count(), 0)
     assert.equal(played.at(-1).voice, 'warm')
     assert.equal(played.at(-1).connectionId, source.connectionId)
     await button('Stop sample').click()

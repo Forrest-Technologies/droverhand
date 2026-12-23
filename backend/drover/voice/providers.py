@@ -14,7 +14,7 @@ from uuid import UUID
 import aiohttp
 
 from drover.providers import ProviderConfig
-from drover.providers.failures import Kind, from_status
+from drover.providers.failures import Kind, from_status, parse_json
 from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.voice.call_faces import PeerFactory
 from drover.voice.protocols import (
@@ -202,7 +202,7 @@ class OperatorSpeechProvider:
         form.add_field("file", audio, filename="recording", content_type=media_type)
         status, value = await self._transcription.json("POST", "audio/transcriptions", data=form)
         if status >= 400:
-            raise _provider_status(status)
+            raise _provider_status(status, value)
         text = value.get("text") if isinstance(value, dict) else None
         if not isinstance(text, str) or len(text) > 1_000_000:
             raise VoiceProviderError("The transcription provider returned an invalid answer.")
@@ -221,8 +221,7 @@ class OperatorSpeechProvider:
         try:
             async with self._speech.open("POST", "audio/speech", json_body=body) as response:
                 if response.status >= 400:
-                    await _bounded(response, _MAX_JSON)
-                    raise _provider_status(response.status)
+                    raise _provider_status(response.status, await _bounded(response, _MAX_JSON))
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     total += len(chunk)
                     if total > _MAX_AUDIO:
@@ -273,7 +272,7 @@ class ConnectionSpeechProvider:
             data=form,
         )
         if status >= 400:
-            raise _provider_status(status)
+            raise _provider_status(status, value)
         text = value.get("text") if isinstance(value, dict) else None
         if not isinstance(text, str) or len(text) > 1_000_000:
             raise VoiceProviderError("The transcription provider returned an invalid answer.")
@@ -294,8 +293,7 @@ class ConnectionSpeechProvider:
                 },
             ) as response:
                 if response.status >= 400:
-                    await _bounded(response, _MAX_JSON)
-                    raise _provider_status(response.status)
+                    raise _provider_status(response.status, await _bounded(response, _MAX_JSON))
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     total += len(chunk)
                     if total > _MAX_AUDIO:
@@ -685,7 +683,7 @@ async def _list_voices(
                 return _known_speech_voices(address, model)
             body = await _bounded(response, 1024 * 1024)
             if response.status >= 400:
-                raise _provider_status(response.status)
+                raise _provider_status(response.status, body)
     except VoiceProviderError:
         raise
     except (aiohttp.ClientError, OSError, TimeoutError) as error:
@@ -699,11 +697,21 @@ async def _list_voices(
     return _read_voices(value) or _known_speech_voices(address, model)
 
 
-def _provider_status(status: int) -> VoiceProviderError:
-    """ModelProviderException.FromStatus, in its words and kinds. The provider's own text is
-    never read into it."""
+def _provider_status(status: int, body: object) -> VoiceProviderError:
+    """Distinguish a spent quota from a temporary limit without echoing provider text."""
+    if status == 429:
+        if isinstance(body, bytes):
+            body = parse_json(body)
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict) and "insufficient_quota" in (
+            error.get("code"),
+            error.get("type"),
+        ):
+            status = 402
     failure = from_status(status)
-    return VoiceProviderError(failure.message, failure=failure.kind)
+    return VoiceProviderError(
+        failure.message, status=status if status in (402, 429) else 502, failure=failure.kind
+    )
 
 
 def _read_voices(value: object) -> tuple[VoiceOption, ...]:

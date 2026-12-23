@@ -1206,7 +1206,7 @@ class OpenAIRealtimeWire:
             trust_env=False,
             trace_configs=[redirects],
         )
-        headers = {"OpenAI-Beta": "realtime=v1"}
+        headers: dict[str, str] = {}
         if plan.config.api_key:
             headers["Authorization"] = f"Bearer {plan.config.api_key}"
         try:
@@ -1933,6 +1933,25 @@ def _cellular_instructions(
     )
 
 
+def _check_sample(event: Mapping[str, object]) -> None:
+    """A refusal may arrive on its own or in the final response, even on an open socket."""
+    if event.get("type") == "error":
+        failure = describe_error(event)
+    elif event.get("type") == "response.done":
+        response = event.get("response")
+        if not isinstance(response, dict) or response.get("status") != "failed":
+            return
+        details = response.get("status_details")
+        failure = describe_error(details if isinstance(details, dict) else {})
+    else:
+        return
+    if failure.failure == "out_of_credit":
+        raise VoiceProviderError(failure.message, status=402, failure="out_of_credit")
+    if failure.failure == "retry_later":
+        raise VoiceProviderError(failure.message, status=429, failure="retry_later")
+    raise VoiceProviderError(failure.message)
+
+
 async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
     maximum = 24_000 * 2 * 8
     clip = bytearray()
@@ -1954,6 +1973,7 @@ async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
                 event = await wire.receive()
                 if event is None:
                     break
+                _check_sample(event)
                 for output in _translate(event, []):
                     if isinstance(output, bytes):
                         if len(output) % 2:
