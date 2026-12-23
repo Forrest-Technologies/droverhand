@@ -187,7 +187,7 @@ const server = http.createServer(async (request, response) => {
         const bytes = Buffer.concat(parts)
         const file = { id: randomUUID(), name: searchParams.get('name'), contentType: 'text/plain', kind: 'text', size: bytes.length }
         files.set(file.id, bytes)
-        console.log(`uploaded ${file.name} ${JSON.stringify(bytes.toString())}`)
+        console.log(`uploaded ${JSON.stringify(file.name)} ${JSON.stringify(bytes.toString())}`)
         return reply(file, 201)
     }
     const file = pathname.match(/\/files\/([^/]+)(\/native-preview)?$/)

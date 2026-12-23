@@ -139,7 +139,7 @@ try {
         Open-Chat
         Press 'Attach file' 'Button'
         Answer-Dialog '1148' "$folder\chosen.txt"
-        Wait-Server 'uploaded chosen.txt "chosen words"'
+        Wait-Server 'uploaded "chosen.txt" "chosen words"'
         Press 'Preview chosen.txt' 'Button'
         Press 'Save file' 'Button'
         Answer-Dialog '1001' "$folder\saved.txt"
@@ -154,7 +154,7 @@ try {
         [Windows.Forms.Clipboard]::SetFileDropList($paste)
         Click (Find 'Message*' 'Edit')
         Push-Keys 0x11, 0x56
-        Wait-Server 'uploaded pasted.txt "pasted words"'
+        Wait-Server 'uploaded "pasted.txt" "pasted words"'
         Press 'Remove pasted.txt' 'Button'
         Wait-Gone 'Remove pasted.txt'
 
@@ -165,7 +165,7 @@ try {
         [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $target, $bytes.Length)
         [Drover.Native]::GlobalUnlock($memory) | Out-Null
         [Drover.Native]::PostMessageW([IntPtr](Get-Window).Current.NativeWindowHandle, 0x233, $memory, [IntPtr]::Zero) | Out-Null
-        Wait-Server 'uploaded dropped.txt "dropped words"'
+        Wait-Server 'uploaded "dropped.txt" "dropped words"'
         Press 'Remove dropped.txt' 'Button'
     }
 
