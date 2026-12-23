@@ -39,12 +39,16 @@ function Open-Chat {
 }
 
 # A Windows file dialog: the field takes a path, and button 1 accepts it. PowerShell cannot use the
-# controls of Windows' own dialogs through automation, so they get the messages that typing sends.
+# controls of Windows' own dialogs through automation, so the path is pasted. A save dialog ignores
+# text that arrives in another way.
 function Answer-Dialog([string]$Field, [string]$Path) {
     $edit = Wait-For 'the file dialog' {
         Get-Elements | Where-Object { $_.Current.AutomationId -eq $Field -and $_.Current.ClassName -eq 'Edit' } | Select-Object -First 1
     }
-    [Drover.Native]::SendMessageW([IntPtr]$edit.Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, $Path) | Out-Null
+    [Windows.Forms.Clipboard]::SetText($Path)
+    Click $edit
+    Push-Keys 0x11, 0x41
+    Push-Keys 0x11, 0x56
     $accept = Wait-For 'its button' {
         Get-Elements | Where-Object { $_.Current.AutomationId -eq '1' -and $_.Current.ClassName -eq 'Button' } | Select-Object -First 1
     }
@@ -288,6 +292,9 @@ try {
         $picture = Find '*screen, exclusive control'
         Start-Sleep -Seconds 1
         Save-Picture 'sandbox-screen'
+        Move-Mouse ($picture.Current.BoundingRectangle.X + 200) ($picture.Current.BoundingRectangle.Y + 100)
+        Turn-Wheel 1
+        Start-Sleep -Seconds 1
         Click $picture
         Wait-Server 'screen .*"click".*"left"'
         Click $picture 'right'
@@ -320,7 +327,8 @@ try {
         Press 'Pair this computer' 'Button'
         Press 'Add a folder' 'Button'
         Answer-Dialog '1152' "$folder"
-        Find "Do not share $folder" 'Button' | Out-Null
+        # Windows may shorten the names in the path of the temporary folder.
+        Find 'Do not share *drover-shared' 'Button' | Out-Null
         Press 'Screen' 'Button'
         Press 'Start sharing' 'Button'
         Press 'Share these folders' 'Button'
