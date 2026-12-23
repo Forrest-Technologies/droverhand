@@ -14,8 +14,11 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 # GLib keeps memory for the whole life of a program, which is no leak.
 export ASAN_OPTIONS=detect_leaks=0
 
-dbus-run-session --config-file="$here/bus.conf" -- "$build/native_check" "$home/without"
+# The second part also runs when the first one fails.
+code=0
+dbus-run-session --config-file="$here/bus.conf" -- "$build/native_check" "$home/without" || code=1
 dbus-run-session -- bash -c '
   printf sample | gnome-keyring-daemon --unlock --components=secrets >/dev/null
   "$0" "$1" keyring
-' "$build/native_check" "$home/with"
+' "$build/native_check" "$home/with" || code=1
+exit $code
