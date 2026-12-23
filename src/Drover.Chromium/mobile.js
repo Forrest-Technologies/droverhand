@@ -67,7 +67,8 @@ export async function mobileAction(tab, request, owner, signal) {
                 throw new Error("No readable page content appeared yet. Wait for this tab to load and read it again.");
             }
         }
-        signal?.throwIfAborted();
+        // What was done stays done, also when the person stopped access meanwhile.
+        if (result.done !== true) signal?.throwIfAborted();
         if (privateEntry && result.userEntered === true) {
             await inject(tab.id, pageConsole, [origin, "resume"], "MAIN");
         }

@@ -29,8 +29,10 @@ const NewPageLimitMs = 10_000;
 const NewPageStartMs = 1_000;
 // A busy page may hold up its answer. Nothing that only asks about it waits longer than this.
 const PageReplyMs = 1_000;
+const DetachReportMs = 100;
 const WatchMs = 15_000;
 const StoppedNote = "The person stopped browser access after this action was done. Do not repeat it.";
+const LetGoNote = "The page changed before the key or button was let go. Check that it took effect.";
 const NewPageNote = "The page changed, so the next step was not sent. It was chosen on the page before.";
 const ControlWorld = "DroverChromiumControl";
 const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
@@ -69,6 +71,9 @@ const shared = new Map();
 const attached = new Set();
 const consoleEntries = new Map();
 const handoffTabs = new Set();
+// Tabs whose page a person typed something private into, until that page goes away.
+const enteredTabs = new Set();
+const replayingTabs = new Set();
 const controlContexts = new Map();
 const mainFrames = new Map();
 // Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
@@ -111,6 +116,7 @@ async function load() {
         for (const [tab, origin] of Object.entries(pending)) {
             shared.set(Number(tab), origin);
         }
+        for (const tab of state.entered ?? []) enteredTabs.add(tab);
         registerListeners();
     })();
     return loaded;
@@ -123,7 +129,7 @@ async function save() {
     }
     const persistedOwners = Object.fromEntries(owners);
     await storage.set({
-        [StateKey]: { owners: persistedOwners },
+        [StateKey]: { owners: persistedOwners, entered: [...enteredTabs] },
         [SharedStateKey]: Object.fromEntries(shared),
     });
 }
@@ -153,6 +159,7 @@ function registerListeners() {
         stopTokens.delete(tabId);
         consoleEntries.delete(tabId);
         handoffTabs.delete(tabId);
+        enteredTabs.delete(tabId);
         void save();
     });
     chromeApi().tabs.onUpdated.addListener((tabId, change) => {
@@ -195,6 +202,7 @@ function registerListeners() {
         if (method === "Page.javascriptDialogClosed") dialogs.delete(source.tabId);
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
             consoleEntries.delete(source.tabId);
+            enteredTabs.delete(source.tabId);
             mainFrames.set(source.tabId, parameters.frame.id);
             const origin = owners.get(source.tabId)?.origin;
             if (origin && !safeUrl(parameters.frame.url, origin)) {
@@ -211,10 +219,10 @@ function registerListeners() {
             && controlContexts.get(source.tabId) === parameters.executionContextId
             && stopTokens.has(source.tabId) && parameters.args?.[0]?.value === stopTokens.get(source.tabId)) {
             void stopFromBrowser();
-        } else if (method === "Runtime.consoleAPICalled" && !handoffTabs.has(source.tabId)) {
+        } else if (method === "Runtime.consoleAPICalled" && recordsConsole(source.tabId)) {
             const parts = (parameters.args ?? []).map(argument => primitive(argument)).filter(Boolean);
             recordConsole(source.tabId, parameters.type ?? "log", parts.join(" "));
-        } else if (method === "Log.entryAdded" && !handoffTabs.has(source.tabId)) {
+        } else if (method === "Log.entryAdded" && recordsConsole(source.tabId)) {
             recordConsole(source.tabId, parameters.entry?.level ?? "log", parameters.entry?.text ?? "");
         } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld
             && mainFrames.has(source.tabId) && parameters.context.auxData?.frameId === mainFrames.get(source.tabId)) {
@@ -229,6 +237,10 @@ function registerListeners() {
             generations.set(source.tabId, (generations.get(source.tabId) ?? 0) + 1);
         }
     });
+}
+
+function recordsConsole(tabId) {
+    return !handoffTabs.has(tabId) && !replayingTabs.has(tabId);
 }
 
 // Older Chromium builds can report several same-named worlds for the main frame on reload.
@@ -530,30 +542,42 @@ async function attach(tabId, bot) {
     const stopToken = crypto.randomUUID();
     stopTokens.set(tabId, stopToken);
     try {
-        await command(tabId, "Page.enable");
-        await command(tabId, "Runtime.enable");
-        await command(tabId, "Log.enable");
-        await command(tabId, "Accessibility.enable");
-        await command(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: overlaySource(bot, stopToken), worldName: ControlWorld });
-        const frames = await command(tabId, "Page.getFrameTree");
-        mainFrames.set(tabId, frames.frameTree.frame.id);
-        const isolated = await command(tabId, "Page.createIsolatedWorld", {
-            frameId: frames.frameTree?.frame?.id,
-            worldName: ControlWorld,
-            grantUniveralAccess: false,
-        });
-        controlContexts.set(tabId, isolated.executionContextId);
-        await command(tabId, "Runtime.evaluate", {
-            expression: overlaySource(bot, stopToken),
-            contextId: isolated.executionContextId,
-            returnByValue: true,
-        });
+        // A page behind a dialog answers nothing until the person has closed it.
+        await orAbort(prepare(tabId, bot, stopToken), AbortSignal.timeout(NewPageLimitMs));
     } catch (error) {
         attached.delete(tabId);
         stopTokens.delete(tabId);
         await detach(tabId);
-        throw error;
+        throw error?.name === "TimeoutError" ? new Error(NotRespondingMessage) : error;
     }
+}
+
+async function prepare(tabId, bot, stopToken) {
+    await command(tabId, "Page.enable");
+    // The browser repeats what the page has logged so far. After a private entry that may hold what was typed.
+    if (enteredTabs.has(tabId)) replayingTabs.add(tabId);
+    else consoleEntries.delete(tabId);
+    try {
+        await command(tabId, "Runtime.enable");
+        await command(tabId, "Log.enable");
+    } finally {
+        replayingTabs.delete(tabId);
+    }
+    await command(tabId, "Accessibility.enable");
+    await command(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: overlaySource(bot, stopToken), worldName: ControlWorld });
+    const frames = await command(tabId, "Page.getFrameTree");
+    mainFrames.set(tabId, frames.frameTree.frame.id);
+    const isolated = await command(tabId, "Page.createIsolatedWorld", {
+        frameId: frames.frameTree?.frame?.id,
+        worldName: ControlWorld,
+        grantUniveralAccess: false,
+    });
+    controlContexts.set(tabId, isolated.executionContextId);
+    await command(tabId, "Runtime.evaluate", {
+        expression: overlaySource(bot, stopToken),
+        contextId: isolated.executionContextId,
+        returnByValue: true,
+    });
 }
 
 async function detach(tabId) {
@@ -568,15 +592,19 @@ async function detach(tabId) {
             contextId, expression: "globalThis.__droverRemove?.()",
         }), AbortSignal.timeout(PageReplyMs)).catch(() => {});
     }
+    // Nothing tells of a dialog that is closed from here on.
+    dialogs.delete(tabId);
     let observed;
     const detached = new Promise(resolve => { observed = resolve; });
     detachWaiters.set(tabId, observed);
     let timeout;
     try {
         await chromeApi().debugger.detach(target(tabId));
+        // The tab is free now. Chromium reports only a detach that the add-on did not ask for. This short wait is for
+        // a browser that reports every one, so that a late report is not taken for the end of the next session.
         await Promise.race([
             detached,
-            new Promise(resolve => { timeout = setTimeout(resolve, 1_000); }),
+            new Promise(resolve => { timeout = setTimeout(resolve, DetachReportMs); }),
         ]);
     } catch {
         // A closed tab or user-detached debugger is already stopped.
@@ -959,10 +987,11 @@ async function pageTree(tabId, owner, generation, wordless, held) {
         // Inline boxes repeat the parent text and often have no DOM id. Editable
         // descendants can repeat protected values even when their parent is filtered.
         const hidden = new Set();
+        held.frames = [];
         const nodes = [];
         for (const node of tree.nodes ?? []) {
             if (isProtected(node) && node.value?.value) held.secret = true;
-            if (/^iframe/iu.test(node.role?.value ?? "")) held.frames = (held.frames ?? 0) + 1;
+            if (/^iframe/iu.test(node.role?.value ?? "")) held.frames.push(node.backendDOMNodeId);
             if (hidden.has(node.parentId) || overlay.has(node.backendDOMNodeId) || isProtected(node)) {
                 if (node.nodeId) hidden.add(node.nodeId);
                 continue;
@@ -980,13 +1009,15 @@ async function pageTree(tabId, owner, generation, wordless, held) {
         if (wordless || nodes.some(node => node.role?.value !== "RootWebArea" &&
             (interactive(node.role?.value) || clean(node.name?.value)))) return nodes;
         if (attempt === 3) {
+            held.checked = true;
             throw new Error("No readable page content appeared yet. Wait for the page to load and read this tab again.");
         }
         await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
     }
 }
 
-// `held.secret` is set when a filled field was kept back, and `held.frames` counts the frames in the page.
+// `held.secret` is set when a filled field was kept back, `held.frames` lists the frames in the page, and
+// `held.checked` says that both are known.
 async function read(tabId, request, owner, generation, wordless = false, held = {}) {
     const nodes = (await pageTree(tabId, owner, generation, wordless, held)).filter(node => !node.ignored && !isProtected(node));
     const fields = nodes.filter(node => node.backendDOMNodeId && EditableRoles.has(node.role?.value));
@@ -995,6 +1026,7 @@ async function read(tabId, request, owner, generation, wordless = false, held = 
     })));
     const sensitive = new Set(fields.filter((_, index) => sensitiveField(described[index].node)));
     if ([...sensitive].some(node => node.value?.value)) held.secret = true;
+    held.checked = true;
     const find = typeof request.find === "string" ? request.find.trim().toLocaleLowerCase() : "";
     const offset = Number.isInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
     const entries = [];
@@ -1358,9 +1390,14 @@ async function pagePicture(tab, owner, page) {
     try {
         await ensureAccess(tab.id, owner, page.generation);
         // The bot did not ask for this picture, so it never shows what `read` keeps back.
-        const { secret, frames = 0 } = page.held ?? {};
-        if (secret || await onPage(tab.id, holdsSecret, SensitiveLabel.source, SensitiveFill.source, frames) !== false) {
-            return null;
+        const { checked, secret, frames } = page.held ?? {};
+        if (!checked || secret) return null;
+        if (await onPage(tab.id, holdsSecret, SensitiveLabel.source, SensitiveFill.source) !== false) return null;
+        if (frames.length) {
+            const metrics = await command(tab.id, "Page.getLayoutMetrics");
+            const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
+            const inView = await Promise.all(frames.map(frame => frameInView(tab.id, frame, viewport)));
+            if (inView.includes(true)) return null;
         }
         await ensureDrawn(tab.id);
         const { picture: data, width, height, cssWidth, cssHeight } = await screenshot(tab.id);
@@ -1371,9 +1408,8 @@ async function pagePicture(tab, owner, page) {
     }
 }
 
-// Whether the page shows a filled protected field, or a frame that cannot be looked into and may hold one.
-// `frames` is how many the browser lists. A page can keep one where this function does not find it.
-function holdsSecret(labels, fills, frames) {
+// Whether the page shows a filled protected field, or a frame that may hold one.
+function holdsSecret(labels, fills) {
     const label = new RegExp(labels, "iu");
     const fill = new RegExp(fills, "iu");
     const names = field => [
@@ -1385,23 +1421,32 @@ function holdsSecret(labels, fills, frames) {
     const secret = field => Boolean((field.value ?? field.textContent)?.trim()) && field.type !== "hidden"
         && (field.type === "password" || fill.test(field.getAttribute("autocomplete") ?? "")
             || names(field).some(name => label.test(name ?? "")));
-    // Smaller than a letter, or out of view, a frame shows nothing.
+    // Smaller than a letter, or out of view, a frame shows nothing. What is inside one is not looked into: it can
+    // keep a field where nothing here finds it.
     const shows = frame => {
         const box = frame.getBoundingClientRect();
-        const { innerWidth, innerHeight } = frame.ownerDocument.defaultView;
         return box.width > 8 && box.height > 8 && box.right > 0 && box.bottom > 0
             && box.left < innerWidth && box.top < innerHeight && getComputedStyle(frame).visibility === "visible";
     };
-    let found = 0;
     const holds = root => [...root.querySelectorAll("*")].some(node => {
         if (node.shadowRoot && holds(node.shadowRoot)) return true;
-        if (node.matches("iframe, frame, object, embed")) {
-            if (node.ownerDocument === document) found++;
-            return shows(node) && (!node.contentDocument || holds(node.contentDocument));
-        }
+        if (node.matches("iframe, frame, object, embed")) return shows(node);
         return node.matches("input, textarea, [contenteditable], [role=textbox], [role=searchbox]") && secret(node);
     });
-    return holds(document) || found < frames;
+    return holds(document);
+}
+
+// Whether a frame the browser lists is in view. A page can keep one where its own document does not show it.
+async function frameInView(tabId, backendNodeId, viewport) {
+    try {
+        const { model } = await command(tabId, "DOM.getBoxModel", { backendNodeId });
+        const across = model.border.filter((_, index) => index % 2 === 0);
+        const down = model.border.filter((_, index) => index % 2 === 1);
+        return Math.max(...across) > 0 && Math.min(...across) < viewport.clientWidth
+            && Math.max(...down) > 0 && Math.min(...down) < viewport.clientHeight;
+    } catch {
+        return true;
+    }
 }
 
 // A page already at its end never answers a scroll.
@@ -1691,7 +1736,10 @@ async function mouse(tabId, request, owner, signal, generation) {
     }
     await ensureAccess(tabId, owner, generation);
     if (request.action === "move") {
-        // No press follows that would tell the page's answer from the scroll to the target.
+        // No press follows that would tell the page's answer from the scroll to the target, which the page is told
+        // of with its next frame.
+        await waitForFrame(signal);
+        await ensureDrawn(tabId);
         await evaluateControl(tabId, "globalThis.__droverWatch?.reset()");
         await moveTo(tabId, to, owner.bot);
         return { done: true };
@@ -1714,8 +1762,8 @@ async function mouse(tabId, request, owner, signal, generation) {
         const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount: 1 });
         await dragTo(tabId, landing, end, owner.bot, button, signal, generation);
-        await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
-        return { done: true };
+        const over = await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
+        return over ? { done: true } : { done: true, note: LetGoNote };
     }
     await moveTo(tabId, to, owner.bot);
     await ensureAccess(tabId, owner, generation);
@@ -1732,7 +1780,9 @@ async function mouse(tabId, request, owner, signal, generation) {
         await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
         const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount });
-        await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount });
+        if (!await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount })) {
+            return { done: true, note: LetGoNote };
+        }
     }
     return { done: true };
 }
@@ -1853,8 +1903,11 @@ async function handoff(tabId, request, owner, generation) {
     const position = await center(tabId, reference);
     await ensureAccess(tabId, owner, generation);
     handoffTabs.add(tabId);
+    enteredTabs.add(tabId);
     consoleEntries.delete(tabId);
     try {
+        // This browser may put the add-on to sleep while access is paused.
+        await save();
         const contextId = controlContexts.get(tabId);
         if (!Number.isInteger(contextId)) {
             throw new Error("The page control is not ready. Try the handoff again.");
@@ -1950,11 +2003,12 @@ function moveSelection(direction) {
 
 // Ends a press that was delivered. When the press changed the page it is done all the same. The same document
 // under a new address still gets the end of it, and a document that replaced it never does. `world` is the page's
-// from before the press.
+// from before the press. False when nothing was let go.
 async function letGo(tabId, world, method, parameters) {
     const { owner, generation } = inputTarget;
     try {
         await command(tabId, method, parameters);
+        return true;
     } catch (error) {
         checkAbort(activeSignal);
         if (!await pageMoved(tabId, { generation })) throw error;
@@ -1962,10 +2016,11 @@ async function letGo(tabId, world, method, parameters) {
         // A page too busy to answer is still there. One that went away answers with an error.
         const kept = !tab.pendingUrl && world && controlContexts.get(tabId) === world
             && await onPage(tabId, pageReady).then(() => true, error => error?.name === "TimeoutError");
-        if (!kept || controlContexts.get(tabId) !== world) return;
+        if (!kept || controlContexts.get(tabId) !== world) return false;
         inputTarget.generation = generations.get(tabId) ?? 0;
         try {
             await command(tabId, method, parameters);
+            return true;
         } finally {
             inputTarget.generation = generation;
         }
@@ -1981,6 +2036,7 @@ async function pressKeys(tabId, request) {
         if (keys.some(value => !value)) {
             throw new Error("A printable key needs control, alt, meta, or shift. Use type for text.");
         }
+        let over = true;
         for (const key of keys) {
             if (key.key === "ArrowDown" || key.key === "ArrowUp") {
                 const direction = key.key === "ArrowDown" ? 1 : -1;
@@ -1992,9 +2048,9 @@ async function pressKeys(tabId, request) {
             }
             const world = controlContexts.get(tabId);
             await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...key });
-            await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
+            over = await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
         }
-        return { done: true };
+        return over ? { done: true } : { done: true, note: LetGoNote };
     }
     if (ordinary.length !== 1 || new Set(modifiers).size !== modifiers.length) {
         throw new Error("A key chord needs unique modifiers and one key.");
@@ -2020,12 +2076,12 @@ async function pressKeys(tabId, request) {
     const commands = ordinary[0] === "a" && (bits === 2 || bits === 4) ? ["selectAll"] : [];
     const world = controlContexts.get(tabId);
     await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...chordKey, modifiers: bits, commands });
-    await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
+    const over = await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
     for (const modifier of held.reverse()) {
         bits &= ~modifier.bit;
         await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits });
     }
-    return { done: true };
+    return over ? { done: true } : { done: true, note: LetGoNote };
 }
 
 async function scroll(tabId, request, owner, generation) {
@@ -2281,8 +2337,9 @@ async function act(tab, request, owner, signal, generation) {
 
 // The answer when the person stops access after an action was done. Called a failure, it would be done again.
 export function doneBeforeStop(request, result) {
-    return result?.done === true || request.action === "open" && Number.isInteger(result?.tab)
-        ? { done: true, reason: "paused", note: StoppedNote } : null;
+    if (result?.done !== true && !(request.action === "open" && Number.isInteger(result?.tab))) return null;
+    const notes = [result.note, StoppedNote].filter((note, index, all) => note && all.indexOf(note) === index);
+    return { done: true, reason: "paused", note: result.reason === "paused" ? result.note : notes.join(" ") };
 }
 
 export async function execute(request, caller) {
@@ -2310,7 +2367,8 @@ export async function execute(request, caller) {
             return result;
         } finally {
             // Never send key-up or mouse-up to a replacement document.
-            if (inputTarget?.held.size && attached.has(request.tab)) await detach(request.tab);
+            // The browser reports no detach that the add-on asked for, so the next action must know of it.
+            if (inputTarget?.held.size && attached.delete(request.tab)) await detach(request.tab);
             inputTarget = undefined;
             activeSignal = undefined;
         }

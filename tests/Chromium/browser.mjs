@@ -188,9 +188,22 @@ try {
     const loaded = /^\[(e\d+)\] button "Load totals"/mu.exec(followed.page.tree)[1];
     const totals = (await fixture.run(browserJob("click", { tab: planned.tab, element: loaded, read: true }))).result;
     assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
+    progress("using a tab again after a press that opened a page before it was let go");
+    for (const [name, request] of [["Leave now", { action: "click" }], ["Find", { action: "key", keys: ["enter"] }]]) {
+        const leaving = (await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/leave`, read: true }))).result;
+        const element = new RegExp(`^\\[(e\\d+)\\] \\w+ "${name}"`, "mu").exec(leaving.page.tree)[1];
+        if (request.keys) await fixture.run(browserJob("click", { tab: planned.tab, element }));
+        const left = await fixture.run(browserJob(request.action, { tab: planned.tab, element, ...request, read: true }));
+        assert.deepEqual([left.isError, left.result.done], [false, true], `${name}: ${left.result.error}`);
+        assert.match(left.result.page.tree, /button "Export orders"/u, name);
+        const again = await fixture.run(browserJob("read", { tab: planned.tab }));
+        assert.equal(again.isError, false, `${name}: ${again.result.error}`);
+        assert.match(again.result.text, /Export orders/u, name);
+    }
+
     const canvas = { tab: planned.tab, x: 200, y: 200, read: true, picture: true };
     for (const [kind, shown] of [["plain", true], ["label", false], ["labelledby", false], ["shadow", false],
-        ["frame", false], ["foreign", false], ["object", false], ["closed", false]]) {
+        ["frame", false], ["foreign", false], ["object", false], ["closed", false], ["covered", false], ["modal", false]]) {
         await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/fields?kind=${kind}` }));
         const point = await fixture.run(browserJob("click", canvas));
         assert.equal(point.result.done, true, kind);
@@ -355,6 +368,26 @@ try {
     await worker.evaluate(() => globalThis.finishResume());
     assert.equal(modeChange.ok, false, "a concurrent mode change was acknowledged while resuming");
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+
+    progress("keeping what a person typed in private out of the console after access starts again");
+    await fixture.run(browserJob("read", { tab: tabId }));
+    const secretEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
+    const entered = await controlPoint("Continue browser control after sensitive input");
+    await controlledPage.keyboard.type("kept-between-us");
+    await controlledPage.mouse.click(...entered);
+    assert.equal((await secretEntry).result.userEntered, true);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+    const replayed = await fixture.run(browserJob("console", { tab: tabId }));
+    assert.doesNotMatch(JSON.stringify(replayed.result), /kept-between-us/u);
+
+    progress("showing a tooltip that comes late after pointing at something out of view");
+    const pointed = (await fixture.run(browserJob("open", { url: `${site.origin}/pointing`, read: true }))).result;
+    const about = /^\[(e\d+)\] button "About"/mu.exec(pointed.page.tree)[1];
+    const hint = (await fixture.run(browserJob("move", { tab: pointed.tab, element: about, read: true }))).result;
+    assert.match(hint.page.tree, /The late hint/u);
+    await fixture.run(browserJob("close", { tab: pointed.tab }));
 
     progress("reporting a click as done when the person pauses while the page it opened loads");
     const report = (await fixture.run(browserJob("open", { url: `${site.origin}/orders`, read: true }))).result;
@@ -777,6 +810,10 @@ function testSite() {
             <button onmouseover="this.dataset.over = 'yes'"
                 onclick="setTimeout(() => { this.nextElementSibling.textContent = 'Totals are ready'; }, 150)">Load totals</button><p></p>
             <a href="/slow">Slow report</a></main>`,
+        "/pointing": `<main><div style="height: 3000px">Far</div><button onmouseenter="setTimeout(() => {
+            document.querySelector('p').textContent = 'The late hint'; }, 150)">About</button><p></p></main>`,
+        "/leave": `<main><button onmousedown="location.href='/orders'">Leave now</button>
+            <input aria-label="Find" onkeydown="if (event.key === 'Enter') location.href = '/orders'"></main>`,
     };
     const code = '<input value="sample 123">';
     const fields = {
@@ -809,9 +846,13 @@ function testSite() {
                         object: `<object data="${foreign}" type="text/html" width="300" height="150"></object>`,
                         closed: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" })
                             .innerHTML = '<iframe src="${foreign}"></iframe>';</script>`,
-                    }[kind];
+                    };
+                    // A dialog takes the page behind it out of what the browser lists, but not out of the document.
+                    field.modal = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>
+                        <dialog><p>Order form</p>${field.closed}</dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    field.covered = `<iframe hidden srcdoc="Nothing"></iframe>${field.closed}`;
                     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
-                        `<!doctype html><html lang="en"><title>Fields</title><body><h1>Order form</h1>${field}</body></html>`);
+                        `<!doctype html><html lang="en"><title>Fields</title><body><h1>Order form</h1>${field[kind]}</body></html>`);
                     return;
                 }
                 const planPage = planPages[new URL(request.url, origin).pathname];
@@ -844,6 +885,9 @@ function testSite() {
                         const value = new FormData(event.currentTarget).get("message");
                         document.querySelector("#result").textContent = "Received " + value;
                         console.log("submitted " + value);
+                    });
+                    document.querySelector('[name="password"]').addEventListener("input", event => {
+                        console.log("typed " + event.target.value);
                     });</script></body></html>`);
             });
             await listen(server);

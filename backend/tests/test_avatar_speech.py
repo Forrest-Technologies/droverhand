@@ -247,6 +247,11 @@ async def test_the_next_answer_does_not_wait_for_a_late_interruption_or_lose_its
         call.video.observe(bytes(12))
         async with asyncio.timeout(5):
             assert await call.next() == "speak 8"
+        # Talking over that answer as well stops the face again.
+        call.video.observe({"type": "person_started"})
+        assert not await call.video.command({"type": "interrupt"})
+        async with asyncio.timeout(5):
+            assert await call.next() == "clear"
 
 
 async def test_speech_still_held_after_a_quiet_pause_is_cleared_before_the_next_answer() -> None:
