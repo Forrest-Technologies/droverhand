@@ -34,7 +34,7 @@ chmod -R u+rwX,go+rX,go-w "$tree"
 mkdir "$work/debian"
 printf 'Source: droverhand\n\nPackage: droverhand\nArchitecture: any\n' >"$work/debian/control"
 app=$tree/usr/lib/droverhand
-needs=$(cd "$work" && dpkg-shlibdeps -O -l"$app" -e"$app/DroverHand" -e"$app/libhermesvm.so" -e"$app/droverhand" -e"$app/Desktop/DroverHandDesktop" \
+needs=$(cd "$work" && dpkg-shlibdeps -O -l"$app" -e"$app/DroverHand" -e"$app/libhermesvm.so" -e"$app/libjsi.so" -e"$app/droverhand" -e"$app/Desktop/DroverHandDesktop" \
   -l"$app/Desktop/python/lib" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$needs" ]
 cat >"$tree/DEBIAN/control" <<END

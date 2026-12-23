@@ -180,7 +180,12 @@ class Program:
             *self.command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            env={**os.environ, "LOCALAPPDATA": str(self.home), "HOME": str(self.home)},
+            env={
+                **os.environ,
+                "LOCALAPPDATA": str(self.home),
+                "HOME": str(self.home),
+                "XDG_CONFIG_HOME": str(self.home / ".config"),
+            },
             # The app starts it in this way, and ends the whole group of a helper that hangs.
             **({} if WINDOWS else {"process_group": 0}),
         )

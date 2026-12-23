@@ -3,7 +3,7 @@
 set -euo pipefail
 stage=$(cd "$1" && pwd)
 code=0
-for file in DroverHand droverhand libhermesvm.so; do
+for file in DroverHand droverhand libhermesvm.so libjsi.so; do
   if ldd "$stage/$file" | grep -E 'not found|/build/|/node_modules/'; then
     echo "$file needs a library that the app does not carry and no package offers." >&2
     code=1

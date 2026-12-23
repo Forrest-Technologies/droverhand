@@ -32,10 +32,12 @@ rm -rf "$stage"
 mkdir -p "$stage"
 node "$here/bundle.cjs" "$stage/drover.jsbundle"
 install -m 755 "$native/basalt_gtk" "$stage/DroverHand"
+# React Native always builds the second one as a library of its own.
 install -m 644 "$(find "$third/hermes-build" -name libhermesvm.so -type f | head -n 1)" "$stage/libhermesvm.so"
+install -m 644 "$(find "$native" -name libjsi.so -type f | head -n 1)" "$stage/libjsi.so"
 read -ra flags <<<"$(pkg-config --cflags --libs gio-2.0)"
 clang -std=c17 -O2 -Wall -Wextra -Werror "$here/native/launch.c" "${flags[@]}" -o "$stage/droverhand"
-strip --strip-unneeded "$stage/DroverHand" "$stage/libhermesvm.so" "$stage/droverhand"
+strip --strip-unneeded "$stage/DroverHand" "$stage/libhermesvm.so" "$stage/libjsi.so" "$stage/droverhand"
 VERSION=$version node -p 'JSON.stringify({ ...require(process.argv[1]), version: process.env.VERSION }, null, 2)' \
   "$here/app.identity.json" >"$stage/app.identity.json"
 python3 -B "$client/desktop/build.py" "$stage/Desktop"

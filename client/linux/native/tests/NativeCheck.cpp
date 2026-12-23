@@ -115,6 +115,9 @@ public:
     Server() : server_(soup_server_new(nullptr, nullptr)) {
         soup_server_add_handler(server_, nullptr, &Server::answer, this, nullptr);
         soup_server_add_websocket_handler(server_, "/socket", nullptr, nullptr, &Server::connected, this, nullptr);
+        g_signal_connect(server_, "request-started", G_CALLBACK(+[](SoupServer *, SoupServerMessage *, gpointer self) {
+            static_cast<Server *>(self)->asked++;
+        }), this);
         if (!soup_server_listen_local(server_, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, nullptr)) throw std::runtime_error("no port");
         GSList *found = soup_server_get_uris(server_);
         port_ = g_uri_get_port(static_cast<GUri *>(found->data));
@@ -125,7 +128,10 @@ public:
         return scheme + "://127.0.0.1:" + std::to_string(port_) + path;
     }
 
+    int asked = 0;
     int gone = 0;
+    /// Where "/away" sends a client.
+    std::string away;
     std::string origin = "nothing yet";
     std::string authorization;
     std::vector<SoupServerMessage *> streams;
@@ -150,6 +156,10 @@ private:
         }
         if (wanted == "/moved") {
             soup_message_headers_append(headers, "Location", "/hello");
+            return say(302, "");
+        }
+        if (wanted == "/away") {
+            soup_message_headers_append(headers, "Location", self->away.c_str());
             return say(302, "");
         }
         if (wanted == "/refused") {
@@ -364,6 +374,16 @@ void checkSockets(Server &server) {
     CHECK(send("no", {true, "a"}) == kNoCall);
     CHECK(receive("no").problem() == kNoCall);
 
+    // A redirect does not carry the sign-in to another server.
+    Server other;
+    for (const auto &scheme : {"http", "ws"}) {
+        server.away = other.url("/socket", scheme);
+        CHECK(open("no", server.url("/away", "ws"), {{"Authorization", "Bearer sample"}, {"Cookie", "mine=1"}}) == kNoCall);
+        CHECK(other.asked == 0);
+        CHECK(other.authorization.empty());
+        sockets.close("no");
+    }
+
     CHECK(open("1", url, {{"Authorization", "Bearer sample"}, {"Origin", "https://example.test"}}).empty());
     CHECK(open("1", url) == kNoCall);
     CHECK(server.origin.empty());
@@ -421,6 +441,19 @@ void checkSockets(Server &server) {
     }
     CHECK(read == 4);
     sockets.close("4");
+
+    // Neither do messages without any content.
+    CHECK(open("5", url).empty());
+    for (int index = 0; index < 5000; index++) soup_websocket_connection_send_text(server.sockets.back(), "");
+    pause(1000);
+    read = 0;
+    next = receive("5");
+    while (next.problem().empty() && read < 5000) {
+        read++;
+        next = receive("5");
+    }
+    CHECK(read == 4096);
+    sockets.close("5");
 }
 
 // ------------------------------------------------------------------------------------------ files
@@ -469,6 +502,19 @@ void checkFiles() {
     saveFile(path, std::string("new\0text", 8), saved.reply());
     CHECK(saved.problem().empty());
     CHECK(textOf(path) == std::string("new\0text", 8));
+
+    // What a bot sent is for this account alone, also in the place of a file that was.
+    const std::string own = folder + "/own";
+    write(own, "old");
+    CHECK(!chmod(own.c_str(), 0600));
+    for (const auto &target : {own, folder + "/fresh"}) {
+        Awaited<> kept;
+        saveFile(target, "private", kept.reply());
+        CHECK(kept.problem().empty());
+        struct stat about{};
+        CHECK(!stat(target.c_str(), &about) && (about.st_mode & 0777) == 0600);
+    }
+
     // A failed save leaves the old file.
     const std::string locked = folder + "/locked";
     CHECK(!mkdir(locked.c_str(), 0700));
@@ -599,6 +645,21 @@ void checkHelper() {
 
 // ---------------------------------------------------------------------------------------- secrets
 
+void lockKeyring() {
+    const Object<GDBusConnection> bus(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr));
+    GVariantBuilder all;
+    g_variant_builder_init(&all, G_VARIANT_TYPE("ao"));
+    g_variant_builder_add(&all, "o", "/org/freedesktop/secrets/aliases/default");
+    GVariant *answer = g_dbus_connection_call_sync(bus.get(), "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "Lock",
+                                                   g_variant_new("(ao)", &all), G_VARIANT_TYPE("(aoo)"), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr);
+    CHECK(answer);
+    if (!answer) return;
+    GVariant *locked = g_variant_get_child_value(answer, 0);
+    CHECK(g_variant_n_children(locked) == 1);
+    g_variant_unref(locked);
+    g_variant_unref(answer);
+}
+
 void checkSecrets(bool keyring) {
     Secrets &secrets = Secrets::shared();
     const auto get = [&](const std::string &key) {
@@ -630,6 +691,16 @@ void checkSecrets(bool keyring) {
     CHECK(get("b.one") == "new");
     done([&](Reply<> reply) { secrets.remove("b.one", std::move(reply)); });
     CHECK(!get("b.one"));
+    if (!keyring) return;
+
+    // Nothing can ask for the password here, which is the same as a person who refuses it. The app
+    // must not take that for an account that never signed in.
+    done([&](Reply<> reply) { secrets.set("c.one", "kept", std::move(reply)); });
+    lockKeyring();
+    Awaited<std::optional<std::string>> refused;
+    secrets.get("c.one", refused.reply());
+    CHECK(refused.problem() == "Secure storage is unavailable.");
+    CHECK(!get("c.none"));
 }
 
 } // namespace
