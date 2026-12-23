@@ -5,13 +5,13 @@ import type { ConnectorPairing } from './connectors'
 import { desktopActivity, desktopPlace, type DesktopSharing } from './desktopSharing'
 import { Pending } from './Feedback'
 import { Button, Problem, SettingSwitch, T, s } from './ui'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 
 const styles = StyleSheet.create({
-    card: { padding: 16, gap: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+    card: { padding: layout.space, gap: layout.inset, borderRadius: layout.card },
     wrap: { flexWrap: 'wrap' },
-    bar: { paddingHorizontal: 12, paddingVertical: 6, gap: 8, flexWrap: 'wrap', borderBottomWidth: StyleSheet.hairlineWidth },
-    words: { flexGrow: 1, flexShrink: 1, flexBasis: 220 },
+    bar: { paddingHorizontal: layout.inset, paddingVertical: layout.small, gap: layout.gap, flexWrap: 'wrap', borderBottomWidth: StyleSheet.hairlineWidth },
+    words: { flexGrow: 1, flexShrink: 1, flexBasis: layout.menu },
 })
 
 const waiting = {
@@ -122,7 +122,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
         )
     } else if (phase === 'sharing') {
         body = (
-            <View style={{ gap: 4 }}>
+            <View style={{ gap: layout.small }}>
                 {!!state.screen && <T>{state.screen.control ? 'Sharing the screen, mouse and keyboard.' : 'Sharing the screen. Bots can use apps you allow in the background.'}</T>}
                 {!!state.folders.length && <T>Sharing files and commands in:</T>}
                 {state.folders.map((path) => <T key={path} kind="mono" one select>{path}</T>)}
@@ -165,7 +165,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                     }} />
                 <Choice title="Mouse and keyboard" detail="Bots can also bring apps you allow to the front and take over the mouse and keyboard."
                     value={control} disabled={!screen} onValueChange={setControl} />
-                <View style={{ gap: 4 }}>
+                <View style={{ gap: layout.small }}>
                     <T>Folders</T>
                     <T kind="sub">Bots can change files and run commands.</T>
                     {folders.map((path) => (
@@ -187,7 +187,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     }
 
     return (
-        <View style={[styles.card, { backgroundColor: c.panel, borderColor: c.line }]}>
+        <View style={[styles.card, { backgroundColor: c.panel }]}>
             <View>
                 <T kind="name">This computer</T>
                 {!!person && <T kind="sub" lines={2}>{desktopPlace(person, origin)}</T>}

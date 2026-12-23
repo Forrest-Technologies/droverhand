@@ -12,7 +12,7 @@ function host({ fail } = {}) {
     let receive
     const desktop = new DesktopSharing({
         open: async () => {
-            if (fail) throw new Error('missing')
+            if (fail) throw new Error(fail)
             sent.push('open')
         },
         send: async (command) => void sent.push(JSON.parse(command)),
@@ -52,10 +52,10 @@ test('a pairing that could not be read is read again on request', async () => {
 })
 
 test('a helper that cannot start or ends says that nothing is shared', async () => {
-    const broken = host({ fail: true })
+    const broken = host({ fail: 'Close DroverHand and open it again.' })
     await broken.desktop.open()
     assert.equal(broken.desktop.get().phase, 'closed')
-    assert.match(broken.desktop.get().notice, /unavailable/)
+    assert.equal(broken.desktop.get().notice, 'Close DroverHand and open it again.')
 
     const { desktop, report, raw } = host()
     let changes = 0
@@ -72,6 +72,17 @@ test('a helper that cannot start or ends says that nothing is shared', async () 
     await desktop.open()
     assert.equal(changes, 3)
     assert.equal(desktop.get().phase, 'loading')
+})
+
+test('a helper that ends between sessions can be started again', async () => {
+    const { desktop, report } = host()
+    await desktop.open()
+    report('')
+    assert.match(desktop.get().notice, /Reinstall/)
+    await desktop.open()
+    report(state('ready'))
+    report('')
+    assert.equal(desktop.get().notice, 'Desktop control stopped. Try again.')
 })
 
 test('each question is announced once', async () => {

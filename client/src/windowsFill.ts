@@ -1,9 +1,17 @@
 type Style = Readonly<Record<string, unknown>>
 
-/** Moves the origin of a transform by half the view, because Windows measures it from the corner, not the center. */
+/** Turns and scales a view around its own origin. Windows ignores that origin and uses the top left corner. */
 export function turnStyle(style: Style | undefined) {
-    if (!style?.transform) return style
-    return { ...style, transformOrigin: ['100%', style.transformOrigin === 'bottom center' ? '150%' : '100%', 0] }
+    if (!Array.isArray(style?.transform)) return style
+    const down = style.transformOrigin === 'bottom center' ? 100 : 50
+    return {
+        ...style,
+        transformOrigin: undefined,
+        transform: [
+            { translateX: '50%' }, { translateY: `${down}%` }, ...style.transform,
+            { translateX: '-50%' }, { translateY: `-${down}%` },
+        ],
+    }
 }
 
 const corners = ['borderRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']

@@ -27,6 +27,7 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
     const { borderWidth, fontSize = 14 } = StyleSheet.flatten(props.style) ?? {}
     const field = React.useRef<Field>(null)
     const events = React.useRef(0)
+    const [typed, setTyped] = React.useState(0)
     // What the field should hold: the last text typed, as Windows wrote it, or the last text from the app.
     const text = React.useRef(value ?? props.defaultValue ?? '')
     const write = React.useCallback((next: string, start = -1, end = -1) => {
@@ -41,7 +42,8 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
     }, [ref, write])
     React.useLayoutEffect(() => {
         if (value !== undefined && lines(value) !== lines(text.current)) write(value, selection?.start, selection?.end)
-    }, [value, selection, write])
+        // Typing runs this again, so text that the app refuses does not come back later.
+    }, [value, selection, typed, write])
     function count(event: { nativeEvent: object }) {
         const { eventCount } = event.nativeEvent as { eventCount?: number }
         events.current = Math.max(events.current, eventCount ?? 0)
@@ -65,6 +67,7 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
             onChange={(event) => {
                 count(event)
                 text.current = event.nativeEvent.text
+                setTyped(events.current)
                 props.onChange?.(event)
             }}
             onChangeText={(next) => props.onChangeText?.(lines(next))}

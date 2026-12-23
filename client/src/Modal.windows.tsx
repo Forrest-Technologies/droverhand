@@ -34,10 +34,17 @@ export function Modal({ children, visible = true, presentationStyle, accessibili
                             width: Math.round(Math.min(width, wide)), height: Math.round(height * share),
                         }}
                         onKeyDown={(event) => {
-                            if (event.nativeEvent.key === 'Escape') onRequestClose?.({} as never)
+                            if (event.nativeEvent.key !== 'Escape') return
+                            // A dialog that opened this one is its parent, and must stay open.
+                            event.stopPropagation()
+                            onRequestClose?.({} as never)
                         }}
                     >
                         {children}
+                        {/* The window is taller than its content by the title bar it does not have. */}
+                        <View accessible={false} style={{
+                            position: 'absolute', left: 0, right: 0, top: '100%', height: layout.header, backgroundColor: c.base,
+                        }} />
                     </View>
                 </ScrollView.Context.Provider>
             </Base.Context>

@@ -49,8 +49,12 @@ test('a view with content gets its background as a layer inside its border', () 
 
 test('a transform on Windows turns around the same point as on the other platforms', () => {
     const transform = [{ rotate: '90deg' }]
-    assert.deepEqual(turnStyle({ transform }).transformOrigin, ['100%', '100%', 0])
-    assert.deepEqual(turnStyle({ transform, transformOrigin: 'bottom center' }).transformOrigin, ['100%', '150%', 0])
+    assert.deepEqual(turnStyle({ transform }).transform, [
+        { translateX: '50%' }, { translateY: '50%' }, ...transform, { translateX: '-50%' }, { translateY: '-50%' },
+    ])
+    assert.deepEqual(turnStyle({ transform, transformOrigin: 'bottom center' }).transform, [
+        { translateX: '50%' }, { translateY: '100%' }, ...transform, { translateX: '-50%' }, { translateY: '-100%' },
+    ])
     const plain = { padding: 4 }
     assert.equal(turnStyle(plain), plain)
 })

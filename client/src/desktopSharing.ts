@@ -44,6 +44,7 @@ export type DesktopHostPorts = {
 
 const closed: DesktopState = { phase: 'closed', notice: '', person: null, folders: [], screen: null }
 const stopped = 'Desktop control stopped, so nothing is shared.'
+const ended = 'Desktop control stopped. Try again.'
 const busy = 'Another desktop control program is open. Close it, then try again.'
 const unavailable = 'Desktop control is unavailable. Reinstall DroverHand.'
 
@@ -83,8 +84,8 @@ export class DesktopSharing {
         this.set({ ...closed, phase: 'loading' })
         try {
             await this.ports.open()
-        } catch {
-            this.set({ ...closed, notice: unavailable })
+        } catch (error) {
+            this.set({ ...closed, notice: error instanceof Error && error.message ? error.message : unavailable })
         }
     }
 
@@ -123,7 +124,9 @@ export class DesktopSharing {
 
     private receive(line: string) {
         if (!line) {
-            this.set({ ...closed, notice: this.value.phase === 'sharing' ? stopped : unavailable })
+            const { phase } = this.value
+            if (phase === 'closed') return
+            this.set({ ...closed, notice: phase === 'sharing' ? stopped : phase === 'loading' ? unavailable : ended })
             return
         }
         if (line === 'busy') return this.set({ ...closed, notice: busy })
