@@ -109,7 +109,13 @@ std::filesystem::path SavePicture(HBITMAP bitmap) {
 }
 
 std::wstring ClipboardText(HWND owner) {
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return {};
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
+    // Another program can hold the clipboard for a moment.
+    int attempts = 5;
+    while (attempts && !OpenClipboard(owner)) {
+        if (--attempts) Sleep(20);
+    }
+    if (!attempts) return {};
     std::wstring text;
     if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
         if (const auto words = static_cast<const wchar_t *>(GlobalLock(data))) {
@@ -336,13 +342,30 @@ void Host::HoldKeys(std::set<int> keys) {
     typed_.clear();
     // A question or a menu of Windows can open meanwhile, and keeps its own keys.
     const HWND focus = GetFocus();
-    heldIn_ = focus ? GetAncestor(focus, GA_ROOT) : window_;
+    // Another app can be in front. Then the window the next key arrives in is the one.
+    heldIn_ = focus ? GetAncestor(focus, GA_ROOT) : nullptr;
 }
 
 bool Host::OnHeldKey(const MSG &message) {
-    if (held_.empty() || GetAncestor(message.hwnd, GA_ROOT) != heldIn_) return false;
+    if (held_.empty() || message.message < WM_KEYFIRST || message.message > WM_KEYLAST) return false;
+    const HWND window = GetAncestor(message.hwnd, GA_ROOT);
+    if (!heldIn_) heldIn_ = window;
+    if (window != heldIn_) return false;
+    const auto send = [this](int key) {
+        const std::lock_guard lock(gate_);
+        if (events_.key) events_.key(key);
+        return true;
+    };
+    if (message.message == WM_SYSCHAR) {
+        if (message.wParam < L' ' || message.wParam == 0x7F || message.wParam > 0xFF) return false;
+        return send(static_cast<int>(message.wParam) | kAlt | kCharacter);
+    }
     if (message.message == WM_CHAR) {
         const auto character = static_cast<wchar_t>(message.wParam);
+        // Ctrl+\ arrives as 0x1C, and the letters before 0x1B are held as keys.
+        if ((!character || (character > 0x1A && character < L' ')) && GetKeyState(VK_CONTROL) < 0) {
+            return send((character | 0x40) | kControl | kCharacter);
+        }
         if (character < L' ' || character == 0x7F) return false;
         // An emoji arrives in two parts.
         typed_.push_back(character);
@@ -361,10 +384,7 @@ bool Host::OnHeldKey(const MSG &message) {
         if (!text.empty() && events_.text) events_.text(text);
         return true;
     }
-    if (!held_.contains(key)) return false;
-    const std::lock_guard lock(gate_);
-    if (events_.key) events_.key(key);
-    return true;
+    return held_.contains(key) && send(key);
 }
 
 bool Host::OnKey(WPARAM key, bool main) {

@@ -17,6 +17,7 @@ namespace drover {
 constexpr int kShift = 0x100;
 constexpr int kControl = 0x200;
 constexpr int kAlt = 0x400;
+constexpr int kCharacter = 0x800;
 
 /** What the window tells the app. Handlers may be called on any thread. */
 struct HostEvents {
@@ -53,7 +54,7 @@ public:
     int Zoom() const { return zoom_; }
     /**
      * Takes these keys and all typed text from the window that has the focus, before its field does.
-     * A key is a virtual key plus kShift, kControl and kAlt. No keys gives everything back.
+     * A key is a virtual key plus kShift, kControl and kAlt, or a character plus kCharacter. No keys gives everything back.
      */
     void HoldKeys(std::set<int> keys);
     void SetLightTheme(bool light);

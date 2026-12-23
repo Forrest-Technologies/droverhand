@@ -130,6 +130,29 @@ try {
         Wait-Gone 'Close message'
     }
 
+    Check 'message actions show for the mouse and the keyboard' {
+        Open-Chat
+        $more = Find 'Message actions, reply*' 'Button'
+        $window = (Get-Window).Current.BoundingRectangle
+        Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
+        Wait-For 'the actions to hide' { (Measure-Colors $more) -eq 1 } | Out-Null
+        $area = $more.Current.BoundingRectangle
+        Move-Mouse ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2)
+        Wait-For 'the actions to show under the mouse' { (Measure-Colors $more) -gt 8 } | Out-Null
+        Save-Picture 'message-actions'
+        Move-Mouse ($window.X + $window.Width / 2) ($window.Y + 10)
+        Wait-For 'the actions to hide again' { (Measure-Colors $more) -eq 1 } | Out-Null
+        $more.SetFocus()
+        Wait-For 'the actions to show for the keyboard' { (Measure-Colors $more) -gt 8 } | Out-Null
+        # Showing them once took the focus away.
+        Start-Sleep -Seconds 1
+        if (!$more.Current.HasKeyboardFocus) { throw 'The message actions lost the focus.' }
+        Push-Keys 0x0D
+        Find 'Close message' 'Button' | Out-Null
+        Push-Keys 0x1B
+        Wait-Gone 'Close message'
+    }
+
     Check 'reading back holds its place while a reply arrives' {
         Open-Chat
         Enter 'Message*' 'long'
@@ -309,6 +332,20 @@ try {
         Wait-Server 'screen .*"click".*"left"'
         Click $picture 'right'
         Wait-Server 'screen .*"click".*"right"'
+        # A drag that ends off the picture is dropped. It once ended at a wrong place in the sandbox.
+        $area = $picture.Current.BoundingRectangle
+        $middle = @(($area.X + $area.Width / 2), ($area.Y + 60))
+        foreach ($end in @(($area.X + 40), ($area.Y - 30)), @(($middle[0] + 100), $middle[1])) {
+            Move-Mouse $middle[0] $middle[1]
+            [Drover.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 100
+            Move-Mouse $end[0] $end[1]
+            [Drover.Native]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 250
+        }
+        Wait-Server 'screen .*"drag"'
+        if (@(Select-String -Path $serverLog -Pattern '"drag"').Count -ne 1) { throw 'A drag that ended off the picture reached the sandbox.' }
+        Click $picture
         $top = $picture.Current.BoundingRectangle.Y
         Turn-Wheel 1
         Wait-Server 'screen .*"scroll".*"up"'
@@ -349,12 +386,15 @@ try {
         Press '*Sample Planner*computer.handover*' 'Button'
         Press 'Take over screen' 'Button'
         $picture = Find '*screen, exclusive control'
+        $clicks = @(Select-String -Path $serverLog -Pattern '"click"').Count
         $before = @(Select-String -Path $serverLog -Pattern '"scroll"').Count
         Start-Sleep -Seconds 1
         Save-Screen 'sandbox-dialog'
         # The dialog can cut off the lower part of the picture.
         $area = $picture.Current.BoundingRectangle
         Move-Mouse ($area.X + $area.Width / 2) ($area.Y + 20)
+        Push-Mouse
+        Wait-For 'the click to reach the sandbox' { @(Select-String -Path $serverLog -Pattern '"click"').Count -gt $clicks } | Out-Null
         Turn-Wheel 1
         Wait-For 'the wheel to reach the sandbox' { @(Select-String -Path $serverLog -Pattern '"scroll"').Count -gt $before } | Out-Null
         Press 'Hand back as done' 'Button'

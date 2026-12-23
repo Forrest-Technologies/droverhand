@@ -15,11 +15,12 @@ export default function View(props) {
     // Every screen, list and panel starts with a view that fills it. A view keeps its first answer,
     // because changing it would lose the state of everything inside.
     const [fills] = React.useState(style?.flex === 1)
-    const view = inRegion(props, (
+    const view = (
         <Base {...props} style={fill ? { ...style, backgroundColor: undefined } : style}>
             {fill ? <Base key="fill" style={fill} pointerEvents="none" accessible={false} /> : null}
             {props.children}
         </Base>
-    ))
-    return fills ? <ScreenPart>{view}</ScreenPart> : view
+    )
+    // A region belongs to the screen around it, also when it fills that screen.
+    return inRegion(props, fills ? <ScreenPart>{view}</ScreenPart> : view)
 }

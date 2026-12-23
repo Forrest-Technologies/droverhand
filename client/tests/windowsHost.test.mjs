@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
 import { composerKeys } from '../src/composerKeys.windows.ts'
-import { fillStyle, turnStyle } from '../src/windowsFill.ts'
+import { fillStyle, partStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 import { added, announcer, textOf } from '../src/windowsLive.ts'
 import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
@@ -40,6 +40,13 @@ test('a live face that is not a JPEG is refused and leaves the picture alone', (
     media.showStill()
     media.showStalled()
     assert.deepEqual(shown, [null, null])
+})
+
+test('a part of a text gets its own opacity only when it has a background or a line', () => {
+    assert.equal(partStyle(undefined), undefined)
+    assert.deepEqual(partStyle({ fontWeight: '700' }), { fontWeight: '700' })
+    assert.deepEqual(partStyle({ textDecorationLine: 'line-through' }), { textDecorationLine: 'line-through', opacity: 1 })
+    assert.deepEqual(partStyle({ backgroundColor: 'red', opacity: 0.5 }), { backgroundColor: 'red', opacity: 0.5 })
 })
 
 test('a view with content gets its background as a layer inside its border', () => {
@@ -176,6 +183,14 @@ test('the Windows sandbox keyboard takes keys that type nothing, and only its ow
     assert.deepEqual(pressed.map(terminalKey), ['\x03', '\x1b[Z', '\x1b[A'])
     assert.deepEqual(screenKey(pressed[0]), { kind: 'key', keys: ['ctrl', 'c'] })
     assert.deepEqual([0x25, 0x24, 0x2e, 0x0d, 0x7b].map((key) => keyOf(key).key), ['ArrowLeft', 'Home', 'Delete', 'Enter', 'F12'])
+    // Punctuation is where the keyboard layout puts it, so it arrives as a character. A full stop has the number of Delete.
+    const character = 0x800
+    const written = (text, held) => keyOf(text.charCodeAt(0) + character + held)
+    assert.deepEqual([written('\\', ctrl), written(']', ctrl), written('[', ctrl), written('@', ctrl), written('.', alt), written('B', alt)]
+        .map(terminalKey), ['\x1c', '\x1d', '\x1b', '\0', '\x1b.', '\x1bB'])
+    assert.equal(terminalKey(keyOf(0x25 + ctrl + alt)), '\x1b\x1b[D')
+    // With Shift these are characters too, and Ctrl+Shift+6 is Ctrl+^.
+    assert.ok(!heldKeys.includes(letter('6') + ctrl + shift))
     // Plain letters and AltGr characters are text. Ctrl+V pastes, and Ctrl+0 sets the zoom of the app.
     for (const key of [letter('C'), letter('Q') + ctrl + alt, letter('V') + ctrl, letter('0') + ctrl]) {
         assert.ok(!heldKeys.includes(key), key.toString(16))

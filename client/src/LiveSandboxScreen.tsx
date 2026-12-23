@@ -128,7 +128,10 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
 
 type Pointer = { setPointerCapture(id: number): void }
 // React Native for Windows puts these on the native event only.
-type WindowsPointer = { isPrimary: boolean; button: number; pointerType: string }
+type WindowsPointer = {
+    isPrimary: boolean; button: number; pointerType: string
+    offsetX: number; offsetY: number; clientX: number; clientY: number
+}
 type Gesture = { point: ScreenPoint; button: string; time: number }
 const longPress = 500
 
@@ -139,7 +142,9 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
 }) {
     const size = useRef({ width: 0, height: 0 })
     const gesture = useRef<Gesture | undefined>(undefined)
-    useLayoutEffect(() => { gesture.current = undefined }, [input])
+    // Windows measures a drag from whatever view is under the mouse, so the picture keeps its own corner.
+    const corner = useRef<{ x: number; y: number } | undefined>(undefined)
+    useLayoutEffect(() => { gesture.current = corner.current = undefined }, [input])
     // Windows reports a wheel turn without its place, so the picture keeps where the mouse is.
     const over = useRef<ScreenPoint | undefined>(undefined)
     const area = useRef<React.ComponentRef<typeof View>>(null)
@@ -151,18 +156,23 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
         send({ kind: 'scroll', ...over.current, amount: Math.min(20, Math.abs(lines)),
             direction: sideways ? lines < 0 ? 'left' : 'right' : lines < 0 ? 'down' : 'up' })
     })
+    const [hovered, setHovered] = useState(false)
     function hover(at?: ScreenPoint) {
-        if (!over.current !== !at) holdWheel(!!at)
         over.current = at
+        setHovered(!!at)
     }
+    // A picture can start under control before Windows has made its view. The mouse only finds it after.
     useEffect(() => {
-        if (!input) return
+        if (!input || !hovered) return
+        holdWheel(true)
         const stop = watchWheel(area.current, (wheel) => turned(wheel))
         return () => {
             stop()
-            hover()
+            holdWheel(false)
         }
-    }, [input])
+    }, [input, hovered])
+    // Once control ends, the picture no longer hears the mouse leave.
+    useEffect(() => input ? () => hover() : undefined, [input])
     const point = (x: number, y: number) => screenPoint(x, y, size.current.width, size.current.height)
     function start(at?: ScreenPoint, button = 'left') {
         if (!at) return
@@ -183,6 +193,11 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     function webPoint(e: React.MouseEvent<Pointer>) {
         const { offsetX, offsetY } = e.nativeEvent as MouseEvent & { offsetX: number; offsetY: number }
         return point(offsetX, offsetY)
+    }
+    function windowsPoint(e: React.PointerEvent<Pointer>) {
+        const { offsetX, offsetY, clientX, clientY } = e.nativeEvent as unknown as WindowsPointer
+        const from = corner.current ?? { x: clientX - offsetX, y: clientY - offsetY }
+        return { from, at: point(clientX - from.x, clientY - from.y) }
     }
     const nativePoint = (e: GestureResponderEvent) => point(e.nativeEvent.locationX, e.nativeEvent.locationY)
     const handlers = !input ? {} : Platform.OS === 'web' ? {
@@ -208,14 +223,20 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     } : Platform.OS === 'windows' ? {
         onPointerDown(e: React.PointerEvent<Pointer>) {
             const { isPrimary, button } = e.nativeEvent as unknown as WindowsPointer
-            if (isPrimary) start(webPoint(e), ['left', 'middle', 'right'][button])
+            if (!isPrimary) return
+            const { from, at } = windowsPoint(e)
+            corner.current = from
+            start(at, ['left', 'middle', 'right'][button])
         },
         onPointerUp(e: React.PointerEvent<Pointer>) {
             const { isPrimary, pointerType } = e.nativeEvent as unknown as WindowsPointer
-            if (isPrimary) finish(webPoint(e), pointerType === 'touch')
+            if (!isPrimary) return
+            const { at } = windowsPoint(e)
+            corner.current = undefined
+            finish(at, pointerType === 'touch')
         },
-        onPointerCancel() { gesture.current = undefined },
-        onPointerMove(e: React.PointerEvent<Pointer>) { hover(webPoint(e)) },
+        onPointerCancel() { gesture.current = corner.current = undefined },
+        onPointerMove(e: React.PointerEvent<Pointer>) { hover(windowsPoint(e).at) },
         onPointerLeave() { hover() },
     } : {
         onStartShouldSetResponder: () => true,

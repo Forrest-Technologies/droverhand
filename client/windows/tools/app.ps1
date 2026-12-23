@@ -107,6 +107,18 @@ function Save-Screen([string]$Name) {
     $bitmap.Dispose()
 }
 
+# How many colors a control shows inside its focus ring. One means that a person sees nothing there.
+function Measure-Colors($Element) {
+    $area = $Element.Current.BoundingRectangle
+    $bitmap = [Drawing.Bitmap]::new([int]$area.Width - 12, [int]$area.Height - 12)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen([int]$area.X + 6, [int]$area.Y + 6, 0, 0, $bitmap.Size)
+    $colors = foreach ($x in 0..($bitmap.Width - 1)) { foreach ($y in 0..($bitmap.Height - 1)) { $bitmap.GetPixel($x, $y).ToArgb() } }
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    @($colors | Sort-Object -Unique).Count
+}
+
 function Set-Width([int]$Width) {
     [Drover.Native]::MoveWindow([IntPtr](Get-Window).Current.NativeWindowHandle, 0, 0, $Width, 740, $true) | Out-Null
     Start-Sleep -Seconds 1

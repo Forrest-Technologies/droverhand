@@ -1,5 +1,7 @@
 import React from 'react'
 import Base from 'react-native-windows/Libraries/Text/Text'
+import StyleSheet from 'react-native-windows/Libraries/StyleSheet/StyleSheet'
+import { partStyle } from '../src/windowsFill'
 import { useAnnouncement } from './LiveRegion'
 import TextAncestorContext from 'react-native-windows/Libraries/Text/TextAncestorContext'
 
@@ -12,7 +14,7 @@ export default function Text(props) {
     const width = React.useRef(undefined)
     const [odd, setOdd] = React.useState(false)
     useAnnouncement(props, nested)
-    if (nested) return <Base {...props} />
+    if (nested) return <Base {...props} style={partStyle(StyleSheet.flatten(props.style))} />
     function measure(event) {
         const next = event.nativeEvent.layout.width
         if (width.current !== undefined && width.current !== next) setOdd((value) => !value)

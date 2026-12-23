@@ -44,6 +44,7 @@ import Reply from './Reply'
 import Copy from './Copy'
 import { messagePreview, toolGroups } from './messageReading'
 import ReplyLinks from './ReplyLinks'
+import { MessageActions, MessageRow } from './MessageRow'
 import MessagePanel from './MessagePanel'
 import {
     canCopy,
@@ -1098,8 +1099,8 @@ export default function Chat({
         const readingAloud = audio.phase === 'playing' && audio.id === m.id
         const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
         const buttons = (
-            <View
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { actions: 'message' } } : {})}
+            <MessageActions
+                quiet={contextual}
                 style={[
                     s.row,
                     {
@@ -1159,10 +1160,11 @@ export default function Chat({
                         </View>}
                     </Button>
                 </View>
-            </View>
+            </MessageActions>
         )
         return (
-            <View
+            <MessageRow
+                quiet={contextual}
                 {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: MessageContextEvent) => {
                         if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
@@ -1179,7 +1181,6 @@ export default function Chat({
                         setActionId(m.id)
                     },
                 } : {})}
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { message: 'row' } } : {})}
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
                     maxWidth: bubble ? '85%' : measure ?? '100%',
@@ -1301,7 +1302,7 @@ export default function Chat({
                 {rule && (
                     <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
                 )}
-            </View>
+            </MessageRow>
         )
     }
     const reconnecting = !!run && !!activity?.reconnecting

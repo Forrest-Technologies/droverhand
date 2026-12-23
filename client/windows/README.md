@@ -71,7 +71,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 [windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
-`tools/features.ps1` checks what needs a real mouse, keyboard or second window: zoom, announcements, questions, the message menu, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
+`tools/features.ps1` checks what needs a real mouse, keyboard or second window: zoom, announcements, questions, the message menu and actions, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
 
 These scripts use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change two settings of the whole computer.
 
@@ -97,6 +97,7 @@ Check each one when the package is updated, and remove it when the release no lo
 | `View.js`, put in place by `bundle.cjs` | A first child that arrives after its parent's background is drawn behind it. Fixed upstream, not yet released. |
 | `View.js` | `transformOrigin` is ignored, so a transform turns and scales around the top left corner of its view. |
 | `Text.js`, put in place by `bundle.cjs` | Text keeps its old line breaks when only its width changes. |
+| `Text.js` | The background, underline or strikethrough of a part of a text is drawn only when the part has another color. |
 | `ringRoom` in `client/src/ui.tsx` | A scrolling list cuts off the right side of the focus ring. |
 | `droverWindow` in `client/index.windows.js` | The size of the window is read once and never again. |
 | `client/src/TextField.windows.tsx` | A text change from the app is ignored after the field loses focus. On ARM64 a single line starts at the middle of its field. |
