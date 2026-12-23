@@ -45,6 +45,10 @@ class Journey:
             stdout=self.server_log.open("w"),
             env={**os.environ, "SAMPLE_MODE": mode},
         )
+        # What the app announces when the text of a field changes.
+        self.announced: list[str] = []
+        self.listener = Atspi.EventListener.new(lambda event: self.announced.append(str(event.any_data)))
+        self.listener.register("object:text-changed")
         self.app = self.start()
 
     def start(self) -> subprocess.Popen[bytes]:
@@ -130,14 +134,28 @@ class Journey:
         xdotool("mousemove", "--sync", str(x + left + width // 2), str(y + top + height // 2))
         xdotool("click", "1")
 
-    def type(self, name: str, text: str) -> None:
+    def type(self, name: str, text: str, *, shows: str = "") -> None:
         """Types into a field with the keyboard. Shift+Enter starts a new line."""
         self.press(name, "text")
         for index, line in enumerate(text.split("\n")):
             if index:
                 xdotool("key", "shift+Return")
             xdotool("type", "--delay", "8", line)
-        self.wait(f"the text in '{name}'", lambda: self.value(name) == text)
+        self.wait(f"the text in '{name}'", lambda: self.value(name) == (shows or text))
+
+    def type_secret(self, name: str, text: str) -> None:
+        """No other program may read what a hidden field holds, or hear it while the person types."""
+        self.hear()
+        self.announced.clear()
+        self.type(name, text, shows="•" * len(text))
+        self.hear()
+        if set("".join(self.announced)) != {"•"}:
+            raise SystemExit(f"'{name}' announced {self.announced}.")
+
+    def hear(self) -> None:
+        time.sleep(0.5)
+        while GLib.MainContext.default().iteration(False):
+            pass
 
     def value(self, name: str) -> str:
         field = self.find(name, "text")
@@ -171,7 +189,7 @@ class Journey:
         self.picture("01-connect")
         self.press("Connect", "button")
         self.type("Email address", "sample@example.test")
-        self.type("Password", "sample-password")
+        self.type_secret("Password", "sample-password")
         self.picture("02-sign-in")
         self.press("Sign in", "button")
         self.wait_server("signed in")
@@ -225,7 +243,8 @@ class Journey:
         self.find("Start sharing", "button")
         self.picture("07-paired")
         if screen:
-            self.press("Screen", "switch")
+            # What a switch is called there.
+            self.press("Screen", "check box")
             self.press("Start sharing", "button")
             # The first session downloads the pinned driver.
             self.wait_server(r"shared screen \d+x\d+", 120)

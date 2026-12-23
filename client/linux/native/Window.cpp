@@ -1,4 +1,5 @@
 #include "Window.h"
+#include "Fields.h"
 #include "Reply.h"
 
 #include "GtkAppWindow.h"
@@ -305,6 +306,7 @@ Window &Window::shared() {
 
 void Window::start(Events events) {
     if (parts_) return;
+    showFields();
     parts_ = std::make_unique<Parts>();
     parts_->events = std::move(events);
     parts_->watchWindow();

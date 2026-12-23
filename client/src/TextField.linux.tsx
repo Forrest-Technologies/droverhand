@@ -36,6 +36,8 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
     }, [field, held])
     return (
         <TextInput
+            // Without a role, Basalt marks the view around the field as decoration. GTK then hides both.
+            role="group"
             {...props}
             onFocus={(event) => {
                 setField(event.nativeEvent.target)

@@ -13,7 +13,7 @@ else()
 endif()
 configure_file(Version.h.in ${CMAKE_CURRENT_BINARY_DIR}/Version.h @ONLY)
 
-set(DROVER_SOURCES Files.cpp Helper.cpp Keys.cpp Modules.cpp Network.cpp Secrets.cpp Window.cpp)
+set(DROVER_SOURCES Fields.cpp Files.cpp Helper.cpp Keys.cpp Modules.cpp Network.cpp Secrets.cpp Window.cpp)
 list(TRANSFORM DROVER_SOURCES PREPEND ${CMAKE_CURRENT_LIST_DIR}/)
 set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_GTK_SOURCES ${DROVER_SOURCES})
 set_property(GLOBAL APPEND PROPERTY BASALT_PACKAGE_INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})
