@@ -1,4 +1,5 @@
 #import "DroverDesktopHelper.h"
+#import "../Keychain.h"
 
 #include <array>
 #include <cerrno>
@@ -15,12 +16,44 @@ extern char **environ;
 static const int64_t DroverDesktopCloseSeconds = 5;
 // client/desktop/helper.py ends with this when another program already controls this Mac.
 static const int DroverDesktopBusy = 3;
+static NSString *const DroverDesktopPairing = @"drover.desktop.pairing";
 
 @implementation DroverDesktopHelper {
     std::mutex gate;
     pid_t process;
     int input;
     id<NSObject> activity;
+}
+
+/// The answer to a line in which the helper asks for its pairing or changes it. Nil for each other
+/// line. This app keeps the pairing in its Keychain, because a command that a bot runs can read
+/// each file of the person.
+static NSString *_Nullable DroverDesktopAnswer(NSString *line) {
+    if (![line hasPrefix:@"{\"pairing\":"]) return nil;
+    NSDictionary *message = [NSJSONSerialization JSONObjectWithData:[line dataUsingEncoding:NSUTF8StringEncoding]
+                                                            options:0
+                                                              error:nil];
+    NSDictionary *request = message[@"pairing"];
+    NSString *action = request[@"do"];
+    NSError *error = nil;
+    NSString *value = nil;
+    BOOL done = NO;
+    if ([action isEqual:@"load"]) {
+        value = [DroverKeychain get:DroverDesktopPairing error:&error];
+        done = !error;
+    } else if ([action isEqual:@"save"]) {
+        done = [DroverKeychain set:DroverDesktopPairing value:request[@"value"] error:&error];
+    } else if ([action isEqual:@"delete"]) {
+        done = [DroverKeychain remove:DroverDesktopPairing error:&error];
+    }
+    NSDictionary *answer = @{
+        @"do" : @"pairing",
+        @"id" : request[@"id"] ?: NSNull.null,
+        @"ok" : @(done),
+        @"value" : value ?: NSNull.null,
+    };
+    return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:answer options:0 error:nil]
+                                 encoding:NSUTF8StringEncoding];
 }
 
 static void DroverDesktopClose(int &file) {
@@ -62,7 +95,8 @@ static void DroverDesktopClose(int &file) {
                                               POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
     std::string path = program.fileSystemRepresentation;
     std::string number = version.UTF8String;
-    char *arguments[] = {path.data(), number.data(), nullptr};
+    std::string pairing = "--app-pairing";
+    char *arguments[] = {path.data(), number.data(), pairing.data(), nullptr};
     const int error = posix_spawn(&process, path.c_str(), &files, &attributes, arguments, environ);
     posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&files);
@@ -94,8 +128,11 @@ static void DroverDesktopClose(int &file) {
         text.append(part.data(), size);
         for (size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n')) {
             // The helper writes ASCII only.
-            receive(@(text.substr(0, end).c_str()));
+            NSString *line = @(text.substr(0, end).c_str());
             text.erase(0, end + 1);
+            NSString *answer = DroverDesktopAnswer(line);
+            if (answer) [self send:answer];
+            else receive(line);
         }
     }
     close(output);

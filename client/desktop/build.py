@@ -24,6 +24,7 @@ PIN = json.loads((HERE / "python.json").read_text(encoding="utf8"))
 SOURCE = "https://github.com/astral-sh/python-build-standalone/releases/download"
 PROGRAM = "DroverHandDesktop"
 MINIMUM_MACOS = "14.0"
+MACHO_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
 # Terminal screens and on-disk databases, each with a library of its own. The helper uses none.
 LEFT_OUT = (*UNUSED, "config-3.13-*", "pydoc_data", "curses", "_curses*", "readline*", "dbm", "_dbm*",
             "sqlite3", "_sqlite3*", "xx*", "_xx*")
@@ -62,9 +63,19 @@ def code(name: str) -> list[str]:
     return (HERE / f"code-{name}.txt").read_text(encoding="utf8").splitlines()
 
 
+def is_code(path: Path) -> bool:
+    """Whether a file holds a program or library, whatever its name says."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    with path.open("rb") as file:
+        return file.read(4) in MACHO_MAGIC
+
+
 def check_code(dest: Path, name: str) -> None:
-    libraries = (str(path.relative_to(dest)) for path in dest.rglob("*") if path.suffix in (".so", ".dylib"))
-    changed = sorted({PROGRAM, *libraries} ^ set(code(name)))
+    if any(path.is_symlink() for path in dest.rglob("*")):
+        raise SystemExit("The desktop helper must hold no links.")
+    found = {str(path.relative_to(dest)) for path in dest.rglob("*") if is_code(path)}
+    changed = sorted(found ^ set(code(name)))
     if changed:
         raise SystemExit(f"Review this code and correct code-{name}.txt: {', '.join(changed)}")
 

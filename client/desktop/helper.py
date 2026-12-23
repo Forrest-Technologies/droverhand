@@ -1,8 +1,8 @@
 """Shares this computer with DroverHand while its desktop app is open.
 
 The app starts this program and talks to it over standard input and output, one JSON object on
-each line. There is no network port. The pairing credential stays in this process. When the
-app closes its end, for any reason, sharing stops and the program ends.
+each line. There is no network port. The pairing credential stays out of what the app shows. When
+the app closes its end, for any reason, sharing stops and the program ends.
 """
 
 import asyncio
@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import IO, BinaryIO
+from typing import IO, BinaryIO, cast
 
 from drover.connector_cli.api import ConnectorApi
 from drover.connector_cli.desktop import ConnectorLoopRunner
@@ -31,7 +31,12 @@ from drover.connector_cli.models import (
     ConnectorFolder,
     ConnectorSettings,
 )
-from drover.connector_cli.store import FileTokenStore
+from drover.connector_cli.store import (
+    FileTokenStore,
+    TokenStore,
+    credential_text,
+    read_credential,
+)
 from drover.desktop_screen.checks import ScreenFinding, ScreenFix
 from drover.desktop_screen.connector import DesktopConnector
 from drover.desktop_screen.host import DesktopScreenHost
@@ -48,9 +53,12 @@ STOPPED = "Stopped. No access is active."
 BUSY = 3
 LOCK_SECONDS = 5
 CLOSE_SECONDS = 15
+PAIRING_SECONDS = 10
 PROGRAM = "DroverHandDesktop"
 # Makes the program answer one question and end: may it record the screen?
 RECORDING = "--screen-recording"
+# The Mac app keeps the pairing, and not a file.
+APP_PAIRING = "--app-pairing"
 # What macOS calls each permission, and the page of System Settings that holds it.
 PERMISSIONS = {
     ScreenFinding.ACCESSIBILITY_MISSING: ("Accessibility", ScreenFix.ACCESSIBILITY_SETTINGS),
@@ -167,6 +175,57 @@ class Commands:
             raise OSError("Windows could not end the commands.")
 
 
+class AppTokenStore:
+    """Leaves the pairing to the Mac app, which keeps it in its Keychain.
+
+    A command that a bot runs can read each file of the person, and it can start this program too.
+    Only the signed app can read that Keychain item.
+    """
+
+    def __init__(self, send: Callable[[str], None]) -> None:
+        self._send = send
+        self._last = 0
+        self._waiting: dict[int, asyncio.Future[str | None]] = {}
+        self._closed = False
+
+    async def load(self) -> ConnectorCredential | None:
+        text = await self._ask("load")
+        return read_credential(text) if text else None
+
+    async def save(self, credential: ConnectorCredential) -> None:
+        await self._ask("save", credential_text(credential))
+
+    async def delete(self) -> None:
+        await self._ask("delete")
+
+    async def _ask(self, action: str, value: str | None = None) -> str | None:
+        if self._closed:
+            raise OSError("DroverHand is closed.")
+        self._last += 1
+        number = self._last
+        answer = self._waiting[number] = asyncio.get_running_loop().create_future()
+        self._send(json.dumps({"pairing": {"id": number, "do": action, "value": value}}))
+        try:
+            return await asyncio.wait_for(answer, PAIRING_SECONDS)
+        finally:
+            del self._waiting[number]
+
+    def answer(self, reply: Mapping[str, object]) -> None:
+        waiting = self._waiting.get(cast("int", reply.get("id")))
+        if waiting is None or waiting.done():
+            return
+        value = reply.get("value")
+        if reply.get("ok") is True:
+            waiting.set_result(value if isinstance(value, str) else None)
+        else:
+            waiting.set_exception(OSError("macOS could not reach the pairing."))
+
+    def close(self) -> None:
+        self._closed = True
+        for number in list(self._waiting):
+            self.answer({"id": number})
+
+
 class Desktop:
     """One paired account and at most one sharing session."""
 
@@ -177,13 +236,14 @@ class Desktop:
         version: str,
         commands: Commands | Groups | None = None,
         shell: Sequence[str] = POSIX_SHELL,
+        tokens: TokenStore | None = None,
     ) -> None:
         self.commands = commands
         self.shell = shell
         self.asked: set[ScreenFix] = set()
         self.home = home
         self.version = version
-        self.tokens = FileTokenStore(home / "pairing.json")
+        self.tokens: TokenStore = tokens or FileTokenStore(home / "pairing.json")
         self.person: ConnectorCredential | None = None
         self.host: DesktopScreenHost | None = None
         self.task: asyncio.Task[None] | None = None
@@ -202,9 +262,12 @@ class Desktop:
         except (OSError, ConnectorRefusedError):
             self.person = None
             self.phase = "unavailable"
-            self.notice = (
-                f"{SYSTEM} could not read this account’s pairing. Check your file permissions."
+            fix = (
+                "Check your file permissions."
+                if isinstance(self.tokens, FileTokenStore)
+                else "Unlock this Mac and try again."
             )
+            self.notice = f"{SYSTEM} could not read this account’s pairing. {fix}"
         self.show()
 
     def show(self) -> None:
@@ -457,28 +520,41 @@ def named(paths: list[str]) -> list[ConnectorFolder]:
 async def serve(desktop: Desktop, source: BinaryIO) -> None:
     """Applies commands in order until the app closes the pipe."""
     loop = asyncio.get_running_loop()
-    lines: asyncio.Queue[bytes] = asyncio.Queue()
+    commands: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
+
+    def receive(line: bytes) -> None:
+        try:
+            command = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(command, dict):
+            return
+        if command.get("do") != "pairing":
+            commands.put_nowait(command)
+        elif isinstance(desktop.tokens, AppTokenStore):
+            # At once, because the command before it can be waiting for this answer.
+            desktop.tokens.answer(command)
+
+    def finish() -> None:
+        if isinstance(desktop.tokens, AppTokenStore):
+            desktop.tokens.close()
+        commands.put_nowait(None)
 
     def read() -> None:
         try:
             while line := source.readline(MAX_LINE):
-                loop.call_soon_threadsafe(lines.put_nowait, line)
+                loop.call_soon_threadsafe(receive, line)
         except (OSError, ValueError):
             pass
         finally:
-            loop.call_soon_threadsafe(lines.put_nowait, b"")
+            loop.call_soon_threadsafe(finish)
 
-    await desktop.load()
     # A daemon thread cannot hold the program open on a read that never returns.
     threading.Thread(target=read, daemon=True).start()
     try:
-        while line := await lines.get():
-            try:
-                command = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(command, dict):
-                desktop.do(command)
+        await desktop.load()
+        while (command := await commands.get()) is not None:
+            desktop.do(command)
     finally:
         if sys.platform != "win32":
             # The app may be gone, so nothing else would end a program that hangs here.
@@ -570,13 +646,15 @@ def main() -> None:
             pass
 
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
+    tokens = AppTokenStore(send) if APP_PAIRING in sys.argv[2:] else None
     # A command must not have the app's screen and keyboard permissions. The packaged program also
     # stays beside it, see main.c.
     packaged = sys.platform == "darwin" and program() == [sys.executable]
     shell = (sys.executable, "--command", *POSIX_SHELL) if packaged else screen_shell()
     commands = Commands() if sys.platform == "win32" else Groups(watcher() if packaged else None)
     try:
-        asyncio.run(serve(Desktop(home, send, version, commands, shell), sys.stdin.buffer))
+        desktop = Desktop(home, send, version, commands, shell, tokens)
+        asyncio.run(serve(desktop, sys.stdin.buffer))
     finally:
         if held:
             held.close()

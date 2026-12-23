@@ -73,18 +73,26 @@ def install(dest: Path, platform: str | None) -> None:
         subprocess.run(command, check=True)
 
 
+def own_files() -> dict[str, Path]:
+    """DroverHand's own code by its place in the helper. The Mac signing tools compare with it."""
+    source = BACKEND / "drover"
+    found = [source / file for file in FILES]
+    for name in FOLDERS:
+        found += [
+            path
+            for path in (source / name).rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        ]
+    own = {f"drover/{path.relative_to(source).as_posix()}": path for path in found}
+    return {"helper.py": HERE / "helper.py", **own}
+
+
 def add(dest: Path, platform: str | None = None) -> None:
     install(dest / "packages", platform)
-    source = BACKEND / "drover"
-    for name in FOLDERS:
-        shutil.copytree(
-            source / name, dest / "drover" / name, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    for file in FILES:
-        target = dest / "drover" / file
+    for place, source in own_files().items():
+        target = dest / place
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(source / file, target)
-    shutil.copy(HERE / "helper.py", dest)
+        shutil.copy(source, target)
 
 
 if __name__ == "__main__":

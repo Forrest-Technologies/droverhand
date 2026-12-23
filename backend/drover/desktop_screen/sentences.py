@@ -106,6 +106,7 @@ DRIVER_START_FAILED_SENTENCE: Final = "This computer's screen could not be start
 DRIVER_FETCH_FAILED_SENTENCE: Final = (
     "The screen driver could not be downloaded. Check this computer's connection, then try again."
 )
+MACOS_TOO_OLD_SENTENCE: Final = "Sharing this screen needs macOS 14.4 or later."
 DRIVER_WRONG_FILE_SENTENCE: Final = (
     "The screen driver on this computer is not the file Drover expects, so it was not started "
     "and the file was removed. Try again to fetch it."

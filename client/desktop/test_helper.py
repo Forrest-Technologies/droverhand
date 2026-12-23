@@ -16,13 +16,14 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from unittest.mock import patch
 
 import helper
 from aiohttp import web
 
+from drover.connector_cli.api import ConnectorCredential
 from drover.desktop_screen.checks import ScreenAppRequest, ScreenReadiness, ScreenState
 from drover.desktop_screen.models import ScreenAppAnswer
 
@@ -147,7 +148,9 @@ class Program:
     def __init__(self, command: list[str], home: Path) -> None:
         self.command = command
         self.home = home
+        self.packaged = command[0] != sys.executable
         self.state: dict = {}
+        self.states: asyncio.Queue[dict] = asyncio.Queue()
         self.text = ""
 
     async def __aenter__(self) -> "Program":
@@ -159,12 +162,14 @@ class Program:
             # The app starts it in this way, and ends the whole group of a helper that hangs.
             **({} if WINDOWS else {"process_group": 0}),
         )
+        self.reader = asyncio.create_task(self._read())
         return self
 
     async def __aexit__(self, *_error: object) -> None:
         if self.process.returncode is None:
             self.process.kill()
             await self.process.wait()
+        self.reader.cancel()
 
     def send(self, do: str, **values: object) -> None:
         self.process.stdin.write(json.dumps({"do": do, **values}).encode() + b"\n")
@@ -172,11 +177,32 @@ class Program:
     async def until(self, ready: Callable[[dict], bool], seconds: float = 15) -> dict:
         async with asyncio.timeout(seconds):
             while not self.state or not ready(self.state):
-                line = await self.process.stdout.readline()
-                assert line, f"The helper ended in {self.state}"
-                self.text += line.decode()
-                self.state = json.loads(line)
+                state = await self.states.get()
+                assert state, f"The helper ended in {self.state}"
+                self.state = state
         return self.state
+
+    async def _read(self) -> None:
+        """Reads all the time, because the helper can ask for its pairing at any moment."""
+        while line := await self.process.stdout.readline():
+            value = json.loads(line)
+            if request := value.get("pairing"):
+                self._keep(request)
+            else:
+                self.text += line.decode()
+                self.states.put_nowait(value)
+        self.states.put_nowait({})
+
+    def _keep(self, request: dict) -> None:
+        """Keeps the pairing the way the Mac app does, with a file in place of its Keychain."""
+        assert helper.APP_PAIRING in self.command
+        kept = self.home / "keychain"
+        if request["do"] == "save":
+            kept.write_text(request["value"], encoding="utf8")
+        elif request["do"] == "delete":
+            kept.unlink(missing_ok=True)
+        value = kept.read_text(encoding="utf8") if kept.exists() else None
+        self.send("pairing", id=request["id"], ok=True, value=value)
 
     async def phase(self, name: str, seconds: float = 15) -> dict:
         return await self.until(lambda state: state["phase"] == name, seconds)
@@ -184,6 +210,7 @@ class Program:
     async def end(self) -> None:
         self.process.stdin.close()
         assert await asyncio.wait_for(self.process.wait(), 15) == 0
+        await self.reader
 
 
 async def check_program(command: list[str], home: Path, driver: bool) -> None:
@@ -228,7 +255,7 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert not server.results["left"]["isError"], server.results["left"]
             commands = [await number(folder / "left.txt"), await number(folder / "still.txt")]
             assert all(map(is_running, commands)), "A command is not running"
-            if sys.platform == "darwin" and len(command) == 2:
+            if sys.platform == "darwin" and app.packaged:
                 # The packaged program shares the permissions of the app that started it, and a
                 # command must not.
                 assert responsible(app.process.pid) == responsible(os.getpid())
@@ -243,6 +270,10 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             for secret in (server.token, server.refresh, server.code):
                 assert secret not in app.text
 
+        files = [path for path in home.rglob("*") if path.is_file() and path.name != "keychain"]
+        written = any(server.refresh.encode() in path.read_bytes() for path in files)
+        assert written == (helper.APP_PAIRING not in command), "The pairing is in the wrong place"
+
         # The pairing is kept, and closing the pipe while sharing ends the program.
         async with Program(command, home) as app:
             await app.phase("ready")
@@ -252,7 +283,7 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             await app.phase("sharing")
             await app.end()
 
-        if WINDOWS or len(command) == 2:
+        if WINDOWS or app.packaged:
             await check_crash(command, home, folder, server)
 
         async with Program(command, home) as app:
@@ -386,6 +417,43 @@ async def check_retry(home: Path) -> None:
     assert desktop.phase == "unpaired" and not desktop.notice
 
 
+async def check_app_pairing(home: Path) -> None:
+    """The app keeps the pairing. It can refuse, stay silent or end."""
+    sent: list[dict] = []
+    tokens = helper.AppTokenStore(lambda text: sent.append(json.loads(text)["pairing"]))
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0", tokens=tokens)
+    credential = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Bür\u2028ō", "A", "S")
+
+    async def answered(action: Awaitable[object], **reply: object) -> object:
+        task = asyncio.ensure_future(action)
+        await asyncio.sleep(0)
+        tokens.answer({"id": -1, "ok": True, "value": "another"})
+        assert not task.done()
+        tokens.answer({"id": sent[-1]["id"], **reply})
+        return await task
+
+    assert await answered(tokens.load(), ok=True, value=None) is None
+    assert await answered(tokens.save(credential), ok=True, value=None) is None
+    assert sent[-1]["do"] == "save"
+    assert await answered(tokens.load(), ok=True, value=sent[-1]["value"]) == credential
+    for reply in ({"ok": False}, {"ok": True, "value": "{}"}):
+        await answered(desktop.load(), **reply)
+        assert desktop.phase == "unavailable" and "Unlock" in desktop.notice
+    with patch.object(helper, "PAIRING_SECONDS", 0.01):
+        await desktop.load()
+    assert desktop.phase == "unavailable"
+    waiting = asyncio.ensure_future(tokens.save(credential))
+    await asyncio.sleep(0)
+    tokens.close()
+    for action in (waiting, tokens.save(credential)):
+        try:
+            await action
+        except OSError:
+            continue
+        raise AssertionError("A save without an answer passed")
+    assert not list(home.rglob("*"))
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -400,12 +468,14 @@ async def main() -> None:
     command = [str(options.program)] if options.program else [sys.executable, "-B", str(source)]
     command.append("1.2.3")
     check_names()
-    for check in (check_answers, check_stop_before_start, check_retry):
+    for check in (check_answers, check_stop_before_start, check_retry, check_app_pairing):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))
     # The driver can hold its program file for a moment after it ends.
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
-        await check_program(command, Path(home).resolve(), options.driver)
+    ways = [command] if WINDOWS else [command, [*command, helper.APP_PAIRING]]
+    for way in ways:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            await check_program(way, Path(home).resolve(), options.driver)
     print("pairing, folders, approvals, stop and removal passed")
 
 

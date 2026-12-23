@@ -18,7 +18,7 @@ import re
 import signal
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Final
 
 _FRAMEWORKS: Final = "/System/Library/Frameworks/{0}.framework/{0}"
@@ -29,14 +29,19 @@ _SINT32: Final = 3
 # <spawn.h>
 _SET_SIGNAL_DEFAULTS: Final = 0x0004
 _REPLACE_THIS_PROCESS: Final = 0x0040
-_START_SUSPENDED: Final = 0x0080
-_CLOSE_OTHER_FILES: Final = 0x4000
+
+# <Foundation/NSTask.h>
+_ENDED_BY_SIGNAL: Final = 2
 
 _NOT_STARTED: Final = 126
 
 
 class NotPinnedError(Exception):
     """The program that macOS loaded is not the pinned one. It never ran."""
+
+
+class TooOldError(Exception):
+    """This macOS cannot hold a program to its code hash before the program runs."""
 
 
 def separated_shell() -> tuple[str, ...]:
@@ -47,41 +52,36 @@ def separated_shell() -> tuple[str, ...]:
 class CheckedProcess:
     """A started program, with the parts of an asyncio process that the driver's client uses."""
 
-    def __init__(self, pid: int) -> None:
-        self.pid = pid
+    def __init__(self, foundation: _Foundation, task: ctypes.c_void_p) -> None:
+        self.pid = int(foundation.send(task, "processIdentifier", result=ctypes.c_int))
         self.returncode: int | None = None
         loop = asyncio.get_running_loop()
         self._ended: asyncio.Future[int] = loop.create_future()
 
         def wait() -> None:
-            # Leaves the process id taken, so kill never reaches a stranger that got it next.
-            with contextlib.suppress(ChildProcessError):
-                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
-            try:
-                loop.call_soon_threadsafe(self._reap)
-            except RuntimeError:
-                self._collect()
+            with foundation.pool():
+                foundation.send(task, "waitUntilExit", result=None)
+                code = int(foundation.send(task, "terminationStatus", result=ctypes.c_int))
+                reason = foundation.send(task, "terminationReason", result=ctypes.c_long)
+                foundation.send(task, "release", result=None)
+            # Without a loop nobody waits any more.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._end, -code if reason == _ENDED_BY_SIGNAL else code)
 
         threading.Thread(target=wait, name="screen-driver", daemon=True).start()
 
     def kill(self) -> None:
         if self.returncode is None:
-            os.kill(self.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
 
     async def wait(self) -> int:
         return await asyncio.shield(self._ended)
 
-    def _collect(self) -> int:
-        try:
-            _, status = os.waitpid(self.pid, 0)
-        except ChildProcessError:
-            return _NOT_STARTED
-        return os.waitstatus_to_exitcode(status)
-
-    def _reap(self) -> None:
-        self.returncode = self._collect()
+    def _end(self, code: int) -> None:
+        self.returncode = code
         if not self._ended.done():
-            self._ended.set_result(self.returncode)
+            self._ended.set_result(code)
 
 
 async def start_checked(
@@ -93,18 +93,17 @@ async def start_checked(
     """Starts a program that must have one of these code hashes.
 
     A look at the file is not enough, because another program can replace it before macOS loads
-    it. So macOS loads it first and holds it. Then macOS itself says what it holds, and only the
-    pinned program goes on. From there macOS checks each page of it against the same hash.
+    it. So macOS gets the hashes together with the start, and ends any other program before its
+    first instruction. From there macOS checks each page of the program against the same hash.
+    Afterwards the running code is read once more, so a mistake in the hand-over is not missed.
     """
+    if not code_hashes or not all(_CODE_HASH.fullmatch(item) for item in code_hashes):
+        raise NotPinnedError
+    foundation = _Foundation()
     commands, to_driver = os.pipe()
     from_driver, answers = os.pipe()
     try:
-        pid = _spawn(
-            [program, *arguments],
-            environment,
-            flags=_START_SUSPENDED | _CLOSE_OTHER_FILES | _SET_SIGNAL_DEFAULTS,
-            files=(commands, answers),
-        )
+        task = foundation.start(program, arguments, environment, code_hashes, (commands, answers))
     except BaseException:
         os.close(to_driver)
         os.close(from_driver)
@@ -112,15 +111,13 @@ async def start_checked(
     finally:
         os.close(commands)
         os.close(answers)
+    process = CheckedProcess(foundation, task)
+    pinned = False
     try:
-        pinned = await asyncio.to_thread(_has_code_hash, pid, code_hashes)
-    except BaseException:
-        pinned = False
-        raise
+        pinned = await asyncio.to_thread(_has_code_hash, process.pid, code_hashes)
     finally:
-        os.kill(pid, signal.SIGCONT if pinned else signal.SIGKILL)
-        process = CheckedProcess(pid)
         if not pinned:
+            process.kill()
             os.close(to_driver)
             os.close(from_driver)
     if not pinned:
@@ -144,62 +141,186 @@ async def start_checked(
     return process, reader, asyncio.StreamWriter(transport, protocol, None, loop)
 
 
-def _spawn(
-    command: Sequence[str],
-    environment: Mapping[str, str],
-    *,
-    flags: int,
-    files: tuple[int, int] | None = None,
-    disclaim: bool = False,
-) -> int:
-    """posix_spawn with the options that Python does not pass on. ``files`` are its pipes."""
+class _Foundation:
+    """The few calls of Foundation that start a program."""
+
+    def __init__(self) -> None:
+        ctypes.CDLL(_FRAMEWORKS.format("Foundation"))
+        self._runtime: Any = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        for name in ("objc_getClass", "sel_registerName", "objc_autoreleasePoolPush"):
+            getattr(self._runtime, name).restype = ctypes.c_void_p
+        self._runtime.objc_autoreleasePoolPop.argtypes = [ctypes.c_void_p]
+
+    @contextlib.contextmanager
+    def pool(self) -> Iterator[None]:
+        """Frees what Foundation makes in between."""
+        pool = self._runtime.objc_autoreleasePoolPush()
+        try:
+            yield
+        finally:
+            self._runtime.objc_autoreleasePoolPop(pool)
+
+    def send(
+        self, target: Any, message: str, *arguments: Any, result: Any = ctypes.c_void_p
+    ) -> Any:
+        """Sends one message. Each argument is a ctypes value, which gives the call its types."""
+        types = [type(argument) for argument in arguments]
+        call = ctypes.CFUNCTYPE(result, ctypes.c_void_p, ctypes.c_void_p, *types)(
+            ("objc_msgSend", self._runtime)
+        )
+        answer = call(target, self._runtime.sel_registerName(message.encode()), *arguments)
+        return ctypes.c_void_p(answer) if result is ctypes.c_void_p else answer
+
+    def make(self, kind: str, message: str, *arguments: Any) -> ctypes.c_void_p:
+        made: ctypes.c_void_p = self.send(
+            self._runtime.objc_getClass(kind.encode()), message, *arguments
+        )
+        if not made:
+            raise OSError("macOS could not prepare the screen driver.")
+        return made
+
+    def text(self, value: str) -> ctypes.c_void_p:
+        return self.make("NSString", "stringWithUTF8String:", ctypes.c_char_p(os.fsencode(value)))
+
+    def texts(self, values: Sequence[str]) -> Any:
+        return (ctypes.c_void_p * len(values))(*(self.text(value).value for value in values))
+
+    def start(
+        self,
+        program: str,
+        arguments: Sequence[str],
+        environment: Mapping[str, str],
+        code_hashes: Sequence[str],
+        files: tuple[int, int],
+    ) -> ctypes.c_void_p:
+        """The started NSTask, which the caller releases. ``files`` are its input and output."""
+        with self.pool():
+            task = self.send(self.make("NSTask", "alloc"), "init")
+            try:
+                set_rule = self._runtime.sel_registerName(b"setLaunchRequirementData:")
+                if not self.send(
+                    task,
+                    "respondsToSelector:",
+                    ctypes.c_void_p(set_rule),
+                    result=ctypes.c_bool,
+                ):
+                    raise TooOldError
+                rule = launch_requirement(code_hashes)
+                count = ctypes.c_size_t
+                url = self.make("NSURL", "fileURLWithPath:", self.text(program))
+                for name, value in (
+                    ("setExecutableURL:", url),
+                    (
+                        "setArguments:",
+                        self.make(
+                            "NSArray",
+                            "arrayWithObjects:count:",
+                            self.texts(arguments),
+                            count(len(arguments)),
+                        ),
+                    ),
+                    (
+                        "setEnvironment:",
+                        self.make(
+                            "NSDictionary",
+                            "dictionaryWithObjects:forKeys:count:",
+                            self.texts(list(environment.values())),
+                            self.texts(list(environment)),
+                            count(len(environment)),
+                        ),
+                    ),
+                    (
+                        "setLaunchRequirementData:",
+                        self.make(
+                            "NSData",
+                            "dataWithBytes:length:",
+                            ctypes.c_char_p(rule),
+                            count(len(rule)),
+                        ),
+                    ),
+                    ("setStandardInput:", self._file(files[0])),
+                    ("setStandardOutput:", self._file(files[1])),
+                    ("setStandardError:", self.make("NSFileHandle", "fileHandleWithNullDevice")),
+                ):
+                    self.send(task, name, value, result=None)
+                if not self.send(
+                    task, "launchAndReturnError:", ctypes.c_void_p(), result=ctypes.c_bool
+                ):
+                    raise OSError("macOS could not start the screen driver.")
+            except BaseException:
+                self.send(task, "release", result=None)
+                raise
+            return ctypes.c_void_p(task.value)
+
+    def _file(self, number: int) -> ctypes.c_void_p:
+        """A file of this process that Foundation passes on and does not close."""
+        handle = self.send(
+            self.make("NSFileHandle", "alloc"), "initWithFileDescriptor:", ctypes.c_int(number)
+        )
+        return ctypes.c_void_p(self.send(handle, "autorelease").value)
+
+
+def launch_requirement(code_hashes: Sequence[str]) -> bytes:
+    """What macOS demands of the program, as LightweightCodeRequirements writes it.
+
+    Only Swift can call that framework. This is its ``CodeDirectoryHash.in([...])``.
+    """
+
+    def item(tag: int, content: bytes) -> bytes:
+        size = len(content)
+        # The second form ends at 255, which is enough for eight hashes. bytes() refuses more.
+        length = bytes([size]) if size < 0x80 else bytes([0x81, size])
+        return bytes([tag]) + length + content
+
+    def number(value: int) -> bytes:
+        return item(0x02, bytes([value]))
+
+    def entry(name: str, value: bytes) -> bytes:
+        return item(0x30, item(0x0C, name.encode("ascii")) + value)
+
+    def entries(*content: bytes) -> bytes:
+        return item(0xB0, b"".join(content))
+
+    hashes = item(0x30, b"".join(item(0x04, bytes.fromhex(text)) for text in code_hashes))
+    return item(
+        0x70,
+        number(1)
+        + entries(
+            entry("ccat", number(0)),
+            entry("comp", number(1)),
+            entry("reqs", entries(entry("cdhash", entries(entry("$in", hashes))))),
+            entry("vers", number(1)),
+        ),
+    )
+
+
+def _replace_this_process(command: Sequence[str]) -> int:
+    """posix_spawn that becomes the command, which then answers to macOS for itself."""
     library: Any = ctypes.CDLL(None, use_errno=True)
-    attributes, actions, pid = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+    attributes = ctypes.c_void_p()
 
     def check(error: int) -> None:
         if error:
             raise OSError(error, os.strerror(error))
 
     check(library.posix_spawnattr_init(ctypes.byref(attributes)))
-    check(library.posix_spawn_file_actions_init(ctypes.byref(actions)))
-    try:
-        check(library.posix_spawnattr_setflags(ctypes.byref(attributes), ctypes.c_short(flags)))
-        # Python ignores these two, and a new program would inherit that.
-        defaults = ctypes.c_uint32(
-            sum(1 << (item - 1) for item in (signal.SIGPIPE, signal.SIGXFSZ))
+    flags = ctypes.c_short(_REPLACE_THIS_PROCESS | _SET_SIGNAL_DEFAULTS)
+    check(library.posix_spawnattr_setflags(ctypes.byref(attributes), flags))
+    # Python ignores these two, and a new program would inherit that.
+    defaults = ctypes.c_uint32(sum(1 << (item - 1) for item in (signal.SIGPIPE, signal.SIGXFSZ)))
+    check(library.posix_spawnattr_setsigdefault(ctypes.byref(attributes), ctypes.byref(defaults)))
+    # Apple does not document it. Chromium, Firefox and LLDB use it in the same way.
+    check(library.responsibility_spawnattrs_setdisclaim(ctypes.byref(attributes), 1))
+    return int(
+        library.posix_spawn(
+            None,
+            os.fsencode(command[0]),
+            None,
+            ctypes.byref(attributes),
+            _strings(command),
+            _strings([f"{name}={value}" for name, value in os.environ.items()]),
         )
-        check(
-            library.posix_spawnattr_setsigdefault(ctypes.byref(attributes), ctypes.byref(defaults))
-        )
-        if disclaim:
-            # Apple does not document it. Chromium, Firefox and LLDB use it in the same way.
-            separate = library.responsibility_spawnattrs_setdisclaim
-            check(separate(ctypes.byref(attributes), 1))
-        if files is not None:
-            for source, target in zip(files, (0, 1), strict=True):
-                check(
-                    library.posix_spawn_file_actions_adddup2(ctypes.byref(actions), source, target)
-                )
-            check(
-                library.posix_spawn_file_actions_addopen(
-                    ctypes.byref(actions), 2, os.fsencode(os.devnull), os.O_WRONLY, 0
-                )
-            )
-        values = [f"{name}={value}" for name, value in environment.items()]
-        check(
-            library.posix_spawn(
-                ctypes.byref(pid),
-                os.fsencode(command[0]),
-                ctypes.byref(actions) if files is not None else None,
-                ctypes.byref(attributes),
-                _strings(command),
-                _strings(values),
-            )
-        )
-    finally:
-        library.posix_spawn_file_actions_destroy(ctypes.byref(actions))
-        library.posix_spawnattr_destroy(ctypes.byref(attributes))
-    return pid.value
+    )
 
 
 def _strings(values: Sequence[str]) -> Any:
@@ -208,8 +329,6 @@ def _strings(values: Sequence[str]) -> Any:
 
 def _has_code_hash(pid: int, code_hashes: Sequence[str]) -> bool:
     """Whether macOS runs this process from intact code with one of these hashes."""
-    if not code_hashes or not all(_CODE_HASH.fullmatch(item) for item in code_hashes):
-        return False
     core: Any = ctypes.CDLL(_FRAMEWORKS.format("CoreFoundation"))
     security: Any = ctypes.CDLL(_FRAMEWORKS.format("Security"))
     pointer = ctypes.c_void_p
@@ -276,15 +395,11 @@ def _has_code_hash(pid: int, code_hashes: Sequence[str]) -> bool:
 def main(command: Sequence[str]) -> int:
     """Becomes the command, which then answers for itself. The process id stays the same."""
     try:
-        _spawn(
-            command,
-            os.environ,
-            flags=_REPLACE_THIS_PROCESS | _SET_SIGNAL_DEFAULTS,
-            disclaim=True,
-        )
+        reason: object = os.strerror(_replace_this_process(command))
     except (OSError, AttributeError) as error:
-        # Without the separation the command does not run.
-        print(f"DroverHand could not start this command: {error}", file=sys.stderr)
+        reason = error
+    # Without the separation the command does not run.
+    print(f"DroverHand could not start this command: {reason}", file=sys.stderr)
     return _NOT_STARTED
 
 

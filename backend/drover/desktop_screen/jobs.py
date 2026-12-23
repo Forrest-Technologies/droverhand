@@ -1944,9 +1944,14 @@ class ScreenJobs:
 
         An operation that ended together with the stop keeps its answer, because it did happen.
         """
-        if stop.is_set() or self._interrupted():
-            raise _ScreenStopped()
-        work = asyncio.ensure_future(start())
+
+        async def begin() -> Came:
+            # Here and not before the task is made, because a stop can come before its first step.
+            if stop.is_set() or self._interrupted():
+                raise _ScreenStopped()
+            return await start()
+
+        work = asyncio.ensure_future(begin())
         waiter = asyncio.ensure_future(stop.wait())
         try:
             done, _ = await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)

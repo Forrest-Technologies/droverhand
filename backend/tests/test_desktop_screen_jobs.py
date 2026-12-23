@@ -707,6 +707,40 @@ async def test_a_stop_that_comes_with_the_background_answer_keeps_the_foreground
     assert [call.foreground for call in screen.actions] == [False]
 
 
+async def test_no_foreground_click_starts_after_a_pause_at_any_moment() -> None:
+    """The pause comes in each turn of the loop between the background answer and the next click."""
+    clicked = 0
+    for turns in range(24):
+        screen = FakeScreen()
+        screen.need_foreground.add(FakeScreen.MAIL)
+        jobs = _jobs(screen)
+        jobs.take_over = True
+        await _listed(jobs)
+        loop = asyncio.get_running_loop()
+        late: list[bool] = []
+
+        def pause_after(left: int, jobs: Any = jobs, loop: Any = loop) -> None:
+            if left:
+                loop.call_soon(pause_after, left - 1, jobs, loop)
+            else:
+                jobs.pause()
+
+        def on_action(
+            call: Any, turns: int = turns, jobs: Any = jobs, late: list[bool] = late
+        ) -> None:
+            if call.name == "click" and call.foreground:
+                late.append(jobs.paused)
+            elif call.name == "click":
+                pause_after(turns, jobs)
+
+        screen.on_action = on_action
+        await jobs.do("screen_click", _click(), CALLER)
+
+        assert late in ([], [False]), f"A click started {turns} turns after the pause"
+        clicked += len(late)
+    assert clicked, "The pause never came after the click, so the turns were too few"
+
+
 @pytest.mark.parametrize("resumed", [False, True])
 @pytest.mark.parametrize("moment", ["locked", "windows", "capture"])
 async def test_a_pause_during_a_look_sends_no_picture(moment: str, resumed: bool) -> None:

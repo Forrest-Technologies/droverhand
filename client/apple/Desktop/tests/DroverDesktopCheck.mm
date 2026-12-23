@@ -1,8 +1,14 @@
 // Runs the packaged helper the way the Mac app does. No profile, server, screen or input is used.
+#import "../../Keychain.h"
 #import "../DroverDesktopHelper.h"
+
+#import <Security/Security.h>
 
 #include <cstdio>
 #include <cstdlib>
+
+void DroverKeychainTestingReset(void);
+void DroverKeychainTestingForceCopy(OSStatus status);
 
 static void expect(BOOL condition, const char *what) {
     if (condition) return;
@@ -53,6 +59,7 @@ static void expect(BOOL condition, const char *what) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         expect(argc == 2, "usage: DroverDesktopCheck <program>");
+        DroverKeychainTestingReset();
         NSURL *program = [NSURL fileURLWithPath:@(argv[1])];
         BOOL (^unpaired)(NSString *) = ^BOOL(NSString *line) { return [line containsString:@"\"phase\":\"unpaired\""]; };
         BOOL (^ended)(NSString *) = ^BOOL(NSString *line) { return line.length == 0; };
@@ -74,6 +81,34 @@ int main(int argc, char **argv) {
 
         [helper end];
         [first until:ended what:"the helper ends with its input"];
+
+        // The helper gets its pairing from the Keychain, and the receiver never sees it.
+        NSString *kept = @"{\"origin\":\"http://127.0.0.1:1\",\"refreshToken\":\"private-credential\","
+                          "\"connectorId\":\"c1\",\"connectorName\":\"Bür\u014d\",\"accountName\":\"A\",\"spaceName\":\"S\"}";
+        expect([DroverKeychain set:@"drover.desktop.pairing" value:kept error:nil], "the stand-in Keychain works");
+        Lines *third = [Lines new];
+        BOOL __block seen = NO;
+        BOOL (^watched)(NSString *) = ^BOOL(NSString *line) {
+            seen = seen || [line containsString:@"private-credential"] || [line containsString:@"\"pairing\":"];
+            return [line containsString:@"\"phase\":\"ready\""];
+        };
+        DroverDesktopHelper *paired = [[DroverDesktopHelper alloc] initWithProgram:program version:@"1.0" receiver:third.receiver];
+        NSString *ready = [third until:watched what:"the helper reads the pairing from the Keychain"];
+        expect([ready containsString:@"B\\u00fcr\\u014d"] && !seen, "the receiver sees the name and not the credential");
+        [paired end];
+        [third until:ended what:"the paired helper ends"];
+
+        // A Keychain that cannot be read is not the same as no pairing.
+        DroverKeychainTestingForceCopy(errSecInteractionNotAllowed);
+        Lines *locked = [Lines new];
+        DroverDesktopHelper *waiting = [[DroverDesktopHelper alloc] initWithProgram:program version:@"1.0" receiver:locked.receiver];
+        [locked until:^BOOL(NSString *line) { return [line containsString:@"\"phase\":\"unavailable\""]; }
+                 what:"a locked Keychain is reported"];
+        DroverKeychainTestingForceCopy(errSecSuccess);
+        expect([waiting send:@"{\"do\":\"load\"}"], "the helper takes a retry");
+        [locked until:watched what:"a retry reads the pairing"];
+        [waiting end];
+        [locked until:ended what:"the retried helper ends"];
 
         // A program that ignores its input is ended.
         Lines *stuck = [Lines new];

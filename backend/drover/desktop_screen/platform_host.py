@@ -26,9 +26,9 @@ from drover.desktop_screen.driver_source import DriverScreenSource
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.host import DesktopScreenHost, MemorySettingsStore
-from drover.desktop_screen.macos_spawn import NotPinnedError, start_checked
+from drover.desktop_screen.macos_spawn import NotPinnedError, TooOldError, start_checked
 from drover.desktop_screen.programs import create_opening
-from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE
+from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
 if TYPE_CHECKING:
     from drover.desktop_screen.posix_host import MacScreenProbes
@@ -193,6 +193,8 @@ class _MacSource(DriverScreenSource):
             process, reader, writer = await start_checked(program, arguments, environment, hashes)
         except NotPinnedError:
             raise ScreenStartError(DRIVER_WRONG_FILE_SENTENCE) from None
+        except TooOldError:
+            raise ScreenStartError(MACOS_TOO_OLD_SENTENCE) from None
         return DriverProcess(reader, writer, process, self.logger)
 
     async def _records(self, probes: MacScreenProbes) -> bool:

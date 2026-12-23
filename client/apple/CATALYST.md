@@ -104,7 +104,7 @@ DroverHand.app/Contents/Resources/Desktop/python
 
 Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Hermes from `hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework`. Each embedded binary must report Mac Catalyst and include `arm64`. An iOS slice, a missing `arm64` slice, or a .NET assembly fails closed.
 
-The desktop helper is macOS code for `arm64`. `client/desktop/build.py` builds it from a pinned Python and the wheels in `backend/uv.lock`, each checked against a committed hash. Set `DROVER_DOWNLOADS` to a folder to keep the pinned Python between builds. `client/desktop/code-macos-arm64.txt` lists every program and library of the helper. The build stops when they differ, and the signing tools sign only what is on that list. After an update of Python or a wheel, review the change and correct the list.
+The desktop helper is macOS code for `arm64`. `client/desktop/build.py` builds it from a pinned Python and the wheels in `backend/uv.lock`, each checked against a committed hash. Set `DROVER_DOWNLOADS` to a folder to keep the pinned Python between builds. `client/desktop/code-macos-arm64.txt` lists every program and library of the helper. The build stops when they differ, and the signing tools sign only what is on that list. They also refuse a helper whose DroverHand code differs from the checkout. After an update of Python or a wheel, review the change and correct the list.
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
@@ -116,14 +116,15 @@ Notices fail closed when a vendored text, the pinned Hermes license, a JavaScrip
 
 Open **Computers** and choose **Pair this computer**. The screens and rules are the ones of the [Windows app](../windows/README.md#desktop-control). [ADR 0064](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md) records why the Mac app does this itself.
 
-`Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. It keeps the pairing in `~/Library/Application Support/DroverHand/Desktop`.
+`Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. `Desktop/DroverDesktopHelper.mm` keeps the pairing in the app's Keychain, because a command that a bot runs can read the person's files.
 
 - **Permissions.** The first time a person shares the screen, macOS asks for Accessibility and Screen Recording for DroverHand. The card names what is missing. Starting again opens the right page of System Settings.
-- **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions.
+- **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions. It forgets the pairing when it quits.
+- **macOS 14.4.** The screen needs it. Folders work from macOS 14.0.
 - **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.
-- **Driver.** macOS must confirm that it loaded the pinned driver before the driver runs. Another file in its place never runs.
+- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs.
 
-`Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
+`Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server and a stand-in for the Keychain. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 
 ## Commands
 

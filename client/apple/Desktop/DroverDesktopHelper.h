@@ -6,7 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 ///
 /// The helper is a child of this app on purpose. macOS then asks for screen recording and keyboard
 /// access in the name of DroverHand. It ends when its input closes, so sharing stops however this
-/// app ends.
+/// app ends. The pairing stays between the two: this class keeps it in the app's Keychain, and no
+/// receiver gets a line about it.
 @interface DroverDesktopHelper : NSObject
 /// Starts the program. Nil when it cannot start.
 /// The receiver gets each line, and at last an empty line, or "busy" when another program already

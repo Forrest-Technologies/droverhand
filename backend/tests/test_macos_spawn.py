@@ -12,15 +12,17 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from drover.connector_cli.local_process import POSIX_SHELL, run_command, screen_shell
+from drover.desktop_screen import macos_spawn
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.errors import ScreenStartError
-from drover.desktop_screen.macos_spawn import NotPinnedError, start_checked
-from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE
+from drover.desktop_screen.macos_spawn import NotPinnedError, launch_requirement, start_checked
+from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
 only_macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS starts these programs")
 OTHER = "0" * 40
@@ -60,12 +62,13 @@ async def test_the_pinned_program_runs_with_its_pipes_and_nothing_else() -> None
     try:
         listed, reader, writer = await start_checked(
             "/bin/sh",
-            ["-c", f"echo $ONLY $HOME; test -e /dev/fd/{left} || echo closed"],
+            # The last command keeps it there for the look at its running code.
+            ["-c", f"echo $ONLY $HOME; test -e /dev/fd/{left} || echo closed; read line"],
             {"ONLY": "this"},
             _code_hashes("/bin/sh"),
         )
-        words = (await asyncio.wait_for(reader.read(), 5)).split()
         writer.close()
+        words = (await asyncio.wait_for(reader.read(), 5)).split()
         await listed.wait()
     finally:
         os.close(left)
@@ -83,6 +86,61 @@ async def test_a_program_with_another_code_hash_never_runs(
         await start_checked("/usr/bin/touch", [str(mark)], {}, hashes)
 
     assert not mark.exists()
+
+
+@only_macos
+@pytest.mark.parametrize("known", [True, False])
+async def test_macos_itself_ends_another_program_before_its_first_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Without the later look at the running code, which another program could come before."""
+    monkeypatch.setattr(macos_spawn, "_has_code_hash", lambda *_arguments: True)
+    mark = tmp_path / "ran"
+    hashes = [OTHER, *(_code_hashes("/usr/bin/touch") if known else [])]
+
+    process, _, writer = await start_checked("/usr/bin/touch", [str(mark)], {}, hashes)
+
+    assert await asyncio.wait_for(process.wait(), 5) == (0 if known else -9)
+    assert mark.exists() == known
+    writer.close()
+
+
+def test_the_launch_requirement_is_what_apples_framework_writes() -> None:
+    """Swift: ``LaunchCodeRequirement.allOf { CodeDirectoryHash.in([first, second]) }``."""
+    first, second = bytes(range(20)), b"\xbb" * 20
+
+    assert launch_requirement([first.hex(), second.hex()]) == bytes.fromhex(
+        "7071020101b06c30090c046363617402010030090c04636f6d7002010130490c0472657173b041303f0c0663"
+        "6468617368b03530330c0324696e302c0414000102030405060708090a0b0c0d0e0f101112130414bbbbbbbb"
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb30090c0476657273020101"
+    )
+
+
+@only_macos
+async def test_an_old_macos_is_named_and_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.desktop_screen import platform_host
+
+    pin = DriverPin.read()
+    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
+    send = macos_spawn._Foundation.send
+
+    def old(self: Any, target: Any, message: str, *arguments: Any, result: Any = None) -> Any:
+        assert message != "launchAndReturnError:"
+        if message == "respondsToSelector:":
+            return False
+        kind = {} if message in ("init", "alloc") else {"result": result}
+        return send(self, target, message, *arguments, **kind)
+
+    async def ready(_store: DriverStore) -> str:
+        return "/bin/cat"
+
+    monkeypatch.setattr(DriverStore, "ready", ready)
+    monkeypatch.setattr(macos_spawn._Foundation, "send", old)
+
+    with pytest.raises(ScreenStartError, match=re.escape(MACOS_TOO_OLD_SENTENCE)):
+        await source.start(lambda: None)
 
 
 @only_macos

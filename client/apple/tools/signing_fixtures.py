@@ -18,8 +18,12 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "client/desktop"))
+
+import package as desktop_package
+
+
 TEAM = "TEAMSAMPLE"
 PREFIX = "APPIDSAMPL"
 CERTIFICATE = b"synthetic certificate"
@@ -148,6 +152,11 @@ Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_package
 
 
 DESKTOP_CODE = ("DroverHandDesktop", "python/lib/libpython3.13.dylib")
+DESKTOP_OWN = (
+    "drover/connector_cli/loop.py",
+    "drover/desktop_screen/driver.json",
+    *(f"drover/{file}" for file in desktop_package.FILES),
+)
 
 
 class SigningCase(unittest.TestCase):
@@ -172,6 +181,10 @@ class SigningCase(unittest.TestCase):
         self.pin_slices()
         # The real list names 92 files, and each one costs three stand-in processes.
         (self.repo / "client/desktop/code-macos-arm64.txt").write_text("\n".join(DESKTOP_CODE) + "\n")
+        for name in DESKTOP_OWN:
+            file = self.repo / "backend" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"synthetic {name}")
         shutil.copy(REPO / "client/apple/README.md", self.apple)
 
         self.state = {
@@ -304,6 +317,13 @@ class SigningCase(unittest.TestCase):
         for name in DESKTOP_CODE:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes(MACHO)
+        for name in DESKTOP_OWN:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.repo / "backend" / name, folder / name)
+        shutil.copy(self.repo / "client/desktop/helper.py", folder)
+        compiled = folder / "drover/connector_cli/__pycache__"
+        compiled.mkdir()
+        (compiled / "loop.cpython-313.pyc").write_bytes(b"synthetic")
         return app
 
     def stub_packager(self, name: str, built: Path, arguments: str):

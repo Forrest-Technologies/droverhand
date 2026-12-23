@@ -25,6 +25,7 @@ from apple_release import (
 )
 import build as desktop_build
 import desktop_notices
+import package as desktop_package
 
 
 APPLE_ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,6 @@ DESKTOP = Path("Contents/Resources/Desktop")
 DESKTOP_PROGRAM = "DroverHandDesktop"
 DESKTOP_IDENTITY = f"{RELEASE_IDENTITY}.desktop"
 # Thin and universal files, in both byte orders.
-MACHO_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
 VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(-preview\.([0-9]+))?$")
 FORBIDDEN_ENTITLEMENTS = (
     "com.apple.security.cs.allow-jit",
@@ -285,15 +285,8 @@ def codesign_text(app: Path) -> str:
 
 def nested_macho_files(root: Path) -> list[Path]:
     """Every Mach-O file, the most deeply nested first."""
-    found = []
-    for path in root.rglob("*"):
-        if not path.is_file() or path.is_symlink():
-            continue
-        with path.open("rb") as file:
-            if file.read(4) in MACHO_MAGIC:
-                found.append(path)
-    found.sort(key=lambda item: len(item.parts), reverse=True)
-    return found
+    found = [path for path in root.rglob("*") if desktop_build.is_code(path)]
+    return sorted(found, key=lambda item: len(item.parts), reverse=True)
 
 
 def desktop_code(app: Path) -> list[Path]:
@@ -307,6 +300,18 @@ def desktop_code(app: Path) -> list[Path]:
         fail(f"Missing or unexpected code in the desktop helper: {', '.join(sorted(changed))}")
     if any(path.is_symlink() for path in folder.rglob("*")):
         fail("The desktop helper must hold no links.")
+    # This finds an app from another commit. Python runs the compiled copies beside these files, and
+    # like main.jsbundle those come from the build that runs just before the signing.
+    own = {**desktop_package.own_files(), DESKTOP_PROGRAM: program}
+    held = {
+        str(path.relative_to(folder)): path
+        for path in folder.rglob("*")
+        if path.is_file() and path.suffix != ".pyc" and path.relative_to(folder).parts[0] not in ("packages", "python")
+    }
+    different = [name for name in own.keys() & held.keys() if not filecmp.cmp(own[name], held[name], shallow=False)]
+    if own.keys() != held.keys() or different:
+        names = sorted({*(own.keys() ^ held.keys()), *different})
+        fail(f"The desktop helper was built from another version: {', '.join(names)}")
     libraries = [path for path in code if path != program]
     for path in code:
         if "arm64" not in macho_arches(path) or macho_platform(path) != "MACOS":
