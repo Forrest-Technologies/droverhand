@@ -66,7 +66,7 @@ jobs:
           python-version: '3.13'
       - name: Install the build packages
         run: |
-          read -ra packages < <(grep -v '^#' client/linux/packages.txt | tr '\n' ' ')
+          mapfile -t packages < <(grep -v '^#' client/linux/packages.txt | tr -s ' ' '\n')
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Install the Linux client packages

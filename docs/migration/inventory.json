@@ -5080,6 +5080,7 @@
         "client/src/Pressable.tsx",
         "client/src/Pressable.windows.tsx",
         "client/src/TextField.tsx",
+        "client/src/TextField.linux.tsx",
         "client/src/TextField.windows.tsx",
         "client/src/SectionPane.tsx",
         "client/src/ui.tsx"
