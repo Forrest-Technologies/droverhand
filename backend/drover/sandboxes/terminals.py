@@ -415,6 +415,9 @@ class SandboxTerminals:
             # The reader is behind by a full queue: its oldest item makes way for the end.
             queue.get_nowait()
             queue.put_nowait(None)
+        if any(queue.full() for queue in live.listeners):
+            # Output that piled up arrives with no pause: readers get a turn before any is behind.
+            await asyncio.sleep(0)
 
     async def _finish(self, live: _Live, exit_code: int | None) -> None:
         if live.closed:
