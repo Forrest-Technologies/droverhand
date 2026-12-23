@@ -3,6 +3,7 @@ import { mobileAction, mobileCall, releaseMobile, supportsDebugger } from "./mob
 const ProtocolVersion = "1.3";
 const StateKey = "drover.chromium.control.v1";
 const SharedStateKey = "drover.chromium.shared.v1";
+const PrivateStateKey = "drover.chromium.private.v1";
 const MaxText = 8_000;
 const MaxNodes = 100;
 const HandoffTimeoutMs = 5 * 60 * 1_000;
@@ -70,11 +71,13 @@ const owners = new Map();
 const shared = new Map();
 const attached = new Set();
 const consoleEntries = new Map();
-const handoffTabs = new Set();
-// Tabs whose page a person typed something private into, until that page goes away.
-const enteredTabs = new Set();
-const replayingTabs = new Set();
+// Per tab, up to when its console may hold what a person typed in private. The browser repeats old output with its own
+// time when the add-on attaches again and when the person goes back to the page.
+const privateUntil = new Map();
+const StillPrivate = Number.MAX_SAFE_INTEGER;
 const controlContexts = new Map();
+// The newest world of the add-on in each tab, also before the page has said that the overlay is in it.
+const overlayWorlds = new Map();
 const mainFrames = new Map();
 // Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
 let session = new AbortController();
@@ -116,10 +119,27 @@ async function load() {
         for (const [tab, origin] of Object.entries(pending)) {
             shared.set(Number(tab), origin);
         }
-        for (const tab of state.entered ?? []) enteredTabs.add(tab);
+        await loadPrivate();
         registerListeners();
     })();
     return loaded;
+}
+
+// Kept where a reload of the add-on leaves it. The page and its console outlive that.
+async function loadPrivate() {
+    const stored = (await chromeApi().storage.local.get(PrivateStateKey))?.[PrivateStateKey] ?? {};
+    for (const [tab, until] of Object.entries(stored)) {
+        if (await chromeApi().tabs.get(Number(tab)).catch(() => null)) privateUntil.set(Number(tab), until);
+    }
+}
+
+async function savePrivate() {
+    await chromeApi().storage.local.set({ [PrivateStateKey]: Object.fromEntries(privateUntil) });
+}
+
+// Page times have parts of a millisecond, so what was written in this one counts as before.
+function privateToNow(tabId) {
+    privateUntil.set(tabId, Date.now() + 1);
 }
 
 async function save() {
@@ -129,7 +149,7 @@ async function save() {
     }
     const persistedOwners = Object.fromEntries(owners);
     await storage.set({
-        [StateKey]: { owners: persistedOwners, entered: [...enteredTabs] },
+        [StateKey]: { owners: persistedOwners },
         [SharedStateKey]: Object.fromEntries(shared),
     });
 }
@@ -156,10 +176,10 @@ function registerListeners() {
         attached.delete(tabId);
         mainFrames.delete(tabId);
         controlContexts.delete(tabId);
+        overlayWorlds.delete(tabId);
         stopTokens.delete(tabId);
         consoleEntries.delete(tabId);
-        handoffTabs.delete(tabId);
-        enteredTabs.delete(tabId);
+        if (privateUntil.delete(tabId)) void savePrivate().catch(() => {});
         void save();
     });
     chromeApi().tabs.onUpdated.addListener((tabId, change) => {
@@ -184,10 +204,10 @@ function registerListeners() {
         detachWaiters.get(source.tabId)?.();
         attached.delete(source.tabId);
         controlContexts.delete(source.tabId);
+        overlayWorlds.delete(source.tabId);
         mainFrames.delete(source.tabId);
         stopTokens.delete(source.tabId);
         consoleEntries.delete(source.tabId);
-        handoffTabs.delete(source.tabId);
         if (reason === "canceled_by_user" || reason === "replaced_with_devtools") {
             owners.delete(source.tabId);
             shared.delete(source.tabId);
@@ -202,7 +222,10 @@ function registerListeners() {
         if (method === "Page.javascriptDialogClosed") dialogs.delete(source.tabId);
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
             consoleEntries.delete(source.tabId);
-            enteredTabs.delete(source.tabId);
+            if (privateUntil.get(source.tabId) === StillPrivate) {
+                privateToNow(source.tabId);
+                void savePrivate().catch(() => {});
+            }
             mainFrames.set(source.tabId, parameters.frame.id);
             const origin = owners.get(source.tabId)?.origin;
             if (origin && !safeUrl(parameters.frame.url, origin)) {
@@ -219,19 +242,21 @@ function registerListeners() {
             && controlContexts.get(source.tabId) === parameters.executionContextId
             && stopTokens.has(source.tabId) && parameters.args?.[0]?.value === stopTokens.get(source.tabId)) {
             void stopFromBrowser();
-        } else if (method === "Runtime.consoleAPICalled" && recordsConsole(source.tabId)) {
+        } else if (method === "Runtime.consoleAPICalled" && recordsConsole(source.tabId, parameters.timestamp)) {
             const parts = (parameters.args ?? []).map(argument => primitive(argument)).filter(Boolean);
             recordConsole(source.tabId, parameters.type ?? "log", parts.join(" "));
-        } else if (method === "Log.entryAdded" && recordsConsole(source.tabId)) {
+        } else if (method === "Log.entryAdded" && recordsConsole(source.tabId, parameters.entry?.timestamp)) {
             recordConsole(source.tabId, parameters.entry?.level ?? "log", parameters.entry?.text ?? "");
         } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld
             && mainFrames.has(source.tabId) && parameters.context.auxData?.frameId === mainFrames.get(source.tabId)) {
+            overlayWorlds.set(source.tabId, parameters.context.id);
             void identifyOverlay(source.tabId, parameters.context);
         } else if (method === "Runtime.executionContextDestroyed"
             && controlContexts.get(source.tabId) === parameters.executionContextId) {
             controlContexts.delete(source.tabId);
         } else if (method === "Runtime.executionContextsCleared") {
             controlContexts.delete(source.tabId);
+            overlayWorlds.delete(source.tabId);
             generations.set(source.tabId, (generations.get(source.tabId) ?? 0) + 1);
         } else if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
             generations.set(source.tabId, (generations.get(source.tabId) ?? 0) + 1);
@@ -239,8 +264,8 @@ function registerListeners() {
     });
 }
 
-function recordsConsole(tabId) {
-    return !handoffTabs.has(tabId) && !replayingTabs.has(tabId);
+function recordsConsole(tabId, at) {
+    return !privateUntil.has(tabId) || at > privateUntil.get(tabId);
 }
 
 // Older Chromium builds can report several same-named worlds for the main frame on reload.
@@ -279,7 +304,6 @@ async function forget(tabId) {
     owners.delete(tabId);
     shared.delete(tabId);
     consoleEntries.delete(tabId);
-    handoffTabs.delete(tabId);
     stopTokens.delete(tabId);
     if (attached.delete(tabId)) {
         await detach(tabId);
@@ -554,15 +578,11 @@ async function attach(tabId, bot) {
 
 async function prepare(tabId, bot, stopToken) {
     await command(tabId, "Page.enable");
-    // The browser repeats what the page has logged so far. After a private entry that may hold what was typed.
-    if (enteredTabs.has(tabId)) replayingTabs.add(tabId);
-    else consoleEntries.delete(tabId);
-    try {
-        await command(tabId, "Runtime.enable");
-        await command(tabId, "Log.enable");
-    } finally {
-        replayingTabs.delete(tabId);
-    }
+    // The browser repeats what the page has logged so far. After a private entry that may hold what was typed since.
+    if (!privateUntil.has(tabId)) consoleEntries.delete(tabId);
+    else if (privateUntil.get(tabId) !== StillPrivate) privateToNow(tabId);
+    await command(tabId, "Runtime.enable");
+    await command(tabId, "Log.enable");
     await command(tabId, "Accessibility.enable");
     await command(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: overlaySource(bot, stopToken), worldName: ControlWorld });
     const frames = await command(tabId, "Page.getFrameTree");
@@ -585,13 +605,16 @@ async function detach(tabId) {
         await releaseMobile(tabId);
         return;
     }
-    const contextId = controlContexts.get(tabId);
-    if (contextId && !dialogs.has(tabId)) {
-        // A frozen page never answers. Detaching ends whatever still waits for it.
-        await orAbort(chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+    const contextId = controlContexts.get(tabId) ?? overlayWorlds.get(tabId);
+    if (contextId) {
+        const removal = chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
             contextId, expression: "globalThis.__droverRemove?.()",
-        }), AbortSignal.timeout(PageReplyMs)).catch(() => {});
+        }).catch(() => {});
+        // A page behind a dialog, or a frozen one, does this once it goes on, also after the detach.
+        if (!dialogs.has(tabId)) await orAbort(removal, AbortSignal.timeout(PageReplyMs)).catch(() => {});
     }
+    controlContexts.delete(tabId);
+    overlayWorlds.delete(tabId);
     // Nothing tells of a dialog that is closed from here on.
     dialogs.delete(tabId);
     let observed;
@@ -987,11 +1010,9 @@ async function pageTree(tabId, owner, generation, wordless, held) {
         // Inline boxes repeat the parent text and often have no DOM id. Editable
         // descendants can repeat protected values even when their parent is filtered.
         const hidden = new Set();
-        held.frames = [];
         const nodes = [];
         for (const node of tree.nodes ?? []) {
             if (isProtected(node) && node.value?.value) held.secret = true;
-            if (/^iframe/iu.test(node.role?.value ?? "")) held.frames.push(node.backendDOMNodeId);
             if (hidden.has(node.parentId) || overlay.has(node.backendDOMNodeId) || isProtected(node)) {
                 if (node.nodeId) hidden.add(node.nodeId);
                 continue;
@@ -1016,8 +1037,7 @@ async function pageTree(tabId, owner, generation, wordless, held) {
     }
 }
 
-// `held.secret` is set when a filled field was kept back, `held.frames` lists the frames in the page, and
-// `held.checked` says that both are known.
+// `held.secret` is set when a filled field was kept back, and `held.checked` says that this is known.
 async function read(tabId, request, owner, generation, wordless = false, held = {}) {
     const nodes = (await pageTree(tabId, owner, generation, wordless, held)).filter(node => !node.ignored && !isProtected(node));
     const fields = nodes.filter(node => node.backendDOMNodeId && EditableRoles.has(node.role?.value));
@@ -1390,16 +1410,10 @@ async function pagePicture(tab, owner, page) {
     try {
         await ensureAccess(tab.id, owner, page.generation);
         // The bot did not ask for this picture, so it never shows what `read` keeps back.
-        const { checked, secret, frames } = page.held ?? {};
+        const { checked, secret } = page.held ?? {};
         if (!checked || secret) return null;
-        if (await onPage(tab.id, holdsSecret, SensitiveLabel.source, SensitiveFill.source) !== false) return null;
-        if (frames.length) {
-            const metrics = await command(tab.id, "Page.getLayoutMetrics");
-            const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
-            const inView = await Promise.all(frames.map(frame => frameInView(tab.id, frame, viewport)));
-            if (inView.includes(true)) return null;
-        }
         await ensureDrawn(tab.id);
+        if (await orAbort(showsSecret(tab.id), AbortSignal.timeout(PageReplyMs))) return null;
         const { picture: data, width, height, cssWidth, cssHeight } = await screenshot(tab.id);
         const { title, url } = await ensureAccess(tab.id, owner, page.generation);
         return { data, size: { width, height, cssWidth, cssHeight }, title: String(title ?? "").slice(0, 512), url };
@@ -1408,8 +1422,39 @@ async function pagePicture(tab, owner, page) {
     }
 }
 
+// Asks the document itself, because what `read` goes by leaves out all that is behind a dialog. A script cannot look
+// into a closed shadow root, so the browser hands each one over.
+async function showsSecret(tabId) {
+    const contextId = controlContexts.get(tabId);
+    if (!contextId) return true;
+    const objectGroup = `drover-picture-${crypto.randomUUID()}`;
+    try {
+        const { result: page } = await command(tabId, "Runtime.evaluate", { contextId, objectGroup, expression: "document" });
+        const { node } = await command(tabId, "DOM.describeNode", { objectId: page.objectId, depth: -1, pierce: true });
+        const closed = [];
+        const visit = item => {
+            item.children?.forEach(visit);
+            for (const root of item.shadowRoots ?? []) {
+                if (root.shadowRootType === "closed") closed.push(root.backendNodeId);
+                visit(root);
+            }
+        };
+        visit(node);
+        const roots = await Promise.all(closed.map(backendNodeId =>
+            command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId: contextId, objectGroup })));
+        const { result } = await command(tabId, "Runtime.callFunctionOn", {
+            executionContextId: contextId, functionDeclaration: String(holdsSecret), returnByValue: true,
+            arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source },
+                ...roots.map(({ object }) => ({ objectId: object.objectId }))],
+        });
+        return result?.value !== false;
+    } finally {
+        await command(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+}
+
 // Whether the page shows a filled protected field, or a frame that may hold one.
-function holdsSecret(labels, fills) {
+function holdsSecret(labels, fills, ...closedRoots) {
     const label = new RegExp(labels, "iu");
     const fill = new RegExp(fills, "iu");
     const names = field => [
@@ -1426,27 +1471,15 @@ function holdsSecret(labels, fills) {
     const shows = frame => {
         const box = frame.getBoundingClientRect();
         return box.width > 8 && box.height > 8 && box.right > 0 && box.bottom > 0
-            && box.left < innerWidth && box.top < innerHeight && getComputedStyle(frame).visibility === "visible";
+            && box.left < innerWidth && box.top < innerHeight
+            && frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
     };
     const holds = root => [...root.querySelectorAll("*")].some(node => {
         if (node.shadowRoot && holds(node.shadowRoot)) return true;
         if (node.matches("iframe, frame, object, embed")) return shows(node);
         return node.matches("input, textarea, [contenteditable], [role=textbox], [role=searchbox]") && secret(node);
     });
-    return holds(document);
-}
-
-// Whether a frame the browser lists is in view. A page can keep one where its own document does not show it.
-async function frameInView(tabId, backendNodeId, viewport) {
-    try {
-        const { model } = await command(tabId, "DOM.getBoxModel", { backendNodeId });
-        const across = model.border.filter((_, index) => index % 2 === 0);
-        const down = model.border.filter((_, index) => index % 2 === 1);
-        return Math.max(...across) > 0 && Math.min(...across) < viewport.clientWidth
-            && Math.max(...down) > 0 && Math.min(...down) < viewport.clientHeight;
-    } catch {
-        return true;
-    }
+    return [document, ...closedRoots].some(holds);
 }
 
 // A page already at its end never answers a scroll.
@@ -1902,32 +1935,29 @@ async function handoff(tabId, request, owner, generation) {
     const reference = `e${chosen.backendDOMNodeId}`;
     const position = await center(tabId, reference);
     await ensureAccess(tabId, owner, generation);
-    handoffTabs.add(tabId);
-    enteredTabs.add(tabId);
-    consoleEntries.delete(tabId);
-    try {
-        // This browser may put the add-on to sleep while access is paused.
-        await save();
-        const contextId = controlContexts.get(tabId);
-        if (!Number.isInteger(contextId)) {
-            throw new Error("The page control is not ready. Try the handoff again.");
-        }
-        await command(tabId, "DOM.focus", { backendNodeId: chosen.backendDOMNodeId });
-        const result = await command(tabId, "Runtime.evaluate", {
-            expression: `globalThis.__droverHandoff(${JSON.stringify(position.x)},${JSON.stringify(position.y)})`,
-            contextId,
-            returnByValue: true,
-            awaitPromise: true,
-        });
-        if (result.result?.value !== true) {
-            throw new Error("Sensitive input handoff was stopped.");
-        }
-        await ensureAccess(tabId, owner, generation);
-        return { done: true, userEntered: true };
-    } finally {
-        consoleEntries.delete(tabId);
-        handoffTabs.delete(tabId);
+    const contextId = controlContexts.get(tabId);
+    if (!Number.isInteger(contextId)) {
+        throw new Error("The page control is not ready. Try the handoff again.");
     }
+    // Without Continue the person may still be typing, so this then lasts until another page is there.
+    privateUntil.set(tabId, StillPrivate);
+    consoleEntries.delete(tabId);
+    // This browser may put the add-on to sleep before the person is done.
+    await savePrivate();
+    await command(tabId, "DOM.focus", { backendNodeId: chosen.backendDOMNodeId });
+    const result = await command(tabId, "Runtime.evaluate", {
+        expression: `globalThis.__droverHandoff(${JSON.stringify(position.x)},${JSON.stringify(position.y)})`,
+        contextId,
+        returnByValue: true,
+        awaitPromise: true,
+    });
+    if (result.result?.value !== true) {
+        throw new Error("Sensitive input handoff was stopped.");
+    }
+    privateToNow(tabId);
+    await savePrivate().catch(() => {});
+    await ensureAccess(tabId, owner, generation);
+    return { done: true, userEntered: true };
 }
 
 async function network(tabId) {
@@ -2076,10 +2106,10 @@ async function pressKeys(tabId, request) {
     const commands = ordinary[0] === "a" && (bits === 2 || bits === 4) ? ["selectAll"] : [];
     const world = controlContexts.get(tabId);
     await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...chordKey, modifiers: bits, commands });
-    const over = await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
+    let over = await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
     for (const modifier of held.reverse()) {
         bits &= ~modifier.bit;
-        await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits });
+        over = await letGo(tabId, world, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits }) && over;
     }
     return over ? { done: true } : { done: true, note: LetGoNote };
 }

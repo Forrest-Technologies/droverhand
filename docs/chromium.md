@@ -42,7 +42,7 @@ Restricted pages are never controlled. Browser settings and internal pages (`chr
 
 The bot can open, activate, navigate, reload and close tabs, read text with element references, search within a page, move the visible pointer, click, drag, type, select options, send supported keys and scroll. It can read recent JavaScript console output and inspect the last 100 same-origin resource timings with `network`. These include request type, protocol, status when available, duration and sizes. Request URLs, headers, cookies and bodies are excluded from this diagnostic.
 
-For passwords and other protected fields, the bot can request `handoff` with part of the field label. Check the site and field before typing directly in the browser. Choose **Continue** when finished or **Stop** to end control. Never send the value in chat. What the page wrote to its console during that step is left out of the bot's console output until the page is replaced, also after you pause and resume.
+For passwords and other protected fields, the bot can request `handoff` with part of the field label. Check the site and field before typing directly in the browser. Choose **Continue** when finished or **Stop** to end control. Never send the value in chat. What the page wrote to its console before you chose **Continue** is left out of the bot's console output, also after you pause and resume. If the step ends without **Continue**, nothing more is recorded until another page opens in the tab.
 
 With the debugger API it can also inspect accessibility information, follow history and send a screenshot to a model that sees images. The extension accepts named actions only. It has no arbitrary script or debugger command tool.
 

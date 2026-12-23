@@ -199,11 +199,14 @@ try {
         const again = await fixture.run(browserJob("read", { tab: planned.tab }));
         assert.equal(again.isError, false, `${name}: ${again.result.error}`);
         assert.match(again.result.text, /Export orders/u, name);
+        const marks = context.pages().find(page => page.url() === `${site.origin}/orders`).locator("#drover-browser-control");
+        assert.equal(await marks.count(), 1, `${name}: the page says more than once who controls it`);
     }
 
     const canvas = { tab: planned.tab, x: 200, y: 200, read: true, picture: true };
     for (const [kind, shown] of [["plain", true], ["label", false], ["labelledby", false], ["shadow", false],
-        ["frame", false], ["foreign", false], ["object", false], ["closed", false], ["covered", false], ["modal", false]]) {
+        ["frame", false], ["foreign", false], ["object", false], ["closed", false], ["covered", false], ["modal", false],
+        ["behind", false], ["inert", false], ["clear", true], ["tiny", true]]) {
         await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/fields?kind=${kind}` }));
         const point = await fixture.run(browserJob("click", canvas));
         assert.equal(point.result.done, true, kind);
@@ -381,6 +384,17 @@ try {
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
     const replayed = await fixture.run(browserJob("console", { tab: tabId }));
     assert.doesNotMatch(JSON.stringify(replayed.result), /kept-between-us/u);
+
+    progress("taking the mark off a page that showed a dialog when the person paused");
+    let dialog;
+    const noticed = new Promise(resolve => controlledPage.once("dialog", value => { dialog = value; resolve(); }));
+    await controlledPage.evaluate(() => { setTimeout(() => alert("Sample notice"), 0); });
+    await noticed;
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+    await dialog.accept();
+    await controlledPage.waitForFunction(() => !document.getElementById("drover-browser-control"), null, { timeout: 3500 });
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
 
     progress("showing a tooltip that comes late after pointing at something out of view");
     const pointed = (await fixture.run(browserJob("open", { url: `${site.origin}/pointing`, read: true }))).result;
@@ -850,6 +864,11 @@ function testSite() {
                     // A dialog takes the page behind it out of what the browser lists, but not out of the document.
                     field.modal = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>
                         <dialog><p>Order form</p>${field.closed}</dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    field.behind = `${fields.shadow}<dialog><p>Order form</p></dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    field.inert = `<div aria-hidden="true">${field.closed}</div>`;
+                    // Frames that show nothing keep nothing back.
+                    field.clear = `<div style="opacity: 0"><iframe srcdoc="Nothing"></iframe></div>`;
+                    field.tiny = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>`;
                     field.covered = `<iframe hidden srcdoc="Nothing"></iframe>${field.closed}`;
                     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
                         `<!doctype html><html lang="en"><title>Fields</title><body><h1>Order form</h1>${field[kind]}</body></html>`);

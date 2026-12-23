@@ -61,12 +61,17 @@ function fakeChrome(options = {}) {
         storage: {
             local: {
                 get: async () => localStored,
-                set: async value => { localStored = value; },
+                set: async value => { Object.assign(localStored, value); },
             },
             session: {
                 get: async () => sessionStored,
-                set: async value => { sessionStored = value; },
+                set: async value => { Object.assign(sessionStored, value); },
             },
+        },
+        // A reload of the add-on empties the session's storage and stops its old code.
+        reloadExtension() {
+            sessionStored = {};
+            for (const kind of Object.values(listeners)) kind.length = 0;
         },
         debugger: {
             onDetach: { addListener: listener => listeners.detach.push(listener) },
@@ -87,7 +92,12 @@ function fakeChrome(options = {}) {
                     ] };
                 }
                 if (method === "DOM.resolveNode") return { object: { objectId: "field" } };
+                if (parameters?.functionDeclaration?.startsWith("function holdsSecret")) {
+                    return { result: { value: options.secret === true } };
+                }
                 if (method === "Runtime.callFunctionOn") return { result: { value: true } };
+                if (method === "Runtime.evaluate" && parameters.expression === "document") return { result: { objectId: "document" } };
+                if (method === "DOM.describeNode" && parameters.objectId === "document") return { node: options.document ?? {} };
                 if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
                 if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
                 if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
@@ -110,9 +120,6 @@ function fakeChrome(options = {}) {
                 if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function watchPage")) {
                     return { result: { value: { done: true, wordless: options.wordless === true } } };
                 }
-                if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function holdsSecret")) {
-                    return { result: { value: options.secret === true } };
-                }
                 if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function pageAnswer")) {
                     if (options.busy) return await new Promise(() => {});
                     return { result: { value: { settled: options.settles !== false } } };
@@ -123,8 +130,12 @@ function fakeChrome(options = {}) {
                 return {};
             },
         },
-        emitConsole(tabId, text) {
-            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: text }] });
+        emitConsole(tabId, text, timestamp = Date.now()) {
+            const args = [{ type: "string", value: text }];
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args, timestamp });
+        },
+        emitNavigated(tabId, url) {
+            for (const listener of listeners.event) listener({ tabId }, "Page.frameNavigated", { frame: { id: "frame-1", url } });
         },
         emitDialog(tabId) {
             for (const listener of listeners.event) listener({ tabId }, "Page.javascriptDialogOpening", {});
@@ -595,27 +606,89 @@ test("a finished touch action stays done when the person stops access while the 
     }
 });
 
-test("what the page logged during a private entry stays out of the console, also after the add-on slept", async () => {
+async function privatePage(name, ends = true) {
     const browser = fakeChrome();
     globalThis.chrome = browser;
+    const logged = [];
+    const log = text => {
+        logged.push([text, Date.now()]);
+        browser.emitConsole(1, ...logged.at(-1));
+    };
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        // The browser repeats what the page logged before, with its own time, whoever attaches.
+        if (args[1] === "Runtime.enable") for (const entry of logged) browser.emitConsole(1, ...entry);
+        if (args[2]?.expression?.startsWith("globalThis.__droverHandoff(")) {
+            log("typed private words");
+            await later();
+            return { result: { value: ends } };
+        }
+        return await send(...args);
+    };
+    let loads = 0;
+    const load = async () => await import(`../../src/Drover.Chromium/control.js?${name}${++loads}=${Date.now()}`);
+    return {
+        browser, load, log,
+        enter: driver => driver.execute({ ...identity, action: "handoff", tab: 1, find: "password" }),
+        seen: async driver => (await driver.execute({ ...identity, action: "console", tab: 1 })).entries.map(entry => entry.text),
+    };
+}
+
+function later() {
+    return new Promise(resolve => setTimeout(resolve, 5));
+}
+
+test("what the page logged during a private entry stays out of the console, also after the add-on slept or was reloaded", async () => {
     try {
-        const first = await import(`../../src/Drover.Chromium/control.js?entry=${Date.now()}`);
+        const { browser, load, log, enter, seen } = await privatePage("entry");
+        const first = await load();
         await first.share(1, identity.origin);
-        const send = browser.debugger.sendCommand;
-        browser.debugger.sendCommand = async (...args) => {
-            // The browser repeats what the page logged before, whoever attaches.
-            if (args[1] === "Runtime.enable") browser.emitConsole(1, "typed private words");
-            return await send(...args);
-        };
-        const seen = async driver => (await driver.execute({ ...identity, action: "console", tab: 1 })).entries.map(entry => entry.text);
-        assert.deepEqual(await seen(first), ["typed private words"], "an ordinary page keeps its earlier output");
-        await first.execute({ ...identity, action: "handoff", tab: 1, find: "password" });
+        log("before");
+        assert.deepEqual(await seen(first), ["before"], "an ordinary page keeps its earlier output");
         await first.release();
-        const second = await import(`../../src/Drover.Chromium/control.js?slept=${Date.now()}`);
+        assert.deepEqual(await seen(first), ["before"], "output that comes again is not listed twice");
+        await enter(first);
+        assert.deepEqual(await seen(first), []);
+        await first.release();
+        const second = await load();
         assert.deepEqual(await seen(second), []);
-        browser.emitConsole(1, "later output");
+        await later();
+        log("later output");
         assert.deepEqual(await seen(second), ["later output"]);
         await second.release();
+        browser.reloadExtension();
+        const third = await load();
+        await third.share(1, identity.origin);
+        assert.deepEqual(await seen(third), []);
+        // The person goes back to the page, and the browser repeats what it logged there.
+        browser.emitNavigated(1, "https://example.test/next");
+        browser.emitConsole(1, "typed private words", Date.now() - 1_000);
+        await later();
+        log("next page");
+        assert.deepEqual(await seen(third), ["next page"]);
+        await third.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a private entry that ended without Continue keeps the console closed until another page is there", async () => {
+    try {
+        const { browser, load, log, enter, seen } = await privatePage("unfinished", false);
+        const driver = await load();
+        await driver.share(1, identity.origin);
+        await assert.rejects(enter(driver), /handoff was stopped/u);
+        await later();
+        log("still typing");
+        assert.deepEqual(await seen(driver), []);
+        await driver.release();
+        log("and typing");
+        assert.deepEqual(await seen(driver), []);
+        browser.emitNavigated(1, "https://example.test/next");
+        await later();
+        log("next page");
+        assert.deepEqual(await seen(driver), ["next page"]);
+        await driver.release();
     } finally {
         globalThis.chrome = chrome;
     }
@@ -630,10 +703,53 @@ test("a dialog that was open when access stopped does not lock the tab for good"
         await driver.execute({ ...identity, action: "read", tab: 1 });
         browser.emitDialog(1);
         await assert.rejects(driver.execute({ ...identity, action: "read", tab: 1 }), /dialog is open/u);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            // A page behind a dialog answers once the person has closed it.
+            return args[2]?.expression?.includes("__droverRemove?.()") ? await new Promise(() => {}) : result;
+        };
+        const started = performance.now();
         await driver.release();
+        assert(performance.now() - started < 800, "stopping waited for the page behind the dialog");
+        const [removed, detached] = [call => call[2]?.expression?.includes("__droverRemove?.()"), call => call[0] === "detach"]
+            .map(wanted => browser.calls.findIndex(wanted));
+        assert(removed !== -1 && removed < detached, "the page was left with the mark of a bot that has stopped");
+        assert.match((await driver.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
+        browser.debugger.sendCommand = send;
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a page that never answers cannot hold an attach up", async t => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    const timeout = AbortSignal.timeout;
+    const limits = [];
+    t.mock.method(AbortSignal, "timeout", ms => {
+        limits.push(ms);
+        return timeout.call(AbortSignal, ms / 100);
+    });
+    // A signal's own timer does not keep Node running.
+    const running = setInterval(() => {}, 1_000);
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        const result = await send(...args);
+        return args[1] === "Accessibility.enable" ? await new Promise(() => {}) : result;
+    };
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?frozen=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await assert.rejects(driver.execute({ ...identity, action: "read", tab: 1 }), /did not respond/u);
+        assert.equal(limits[0], 10_000);
+        assert.equal(browser.calls.filter(([method]) => method === "detach").length, 1);
+        browser.debugger.sendCommand = send;
         assert.match((await driver.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
         await driver.release();
     } finally {
+        clearInterval(running);
         globalThis.chrome = chrome;
     }
 });
@@ -677,6 +793,25 @@ test("a chord that changes the address lets every key go", async () => {
     await page.close();
 });
 
+test("a chord says so when the page changed before its last key was let go", async () => {
+    const page = await openingPage("held", "https://example.test/", { stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression?.startsWith("window === window.top")) return { result: { value: true } };
+        const result = await send(...args);
+        if (args[2]?.type === "keyUp" && args[2].key === "Enter") {
+            page.chrome.emitUpdated(1, { url: "https://example.test/" });
+            page.chrome.emitWorld(1, 100);
+            await later();
+        }
+        return result;
+    };
+    const result = await page.run({ action: "key", keys: ["control", "enter"] });
+    assert.equal(result.done, true);
+    assert.match(result.note, /before the key or button was let go/u);
+    await page.close();
+});
+
 test("a page too busy to answer cannot hold an action up", async () => {
     const page = await openingPage("busy", "https://example.test/", { busy: true, stays: true });
     // A signal's own timer does not keep Node running.
@@ -698,6 +833,16 @@ test("a picture nobody asked for never shows a filled protected field", async ()
     assert.doesNotMatch(result.page.tree, /secret/u);
     assert.equal("picture" in result || "picture" in result.page, false);
     await page.close();
+
+    // A script cannot open a closed root, so each one is handed to the check.
+    const closed = { shadowRootType: "closed", backendNodeId: 31 };
+    const document = { children: [{ shadowRoots: [{ shadowRootType: "open", children: [{ shadowRoots: [closed] }] }] }] };
+    const rooted = await openingPage("rooted", "https://example.test/", { stays: true, nodes, document });
+    assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
+    const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
+    assert.deepEqual(check[2].arguments.slice(2), [{ objectId: "field" }]);
+    assert(rooted.chrome.calls.some(call => call[0] === "DOM.resolveNode" && call[2].backendNodeId === 31));
+    await rooted.close();
 
     // The page cannot always tell. What `read` keeps back counts by itself.
     const kept = await openingPage("kept", "https://example.test/", { stays: true });
