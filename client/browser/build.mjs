@@ -1,6 +1,7 @@
 // Reproducible opt-in static web build for the shared App and browser transport.
 // Scratch react-native-web stays outside client/package.json. This is not part of
 // npm test, npm run check, native defaults, or a shipping workflow.
+import office from '../assets/front-office.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -148,8 +149,15 @@ export function html() {
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0B1022">
-<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}#root>div{flex:1;min-height:100%}</style>
+<meta name="theme-color" content="${office.dark.color['bg-0']}">
+<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}#root>div{flex:1;min-height:100%}
+html{background:${office.dark.color['bg-0']};-webkit-font-smoothing:antialiased}
+textarea[data-testid=chat-composer]{field-sizing:content;outline:none!important}
+:focus-visible:not([data-testid=chat-composer]){outline-style:solid!important;outline-width:2px!important;outline-offset:-2px}
+@media(hover:hover) and (pointer:fine){
+[data-message=row]:not(:hover):not(:focus-within) [data-actions=message]:not(:has([role=alert],[aria-live=polite])){opacity:0}
+}
+@media(prefers-color-scheme:light){html{background:${office.light.color['bg-0']}}}</style>
 </head>
 <body>
 <div id="root"></div>
@@ -169,8 +177,8 @@ export function webManifest() {
             start_url: '/',
             scope: '/',
             display: 'standalone',
-            theme_color: '#0B1022',
-            background_color: '#0B1022',
+            theme_color: office.dark.color['bg-0'],
+            background_color: office.dark.color['bg-0'],
             icons: [
                 { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
                 { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

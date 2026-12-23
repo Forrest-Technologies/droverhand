@@ -1,7 +1,7 @@
 import type { Desktop } from './desktop'
 import day from '../assets/daybreak.json'
 import { createContext, useContext } from 'react'
-import { builtinTheme, builtinThemes } from './palette'
+import { builtinTheme, builtinThemes, defaultThemeId } from './palette'
 import { choiceFromTheme, resolvePalette } from './themeTokens'
 import type { Appearance, Choice, Colors, LookOptions } from './themeTypes'
 
@@ -21,7 +21,7 @@ export type {
     Variant,
 } from './themeTypes'
 export const initial: Appearance = {
-    themeId: 'daybreak',
+    themeId: defaultThemeId,
     mode: 'system',
     accent: 'theme',
     liveness: 'trail-ticker',
@@ -43,7 +43,16 @@ export function palette(
     return resolvePalette(value, catalog.length ? catalog : builtinThemes(), systemLight, fallback, options)
 }
 
-export const entryMarkSize = 64
+export const entryMarkSize = 56
+export const layout = {
+    phone: 800, tabletRail: 238, target: 44, icon: 20, smallIcon: 16,
+    header: 64, phoneHeader: 56, portrait: 36, identity: 32, mark: 26,
+    line: 1, tiny: 2, small: 4, gap: 8, inset: 12, space: 16, section: 24, gutter: 28,
+    control: 8, card: 12, bubble: 17, sheet: 20, composer: 22,
+    body: 15, label: 14, caption: 13, chat: 16, heading: 17, title: 20,
+    page: 864, workspace: 1080, split: 736, menu: 188, inspector: 560,
+    entry: 440, row: 68, crewPortrait: 64, narrowPortrait: 48,
+} as const
 export const previewImageHeight = 690
 // Isolated HTML has its own default ink and cannot inherit the surrounding app theme.
 export const documentSurface = { backgroundColor: day.light.color['bg-1'], height: '65dvh' }

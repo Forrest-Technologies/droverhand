@@ -71,7 +71,7 @@ export default function FirstAccount({ server, requiresCode, changeServer, enter
             ref={form}
             onLayout={revealSubmit}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[s.page, { maxWidth: s.dialog.maxWidth, flexGrow: 1, justifyContent: 'center' }]}
+            contentContainerStyle={[s.page, s.entry]}
         >
             <T kind="title" center={!!changeServer}>Create your account</T>
             <ServerChoice server={server} changeServer={changeServer} disabled={busy} />

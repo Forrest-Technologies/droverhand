@@ -497,8 +497,8 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     await composer.waitFor({ timeout: 15_000 })
     await composer.fill(sampleHello)
     await page.getByRole('button', { name: 'Send' }).click()
-    await page.getByText(sampleHello).first().waitFor({ timeout: 15_000 })
-    await page.getByText(sampleReply).first().waitFor({ timeout: 30_000 })
+    await page.getByTestId('chat-history').getByText(sampleHello).waitFor({ timeout: 15_000 })
+    await page.getByTestId('chat-history').getByText(sampleReply).waitFor({ timeout: 30_000 })
     // Wait for the run to finish so Stop yields back to Chat settings / Send.
     await page.getByRole('button', { name: 'Chat settings' }).waitFor({ timeout: 30_000 })
     check(
@@ -520,8 +520,8 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     check((await page.getByLabel('Email address').count()) === 0, 'reload stayed signed in without Login screen', 0)
     await composer.waitFor({ timeout: 15_000 })
     check(page.url() === conversation, 'reload kept the chat address', true)
-    await page.getByText(sampleHello).first().waitFor({ timeout: 15_000 })
-    await page.getByText(sampleReply).first().waitFor({ timeout: 15_000 })
+    await page.getByTestId('chat-history').getByText(sampleHello).waitFor({ timeout: 15_000 })
+    await page.getByTestId('chat-history').getByText(sampleReply).waitFor({ timeout: 15_000 })
     evidence.push('verified page reload restored cookie session and persisted chat history from PostgreSQL')
 
     // 5. Conversation Markdown export via real Chromium download.

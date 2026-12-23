@@ -1,6 +1,7 @@
+import { Inspector } from './ScreenNavigation'
 import { Pending } from './Feedback'
 import React, { useEffect, useRef, useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, TextInput, View } from 'react-native'
+import { SafeAreaView, ScrollView, TextInput, View } from 'react-native'
 import { accountProblem, minimumPassword, type RegistrationStatus } from './accountAccess'
 import { useBackAction } from './bridge'
 import { call, type Person, type Request } from './client'
@@ -77,7 +78,7 @@ export function AccountForm(props: EntryProps) {
     )
 }
 
-const formStyle = [s.page, { maxWidth: s.dialog.maxWidth, flexGrow: 1, justifyContent: 'center' as const }]
+const formStyle = [s.page, s.entry]
 const secret = {
     secureTextEntry: true,
     autoComplete: 'off',
@@ -106,7 +107,7 @@ export function ChangePassword({ request, account, logout }: ChangeProps) {
             <Row title="Change password" detail={account} press={() => { setNotice(''); show(true) }} />
             {!!notice && <View accessibilityLiveRegion="polite"><T color={c.success}>{notice}</T></View>}
             {open && (
-                <Modal visible accessibilityLabel="Change password" onRequestClose={close}>
+                <Inspector visible accessibilityLabel="Change password" onRequestClose={close}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <ScrollView contentContainerStyle={formStyle} keyboardShouldPersistTaps="handled">
                             <T kind="title">Change password</T>
@@ -121,7 +122,7 @@ export function ChangePassword({ request, account, logout }: ChangeProps) {
                                 }} />
                         </ScrollView>
                     </SafeAreaView>
-                </Modal>
+                </Inspector>
             )}
         </>
     )

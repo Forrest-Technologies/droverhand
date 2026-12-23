@@ -1,8 +1,9 @@
+import { Inspector } from './ScreenNavigation'
 import { TimestampLabel, useTimestamp } from './TimestampLabel'
 import { ApprovalDetails } from './ApprovalDetails'
 import React, { useEffect, useState } from 'react'
 import { focusControl, Pending as Progress } from './Feedback'
-import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { FlatList, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot } from './client'
 import { Button, Face, Problem, T, s } from './ui'
 import {
@@ -132,7 +133,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
         else close()
     }
     return (
-        <Modal
+        <Inspector
             visible
             supportedOrientations={['portrait', 'landscape']}
             presentationStyle="pageSheet"
@@ -259,7 +260,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                     </>
                 )}
             </SafeAreaView>
-        </Modal>
+        </Inspector>
     )
 }
 function Numbers({ data, currency, title }: { data: Totals; currency: string; title: string }) {

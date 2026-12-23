@@ -1,3 +1,4 @@
+import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import type { RecordsTab } from './screenRoutes'
 import Initiative from './Initiative'
@@ -121,8 +122,8 @@ export default function SideChats({
             />
         )
     return (
-        <View style={s.fill}>
-            <View style={[s.row, { flexWrap: 'wrap', paddingHorizontal: 12 }]}>
+        <SectionPane tabs={
+            <>
                 {(['Chats', 'Files', 'Memory'] as const).map((section) => (
                     <Button
                         key={section}
@@ -136,7 +137,8 @@ export default function SideChats({
                     </Button>
                 ))}
                 <Initiative bot={bot} request={request} />
-            </View>
+            </>
+        }>
             {tab !== 'Chats' ? (
                 <BotRecords
                     configure={configure}
@@ -243,6 +245,6 @@ export default function SideChats({
                     }
                 />
             )}
-        </View>
+        </SectionPane>
     )
 }

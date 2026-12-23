@@ -28,7 +28,7 @@ import { SettingSwitch, Button, Characters, Face, Input, Row, T, Problem, s, Ico
 import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
 import { characterIndex } from './poses'
-import { editor, useTheme } from './theme'
+import { editor, layout, useTheme } from './theme'
 import { type Bot, type Request, type Connection, failure } from './client'
 import ModelPicker from './ModelPicker'
 import {
@@ -52,7 +52,7 @@ import { Editor as PreferencesEditor } from './Preferences'
 import { sections, type Section } from './editorSections'
 import ReplyStyle from './ReplyStyle'
 import LookEditor, { type LookDraft } from './LookEditor'
-import { characterName, sameCharacter } from './character'
+import { characterHue, characterName, officeLooks, sameCharacter } from './character'
 
 type Props = {
     beforeLeave: Guard
@@ -100,7 +100,7 @@ export default function Crew({
     const [importing, showImport] = useState(false)
     const [notifyId, notify] = useState<string>()
     const recipient = bots.find(bot => bot.id === notifyId)
-    const wide = width >= 1080
+    const wide = width >= layout.workspace
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
     useBackAction(manage && panel?.view === 'tools', () => {
@@ -127,7 +127,7 @@ export default function Crew({
             />
         )
     return (
-        <View style={[s.fill, { width: '100%', maxWidth: 900, alignSelf: 'center' }]}>
+        <View style={[s.fill, { width: '100%', maxWidth: layout.workspace, alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <View style={s.fill}>
                     <T kind="title">Crew</T>
@@ -165,8 +165,12 @@ export default function Crew({
                         <View style={{ flexDirection: 'row', gap: 16 }}>
                             {row.map(({ bot: b, depth, count }) => {
                                 const parent = bots.find((p) => p.id === b.parentBotId)
-                                const colors = b.character ? undefined : c.characters?.[characters.get(b.id) ?? characterIndex(b.id)]
+                                const index = characters.get(b.id) ?? characterIndex(b.id)
+                                const colors = c.quiet
+                                    ? c.characters?.[characterHue[(b.character ?? officeLooks[index]).color]]
+                                    : b.character ? undefined : c.characters?.[index]
                                 const compact = width < 390
+                                const inline = wide && !paired && c.quiet
                                 const inset = paired ? 0 : Math.min(depth, 3) * (compact ? 14 : 20)
                                 const tone = colors?.accent ?? c.live
                                 return (
@@ -202,11 +206,12 @@ export default function Crew({
                                             style={[
                                                 s.panel,
                                                 {
-                                                    backgroundColor: colors?.surface ?? c.panel,
+                                                    backgroundColor: c.quiet ? c.panel : colors?.surface ?? c.panel,
                                                     flex: 1,
-
-                                                    gap: 12,
-                                                    borderWidth: 1,
+                                                    flexDirection: inline ? 'row' : 'column',
+                                                    alignItems: inline ? 'center' : 'stretch',
+                                                    gap: layout.gap,
+                                                    borderWidth: c.quiet ? 0 : layout.line,
                                                     borderColor: c.line,
                                                 },
                                             ]}
@@ -215,7 +220,8 @@ export default function Crew({
                                                 style={[
                                                     s.row,
                                                     {
-                                                        gap: compact ? 12 : 17,
+                                                        flex: inline ? 1 : undefined,
+                                                        gap: compact ? layout.inset : layout.space,
                                                         flexDirection: paired ? 'column' : 'row',
                                                     },
                                                 ]}
@@ -223,7 +229,7 @@ export default function Crew({
                                                 <Face
                                                     full
                                                     bot={b}
-                                                    size={paired ? 115 : wide ? 122 : compact ? 78 : 94}
+                                                    size={compact ? layout.narrowPortrait : layout.crewPortrait}
                                                 />
                                                 <View style={[!paired && s.fill, { gap: 5 }]}>
                                                     <T center={paired} kind="chatName">
@@ -258,7 +264,8 @@ export default function Crew({
                                                         flexWrap: 'wrap',
                                                         gap: compact ? 2 : 8,
                                                         justifyContent: paired ? 'center' : 'flex-start',
-                                                        marginTop: 'auto',
+                                                        flex: inline ? 1 : undefined,
+                                                        marginTop: inline ? 0 : 'auto',
                                                     },
                                                 ]}
                                             >
@@ -998,7 +1005,7 @@ function Profile({
             )
         }
         const originalIndex = characters.get(bot.id) ?? characterIndex(bot.id)
-        const surface = character ? c.panel : c.characters?.[originalIndex]?.surface
+        const surface = c.quiet || character ? c.panel : c.characters?.[originalIndex]?.surface
         const current = { ...original, ...behavior }
         const look = original.sheetFileId
             ? 'Animated character'
@@ -1567,7 +1574,7 @@ function Profile({
         )
     }
     return (
-        <View style={[s.fill, { maxWidth: 780, width: '100%', alignSelf: 'center' }]}>
+        <View style={[s.fill, { maxWidth: layout.page, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button title="Back to crew" icon="‹" disabled={saving || choosing} press={() => leave()} />
                 <View style={s.fill}>

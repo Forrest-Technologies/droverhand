@@ -1,5 +1,6 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { type Request } from './client'
 import { actionName, defaults, type ChatPreferences } from './typing'
 import { useTheme } from './theme'
@@ -94,7 +95,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                 press={() => open(true)}
             />
             {visible && (
-                <Modal
+                <Inspector
                     visible
                     accessibilityLabel="Chat on this device"
                     supportedOrientations={['portrait', 'landscape']}
@@ -173,7 +174,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                             </T>
                         </ScrollView>
                     </SafeAreaView>
-                </Modal>
+                </Inspector>
             )}
         </>
     )

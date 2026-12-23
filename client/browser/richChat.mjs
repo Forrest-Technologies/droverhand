@@ -180,7 +180,7 @@ async function exercise(page, origin, width, mode, capture) {
     assert.equal(await button('Send answer').count(), 0)
     pause.resolve()
     await text('Answered').waitFor()
-    await text('Server recorded the sample answer').waitFor()
+    await page.getByTestId('chat-history').getByText('Server recorded the sample answer', { exact: true }).waitFor()
     const body = { answer: { toolCallId: form, values: { day: '2026-12-22', count: '3', place: 'Library',
         notes: 'Sample notes' }, otherFields: ['place'] } }
     assert.deepEqual(answers, [body, body])
@@ -237,6 +237,8 @@ async function exercise(page, origin, width, mode, capture) {
     assert.equal(await button('Send answer').count(), 0)
     assert.equal(await text('Untrusted response').count(), 0)
     await act('Close delegated work')
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.ok(await button('Open delegated work').evaluate(node => node === document.activeElement))
     assert.equal(await composer.inputValue(), 'Sample draft to keep')
     await view([row('assistant', [{ kind: 'handoff', handoff: note },
         { kind: 'text', text: 'Sample lead asked: ' + task + '\nDone.\nAnswer: ' + answer + ' (cut at the stored limit)' }], 1)], 'Sample lead asked')

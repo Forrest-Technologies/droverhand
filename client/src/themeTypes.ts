@@ -71,6 +71,7 @@ export type LookOptions = {
     avatarMotion?: boolean
 }
 export type Colors = {
+    quiet?: boolean
     document?: boolean
     characters?: { surface: string; action: string; accent: string }[]
     light: boolean

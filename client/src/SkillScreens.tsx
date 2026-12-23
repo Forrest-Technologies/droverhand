@@ -16,7 +16,7 @@ import {
     type SkillLibrary,
     type SkillSummary,
 } from './skills'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 import { Button, Face, Icon, SettingSwitch, T, s } from './ui'
 import type { Guard } from './useEditorExit'
 
@@ -75,7 +75,8 @@ export default function Skills({ request, space, manage, tabs, beforeLeave, skil
                     <T kind="name">No skills yet</T>
                     <T>A skill is a how-to you write once and give to any bot.</T>
                 </View>}
-                {manage && <Button title="New skill" mark="Plus" primary disabled={busy} press={() => add(true)} />}
+                {manage && <Button title="New skill" mark="Plus" primary style={s.listAction} disabled={busy}
+                    press={() => add(true)} />}
                 {library.skills.map(item => <View key={item.id}>
                     <View style={s.row}>
                         <Button title={[item.name, item.description, botsWith(item.botCount)].join(', ')}
@@ -198,7 +199,7 @@ function Editor({ request, space, limit, saved, beforeLeave, back }: EditorProps
             <View>
                 <Field label="When to use it" multiline value={description} onChangeText={change(describe)}
                     editable={!busy} maxLength={descriptionLimit}
-                    style={{ minHeight: s.control.minHeight * 2, textAlignVertical: 'top' }} />
+                    style={{ minHeight: layout.target * 2, textAlignVertical: 'top' }} />
                 <T kind="sub">A bot reads this to decide whether to load the skill.</T>
             </View>
             <View>

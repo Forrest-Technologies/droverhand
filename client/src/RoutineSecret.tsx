@@ -1,5 +1,6 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useState } from 'react'
-import { Modal, ScrollView, View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { copyText } from './bridge'
 import { actions } from './AutomationControls'
 import {
@@ -76,7 +77,7 @@ export default function RoutineSecret({
     }
     const back = () => set(backToSecret(hold))
     return (
-        <Modal
+        <Inspector
             visible
             accessibilityLabel={secretTitle}
             onRequestClose={() => (hold.askingToLeave ? back() : leave())}
@@ -131,6 +132,6 @@ export default function RoutineSecret({
                     )}
                 </View>
             </ScrollView>
-        </Modal>
+        </Inspector>
     )
 }

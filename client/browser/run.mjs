@@ -36,7 +36,9 @@ import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
+import { checkSkills } from './skills.mjs'
 
+const frontOffice = process.argv.includes('--front-office')
 const speechProof = process.argv.includes('--speech')
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
@@ -130,7 +132,9 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 800 })
     await signIn.press('Enter')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
-    await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
+    // Inbox excerpts can contain the same words. Require the actual message.
+    const transcript = page.getByTestId('chat-history')
+    await transcript.getByText(sampleHistory).waitFor({ timeout: 15000 })
     await checkAboutPreferences(owned.browser, origin, await context.storageState(), built.out)
     if (speechProof) {
         const { checkChatSpeech } = await import('./chatSpeech.mjs')
@@ -149,14 +153,14 @@ async function main() {
         'The sample bot name must fit in the narrow chat header.',
     )
     await send.click()
-    await page.getByText(sampleReply).waitFor({ timeout: 15000 })
-    await page.getByText(sampleHello).waitFor()
+    await transcript.getByText(sampleReply).waitFor({ timeout: 15000 })
+    await transcript.getByText(sampleHello).waitFor()
     await checkLayouts(page, composer)
     const keyboardMessage = 'Sample 1844 keyboard send'
     await composer.fill(keyboardMessage)
     await composer.press('Control+Enter')
-    await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
-    await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
+    await transcript.getByText(keyboardMessage).waitFor({ timeout: 5000 })
+    await transcript.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     const actions = page.getByRole('button', { name: 'Message actions' }).last()
     const close = page.getByRole('button', { name: 'Close message' })
     await actions.press('Shift+F10')
@@ -170,13 +174,14 @@ async function main() {
     await checkNotificationPreference(page)
     await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
     await checkWaitingRuns(page)
+    await checkSkills(owned.browser, built.out)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)
     await checkConnectionAccess(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
     await checkCrewManagement(owned.browser, origin, await context.storageState())
-    await checkCharacterDesigner(owned.browser, origin, await context.storageState())
+    await checkCharacterDesigner(owned.browser, origin, await context.storageState(), frontOffice)
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
     await checkRoutineDeliveries(owned.browser, built.out)
@@ -185,7 +190,10 @@ async function main() {
     await checkFileExperience(owned.browser, origin, await context.storageState())
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
-    await checkRichChat(owned.browser, origin, await context.storageState())
+    const shots = process.env.DROVER_PROOF_DIR
+    await checkRichChat(owned.browser, origin, await context.storageState(), shots
+        ? (page, name) => page.screenshot({ path: path.join(shots, 'rich-' + name + '.png') })
+        : undefined)
     await checkDelegatedWork(owned.browser, built.out)
     await checkAccountAccess(owned.browser, origin)
     await checkScreenNavigation(owned.browser, built.out)
@@ -340,7 +348,8 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     if (url.pathname === '/api/account/appearance' && request.method === 'GET') {
-        json(response, 200, { themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker' })
+        const themeId = frontOffice ? 'front-office' : 'daybreak'
+        json(response, 200, { themeId, mode: 'system', accent: 'theme', liveness: 'trail-ticker' })
         return
     }
     if (!fixture.state.signedIn || sessionCookie !== fixture.sessionCookie) {

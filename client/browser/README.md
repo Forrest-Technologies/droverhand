@@ -31,6 +31,17 @@ The other workspace paths start with `/projects`, `/crew`, `/connections`, `/com
 
 After the static build, run `node client/browser/screenNavigation.mjs` from the repository root. Set `DROVER_NAV_SHOTS` to a directory to capture the sample screens. The proof intercepts document and API requests in Chromium, including denied and pending requests. It checks client navigation independently of the server's route fallback and worker.
 
+## Workspace and reading checks
+
+Run these from the repository root after the static build. Each command uses labeled sample data.
+
+```sh
+DROVER_NAV_SHOTS="$PWD/artifacts/navigation" node client/browser/screenNavigation.mjs
+DROVER_READING_SHOTS="$PWD/artifacts/reading" node client/browser/desktopReading.mjs
+```
+
+The standalone checks use the default appearance at 360, 820 and 1280 px in dark and light. They also exercise saved Daybreak preferences. Reading includes 2000 px and black mode, checks the actual text and column geometry, expands repeated tool calls and opens a message by touch and keyboard. Navigation checks the six destinations, shared authors, legacy links, Back and Forward, unsaved changes and denied reads. Omit the environment variables to run without writing images. See the [workspace checklist](../../docs/ux/quiet-workspace.md).
+
 ## Rendering proof
 
 The Chromium rendering proof is a separate local check. It consumes this static build, serves it under the server content security policy, and drives a labeled sample sign-in and chat:
@@ -38,6 +49,8 @@ The Chromium rendering proof is a separate local check. It consumes this static 
 ```sh
 node client/browser/run.mjs
 ```
+
+Run `node client/browser/run.mjs --front-office` for the same suite with the loopback account set to Front Office. Each independent fixture keeps its own saved preferences. Set `DROVER_PROOF_DIR` for rich reply captures and `DROVER_CHARACTER_SHOTS` for the editor and character round trip.
 
 The proof also exercises the Message actions keyboard and context menu, Crew’s tool grants, tool discovery and space-wide review, stale writes, project and status refresh, and PDF page turns. The fixtures hold responses to inspect pending decisions and recovery. The page counter accepts touch in addition to the existing page buttons. Those touch checks run with both motion preferences in the browser.
 

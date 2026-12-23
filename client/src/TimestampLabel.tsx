@@ -1,4 +1,5 @@
 import React, { useSyncExternalStore } from 'react'
+import type { ChatPreferences } from './typing'
 import { timestamp } from './timestamp'
 import { T } from './ui'
 
@@ -17,11 +18,11 @@ function subscribe(refresh: () => void) {
     }
 }
 
-export function useTimestamp(iso?: string) {
-    return useSyncExternalStore(subscribe, () => iso ? timestamp(iso, Date.now()) : '')
+export function useTimestamp(iso?: string, format?: ChatPreferences['time']) {
+    return useSyncExternalStore(subscribe, () => iso ? timestamp(iso, Date.now(), format) : '')
 }
 
-export function TimestampLabel({ at, prefix = '' }: { at: string; prefix?: string }) {
-    const label = useTimestamp(at)
+export function TimestampLabel({ at, prefix = '', format }: { at: string; prefix?: string; format?: ChatPreferences['time'] }) {
+    const label = useTimestamp(at, format)
     return label ? <T kind="sub">{prefix}{label}</T> : null
 }

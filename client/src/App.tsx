@@ -34,9 +34,10 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
-import { Theme, entryMarkSize, palette, useTheme, initial, type Choice } from './theme'
-import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
+import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
+import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
+import { officeLooks } from './character'
 import { charactersFor } from './poses'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
@@ -73,7 +74,9 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const reducedMotion = useReducedMotion()
     const [catalog, setCatalog] = useState<Choice[]>([])
     useEffect(() => {
-        call<Choice[]>('themes').then(setCatalog).catch(() => setCatalog(builtinThemes()))
+        call<Choice[]>('themes')
+            .then(themes => setCatalog(themes.length ? themes : builtinThemes()))
+            .catch(() => setCatalog(builtinThemes()))
     }, [])
     const c = useMemo(() => palette(initial, catalog, scheme === 'light', { reducedMotion }),
         [catalog, scheme, reducedMotion])
@@ -159,7 +162,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 {busy ? (
                     <View style={[s.fill, s.center]}>
                         <View accessible accessibilityRole="image" accessibilityLabel="Opening DroverHand…">
-                            <Face full size={entryMarkSize} />
+                            <BrandMark size={entryMarkSize} />
                         </View>
                         <Pending slow="Still waiting for the server to open DroverHand." />
                     </View>
@@ -283,20 +286,20 @@ function Login({
                 keyboardDismissMode="interactive"
             >
                 <View
-                    style={{ maxWidth: 404, width: '100%', alignSelf: 'center', gap: compact ? 10 : 15 }}
+                    style={{ maxWidth: layout.entry, width: '100%', alignSelf: 'center', gap: compact ? 10 : 15 }}
                 >
                     {!short && (
                         <View
                             style={[
                                 s.center,
                                 {
-                                    flexDirection: compact ? 'row' : 'column',
+                                    flexDirection: 'row',
                                     paddingVertical: compact ? 0 : 8,
                                     gap: 10,
                                 },
                             ]}
                         >
-                            <Face full={!compact} size={compact ? 37 : changeServer ? entryMarkSize : 96} working={busy} />
+                            <BrandMark size={compact ? layout.identity : entryMarkSize} />
                             <T kind={compact ? 'name' : 'title'}>{changeServer ? 'Sign in' : 'DroverHand'}</T>
                         </View>
                     )}
@@ -413,16 +416,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
 }) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
-        wide = width >= 800
+        wide = width >= layout.phone
     const catalyst = Platform.OS === 'ios' && Platform.isMacCatalyst
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
     const desktop = Platform.OS === 'web' || catalyst
-        ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
+        ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
     const canManage = space.role === 'owner' || space.role === 'admin'
+    const [preview, setPreview] = useState<{ id: string; text: string }>()
     const [guide, setGuide] = useState(firstRun && canManage)
     const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
     const pictures = useMemo(() => {
@@ -767,7 +771,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 },
             )
     }
-    const characters = useMemo(() => charactersFor(bots), [bots])
+    const characters = useMemo(() => charactersFor(bots, c.quiet ? officeLooks.length : undefined), [bots, c.quiet])
     const beforeLeave = React.useRef<((leave: () => void) => void) | null>(null)
     function openSkills(item?: string) {
         navigate(() => {
@@ -821,8 +825,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 />
             </>
         )
-    const rows = (
+    const rows = (heading?: React.ReactNode) => (
         <Inbox
+            heading={heading}
+            preview={preview?.id === thread?.id && tab === 'Chats' ? preview?.text : undefined}
             role={space.role}
             {...{ bots, request, loading, wide }}
             open={(bot) => navigate(() => open(bot))}
@@ -838,7 +844,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const nav = choices.map((t) => (
         <Button
             key={t}
-            active={tab === t}
+            active={tab === t && !(wide && !compact && t === 'Chats' && !!thread)}
             title={t}
             press={() => navigate(() => {
                 if (compact && t === 'Chats') collapse(false)
@@ -846,7 +852,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             })}
             style={
                 wide
-                    ? { flexDirection: 'row', justifyContent: compact ? 'center' : 'flex-start', gap: desktop?.gap ?? 14 }
+                    ? { flexDirection: 'row', justifyContent: compact ? 'center' : 'flex-start', gap: layout.inset, paddingHorizontal: compact ? 0 : layout.gap }
                     : {
                           flex: width / fontScale < 480 && tab === t ? 1.65 : 1,
                           paddingHorizontal: 1,
@@ -856,17 +862,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         >
             <Icon
                 name={t}
-                color={tab === t ? c.intent : c.sub}
+                color={tab === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
             {!compact && (wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
                 <Text
                     numberOfLines={1}
                     style={{
-                        fontSize: wide ? desktop?.text.body.fontSize ?? 16 : 12,
+                        fontSize: wide ? desktop?.text.body.fontSize ?? layout.label : layout.inset,
                         flexShrink: 1,
-                        fontWeight: '600',
-                        color: tab === t ? c.intent : c.sub,
+                        fontWeight: tab === t ? '600' : '400',
+                        color: tab === t ? c.ink : c.sub,
                     }}
                 >
                     {t}
@@ -877,7 +883,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const title = picker?.name ?? tab
     const head = (
         <View style={[s.bar, { borderColor: c.line }]}>
-            {!picker && tab === 'Chats' && <Face size={43} />}
+            {!picker && tab === 'Chats' && <BrandMark />}
             {picker && <Button icon="‹" title="Go back" press={() => load(tab)} />}
             <View style={s.fill}>
                 <T one kind={picker ? 'name' : 'title'}>
@@ -956,7 +962,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     ) : tab === 'Projects' ? (
         <FlatList
             data={projects}
-            contentContainerStyle={s.inset}
+            contentContainerStyle={s.page}
             ListHeaderComponent={
                 removedProject ? (
                     <View accessibilityLiveRegion="polite">
@@ -991,54 +997,59 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             skills={() => openSkills()}
         />
     ) : tab === 'Settings' ? (
-        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={s.page}>
-            <T kind="title">{person.displayName}</T>
-            <T one kind="mono">
-                {address}
-            </T>
-            <ChangePassword request={request} account={person.account} logout={logout} />
-            <T kind="name">Current space</T>
-            {person.spaces.map((v) => (
-                <Row
-                    key={v.id}
-                    title={v.name}
-                    detail={v.role}
-                    active={space.id === v.id}
-                    press={() => {
-                        if (v.id !== space.id) addresses?.write('/chats', true)
-                        setSpace(v)
+        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns]}>
+            <View style={s.column}>
+                <T kind="title">{person.displayName}</T>
+                <T one kind="mono">
+                    {address}
+                </T>
+                <ChangePassword request={request} account={person.account} logout={logout} />
+                <T kind="name">Current space</T>
+                {person.spaces.map((v) => (
+                    <Row
+                        key={v.id}
+                        title={v.name}
+                        detail={v.role}
+                        active={space.id === v.id}
+                        press={() => {
+                            if (v.id !== space.id) addresses?.write('/chats', true)
+                            setSpace(v)
+                        }}
+                    />
+                ))}
+                {person.sessionOnly && (
+                    <T kind="sub">
+                        Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
+                        last until sign-out or quit.
+                    </T>
+                )}
+                <WorkspaceSettings request={request} manage={canManage} space={space.name} />
+                <Usage request={request} manage={canManage} bots={bots} show={show} />
+                <SpaceRoutines
+                    request={request}
+                    manage={canManage}
+                    space={space.name}
+                    bots={bots}
+                    open={(bot, routine) => {
+                        load('Crew')
+                        if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
                     }}
                 />
-            ))}
-            {person.sessionOnly && (
-                <T kind="sub">
-                    Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
-                    last until sign-out or quit.
-                </T>
-            )}
-            <WorkspaceSettings request={request} manage={canManage} space={space.name} />
-            <Usage request={request} manage={canManage} bots={bots} show={show} />
-            <SpaceRoutines
-                request={request}
-                manage={canManage}
-                space={space.name}
-                bots={bots}
-                open={(bot, routine) => {
-                    load('Crew')
-                    if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
-                }}
-            />
-            <Preferences
-                crew={bots.length ? () => load('Crew') : undefined}
-                request={request}
-                manage={canManage}
-                space={space.name}
-                connections={() => load('Connections')}
-            />
-            <ChatDisplay {...display} sidebar={desktop?.wide} />
-            <AppearancePanel {...styles} />
-            <About />
-            <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
+            </View>
+            <View style={s.column}>
+                <T kind="title">Preferences</T>
+                <Preferences
+                    crew={bots.length ? () => load('Crew') : undefined}
+                    request={request}
+                    manage={canManage}
+                    space={space.name}
+                    connections={() => load('Connections')}
+                />
+                <ChatDisplay {...display} sidebar={desktop?.wide} />
+                <AppearancePanel {...styles} />
+                <About />
+                <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
+            </View>
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
@@ -1046,7 +1057,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             <Button primary title="Set up your first bot" press={() => setGuide(true)} />
         </View>
     ) : !wide ? (
-        <View style={[s.fill, s.inset]}>{rows}</View>
+        <View style={[s.fill, { padding: layout.inset }]}>{rows()}</View>
     ) : (
         <View style={[s.fill, s.center, s.inset]}>
             <Face full size={112} />
@@ -1066,21 +1077,30 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         <Theme.Provider value={workspace}>
                             <View style={[s.rail, { backgroundColor: c.panel, borderColor: c.line },
                                 desktop?.wide && { width: compact ? desktop.collapsed : desktop.rail }]}>
-                                <View style={[s.row, s.center]}>
+                                <View style={[s.row, s.center, { paddingLeft: compact ? 0 : layout.gap,
+                                    minHeight: layout.header - layout.space }]}>
                                     {!compact && <>
-                                        <Face size={40} />
-                                        <View style={s.fill}><T one kind="name">DroverHand</T></View>
+                                        <BrandMark />
+                                        <View style={s.fill}><T one kind="chatName">DroverHand</T></View>
                                     </>}
                                     {desktop?.wide && (
                                         <Button title={compact ? 'Show sidebar' : 'Collapse sidebar'}
                                             icon={compact ? '›' : '‹'} expanded={!compact} press={() => collapse(!compact)} />
                                     )}
                                 </View>
-                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : desktop?.navHeight }}
-                                    contentContainerStyle={{ gap: s.rail.gap }} keyboardShouldPersistTaps="handled">
-                                    {nav}
+                                <View style={[s.fill, compact && { display: 'none' }]}>
+                                    {rows(compact ? undefined : nav[0])}
+                                </View>
+                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
+                                    borderTopWidth: layout.line, borderColor: c.line }}
+                                    contentContainerStyle={{ paddingVertical: layout.gap }} keyboardShouldPersistTaps="handled">
+                                    {compact ? nav : nav.slice(1, -1)}
                                 </ScrollView>
-                                <View style={[s.fill, compact && { display: 'none' }]}>{rows}</View>
+                                {!compact && <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,
+                                    paddingTop: layout.small }]}>
+                                    {nav.at(-1)}
+                                    <View style={s.fill}><T kind="sub" one>{space.name}</T></View>
+                                </View>}
                             </View>
                         </Theme.Provider>
                     )}
@@ -1155,6 +1175,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             ) : thread && tab === 'Chats' ? (
                                 <Theme.Provider value={workspace}>
                                     <Chat
+                                        previewText={setPreview}
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
                                         prefs={display.value}
