@@ -53,7 +53,8 @@ _END_SECONDS: Final = 5
 class NotPinnedError(Exception):
     """macOS did not start the pinned program, or did not say so. Whatever started was ended.
 
-    With System Integrity Protection it never ran. See ``start_checked``.
+    With System Integrity Protection a program with another code hash never ran. See
+    ``start_checked``.
     """
 
 
@@ -69,7 +70,9 @@ def separated_shell() -> tuple[str, ...]:
 class CheckedProcess:
     """A started program, with the parts of an asyncio process that the driver's client uses."""
 
-    def __init__(self, foundation: _Foundation, task: ctypes.c_void_p) -> None:
+    def __init__(
+        self, foundation: _Foundation, task: ctypes.c_void_p, ended: asyncio.Future[int]
+    ) -> None:
         self._foundation = foundation
         self._task = task
         # The thread below holds this object, so the task outlives everything that asks about it.
@@ -86,8 +89,8 @@ class CheckedProcess:
             # Nothing would tell this program apart later, so it must not go on.
             self._send_kill()
         self.returncode: int | None = None
-        loop = asyncio.get_running_loop()
-        self._ended: asyncio.Future[int] = loop.create_future()
+        self._ended = ended
+        loop = ended.get_loop()
 
         def wait() -> None:
             with foundation.pool():
@@ -128,11 +131,14 @@ class CheckedProcess:
         """Whether the process id still belongs to this process.
 
         Foundation collects an ended program on a thread of its own, so the id can belong to
-        another program before this class hears of the end. The time of the start tells them apart.
-        It stays the same when the process replaces its program.
+        another program before this class hears of the end, or even before it first looked. So
+        Foundation must still hold the process, and the time of the start must be the same. That
+        time does not change when the process replaces its program.
         """
+        if not self._is_held():
+            return False
         now = _origin(self.pid)
-        return self._is_held() if now is None else now[1] == self._started
+        return now is None or now[1] == self._started
 
     async def wait(self) -> int:
         return await asyncio.shield(self._ended)
@@ -165,13 +171,15 @@ async def start_checked(
     if not foundation.holds_programs():
         raise TooOldError
     loop = asyncio.get_running_loop()
+    # Made first, because nothing may fail between the start and the object that can end it.
+    ended: asyncio.Future[int] = loop.create_future()
     with contextlib.ExitStack() as held:
         commands, commanding = _pipe(held)
         answering, answers = _pipe(held)
         with commands, answers:
             files = commands.fileno(), answers.fileno()
             task = foundation.start(program, arguments, environment, code_hashes, files)
-        process = CheckedProcess(foundation, task)
+        process = CheckedProcess(foundation, task, ended)
         held.callback(process.kill)
         if not await asyncio.to_thread(_has_code_hash, process.identity(), code_hashes):
             process.kill()
