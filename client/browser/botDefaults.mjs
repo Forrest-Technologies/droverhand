@@ -1,6 +1,7 @@
 // Offline shared App proof. Use the signed-in sample server and intercept only this editor's requests.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { buildSyntheticWav } from './voice.mjs'
 
 export async function checkBotDefaults(browser, origin, storageState) {
     for (const width of [360, 1280]) {
@@ -76,6 +77,9 @@ async function checkEditor(page, origin, width) {
         listen: { sources: [] }, speak: { sources: [source] }, live: { sources: [] }, limits: {},
     } }))
     await page.route('**/voice/voices?*', route => route.fulfill({ json: [{ id: 'clear', name: 'Sample clear' }] }))
+    await page.route('**/voice/speak', route => route.fulfill({
+        contentType: 'audio/wav', body: buildSyntheticWav({ durationMs: 5000 }),
+    }))
     await page.route('**/bot-defaults**', async route => {
         const request = route.request()
         const path = new URL(request.url()).pathname
@@ -152,8 +156,14 @@ async function checkEditor(page, origin, width) {
     await act('Saved models, Sample model, ' + model)
     await act('Back')
     await act('Voice')
+    await control('Speech model, Use space default').waitFor()
+    assert.equal(await control('Play a sample').count(), 0)
     await act('Speech model, Sample speech, sample-read')
     await act('Voice, Sample clear')
+    const sample = page.waitForRequest('**/voice/speak')
+    await alternate('Play a sample')
+    assert.equal((await sample).postDataJSON().voice, 'clear')
+    await act('Stop sample')
     await act('Back')
     await act('Memory')
     await tap(toggle('Remember people'))

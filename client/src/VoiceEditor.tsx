@@ -2,10 +2,11 @@ import React, { useState } from 'react'
 import { View } from 'react-native'
 import type { BotVoice, VoiceChoice } from './botDefinition'
 import type { BotAvatarView, SimliFace, VoiceOption } from './botVoice'
-import type { VoiceOptions, VoiceSlot } from './voiceOptions'
+import type { VoiceLimits, VoiceOptions, VoiceSlot } from './voiceOptions'
 import type { Request } from './client'
 import { Button, Input, Problem, T, s } from './ui'
 import { Choices, useOptions } from './EditorChoices'
+import { useSpeech, VoiceSampleButton } from './SpeechBar'
 import { useTheme } from './theme'
 
 type Props = { request: Request; disabled: boolean }
@@ -58,6 +59,7 @@ export function VoiceEditor({
                                 request={request}
                                 disabled={disabled}
                                 slot={data[key]}
+                                preview={{ name: key, limits: data.limits }}
                                 value={slot}
                                 change={(value) => change({ ...slots, [key]: value })}
                             />
@@ -70,15 +72,33 @@ export function VoiceEditor({
     )
 }
 
+type Preview = { name: keyof BotVoice; limits: VoiceLimits }
+
+function BotVoiceSample({ request, name, choice, limits }: Preview & {
+    request: Request
+    choice: VoiceChoice | null
+}) {
+    const speech = useSpeech(request, name)
+    const { state } = speech
+    return (
+        <>
+            <VoiceSampleButton {...{ request, speech, name, choice, limits }} />
+            {state.phase === 'idle' && !!state.error && <Problem text={state.error} />}
+        </>
+    )
+}
+
 export function SlotEditor({
     request,
     disabled,
     slot,
     spaceSlot,
+    preview,
     value,
     change,
 }: Props & {
     spaceSlot?: import('./voiceSettings').VoiceSlotName | 'cellular'
+    preview?: Preview
     slot: VoiceSlot
     value: VoiceChoice | null
     change: (choice: VoiceChoice | null) => void
@@ -178,6 +198,14 @@ export function SlotEditor({
                             </>
                         ))}
                 </>
+            )}
+            {preview && !disabled && (value ? source : slot.selected) && (
+                <BotVoiceSample
+                    key={JSON.stringify([preview.name, value])}
+                    request={request}
+                    choice={value}
+                    {...preview}
+                />
             )}
         </>
     )

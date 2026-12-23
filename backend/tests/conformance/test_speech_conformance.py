@@ -20,7 +20,12 @@ pytest.register_assert_rewrite("speech_suite")
 from speech_suite import CHECKS, SpeechRig, SpeechUnderTest
 
 from drover.providers import ProviderConfig
-from drover.voice.providers import ConnectionSpeechProvider, OperatorSpeechProvider
+from drover.voice.protocols import SpeechRequest
+from drover.voice.providers import (
+    ConnectionSpeechProvider,
+    OperatorSpeechProvider,
+    VoiceProviderError,
+)
 
 type Answer = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -145,3 +150,37 @@ async def rig(request: pytest.FixtureRequest) -> AsyncIterator[_Rig]:
 @pytest.mark.parametrize("rig", list(ADAPTERS), indirect=True)
 async def test_passes_the_speech_suite(rig: _Rig, check: str) -> None:
     await CHECKS[check](rig)
+
+
+@pytest.mark.parametrize("rig", list(ADAPTERS), indirect=True)
+@pytest.mark.parametrize(
+    ("detail", "status", "kind"),
+    [
+        ({"type": "insufficient_quota", "code": None}, 402, "out_of_credit"),
+        ({"code": "insufficient_quota"}, 402, "out_of_credit"),
+        ({"code": "rate_limit_exceeded"}, 429, "retry_later"),
+        ({}, 429, "retry_later"),
+    ],
+)
+async def test_speech_distinguishes_exhausted_credit_from_throttling(
+    rig: _Rig, detail: dict[str, str | None], status: int, kind: str
+) -> None:
+    private = secrets.token_urlsafe(24)
+
+    async def refuse(request: web.Request) -> web.Response:
+        del request
+        return web.json_response({"error": {**detail, "message": private}}, status=429)
+
+    subject = await rig._subject(refuse)
+    sample = SpeechRequest(subject.model, "alloy", "pcm", "This is how I sound.")
+    with pytest.raises(VoiceProviderError) as spoken:
+        await anext(subject.provider.speak(sample))
+    with pytest.raises(VoiceProviderError) as recorded:
+        await subject.provider.transcribe(b"audio", "audio/wav", subject.model)
+    with pytest.raises(VoiceProviderError) as listed:
+        await subject.provider.voices(subject.model)
+    for failure in (spoken.value, recorded.value, listed.value):
+        assert failure.status == status
+        assert failure.failure == kind
+        assert private not in str(failure)
+    assert subject.request_count() == 3

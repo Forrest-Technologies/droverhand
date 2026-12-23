@@ -444,6 +444,34 @@ async def test_realtime_sample_is_bounded_and_closes_synthetic_transport() -> No
     assert provider.voices("gemini", "gemini-live")[0].id == "Kore"
 
 
+@pytest.mark.parametrize(
+    ("code", "status"), [("insufficient_quota", 402), ("rate_limit_exceeded", 429)]
+)
+@pytest.mark.parametrize("terminal", [False, True])
+async def test_live_sample_stops_on_a_provider_refusal(
+    code: str, status: int, terminal: bool
+) -> None:
+    private = secrets.token_urlsafe(24)
+    details = {"error": {"code": code, "message": private}}
+    wire = _Wire(
+        [
+            {"type": "response.done", "response": {"status": "failed", "status_details": details}}
+            if terminal
+            else {"type": "error", **details}
+        ]
+    )
+
+    async def open_wire(plan: RealtimePlan) -> _Wire:
+        return wire
+
+    provider = RealtimeCallProvider(cast(RealtimeResolver, _Resolver(_plan())), open_wire)
+    with pytest.raises(VoiceProviderError) as refusal:
+        await provider.sample(uuid4(), uuid4(), uuid4(), "gpt-realtime", "alloy")
+    assert refusal.value.status == status
+    assert private not in str(refusal.value)
+    assert wire.closed
+
+
 async def test_cellular_session_dials_then_emits_exact_pcm_frames() -> None:
     wire = _Wire(
         [

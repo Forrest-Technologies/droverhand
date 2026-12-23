@@ -3,6 +3,7 @@ import { checkToolAccess } from './toolAccess.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { buildSyntheticWav, generateSyntheticPcmChunks } from './voice.mjs'
 
 const characters = JSON.parse(await readFile(new URL('../assets/characters.json', import.meta.url)))
 const options = characters.slice(0, 2).map((character, index) => ({
@@ -278,6 +279,8 @@ async function checkCrew(page, origin, width) {
     await button('Import bot').waitFor()
     assert.deepEqual(uploads, [Buffer.from(options[1].data, 'base64')])
     assert.deepEqual(writes.map(body => body.avatar.fileId), [picture])
+    await checkBotVoice(page, bot, { act, alternate, button, fit, section })
+    assert.equal(writes.length, 1, 'Samples must not save the bot')
     role = 'member'
     await open()
     assert.equal(await button('Import bot').count(), 0)
@@ -287,4 +290,79 @@ async function checkCrew(page, origin, width) {
     await act('Close bot notifications')
     assert.deepEqual(registrations, [])
     assert.deepEqual(errors, [])
+}
+
+async function checkBotVoice(page, bot, { act, alternate, button, fit, section }) {
+    const source = {
+        connectionId: bot.modelConnectionId, connectionName: 'Sample studio', model: 'sample-reader-'.repeat(10),
+        isServer: false, isPrivateAddress: false,
+    }
+    const live = { ...source, model: 'sample-live' }
+    const loading = Promise.withResolvers()
+    await page.route('**/voice/options', async route => {
+        await loading.promise
+        await route.fulfill({ json: {
+            listen: { sources: [] },
+            speak: { sources: [source], selected: { ...source, automatic: true } },
+            live: { sources: [live] }, limits: { maxReadAloudCharacters: 1000 },
+        } })
+    })
+    await page.route('**/voice/voices?*', route => route.fulfill({ json: [{ id: 'warm', name: 'Warm' }] }))
+    await page.route('**/voice/speak', route => route.fulfill({
+        contentType: 'audio/wav', body: buildSyntheticWav({ durationMs: 5000 }),
+    }))
+    let refused = true
+    await page.route('**/voice/live-sample', route => {
+        if (refused) return route.fulfill({ status: 429, json: {} })
+        return route.fulfill({ contentType: 'audio/pcm', body: Buffer.concat(generateSyntheticPcmChunks()) })
+    })
+    async function play(path, press, status = 200) {
+        const response = page.waitForResponse('**/voice/' + path)
+        await press('Play a sample')
+        const result = await response
+        assert.equal(result.status(), status)
+        return result.request().postDataJSON()
+    }
+    const inspect = async label => {
+        const dir = process.env.DROVER_SPEECH_SCREENSHOTS
+        if (!dir) return
+        const scheme = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        await page.screenshot({ path: `${dir}/bot-${label}-${page.viewportSize().width}-${scheme}.png` })
+    }
+    await act('Edit ' + bot.name)
+    await section('Voice')
+    await fit('Loading choices…')
+    assert.equal(await button('Play a sample').count(), 0)
+    await inspect('loading')
+    loading.resolve()
+    await act(/^Live calls,/)
+    await fit('Use space default')
+    assert.equal(await button('Play a sample').count(), 0)
+    await inspect('empty')
+    await act(/^Read aloud,/)
+    const text = { text: 'This is how I sound.', format: 'mp3' }
+    assert.deepEqual(await play('speak', act), text)
+    await button('Stop sample').waitFor()
+    await alternate(/^Speech model, Sample studio,/)
+    await button('Voice, Warm').waitFor()
+    await button('Play a sample').waitFor()
+    await act('Voice, Warm')
+    const choice = { connectionId: source.connectionId, model: source.model, voice: 'warm' }
+    assert.deepEqual(await play('speak', alternate), { ...choice, ...text })
+    await fit('Stop sample')
+    await inspect('playing')
+    await act('Voice, Model default')
+    await fit('Play a sample')
+    await act(/^Live calls,/)
+    await act('Speech model, Sample studio, sample-live')
+    await act('Voice, Warm')
+    const call = { ...choice, model: live.model }
+    assert.deepEqual(await play('live-sample', act, 429), call)
+    await fit('The speech provider is limiting requests.')
+    await inspect('error')
+    refused = false
+    assert.deepEqual(await play('live-sample', alternate), call)
+    await act('Stop sample')
+    await fit('Play a sample')
+    assert.equal(await page.getByText(/limiting requests/).count(), 0)
 }
