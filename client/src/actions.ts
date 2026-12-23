@@ -42,6 +42,8 @@ import { speechActions } from './speechHandlers.ts'
 import { phoneConnectionActions } from './phoneConnectionHandlers.ts'
 import { connectorActions } from './connectorHandlers.ts'
 import { botNotifyActions } from './botNotifyHandlers.ts'
+import { skillActions } from './skillHandlers.ts'
+import { readMarks, references } from './composerReferences.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
 import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
@@ -98,6 +100,7 @@ export const implementedActions = [
     ...phoneConnectionActions,
     ...connectorActions,
     ...botNotifyActions,
+    ...skillActions,
     ...extensionActions,
     ...chatCardActions,
     ...systemStatusActions,
@@ -238,6 +241,7 @@ async function dispatch(
         ...phoneConnectionActions,
         ...connectorActions,
         ...botNotifyActions,
+        ...skillActions,
         ...botInitiativeActions,
         'myRoutines',
         'spaceRoutines',
@@ -304,6 +308,7 @@ async function dispatch(
     if (phoneConnectionActions.some((name) => name === action)) return client.phoneConnections(action, args)
     if (connectorActions.some((name) => name === action)) return client.connectors(action, args)
     if (botNotifyActions.some((name) => name === action)) return client.botNotify(action, args)
+    if (skillActions.some((name) => name === action)) return client.skills(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
     if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
@@ -370,6 +375,7 @@ async function dispatch(
             whenBusy: typeof args.busy === 'string' ? args.busy : undefined,
             fileIds: files,
             quoteId: typeof args.quote === 'string' ? args.quote : undefined,
+            references: references(readMarks(args.skills)),
         })
     }
     if (action === 'stop') return client.cancelRun(text(args, 'run', 'There is no run to stop.'))

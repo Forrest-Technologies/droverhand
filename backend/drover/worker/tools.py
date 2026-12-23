@@ -21,7 +21,7 @@ from drover.agents import (
 from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue, RunEnded
 from drover.agents.history import _tool_call_id
-from drover.agents.lookup import LOOKUP_NAMES, VIA
+from drover.agents.lookup import LOOKUP_NAMES, VIA, lookup_title
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
@@ -612,13 +612,14 @@ class Governor:
         if row in self.claim.calls.before:
             return
         tool = grant or self.offered.get(model_name)
+        redacted = redact_json(arguments, self.secrets)
         self.claim.calls.asked.append(
             {
                 "toolCallId": row,
                 "toolName": tool.tool.name if tool else model_name,
-                "title": tool.tool.title if tool else model_name,
+                "title": tool.tool.title if tool else lookup_title(model_name, redacted),
                 # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
-                "arguments": dotnet_json(redact_json(arguments, self.secrets)),
+                "arguments": dotnet_json(redacted),
                 # RunSession.Effect: a lookup tool is in no catalog and needs no grant; any
                 # other name no run tool has is denied.
                 "effect": tool.effect

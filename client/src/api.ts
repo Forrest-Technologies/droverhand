@@ -64,6 +64,7 @@ import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { handleConnectors } from './connectorHandlers.ts'
 import { handleBotNotify } from './botNotifyHandlers.ts'
+import { downloadSkill, handleSkills } from './skillHandlers.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
 import { handleChatCards } from './chatCardHandlers.ts'
 import { validateStatusTargetArgs } from './systemStatus.ts'
@@ -131,6 +132,7 @@ export type SendInput = {
     whenBusy?: string
     fileIds?: string[]
     quoteId?: string
+    references?: { kind: 'skill'; id: string; start: number; length: number }[]
 }
 
 export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
@@ -496,6 +498,16 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleConnectors(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async skills(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return action === 'downloadSkill' ? await downloadSkill(filesGateway, options.files, args)
+                    : await handleSkills(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
@@ -1203,6 +1215,7 @@ export function createDroverClient(options: DroverClientOptions) {
         if (typeof input.text === 'string' && input.text) body.text = input.text
         if (input.whenBusy === 'steer' || input.whenBusy === 'queue') body.whenBusy = input.whenBusy
         if (input.fileIds && input.fileIds.length > 0) body.fileIds = input.fileIds
+        if (input.references?.length) body.references = input.references
         if (input.quoteId) body.quote = { threadId, messageId: input.quoteId }
         const text = typeof input.text === 'string' ? input.text : ''
         const fileIds = input.fileIds ?? []

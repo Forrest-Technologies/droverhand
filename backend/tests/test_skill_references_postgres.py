@@ -12,6 +12,7 @@ from test_run_shaping_postgres import _chunks, _World, _world
 from test_skill_runs_postgres import STEPS, _skill, _thread
 
 from drover.data import DatabasePool
+from drover.threads.parts import rewritten, written_text
 from drover.worker.execute import Runner
 from drover.worker.mentions import _task_parts
 from drover.worker.runtime import Runtime
@@ -192,6 +193,53 @@ async def test_a_skill_named_in_a_message_that_steers_is_read_in_the_same_run(
         await world.run(thread, "Start")
         assert len(world.called) == 2
         assert STEPS in _said(world.called[1])
+
+
+async def test_a_message_sent_again_keeps_the_skill_only_where_its_name_stands(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        skill = await _skill(world, "export-report")
+        await _skill(world, "other-skill")
+        thread = await _thread(world)
+        text = "Run @export-report now"
+        sent = await _send(world, thread, text, [_reference(text, "export-report", skill)])
+        await _work(world)
+        message = sent.json()["message"]["id"]
+        path = f"{world.prefix}/threads/{thread}/messages/{message}/edit"
+
+        again = await world.client.post(path, json={"text": "Use @export-report, not @other-skill"})
+        assert again.status_code == 202, again.text
+        kinds = [(p["kind"], p["text"]) for p in again.json()["message"]["parts"]]
+        assert kinds == [
+            ("text", "Use "),
+            ("skill_reference", None),
+            ("text", ", not @other-skill"),
+        ]
+        await _work(world)
+        assert STEPS in _said(world.called[-1])
+
+
+def test_rewriting_moves_drops_and_never_adds_a_skill() -> None:
+    quote = {"type": "quote", "message_id": "q"}
+    first = {"type": "skill_reference", "skill_id": "1", "name": "a", "document": "steps"}
+    again = {"type": "skill_reference", "skill_id": "1", "name": "a"}
+    file = {"type": "file", "file_id": "f"}
+    parts = [quote, {"type": "text", "text": "Do "}, first, {"type": "text", "text": " or "}, again]
+    assert written_text([*parts, file]) == "Do @a or @a"
+
+    def named(text: str) -> list[dict[str, Any]]:
+        return rewritten([*parts, file], text)
+
+    assert named("@a then @b") == [quote, first, {"type": "text", "text": " then @b"}, file]
+    assert named("@a-b @ab x@a") == [quote, {"type": "text", "text": "@a-b @ab x@a"}, file]
+    assert named("@a @a @a")[1:-1] == [
+        first,
+        {"type": "text", "text": " "},
+        again,
+        {"type": "text", "text": " @a"},
+    ]
+    assert named("  ") == [quote, file]
 
 
 def test_another_bot_and_a_summary_see_only_the_name() -> None:

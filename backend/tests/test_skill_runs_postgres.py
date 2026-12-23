@@ -10,6 +10,7 @@ import pytest
 from aiohttp import web
 from test_run_shaping_postgres import _chunks, _events, _World, _world
 
+from drover.agents.lookup import lookup_title
 from drover.data import DatabasePool
 from drover.worker.skills import skill_words
 
@@ -277,7 +278,7 @@ async def test_loading_writes_the_standard_tool_events(
         assert requested == {
             "toolCallId": requested["toolCallId"],
             "toolName": "skill_load",
-            "title": "skill_load",
+            "title": 'Read the skill "export-report"',
             "arguments": '{"name":"export-report"}',
             "effect": "allow",
             "via": None,
@@ -352,3 +353,16 @@ async def test_a_run_reads_the_list_in_no_statement_of_its_own(
 
 def test_no_skill_is_no_words() -> None:
     assert skill_words(None) == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("@export-report", 'Read the skill "export-report"'),
+        ("[REDACTED]", "Read a skill"),
+        (None, "Read a skill"),
+    ],
+)
+def test_the_title_names_only_what_can_be_a_skill(name: object, title: str) -> None:
+    assert lookup_title("skill_load", {"name": name}) == title
+    assert lookup_title("tools_find", {"name": name}) == "tools_find"

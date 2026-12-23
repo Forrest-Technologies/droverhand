@@ -3,6 +3,7 @@
 
 import { empty, encode, type Attachment, type Parts, type Quoted } from './parts.ts'
 import type { Message } from './client.ts'
+import { readMarks } from './composerReferences.ts'
 import type { LocalScope } from './localScope.ts'
 
 export const draftKind = 'draft'
@@ -97,6 +98,7 @@ export function createConversationDraft(store: DraftStore) {
             const parts = safeParts(await store.read(scope, partsKind, stamp))
             if (draft === text) await store.write(scope, draftKind, '', stamp)
             const kept = remainingParts(parts, fileIds, quoteId)
+            if (draft !== text && parts.skills) kept.skills = parts.skills
             await store.write(scope, partsKind, encode(kept), stamp)
             await store.write(scope, sendKind, '', stamp)
         })
@@ -153,6 +155,8 @@ export function requireParts(raw: string): Parts {
         files.push(file)
     }
     const parts: Parts = { files }
+    const skills = readMarks(record.skills)
+    if (skills.length) parts.skills = skills
     const quote = quoteReference(record.quote)
     if (quote) parts.quote = quote
     if (record.quote != null && !quote) throw new Error('The saved attachment list could not be read.')

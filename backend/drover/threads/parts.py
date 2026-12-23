@@ -13,6 +13,8 @@ from drover.accounts.preferences import units
 from drover.data import TenantWork
 from drover.http import Problem
 
+_SKILL_NAMED = regex.compile(r"(?<![\w-])@([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
+
 
 class Reference(BaseModel):
     kind: str
@@ -54,6 +56,43 @@ def direct_text(parts: list[dict[str, Any]]) -> str:
         elif kind == "thread_reference":
             said.append(f"@#{part.get('title', '')}")
     return "".join(said).strip()
+
+
+def written_text(parts: list[dict[str, Any]]) -> str:
+    """The words a person edits: the text parts, with each skill as the @name they chose."""
+    return "".join(
+        f"@{p['name']}" if p["type"] == "skill_reference" else p["text"]
+        for p in parts
+        if p["type"] in {"text", "skill_reference"}
+    )
+
+
+def rewritten(parts: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """The parts of a message with new words. A skill the message already names stays named where
+    its @name still stands, and is let go where it does not. No other name is looked for."""
+    skills: dict[str, list[dict[str, Any]]] = {}
+    kept: list[dict[str, Any]] = []
+    index = None
+    for part in parts:
+        if part["type"] in {"text", "skill_reference"}:
+            index = len(kept) if index is None else index
+            if part["type"] == "skill_reference":
+                skills.setdefault(part["name"], []).append(part)
+        else:
+            kept.append(part)
+    said: list[dict[str, Any]] = []
+    cursor = 0
+    for match in _SKILL_NAMED.finditer(text) if skills else ():
+        if not skills.get(match[1]):
+            continue
+        if match.start() > cursor:
+            said.append({"type": "text", "text": text[cursor : match.start()]})
+        said.append(skills[match[1]].pop(0))
+        cursor = match.end()
+    if text[cursor:].strip() or (text[cursor:] and said):
+        said.append({"type": "text", "text": text[cursor:]})
+    index = index or 0
+    return [*kept[:index], *said, *kept[index:]]
 
 
 def _escape(text: str) -> str:

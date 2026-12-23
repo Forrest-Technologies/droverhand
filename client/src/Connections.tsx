@@ -6,6 +6,7 @@ import { failure, type Request, type Connection } from './client'
 import GitAccounts from './GitAccounts'
 import PhoneProviders from './PhoneProviders'
 import Extensions from './ExtensionLibrary'
+import Skills from './SkillScreens'
 import ToolServers from './ToolServers'
 import type { ModelInfo } from './catalog'
 import ModelList, { useFavorites } from './ModelList'
@@ -28,11 +29,13 @@ type Props = {
     manage: boolean
     section?: ConnectionTab
     choose?: (tab: ConnectionTab) => void
+    /** The skill a person followed from a message. */
+    skill?: string
     /** Setup shows only models and lets the person continue with a ready connection. */
     onReady?: (connection: Connection) => void
 }
 
-export default function Connections({ beforeLeave, request, space, manage, section = 'Models', choose, onReady }: Props) {
+export default function Connections({ beforeLeave, request, space, manage, section = 'Models', choose, skill, onReady }: Props) {
     const c = useTheme()
     const modelsOpen = section === 'Models'
     const [source, select] = useState<Connection>()
@@ -177,6 +180,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
         if (section === 'Tools') return <ToolServers beforeLeave={beforeLeave} {...props} />
         if (section === 'Git') return <GitAccounts {...props} />
         if (section === 'Phone') return <PhoneProviders {...props} />
+        if (section === 'Skills') return <Skills {...{ beforeLeave, skill }} {...props} />
         if (section === 'Extensions') return <Extensions {...props} />
     }
 

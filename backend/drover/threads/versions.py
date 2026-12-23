@@ -20,6 +20,7 @@ from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
 from drover.spaces import require_space
+from drover.threads.parts import rewritten, written_text
 from drover.threads.service import HANDOFF_READ_ONLY, Threads, message_view
 
 _INVALID = "Write a message of up to 100000 characters."
@@ -202,11 +203,9 @@ class Branch:
         )
         if edit:
             text = edit.text or ""
-            parts = [p for p in json.loads(msg["parts"]) if p["type"] != "text"]
-            if len(text.encode("utf-16-le")) > 200000 or (not text.strip() and not parts):
+            parts = rewritten(json.loads(msg["parts"]), text)
+            if len(text.encode("utf-16-le")) > 200000 or not parts:
                 raise Problem(400, _INVALID)
-            if text.strip():
-                parts.insert(0, {"type": "text", "text": text})
             created = await db.fetchrow(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                 author_user_id,parts,steers,parent_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,false,$8) RETURNING *""",
@@ -257,20 +256,19 @@ class Branch:
         group = await self.reply_group()
         for target in reversed(group):
             parts = json.loads(target["parts"])
-            texts = [p["text"] for p in parts if p["type"] == "text"]
-            if target["role"] == "user" or (target["role"] == "assistant" and texts):
+            words = written_text(parts)
+            if target["role"] == "user" or (
+                target["role"] == "assistant" and any(p["type"] == "text" for p in parts)
+            ):
                 break
         else:
             raise Problem(400, "This reply has no text to change.")
-        if body.was is not None and "".join(texts) != body.was:
+        if body.was is not None and words != body.was:
             raise Problem(409, "The text changed in the meantime.")
-        index = next((i for i, p in enumerate(parts) if p["type"] == "text"), 0)
-        parts = [p for p in parts if p["type"] != "text"]
-        parts.insert(index, {"type": "text", "text": text})
         updated = await self.work.connection.fetchrow(
             "UPDATE messages SET parts=$2,edited_at=$3 WHERE id=$1 RETURNING *",
             target["id"],
-            json.dumps(parts),
+            json.dumps(rewritten(parts, text)),
             self.now,
         )
         if not updated:

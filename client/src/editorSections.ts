@@ -14,6 +14,7 @@ export const sections = {
     runs: ['Run limits', 'model calls steps tokens handoffs delegations judged rule checks space cap'],
     approvals: ['Approvals', 'ask writes risky actions follow space policy'],
     tools: ['Tool permissions', 'grants access'],
+    skills: ['Skills', 'how-to steps procedure'],
     rules: ['Rules', 'inherited checks enable disable locked trial try sentence conditions block redact'],
     routines: ['Routines', 'schedule automation trigger pause daily review weekdays cron time zone run once'],
     sandbox: ['Sandbox', 'policy private team sharing chosen bots network allowed hosts allowlist internet idle timeout minutes desktop screen access'],
@@ -35,7 +36,7 @@ export function findSections(query: string, summaries: Summaries) {
 export const groups = [
     ['Conversation', ['instructions', 'model', 'behavior']],
     ['Calls and speech', ['voice', 'avatar']],
-    ['Work and access', ['tools', 'sandbox', 'approvals', 'team']],
+    ['Work and access', ['tools', 'skills', 'sandbox', 'approvals', 'team']],
     ['Automation', ['rules', 'routines']],
     ['Advanced', ['fallbacks', 'limits', 'runs', 'compaction']],
 ] as const satisfies readonly [string, readonly Section[]][]

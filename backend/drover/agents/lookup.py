@@ -18,6 +18,7 @@ from typing import cast
 
 from drover.agents.arguments import problem as argument_problem
 from drover.agents.governance import JsonValue, ToolDefinition, ToolOutcome
+from drover.skills.document import is_name
 
 FIND_NAME = "tools_find"
 USE_NAME = "tools_use"
@@ -629,6 +630,15 @@ async def read_result(arguments: Mapping[str, object], load: LoadResult) -> Tool
 
 # The whole SKILL.md of a skill that is on for the run's bot now, or None.
 type LoadSkill = Callable[[str], Awaitable[str | None]]
+
+
+def lookup_title(name: str, arguments: object) -> str:
+    """How a person sees a call that is in no catalog. A skill is named; the rest go by name."""
+    if name != SKILL_LOAD_NAME:
+        return name
+    asked = _text(arguments.get("name")) if isinstance(arguments, Mapping) else None
+    skill = (asked or "").strip().removeprefix("@")
+    return f'Read the skill "{skill}"' if is_name(skill) else "Read a skill"
 
 
 async def load_skill(arguments: Mapping[str, object], load: LoadSkill) -> ToolOutcome:

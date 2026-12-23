@@ -14,6 +14,7 @@ import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { strongText } from './messageReading'
 import { s, T, Button, Icon } from './ui'
+import type { SkillMark } from './composerReferences'
 
 type Span = {
     text: string
@@ -259,12 +260,38 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
         </View>
     )
 }
+// The names a person chose with @, each a link to its skill.
+function named(text: string, skills: SkillMark[], open: (id: string) => void) {
+    let from = 0
+    const words = skills.flatMap(skill => {
+        const before = text.slice(from, skill.start)
+        from = skill.start + skill.name.length + 1
+        return [before, (
+            <Text key={skill.start} role="link" accessibilityLabel={'Open the skill ' + skill.name}
+                style={{ textDecorationLine: 'underline' }} onPress={() => open(skill.id)}
+                {...(Platform.OS === 'web' ? {
+                    tabIndex: 0 as const,
+                    onKeyDown: (event: { nativeEvent: { key: string } }) => {
+                        if (event.nativeEvent.key === 'Enter') open(skill.id)
+                    },
+                } : {})}>
+                {text.slice(skill.start, from)}
+            </Text>
+        )]
+    })
+    return [...words, text.slice(from)]
+}
+
 export default React.memo(function Reply({
     text,
     blocks,
     copy = false,
     format = true,
+    skills,
+    openSkill,
 }: {
+    skills?: SkillMark[]
+    openSkill?: (id: string) => void
     format?: boolean
     text: string
     blocks?: ReplyBlock[]
@@ -272,7 +299,9 @@ export default React.memo(function Reply({
 }) {
     const [source, show] = React.useState(false)
     const c = useTheme()
-    const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>{text}</Text>
+    const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>
+        {skills && openSkill ? named(text, skills, openSkill) : text}
+    </Text>
     if (!blocks?.length) {
         if (!format || !text.includes('**')) return plain
         return (

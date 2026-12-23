@@ -458,6 +458,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [crewPanel, setCrewPanel] = useState<CrewPanel>()
     const [panel, setPanel] = useState<Setting>()
     const [section, setSection] = useState<ConnectionTab>('Models')
+    const [skill, setSkill] = useState<string>()
     const [records, setRecords] = useState<RecordsTab>('Chats')
     const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
     const [unavailable, setUnavailable] = useState('')
@@ -476,8 +477,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPanel(next)
         visit(settingsPath(next))
     }
-    function connection(next: ConnectionTab) {
+    function connection(next: ConnectionTab, item?: string) {
         setSection(next)
+        setSkill(item)
         visit(connections[next])
     }
     function configure(next?: CrewPanel, replace = false) {
@@ -517,6 +519,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setCrewPanel(undefined)
         setPanel(undefined)
         setSection('Models')
+        setSkill(undefined)
         setRemovedProject('')
         setTab(next)
         setError('')
@@ -766,6 +769,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     }
     const characters = useMemo(() => charactersFor(bots), [bots])
     const beforeLeave = React.useRef<((leave: () => void) => void) | null>(null)
+    function openSkills(item?: string) {
+        navigate(() => {
+            load('Connections')
+            connection('Skills', item)
+        })
+    }
     function navigate(leave: () => void) {
         if (beforeLeave.current) beforeLeave.current(leave)
         else leave()
@@ -979,6 +988,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 connection('Git')
             })}
             connections={() => navigate(() => load('Connections'))}
+            skills={() => openSkills()}
         />
     ) : tab === 'Settings' ? (
         <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={s.page}>
@@ -1119,7 +1129,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             ) : tab === 'Computers' ? (
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
-                                <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} request={request} space={space.name} manage={canManage} />
+                                <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} skill={skill} request={request} space={space.name} manage={canManage} />
                             ) : project && tab === 'Projects' ? (
                                 <ProjectView
                                     key={project.id + space.role}
@@ -1159,6 +1169,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         {...{ thread, bot, bots, request, focus, updated }}
                                         back={() => load('Chats')}
                                         details={() => bot && side(bot)}
+                                        openSkill={openSkills}
                                     />
                                 </Theme.Provider>
                             ) : (

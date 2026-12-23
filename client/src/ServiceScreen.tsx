@@ -11,11 +11,12 @@ export type ServiceProps = {
     tabs: React.ReactNode
 }
 
-export function ServiceScreen({ space, tabs, title, back, refresh, children }: {
+export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, children }: {
     space: string
     tabs?: React.ReactNode
     title?: string
     back?: () => void
+    backTitle?: string
     refresh?: () => void
     children: React.ReactNode
 }) {
@@ -23,7 +24,7 @@ export function ServiceScreen({ space, tabs, title, back, refresh, children }: {
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                {back && <Button title="Back to connections" icon="‹" press={back} />}
+                {back && <Button title={backTitle} icon="‹" press={back} />}
                 <View style={s.fill}>
                     <T kind={title ? 'name' : 'title'} one>{title ?? 'Connections'}</T>
                     <T kind="sub" one>{space}</T>
@@ -51,7 +52,8 @@ export function useServiceAction() {
         return () => { active.current = false }
     }, [])
 
-    async function run<T>(progress: string, send: () => Promise<T>, accept: (value: T) => void, error: string) {
+    async function run<T>(progress: string, send: () => Promise<T>, accept: (value: T) => void,
+        error: string | ((reason: unknown) => string)) {
         if (pending.current) return
         pending.current = true
         report('')
@@ -59,8 +61,8 @@ export function useServiceAction() {
         try {
             const result = await send()
             if (active.current) accept(result)
-        } catch {
-            if (active.current) report(error)
+        } catch (reason) {
+            if (active.current) report(typeof error === 'string' ? error : error(reason))
         } finally {
             pending.current = false
             if (active.current) work('')
