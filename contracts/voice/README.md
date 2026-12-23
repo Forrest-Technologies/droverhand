@@ -58,7 +58,7 @@ Text is JSON with `type`. Null fields are omitted. Names are camel case, in this
 | Server to client | binary avatar picture | Only when `vf=bin`. Eight-byte magic `44 52 56 46 00 01 FA CE`, one flag byte (`0x01` answer, `0x02` audio position), the JPEG length as a little-endian int32, an optional int64 answer, an optional int32 `audioMs`, then the JPEG. Any other flag bit, a non-positive length, or a length that does not fill the frame means the bytes are PCM. |
 | Server to client | `avatar_frame` | The same picture as JSON, with base64 `jpeg`, for a client that did not ask for `vf=bin`. |
 | Server to client | `person_started` | Stop playback now. |
-| Server to client | `person_said`, `bot_saying`, `bot_said` | Captions. `bot_saying` appends. `bot_said` is the whole answer. |
+| Server to client | `person_said`, `bot_saying`, `bot_said` | Captions. `bot_saying` appends, and after a `bot_said` it starts the next answer. `bot_said` is the whole answer. |
 | Server to client | `avatar_stalled` | Pictures paused. The provider stream and the call stay open. |
 | Server to client | `avatar_unavailable` | The face is gone. The voice continues. |
 | Server to client | `failed` | A sentence to show. The call continues, and the sentence clears when speech resumes. |
@@ -77,7 +77,7 @@ A model that hands its work over does not send `person_started` and ignores `int
 | [connection](fixtures/connection.json) | 426, accept, `ready`, then the microphone opens. Playback can open when the socket is accepted. PCM plays. |
 | [authorization](fixtures/authorization.json) | 403, 404, 409, and 502 open nothing. A failed socket and a refused microphone do not undo the upgrade. |
 | [captions](fixtures/captions.json) | `person_said`, then `bot_saying` pieces, then `bot_said`. |
-| [interruption](fixtures/interruption.json) | `person_started` flushes playback and sends `heardMs`. Further answer audio and captions are dropped until `person_said`. |
+| [interruption](fixtures/interruption.json) | `person_started` flushes playback and sends `heardMs` in whole milliseconds, unless the answer has ended and at most 150 ms of it is unheard. Further audio and captions of an answer that has not ended are dropped until `person_said` or `bot_said`. After a whole answer nothing is dropped. |
 | [mute](fixtures/mute.json) | Mute sends no frame and drops capture. Bot audio still plays. Without echo cancellation, capture is ignored for 600 ms after playback starts. |
 | [end](fixtures/end.json) | `hangup`, then `ended`. Time limit and provider end close the ports. `failed` does not. Cancelling while connecting sends no `hangup`. |
 | [disconnect](fixtures/disconnect.json) | The socket closes with reason `server`. There is no resume. |

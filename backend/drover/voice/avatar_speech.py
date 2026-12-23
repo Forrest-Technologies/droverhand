@@ -113,11 +113,17 @@ class AvatarSpeech:
         self._holding = True
         self._add(pcm)
 
-    def interrupt(self) -> None:
-        """The person talked over the bot: the face stops, and the rest of this answer is dropped."""
+    def interrupt(self, *, more: bool = True) -> None:
+        """The person talked over the bot: the face stops. When ``more`` of the answer is still to
+        come it is dropped; after a whole answer, what comes next is the next one."""
         if self.streaming:
-            self._dropping = True
+            self._dropping = more
             self._add(b"")
+
+    @property
+    def unheard(self) -> bool:
+        """Whether some of the speech sent so far is still to be heard."""
+        return self._holding and self._clock() < self._heard_until
 
     def resume(self) -> bool:
         """A new exchange began, so the bot's speech is heard again, as it is on the client."""

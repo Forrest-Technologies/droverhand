@@ -9,7 +9,7 @@ function fakeChrome() {
         runtime: {
             id: "extension-id",
             getURL: value => `chrome-extension://extension-id/${value}`,
-            getManifest: () => ({ version: "1.0.8" }),
+            getManifest: () => ({ version: "1.0.9" }),
             onInstalled: { addListener: () => undefined },
             onStartup: { addListener: () => undefined },
             onMessage: { addListener: listener => listeners.message.push(listener) },
@@ -35,7 +35,7 @@ function fakeChrome() {
         tabs: {
             onRemoved: { addListener: () => undefined },
             onUpdated: { addListener: () => undefined },
-            get: async id => ({ id, url: "https://example.test/", title: "Example" }),
+            get: async id => ({ id, url: "https://example.test/", title: "Example", active: true }),
         },
         scripting: { executeScript: async () => [] },
     };
@@ -124,6 +124,10 @@ function pythonServer() {
     });
     const fixture = {
         requests,
+        withdrawn: new Set(),
+        heartbeats(id) {
+            return requests.filter(item => item.path === `/api/connector/jobs/${id}/heartbeat`).length;
+        },
         async fetch(input, options = {}) {
             const url = new URL(String(input));
             const path = url.pathname;
@@ -133,7 +137,7 @@ function pythonServer() {
             if (path === "/api/connector/pair") {
                 assert.equal(options.credentials, "omit");
                 assert.equal(options.redirect, "error");
-                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.8" });
+                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.9" });
                 currentStamp = nextStamp++;
                 previousStamp = null;
                 refreshConfirmed = false;
@@ -173,7 +177,7 @@ function pythonServer() {
             const heartbeat = /^\/api\/connector\/jobs\/([^/]+)\/heartbeat$/u.exec(path);
             if (heartbeat && options.method === "POST") {
                 assert.equal(typeof body.claimId, "string");
-                return response({ cancel: false });
+                return response({ cancel: fixture.withdrawn.has(heartbeat[1]) });
             }
             const result = /^\/api\/connector\/jobs\/([^/]+)\/result$/u.exec(path);
             if (result && options.method === "POST") {
@@ -199,10 +203,10 @@ function pythonServer() {
         planResult(id, behaviors) {
             resultPlans.set(id, [...behaviors]);
         },
-        makeJob(request, { id = randomUUID(), unattended = false, shared = false } = {}) {
+        makeJob(request, { id = randomUUID(), unattended = false, shared = false, lease = 45_000 } = {}) {
             return {
                 id, claimId: randomUUID(), kind: "browser", request, unattended, shared,
-                leaseExpiresAt: new Date(Date.now() + 45_000).toISOString(),
+                leaseExpiresAt: new Date(Date.now() + lease).toISOString(),
             };
         },
         queue(request, options = {}) {
@@ -383,6 +387,52 @@ test("the service worker pairs, asks consent, refuses restricted jobs, fails clo
     }
 });
 
+test("a job just claimed runs without asking the server again", async () => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        assert.equal((await browser.popup({ type: "mode", mode: "auto" })).ok, true);
+        const request = { bot: "Sample bot", botId: "bot-1", conversation: "thread-1", run: "run-1", action: "tabs" };
+        const fresh = await server.run(request);
+        assert.equal(fresh.isError, false);
+        assert.equal(server.heartbeats(fresh.id), 0);
+
+        // A reply that waited while the browser slept, and a clock far from the server's.
+        for (const lease of [5_000, 600_000]) {
+            const checked = await server.run(request, { lease });
+            assert.equal(checked.isError, false);
+            assert.equal(server.heartbeats(checked.id), 1, `a lease of ${lease} ms is checked`);
+        }
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("a job withdrawn while its claim grew old or the person decided never runs", async () => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        const request = { bot: "Sample bot", botId: "bot-1", conversation: "thread-1", run: "run-1", action: "tabs" };
+        const results = id => server.requests.filter(item => item.path === `/api/connector/jobs/${id}/result`).length;
+        const pending = async () => (await browser.popup({ type: "state" })).state.pending;
+
+        server.queue(request, { id: "job-asked" });
+        await waitUntil(async () => (await pending())?.jobId === "job-asked");
+        server.withdrawn.add("job-asked");
+        const { nonce } = await pending();
+        await browser.popup({ type: "decide", allow: true, jobId: "job-asked", nonce });
+        await waitUntil(async () => server.heartbeats("job-asked") === 2 && !(await browser.popup({ type: "state" })).state.controlling);
+
+        assert.equal((await browser.popup({ type: "mode", mode: "auto" })).ok, true);
+        server.withdrawn.add("job-old");
+        server.queue(request, { id: "job-old", lease: 1_000 });
+        await waitUntil(async () => server.heartbeats("job-old") === 1 && !(await browser.popup({ type: "state" })).state.controlling);
+
+        assert.deepEqual([results("job-asked"), results("job-old")], [0, 0]);
+        assert.equal(browser.stored.attemptedJobs, undefined, "neither job was started");
+    } finally {
+        await cleanup(browser);
+    }
+});
+
 test("pausing a running pilot delivers confirmed progress before withdrawing browser state", async () => {
     const { browser, server } = await connectedBrowser();
     try {
@@ -414,6 +464,31 @@ test("pausing a running pilot delivers confirmed progress before withdrawing bro
             item.method === "PUT" && item.path === "/api/connector/state" && item.body?.browserEnabled === false);
         assert(resultIndex >= 0 && withdrawalIndex > resultIndex,
             "the paused result reached the server before browserEnabled was withdrawn");
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("pausing after an action was done reports it as done, without its page", async () => {
+    const { browser, server } = await connectedBrowser();
+    try {
+        await browser.popup({ type: "mode", mode: "auto" });
+        await browser.popup({ type: "share", tabId: 1 });
+        const id = "job-pause-after-click";
+        server.planResult(id, ["throw", 204]);
+        const job = server.run({
+            bot: "Sample bot", botId: "bot-1", conversation: "thread-1", run: "run-click",
+            action: "activate", tab: 1,
+        }, { id });
+        const posts = () => server.requests.filter(item => item.path === `/api/connector/jobs/${id}/result`);
+        await waitUntil(() => posts().length === 1);
+        assert.equal(posts()[0].body.result.done, true);
+        await browser.popup({ type: "pause" });
+        const last = await job;
+        assert.equal(last.isError, false);
+        assert.deepEqual([last.result.done, last.result.reason], [true, "paused"]);
+        assert.match(last.result.note, /Do not repeat/u);
+        assert.deepEqual([last.result.error, last.result.page, last.picture], [undefined, undefined, null]);
     } finally {
         await cleanup(browser);
     }

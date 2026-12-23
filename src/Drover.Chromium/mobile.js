@@ -7,9 +7,16 @@ export function supportsDebugger() {
 async function inject(tabId, func, args, world = "ISOLATED") {
     const [frame] = await chrome.scripting.executeScript({ target: { tabId }, world, func, args });
     if (!frame || frame.frameId !== 0 || !frame.result || frame.result.error) {
-        throw new Error(frame?.result?.error || "This browser could not access the shared page. Check site access.");
+        const error = new Error(frame?.result?.error || "This browser could not access the shared page. Check site access.");
+        error.unasked = frame?.result?.unasked === true;
+        throw error;
     }
     return frame.result;
+}
+
+// Runs one of the add-on's own functions beside the page, in the world that holds its controls.
+export async function mobileCall(tabId, func, args) {
+    return await inject(tabId, func, args);
 }
 
 export async function mobileAction(tab, request, owner, signal) {
@@ -45,9 +52,10 @@ export async function mobileAction(tab, request, owner, signal) {
     const stop = () => void releaseMobile(tab.id);
     signal?.addEventListener("abort", stop, { once: true });
     const privateEntry = action === "handoff";
+    let closedBefore = true;
     try {
         if (privateEntry) {
-            await inject(tab.id, pageConsole, [origin, "pause"], "MAIN");
+            closedBefore = (await inject(tab.id, pageConsole, [origin, "pause"], "MAIN")).closedBefore;
         }
         signal?.throwIfAborted();
         let result = await inject(tab.id, webPage, [origin, owner.bot, input]);
@@ -62,14 +70,17 @@ export async function mobileAction(tab, request, owner, signal) {
                 throw new Error("No readable page content appeared yet. Wait for this tab to load and read it again.");
             }
         }
-        signal?.throwIfAborted();
+        // What was done stays done, also when the person stopped access meanwhile.
+        if (result.done !== true) signal?.throwIfAborted();
         if (privateEntry && result.userEntered === true) {
             await inject(tab.id, pageConsole, [origin, "resume"], "MAIN");
         }
         return { ...result, tab: tab.id };
     } catch (error) {
         if (privateEntry) {
-            await inject(tab.id, pageConsole, ["", "stop"], "MAIN").catch(() => undefined);
+            // An entry nobody was asked for opens again only what it closed itself.
+            const reopen = error.unasked && !closedBefore && !signal?.aborted;
+            await inject(tab.id, pageConsole, [origin, reopen ? "resume" : "stop"], "MAIN").catch(() => undefined);
         }
         throw error;
     } finally {
@@ -88,12 +99,15 @@ export async function releaseMobile(tabId) {
 function pageConsole(origin, action) {
     const key = Symbol.for("droverhand.console");
     if (action === "stop") {
+        const paused = window[key]?.paused === true;
         window[key]?.remove?.();
+        // After a private entry without Continue the person may still be typing, so this page stays closed.
+        if (paused) window[key] = { entries: [], paused };
         return { done: true };
     }
     if (location.origin !== origin) return { error: "The page changed. Read it again." };
     if (action === "resume" && !window[key]) return { done: true };
-    if (!window[key]) {
+    if (!window[key] || action === "resume" && !window[key].remove) {
         const entries = [];
         const restore = [];
         for (const level of ["error", "warn", "info", "debug", "log"]) {
@@ -113,9 +127,10 @@ function pageConsole(origin, action) {
         window[key] = { entries, paused: false, remove() { restore.forEach(fn => fn()); delete window[key]; } };
     }
     if (action === "pause") {
+        const closedBefore = window[key].paused;
         window[key].entries.length = 0;
         window[key].paused = true;
-        return { done: true };
+        return { done: true, closedBefore };
     }
     if (action === "resume") {
         window[key].entries.length = 0;
@@ -362,11 +377,13 @@ async function webPage(origin, bot, input) {
         const candidates = composedElements(document.body).filter(item => item.matches("input,textarea") && visible(item) && sensitive(item));
         const field = candidates.find(item => [item.getAttribute("aria-label"), item.labels?.[0]?.innerText,
             item.placeholder, item.name, item.id].join(" ").toLowerCase().includes(find));
-        if (!find || !field) return fail("No matching sensitive field is visible. Give part of its label in find.");
+        // The person has not been asked for anything yet.
+        const unasked = error => ({ error, unasked: true });
+        if (!find || !field) return unasked("No matching sensitive field is visible. Give part of its label in find.");
         field.scrollIntoView({ block: "center", inline: "nearest" });
         field.focus();
         if (field.getRootNode().activeElement !== field || !field.isConnected || location.origin !== origin) {
-            return fail("The sensitive field could not be focused.");
+            return unasked("The sensitive field could not be focused.");
         }
         const box = field.getBoundingClientRect();
         state.cursor.style.display = "block";
@@ -377,6 +394,7 @@ async function webPage(origin, bot, input) {
 
     const node = input.element ? state.refs.get(input.element)?.deref() : null;
     if (input.element && !node?.isConnected) return fail("Read this page again for current element references.");
+    const from = node?.getBoundingClientRect();
     if (node) node.scrollIntoView({ block: "nearest", inline: "nearest" });
     const box = node?.getBoundingClientRect();
     const x = box ? box.left + box.width / 2 : input.x ?? innerWidth / 2;
@@ -393,6 +411,15 @@ async function webPage(origin, bot, input) {
         if (!reduced) await new Promise(resolve => setTimeout(resolve, 165));
     };
     await move(x, y);
+    if (box && (box.top !== from.top || box.left !== from.left)) {
+        // The page is told of the scroll with its next frame, which a hidden page never draws.
+        await new Promise(resolve => {
+            requestAnimationFrame(resolve);
+            setTimeout(resolve, 50);
+        });
+    }
+    // What scrolling to the target changed is not an answer to the action.
+    globalThis.__droverWatch?.reset();
     const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
         && !target.disabled && !target.readOnly;
     if (!live()) return fail("Browser access stopped or the page changed.");

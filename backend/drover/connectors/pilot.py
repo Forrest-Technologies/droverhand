@@ -17,6 +17,7 @@ from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.catalog import builtins
 from drover.connectors.broker import ConnectorBroker, JobResult
+from drover.connectors.execution import NO_QUEUE
 from drover.connectors.pilot_plan import (
     PilotCollect,
     PilotMove,
@@ -1574,7 +1575,7 @@ class _BrokerTransport:
                 "picture": picture,
                 "side": side or _SIGHT_SIDE,
                 "quality": 80,
-                "settleMs": 0,
+                # With no settleMs the add-on watches the page and reads it once it has answered.
             }
             kind = "browser"
         else:
@@ -1633,7 +1634,7 @@ class _BrokerTransport:
                 reason,
                 True,
             )
-        if answer.is_error and value == {"error": "Unknown job kind."}:
+        if answer.is_error and value.get("error") in NO_QUEUE:
             return PilotActionResult(False, None, _note(value), False, 0, _reason(value), False)
         if answer.is_error:
             return PilotActionResult(False, None, _note(value), True, 0, _reason(value), True)

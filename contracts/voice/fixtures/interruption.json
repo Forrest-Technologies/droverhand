@@ -1,6 +1,6 @@
 {
   "id": "interruption",
-  "summary": "person_started stops playback and sends how many milliseconds were heard. A model that hands work over never sends person_started, so the client does not invent an interruption.",
+  "summary": "person_started stops playback. When some of the answer was not heard it also sends how many milliseconds were. A model that hands work over never sends person_started, so the client does not invent an interruption.",
   "cases": [
     {
       "name": "talking over the bot",
@@ -61,6 +61,95 @@
         {
           "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "I asked the bot." } },
           "expect": { "botWords": "I asked the bot.", "phase": "speaking", "outbound": [] }
+        }
+      ]
+    },
+    {
+      "name": "answering what was heard in full is no interruption",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 6000 }, "expect": { "phase": "speaking", "audio": { "queuedBytes": 12000 } } },
+        { "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "Shall I send it?" } } },
+        { "playedMs": 250 },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": { "phase": "listening", "outbound": [], "audio": { "queuedBytes": 0 } }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0100" },
+          "expect": { "phase": "speaking", "audio": { "queuedBytes": 2 }, "outbound": [] }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_said", "text": "Yes." } },
+          "expect": { "phase": "speaking", "personWords": "Yes." }
+        }
+      ]
+    },
+    {
+      "name": "talking over the end of an answer keeps the next answer",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 12000 }, "expect": { "audio": { "queuedBytes": 24000 } } },
+        { "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "A long answer." } } },
+        { "playedMs": 200 },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": {
+            "phase": "listening",
+            "audio": { "queuedBytes": 0 },
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"interrupt\",\"heardMs\":200}" }]
+          }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "Of course." } },
+          "expect": { "phase": "speaking", "botWords": "Of course." }
+        },
+        { "receive": { "kind": "audio", "pcmHex": "0100" }, "expect": { "phase": "speaking", "audio": { "queuedBytes": 2 } } }
+      ]
+    },
+    {
+      "name": "a second answer is measured from its own start",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "One moment." } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 6000 } },
+        { "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "One moment." } } },
+        { "playedMs": 100 },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 12000 }, "expect": { "botWords": "One moment." } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "Here it is." } },
+          "expect": { "botWords": "Here it is." }
+        },
+        { "playedMs": 290 },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": { "outbound": [{ "kind": "text", "json": "{\"type\":\"interrupt\",\"heardMs\":40}" }] }
+        },
+        { "receive": { "kind": "audio", "pcmHex": "0100" }, "expect": { "phase": "listening", "audio": { "queuedBytes": 0 } } }
+      ]
+    },
+    {
+      "name": "what was heard is a whole number of milliseconds",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 2500 } },
+        { "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "One moment." } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100", "repeat": 24000 } },
+        { "playedMs": 604 },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": {
+            "phase": "listening",
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"interrupt\",\"heardMs\":499}" }]
+          }
         }
       ]
     }
