@@ -119,8 +119,11 @@ class Journey:
     # -- using the app
 
     def press(self, name: str, role: str = "") -> None:
-        """Clicks the middle of a control."""
-        self.click(self.find(name, role))
+        """Clicks the middle of a control, once it stands still."""
+        place = None
+        while place != (place := bounds(item := self.find(name, role))):
+            time.sleep(0.25)
+        self.click(item)
 
     def click(self, item: Any) -> None:
         left, top, width, height = bounds(item)
@@ -137,6 +140,7 @@ class Journey:
     def type(self, name: str, text: str, *, shows: str = "") -> None:
         """Types into a field with the keyboard. Shift+Enter starts a new line."""
         self.press(name, "text")
+        self.wait(f"the focus in '{name}'", lambda: self.has_focus(name))
         for index, line in enumerate(text.split("\n")):
             if index:
                 xdotool("key", "shift+Return")
@@ -156,6 +160,9 @@ class Journey:
         time.sleep(0.5)
         while GLib.MainContext.default().iteration(False):
             pass
+
+    def has_focus(self, name: str) -> bool:
+        return self.find(name, "text").get_state_set().contains(Atspi.StateType.FOCUSED)
 
     def value(self, name: str) -> str:
         # The method of the same name on the control itself is an older one without a range.
@@ -235,7 +242,7 @@ class Journey:
             self.find(closes, "button")
             self.picture(f"06-dialog-{name}")
             self.press(closes, "button")
-            self.wait(f"the {name} dialog to close", lambda: not self.shows(closes))
+            self.wait(f"the {name} dialog to close", lambda closes=closes: not self.shows(closes))
 
         self.press("Computers", "button")
         self.press("Pair this computer", "button")

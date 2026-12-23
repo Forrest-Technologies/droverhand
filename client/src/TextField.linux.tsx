@@ -16,6 +16,9 @@ const events = new NativeEventEmitter()
  */
 export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps & { ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
     const [field, setField] = React.useState(0)
+    const [typed, setTyped] = React.useState(props.defaultValue ?? '')
+    // GTK gives the placeholder of a single line the color of the text.
+    const hint = !props.multiline && !(props.value ?? typed) && props.placeholderTextColor
     const receive = React.useRef(onKeyDown)
     React.useLayoutEffect(() => { receive.current = onKeyDown })
     const held = (keyDownEvents ?? []).map((key) =>
@@ -39,6 +42,11 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
             // Without a role, Basalt marks the view around the field as decoration. GTK then hides both.
             role="group"
             {...props}
+            style={hint ? [props.style, { color: hint }] : props.style}
+            onChangeText={(text) => {
+                if (props.value === undefined) setTyped(text)
+                props.onChangeText?.(text)
+            }}
             onFocus={(event) => {
                 setField(event.nativeEvent.target)
                 props.onFocus?.(event)
