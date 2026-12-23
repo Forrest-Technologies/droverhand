@@ -114,8 +114,6 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
             options.avatar.showLive(effects.face.jpeg, { answer: effects.face.answer, audioMs: effects.face.audioMs })
         } else if (effects.face?.kind === 'stalled') options.avatar.showStalled()
         else if (effects.face?.kind === 'still') options.avatar.showStill()
-        if (state.microphone !== 'open') options.microphone.close()
-        if (state.playback !== 'open') options.speaker.close()
     }
 
     function writeOutbound() {
