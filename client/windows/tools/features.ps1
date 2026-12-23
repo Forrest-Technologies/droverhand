@@ -58,10 +58,19 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 # GitHub's ARM64 computers show the privacy questions of a new Windows account over the whole
 # desktop, where they would take every click and key.
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
-Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
+$questions = Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru
+$questions | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
 # The Start menu opens behind those questions and ignores Esc. Windows starts it again, closed.
 Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+# Without the questions, Windows goes on to its startup programs, which open over the app.
+if ($questions.Name -contains 'WWAHost') {
+    foreach ($second in 1..40) {
+        if (Get-Process wsl -ErrorAction SilentlyContinue) { break }
+        Start-Sleep -Seconds 1
+    }
+}
+Get-Process wsl, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
 $automation::RootElement.FindAll('Children', $everything) | ForEach-Object {
     "window: $((Get-Process -Id $_.Current.ProcessId -ErrorAction SilentlyContinue).Name) $($_.Current.ClassName) '$($_.Current.Name)'"
