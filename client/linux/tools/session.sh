@@ -2,7 +2,7 @@
 # Runs a command in a desktop session of its own. Usage: session.sh COMMAND...
 #
 # The session has a screen without a monitor, a window manager, a session bus with the accessibility
-# service, an unlocked keyring and an empty home folder. So the command cannot reach the windows,
+# service, an unlocked keyring, a login service that says the screen is not locked, and an empty home folder. So the command cannot reach the windows,
 # sign-ins or settings of the person who starts it. README.md lists the packages it needs.
 set -euo pipefail
 
@@ -23,4 +23,11 @@ dbus-update-activation-environment --all
 printf sample | gnome-keyring-daemon --unlock --components=secrets >/dev/null
 openbox >"$HOME/openbox.log" 2>&1 &
 gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system"
+dbus-daemon --session --nofork --address="$DBUS_SYSTEM_BUS_ADDRESS" &
+system=$!
+trap 'kill "$system"' EXIT
+until [ -S "$XDG_RUNTIME_DIR/system" ]; do sleep 0.1; done
+/usr/bin/python3 -I "$(dirname "$0")/login.py" &
+gdbus wait --address "$DBUS_SYSTEM_BUS_ADDRESS" --timeout 10 org.freedesktop.login1
 "$@"

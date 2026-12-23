@@ -6,4 +6,4 @@ libglib2.0-dev libgoogle-glog-dev libgtk-4-dev libicu-dev libpango1.0-dev libsec
 desktop-file-utils dpkg-dev
 # The desktop session of the checks
 at-spi2-core dbus gir1.2-atspi-2.0 gnome-keyring imagemagick libgl1-mesa-dri libglib2.0-bin
-openbox python3-gi wmctrl xauth xdotool xvfb
+openbox python3-gi wmctrl xauth xdotool xvfb zenity

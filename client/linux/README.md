@@ -62,13 +62,13 @@ Open **Computers** and choose **Pair this computer**. It works as in the [Window
 - **The screen needs an X11 session.** Under Wayland the app says that the desktop does not let apps control other windows yet, and offers folders only. On the sign-in screen of Ubuntu, the gear button offers "Ubuntu on Xorg" where it is installed.
 - **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
 - **Esc pauses the screen** from any app while a bot uses it.
-- **Clicks and keys need a desktop that says whether it is locked.** Without that answer a bot can look and cannot act.
+- **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act.
 
 `DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.
 
 ## Checks
 
-[linux-app.yml](../../.github/workflows/linux-app.yml) runs on GitHub's x64 and ARM64 Linux computers for every change to the client. It typechecks, checks the native code with and without a keyring, builds, tests desktop control with a real X11 screen, builds the packages, installs the `.deb`, walks through the app in light and dark, and removes it again. The pictures of the walk-through are attached to the run.
+[linux-app.yml](../../.github/workflows/linux-app.yml) runs on GitHub's x64 and ARM64 Linux computers for every change to the client. It typechecks, checks the native code with and without a keyring, builds, tests desktop control on a real X11 screen, where a bot types and clicks in another program, builds the packages, installs the `.deb`, walks through the app in light and dark, and removes it again. The pictures of the walk-through are attached to the run.
 
 ```sh
 client/linux/native/tests/run.sh

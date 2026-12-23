@@ -11,6 +11,7 @@ import asyncio
 import ctypes
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -90,7 +91,8 @@ class Server:
         self.refresh = ""
         self.issued: list[str] = []
         self.valid: set[str] = set()
-        self.jobs = {
+        # What a bot asks for: a file, a command or the kind and the request of a job.
+        self.jobs: dict[str, str | tuple[str, dict]] = {
             "shared": "sample.txt",
             "outside": "../outside.txt",
             "left": LEFT_RUNNING,
@@ -134,16 +136,18 @@ class Server:
             self.states.append(await request.json())
         elif request.path.endswith("/claim") and self.jobs:
             key = next(iter(self.jobs))
-            name = self.jobs.pop(key)
-            command = key in ("left", "still")
+            job = self.jobs.pop(key)
+            if key in ("left", "still"):
+                job = "run", {"command": job, "timeoutSeconds": 0}
+            elif isinstance(job, str):
+                job = "read_file", {"path": job}
+            kind, wanted = job
             return web.json_response(
                 {
                     "id": key,
                     "claimId": secrets.token_hex(8),
-                    "kind": "run" if command else "read_file",
-                    "request": {"command": name, "timeoutSeconds": 0}
-                    if command
-                    else {"path": name},
+                    "kind": kind,
+                    "request": wanted,
                     "unattended": False,
                     "shared": False,
                 }
@@ -156,6 +160,17 @@ class Server:
         else:
             await asyncio.sleep(0.05)
         return web.Response(status=204)
+
+    async def ask(self, kind: str, **request: object) -> dict:
+        """Does one job on the screen for a bot."""
+        key = secrets.token_hex(4)
+        self.jobs[key] = kind, {"run": "1", "conversation": "1", "bot": "Sample bot", **request}
+        async with asyncio.timeout(60):
+            while key not in self.results:
+                await asyncio.sleep(0.02)
+        answer = self.results.pop(key)
+        assert not answer["isError"], (kind, answer["result"])
+        return answer["result"]
 
     def renew(self, *used: str) -> dict:
         self.token, self.refresh = secrets.token_urlsafe(), secrets.token_urlsafe()
@@ -293,6 +308,8 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert not state["folders"] and state["person"]
             if driver:
                 await check_screen(app, server)
+                if sys.platform == "linux" and helper.APP_PAIRING not in command:
+                    await check_control(app, server)
             await app.end()
             for secret in (*server.issued, server.code):
                 assert secret not in app.text
@@ -381,6 +398,70 @@ async def check_screen(app: Program, server: Server) -> None:
     app.send("stop")
     assert (await app.phase("ready", 30))["screen"] is None
     print("screen offer, pause, resume and stop passed")
+
+
+async def check_control(app: Program, server: Server) -> None:
+    """A bot uses another program: one action at a time, and with several in a row (the fast lane)."""
+    app.send("start", folders=[], screen=True, control=True)
+    state = await app.phase("sharing", 60)
+    assert state["screen"]["control"] and state["screen"]["escStops"]
+    # It prints what its field holds when someone presses OK.
+    sample = await asyncio.create_subprocess_exec(
+        "zenity", "--entry", "--title=Sample", "--text=Name", stdout=asyncio.subprocess.PIPE
+    )
+    # The person works in this one. A bot stops when they go to the window that it uses.
+    person = await asyncio.create_subprocess_exec("zenity", "--info", "--title=Person")
+    front = ["xdotool", "search", "--sync", "--name", "^Person$", "windowactivate", "--sync"]
+    window = field = tree = None
+    try:
+        async with asyncio.timeout(30):
+            while window is None:
+                listed = (await server.ask("screen_windows"))["windows"]
+                window = next((item["id"] for item in listed if item["title"] == "Sample"), None)
+            while field is None:
+                tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+                field = re.search(r"\[(\d+)\] (?:text|entry)\b", tree or "", re.I)
+        subprocess.run(front, check=True, timeout=20)
+        picture = await server.ask("screen_look", window=window)
+        assert picture["width"] > 0 and picture["height"] > 0
+
+        # The person allows the program once, when the bot first acts in it.
+        typed = asyncio.create_task(
+            server.ask("screen_type", window=window, element=field[1], text="Ada")
+        )
+        state = await app.until(lambda state: bool(state["screen"]["asking"]), 30)
+        assert not typed.done() and "zenity" in state["screen"]["asking"]["app"].lower(), state
+        app.send("answer", id=state["screen"]["asking"]["id"], choice="session")
+        assert (await typed)["done"], await typed
+
+        # The first Esc pauses the bot, and does not reach the program.
+        await app.until(lambda state: state["screen"]["inUse"])
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        await app.until(lambda state: state["screen"]["paused"])
+        assert sample.returncode is None and person.returncode is None
+        subprocess.run(front, check=True, timeout=20)
+        app.send("resume")
+        await app.until(lambda state: not state["screen"]["paused"])
+
+        steps = [
+            {"do": "type", "text": " Lovelace"},
+            {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
+        ]
+        queued = await server.ask("screen_queue", window=window, steps=steps)
+        assert queued["ran"] == 2 and queued["stop"] == "done", queued
+        printed = await asyncio.wait_for(sample.stdout.read(), 10)
+        assert printed.decode().strip() == "Ada Lovelace", printed
+    except BaseException:
+        print("The window of the sample program:", tree)
+        raise
+    finally:
+        for program in (sample, person):
+            if program.returncode is None:
+                program.kill()
+            await program.wait()
+    app.send("stop")
+    await app.phase("ready", 30)
+    print("looking, typing, clicking, several actions in a row and Esc passed")
 
 
 class FakeHost:
