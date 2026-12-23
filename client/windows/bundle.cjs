@@ -8,6 +8,7 @@ const host = join(__dirname, 'node_modules')
 const replacements = [
     [join(__dirname, 'View.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]View[/\\]View\.windows\.js$/],
     [join(__dirname, 'Text.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Text[/\\]Text\.windows\.js$/],
+    [join(__dirname, 'ScrollView.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]ScrollView[/\\]ScrollView\.windows\.js$/],
 ]
 
 // Shared source sits outside this package. Its bare imports must still load this

@@ -98,10 +98,11 @@ Check each one when the package is updated, and remove it when the release no lo
 | `View.js` | `transformOrigin` is ignored, so a transform turns and scales around the top left corner of its view. |
 | `Text.js`, put in place by `bundle.cjs` | Text keeps its old line breaks when only its width changes. |
 | `Text.js` | The background, underline or strikethrough of a part of a text is drawn only when the part has another color. |
+| `ScrollView.js`, put in place by `bundle.cjs` | A list that scrolls during a click takes the press away from the button, also in a dialog in front of it. |
 | `ringRoom` in `client/src/ui.tsx` | A scrolling list cuts off the right side of the focus ring. |
 | `droverWindow` in `client/index.windows.js` | The size of the window is read once and never again. |
 | `client/src/TextField.windows.tsx` | A text change from the app is ignored after the field loses focus. On ARM64 a single line starts at the middle of its field. |
-| `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. Without a title bar, its window is taller than its content. Nothing in it has the focus, and a removed control keeps it, so it hears no key. |
+| `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. Without a title bar, its window is taller than its content. Nothing in it has the focus, and a removed control keeps it, so it hears no key. Unless it sits in a corner of its own, a click in it ends when the mouse moves. |
 | `client/src/Pressable.windows.tsx` | Assistive software can press only controls that handle its events. |
 | `Icon` in `client/src/ui.tsx` | An image keeps its first tint. |
 | `Face`, `LiveAvatar.windows.tsx` and `LiveSandboxScreen.tsx` in `client/src` | An image keeps the size of its first picture. |
