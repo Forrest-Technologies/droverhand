@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
-import { fillStyle } from '../src/windowsFill.ts'
+import { fillStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
@@ -45,6 +45,14 @@ test('a view with content gets its background as a layer inside its border', () 
         position: 'absolute', left: 0, top: 0, right: 0, bottom: 0,
         backgroundColor: 'red', borderRadius: 10, borderTopLeftRadius: 0,
     })
+})
+
+test('a transform on Windows turns around the same point as on the other platforms', () => {
+    const transform = [{ rotate: '90deg' }]
+    assert.deepEqual(turnStyle({ transform }).transformOrigin, ['100%', '100%', 0])
+    assert.deepEqual(turnStyle({ transform, transformOrigin: 'bottom center' }).transformOrigin, ['100%', '150%', 0])
+    const plain = { padding: 4 }
+    assert.equal(turnStyle(plain), plain)
 })
 
 test('each native module the entry point asks for exists in the Windows host', () => {

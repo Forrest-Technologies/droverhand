@@ -31,6 +31,10 @@ export function BrandMark({ size = layout.mark }: { size?: number }) {
     return <Image accessible={false} source={source} style={{ width: size, height: size }} />
 }
 
+/** Windows cuts a focus ring at the edge of a scrolling list, so a list that fills its panel gets room on the right. */
+export const ringRoom = Platform.OS === 'windows'
+    ? { list: { marginRight: -layout.small }, content: { paddingRight: layout.small } } : undefined
+
 export const s = StyleSheet.create({
     fill: { flex: 1, minWidth: 0 },
     row: { flexDirection: 'row', alignItems: 'center', gap: layout.gap },

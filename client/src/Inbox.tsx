@@ -2,7 +2,7 @@ import { focusControl, Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Keyboard, Platform, View } from 'react-native'
 import { failure, type Bot, type Thread, type Request } from './client'
-import { Button, Face, Icon, Input, Problem, Row, T, s } from './ui'
+import { Button, Face, Icon, Input, Problem, Row, T, ringRoom, s } from './ui'
 import { activityTime, chatSections, inbox, type Results, type Hit, type Cursor } from './chatIndex'
 import Runs from './Runs'
 import { crewTree } from './crewTree'
@@ -184,6 +184,8 @@ export default function Inbox({ heading, preview, role, bots, threads, current, 
                         />
                     </View>
                     <FlatList
+                        style={ringRoom?.list}
+                        contentContainerStyle={ringRoom?.content}
                         data={result.hits}
                         key={result.hits[0]?.messageId}
                         keyExtractor={(h) => h.messageId}
@@ -228,10 +230,11 @@ export default function Inbox({ heading, preview, role, bots, threads, current, 
                 </>
             ) : (
                 <FlatList
+                    style={ringRoom?.list}
                     data={rows}
                     keyExtractor={(v) => v.id}
                     keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{ gap: 3, paddingBottom: 8 }}
+                    contentContainerStyle={{ gap: 3, paddingBottom: 8, ...ringRoom?.content }}
                     renderItem={({ item: r }) => {
                         const active = !!current && current.id === r.thread?.id
                         const secondary = r.detailText

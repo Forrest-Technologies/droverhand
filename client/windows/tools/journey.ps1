@@ -156,7 +156,7 @@ try {
     }
 
     Set-Width 420
-    Find 'Refresh*' 'Button' | Out-Null
+    Find 'Reload your computers' 'Button' | Out-Null
     Save-Picture '06-narrow'
     Set-Width 1180
     Press 'Settings' 'Button'

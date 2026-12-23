@@ -35,7 +35,7 @@ import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
-import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
+import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
@@ -1096,8 +1096,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
                                 <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
-                                    borderTopWidth: layout.line, borderColor: c.line }}
-                                    contentContainerStyle={{ paddingVertical: layout.gap }} keyboardShouldPersistTaps="handled">
+                                    borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
+                                    contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
                                     {compact ? nav : nav.slice(1, -1)}
                                 </ScrollView>
                                 {!compact && <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,

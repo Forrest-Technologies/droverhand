@@ -86,6 +86,9 @@ Check each one when the package is updated, and remove it when the release no lo
 | Where | Problem in 0.85.4 |
 | --- | --- |
 | `View.js`, put in place by `bundle.cjs` | A first child that arrives after its parent's background is drawn behind it. Fixed upstream, not yet released. |
+| `View.js` | A transform turns and scales around the top left corner of its view. |
+| `Text.js`, put in place by `bundle.cjs` | Text keeps its old line breaks when only its width changes. |
+| `ringRoom` in `client/src/ui.tsx` | A scrolling list cuts off the right side of the focus ring. |
 | `droverWindow` in `client/index.windows.js` | The size of the window is read once and never again. |
 | `client/src/TextField.windows.tsx` | A text change from the app is ignored after the field loses focus. On ARM64 a single line starts at the middle of its field. |
 | `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. |

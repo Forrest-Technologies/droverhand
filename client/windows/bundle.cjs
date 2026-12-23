@@ -5,8 +5,10 @@ const { runBuild } = require('metro')
 
 const client = resolve(__dirname, '..')
 const host = join(__dirname, 'node_modules')
-const layeredView = join(__dirname, 'View.js')
-const originalView = /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]View[/\\]View\.windows\.js$/
+const replacements = [
+    [join(__dirname, 'View.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]View[/\\]View\.windows\.js$/],
+    [join(__dirname, 'Text.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Text[/\\]Text\.windows\.js$/],
+]
 
 // Shared source sits outside this package. Its bare imports must still load this
 // package's React and React Native, never the newer pair in client/node_modules.
@@ -16,8 +18,8 @@ function resolveRequest(context, name, platform) {
     const target = name.replace(/^react-native(?=\/|$)/, 'react-native-windows')
     const origin = bare && shared ? { ...context, originModulePath: join(__dirname, 'index.js') } : context
     const found = context.resolveRequest(origin, target, platform)
-    const view = found.type === 'sourceFile' && originalView.test(found.filePath) && context.originModulePath !== layeredView
-    return view ? { type: 'sourceFile', filePath: layeredView } : found
+    const [filePath] = replacements.find(([, original]) => found.type === 'sourceFile' && original.test(found.filePath)) ?? []
+    return filePath && context.originModulePath !== filePath ? { type: 'sourceFile', filePath } : found
 }
 
 function checkLicenses(map) {
@@ -59,7 +61,9 @@ async function bundle(out) {
         sourceMap: true,
         sourceMapUrl: 'internal.map',
     })
-    if (!JSON.parse(map).sources.includes(layeredView)) throw new Error('View.js did not replace the original view')
+    for (const [filePath] of replacements) {
+        if (!JSON.parse(map).sources.includes(filePath)) throw new Error(filePath + ' did not replace the original')
+    }
     const packages = checkLicenses(map)
     mkdirSync(dirname(out), { recursive: true })
     writeFileSync(out, code.split('\n//# sourceMappingURL=internal.map')[0])
