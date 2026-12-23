@@ -292,6 +292,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pydantic" },
     { name = "pypdf" },
+    { name = "pyyaml" },
     { name = "regex" },
     { name = "uvicorn" },
     { name = "websockets" },
@@ -314,6 +315,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "types-pyyaml" },
     { name = "types-regex" },
 ]
 
@@ -331,6 +333,7 @@ requires-dist = [
     { name = "pylibsrtp", marker = "extra == 'media'", specifier = "==1.1.0" },
     { name = "pyopenssl", marker = "extra == 'media'", specifier = "==26.5.1" },
     { name = "pypdf", specifier = "==7.4.1" },
+    { name = "pyyaml", specifier = ">=6,<7" },
     { name = "regex" },
     { name = "uvicorn", specifier = ">=0.38,<1" },
     { name = "websockets", specifier = "==17.4" },
@@ -347,6 +350,7 @@ dev = [
     { name = "pytest", specifier = ">=9,<10" },
     { name = "pytest-asyncio", specifier = ">=1.2,<2" },
     { name = "ruff", specifier = ">=0.14,<1" },
+    { name = "types-pyyaml", specifier = ">=6" },
     { name = "types-regex", specifier = ">=2026.12.10.20261216" },
 ]
 
@@ -885,6 +889,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/e7/b4198ec92a1126496adac10adad7b7dbfdd89177adc8d836d0c920113676/starlette-1.11.0.tar.gz", hash = "sha256:ca68fc7a0d5d20a43b12f006f184b6a4d92f4b02dbf0c5a473b17ab3535758fa", size = 2750348, upload-time = "2026-12-18T15:14:34.332Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/7c/92b0be7eacda6dc3203ae60091364d0ef3413cf7741c9ce039e3c413f142/starlette-1.11.0-py3-none-any.whl", hash = "sha256:8cb07cbf96149c297a2fd9221b9c1e37e4d1e5a2878945ce86f8bf97ef5b1c5b", size = 81078, upload-time = "2026-12-18T15:14:32.927Z" },
+]
+
+[[package]]
+name = "types-pyyaml"
+version = "6.0.12.20261220"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a8/15/2448ba21f33c8a1b1eef7fdc2626dee3064bf46c0d285def28b110db4b8e/types_pyyaml-6.0.12.20261220.tar.gz", hash = "sha256:3b04312cb013424b07765f8ab386cd26b5e2b7f22026afe2ea74e3992726067e", size = 19436, upload-time = "2026-12-20T07:17:30.204Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/36/78/3c3a46c49bddee9391e86f327088e5a052f188d47f92b5e1b91a7f82ab3f/types_pyyaml-6.0.12.20261220-py3-none-any.whl", hash = "sha256:d64bf06d1c034cfbf3c9abebefdb3df3432511e21703a2225322b1d7f973feee", size = 21498, upload-time = "2026-12-20T07:17:29.359Z" },
 ]
 
 [[package]]

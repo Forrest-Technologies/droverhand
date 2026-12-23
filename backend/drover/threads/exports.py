@@ -18,6 +18,7 @@ from drover.data import DatabasePool
 from drover.http import Problem
 from drover.redaction import redact
 from drover.spaces import require_space
+from drover.threads.parts import direct_text
 from drover.threads.service import Threads
 
 _OUTCOMES = {
@@ -47,6 +48,7 @@ SELECT id,
        (SELECT COALESCE(jsonb_agg(
            CASE item.p->>'type'
              WHEN 'text' THEN jsonb_build_object('type', 'text', 'text', item.p->'text')
+             WHEN 'skill_reference' THEN jsonb_build_object('type', 'skill_reference', 'name', item.p->'name')
              WHEN 'quote' THEN jsonb_build_object('type', 'quote', 'author_label', item.p->'author_label', 'excerpt', item.p->'excerpt')
              WHEN 'image' THEN jsonb_build_object('type', 'image', 'name', item.p->'name', 'media_type', item.p->'media_type', 'size', item.p->'size')
              WHEN 'file' THEN jsonb_build_object('type', 'file', 'name', item.p->'name', 'media_type', item.p->'media_type', 'size', item.p->'size')
@@ -54,7 +56,7 @@ SELECT id,
            END
            ORDER BY item.ord), '[]'::jsonb)
         FROM jsonb_array_elements(parts) WITH ORDINALITY AS item(p, ord)
-        WHERE item.p->>'type' IN ('text', 'quote', 'image', 'file', 'tool_call'))::text AS parts_json
+        WHERE item.p->>'type' IN ('text', 'skill_reference', 'quote', 'image', 'file', 'tool_call'))::text AS parts_json
 FROM messages
 WHERE thread_id = $1
   AND position IS NOT NULL
@@ -74,6 +76,7 @@ SELECT id,
        (SELECT COALESCE(jsonb_agg(
            CASE item.p->>'type'
              WHEN 'text' THEN jsonb_build_object('type', 'text', 'text', item.p->'text')
+             WHEN 'skill_reference' THEN jsonb_build_object('type', 'skill_reference', 'name', item.p->'name')
              WHEN 'quote' THEN jsonb_build_object('type', 'quote', 'author_label', item.p->'author_label', 'excerpt', item.p->'excerpt')
              WHEN 'image' THEN jsonb_build_object('type', 'image', 'name', item.p->'name', 'media_type', item.p->'media_type', 'size', item.p->'size')
              WHEN 'file' THEN jsonb_build_object('type', 'file', 'name', item.p->'name', 'media_type', item.p->'media_type', 'size', item.p->'size')
@@ -81,7 +84,7 @@ SELECT id,
            END
            ORDER BY item.ord), '[]'::jsonb)
         FROM jsonb_array_elements(parts) WITH ORDINALITY AS item(p, ord)
-        WHERE item.p->>'type' IN ('text', 'quote', 'image', 'file', 'tool_call'))::text AS parts_json
+        WHERE item.p->>'type' IN ('text', 'skill_reference', 'quote', 'image', 'file', 'tool_call'))::text AS parts_json
 FROM messages
 WHERE thread_id = $1
   AND position IS NULL
@@ -151,8 +154,14 @@ async def _messages(service: Threads, thread: UUID) -> AsyncIterator[dict[str, A
                     else {}
                 )
             for row, parts in parsed:
-                text = "\n\n".join(
-                    p["text"] for p in parts if p["type"] == "text" and (p["text"] or "").strip()
+                text = (
+                    direct_text(parts)
+                    if row["role"] == "user"
+                    else "\n\n".join(
+                        p["text"]
+                        for p in parts
+                        if p["type"] == "text" and (p["text"] or "").strip()
+                    )
                 )
                 attachments = []
                 tools = []

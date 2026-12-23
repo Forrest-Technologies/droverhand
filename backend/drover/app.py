@@ -61,6 +61,7 @@ from drover.sandboxes.terminal_routes import sandbox_terminal_routes
 from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
+from drover.skills.routes import skill_routes
 from drover.spaces import space_routes
 from drover.status import CHANNEL, SchedulerStatus, status_routes
 from drover.threads.activity import activity_routes
@@ -290,6 +291,7 @@ def create_app(
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider))
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
+    app.include_router(skill_routes(auth, pool, policy))
     app.include_router(activity_routes(auth, pool, policy))
     app.include_router(git_routes(auth, pool, vault, policy))
     if vault is not None and voice is not None and realtime is not None:

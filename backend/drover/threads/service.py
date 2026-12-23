@@ -167,6 +167,7 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
             "file",
             "bot_mention",
             "thread_reference",
+            "skill_reference",
             "call_body",
             "answer",
             "handoff",
@@ -190,6 +191,7 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                 "handoff",
                 "botMention",
                 "threadReference",
+                "skillReference",
             )
         )
         part.update(kind=kind, isError=item.get("is_error", False))
@@ -246,6 +248,8 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                 "title": item["title"],
                 "cut": item.get("cut", False),
             }
+        elif kind == "skill_reference":
+            part["skillReference"] = {"skillId": item["skill_id"], "name": item["name"]}
         elif kind == "answer":
             part["answer"] = {
                 "toolCallId": item["tool_call_id"],

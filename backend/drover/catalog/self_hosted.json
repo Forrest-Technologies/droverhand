@@ -170,6 +170,24 @@
       "enforcedBy": "RuleService, when a bot rule is saved"
     },
     {
+      "rule": "MaxSkillCharacters",
+      "setting": "20000",
+      "isEnforced": true,
+      "enforcedBy": "Saving a skill, on its whole SKILL.md"
+    },
+    {
+      "rule": "MaxSkillsPerBot",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Switching a skill on for a bot"
+    },
+    {
+      "rule": "MaxSkillsPerSpace",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Adding a skill"
+    },
+    {
       "rule": "LoosestApprovalLevel",
       "setting": "NeverAsk",
       "isEnforced": true,

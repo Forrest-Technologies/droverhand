@@ -1623,6 +1623,50 @@
         ],
         "type": "object"
       },
+      "BotSkill": {
+        "description": "A skill that is on for a bot.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "type": "object"
+      },
+      "BotSkills": {
+        "description": "The skills that are on for a bot, by name. maxSkills is how many it may have, null when there is no limit.",
+        "properties": {
+          "maxSkills": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/BotSkill"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills",
+          "maxSkills"
+        ],
+        "type": "object"
+      },
       "BotSummary": {
         "description": "A bot as lists and the chat screen show it. Guid? BotSummary.ParentBotId places it in the space's tree: null for a\nbot at the top. Guid? BotSummary.MadeByBotId is the bot that made it with a crew tool, or null when a person made it.",
         "properties": {
@@ -4709,7 +4753,7 @@
         "type": "object"
       },
       "MessagePartResponse": {
-        "description": "One part of a message. string MessagePartResponse.Kind names it (text, reasoning, source, tool_call, tool_result, handoff,\nbot_mention, thread_reference, image, file, answer, quote) and says which of the other members are set. A source part is\na source the reply cites: string? MessagePartResponse.Url is its web address and string? MessagePartResponse.Text its title, when it has one.\nBoth came from outside Drover and are untrusted text. string? MessagePartResponse.Arguments and string? MessagePartResponse.Result are JSON\ntext, already redacted: a tool defines their shape, so the contract carries them as written. A thread reference\ncarries no excerpt: that text reaches the model as quoted reference data and is not shown to other readers.",
+        "description": "One part of a message. string MessagePartResponse.Kind names it (text, reasoning, source, tool_call, tool_result, handoff,\nbot_mention, thread_reference, skill_reference, image, file, answer, quote) and says which of the other members are set. A source part is\na source the reply cites: string? MessagePartResponse.Url is its web address and string? MessagePartResponse.Text its title, when it has one.\nBoth came from outside Drover and are untrusted text. string? MessagePartResponse.Arguments and string? MessagePartResponse.Result are JSON\ntext, already redacted: a tool defines their shape, so the contract carries them as written. A thread reference\ncarries no excerpt: that text reaches the model as quoted reference data and is not shown to other readers.",
         "properties": {
           "answer": {
             "oneOf": [
@@ -4806,6 +4850,17 @@
               "string"
             ]
           },
+          "skillReference": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SkillReferencePartResponse",
+                "description": "A skill the person chose with `@` in their message."
+              }
+            ]
+          },
           "text": {
             "type": [
               "null",
@@ -4850,7 +4905,7 @@
         "type": "object"
       },
       "MessageReferenceRequest": {
-        "description": "A bot or conversation a person chose in the composer. int MessageReferenceRequest.Start and int MessageReferenceRequest.Length locate the chip\nin the text; the server checks the span, resolves Guid MessageReferenceRequest.Id in the sender's space, and never trusts a name\nor excerpt from the client.",
+        "description": "A bot, conversation or skill a person chose in the composer. int MessageReferenceRequest.Start and int MessageReferenceRequest.Length locate the chip\nin the text; the server checks the span, resolves Guid MessageReferenceRequest.Id in the sender's space, and never trusts a name\nor excerpt from the client.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -8470,6 +8525,26 @@
         ],
         "type": "object"
       },
+      "SaveSkillRequest": {
+        "description": "What a person writes. The server builds the SKILL.md from it, and an edit keeps every other frontmatter value.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "steps"
+        ],
+        "type": "object"
+      },
       "ScheduleAcceptingCallsBody": {
         "properties": {
           "acceptingCalls": {
@@ -9341,6 +9416,122 @@
         "required": [
           "available",
           "connected"
+        ],
+        "type": "object"
+      },
+      "SkillDetail": {
+        "description": "One skill. document is the whole stored SKILL.md; name, description and steps are read from it. botIds are the bots that have it on.",
+        "properties": {
+          "botIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "steps",
+          "document",
+          "botIds",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "SkillLibrary": {
+        "description": "The space's skills, by name. maxCharacters bounds a skill's whole SKILL.md and maxSkills how many the space may have; each is null when there is no limit.",
+        "properties": {
+          "maxCharacters": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxSkills": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills",
+          "maxCharacters",
+          "maxSkills"
+        ],
+        "type": "object"
+      },
+      "SkillReferencePartResponse": {
+        "description": "A skill reference's skill and the name it had when the message was sent. Its steps stay on the server.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "skillId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skillId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SkillSummary": {
+        "description": "One skill of the space and how many bots have it.",
+        "properties": {
+          "botCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "botCount"
         ],
         "type": "object"
       },
@@ -11389,7 +11580,7 @@
   },
   "info": {
     "title": "Drover.Server | v1",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "openapi": "3.2.0",
   "paths": {
@@ -15677,6 +15868,93 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/bots/{botId}/skills": {
+      "get": {
+        "operationId": "ListBotSkills",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSkills"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "The skills that are on for a bot.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/skills/{skillId}": {
+      "delete": {
+        "operationId": "DisableBotSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Switches a skill off for a bot. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "EnableBotSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Switches a skill on for a bot. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/bots/{botId}/space-rules/{ruleId}": {
       "put": {
         "operationId": "SetSpaceRuleForBot",
@@ -18985,6 +19263,209 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/skills": {
+      "get": {
+        "operationId": "ListSkills",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillLibrary"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The space's skills, with how many bots have each.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "CreateSkill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSkillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "summary": "Adds a skill. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/{skillId}": {
+      "delete": {
+        "operationId": "RemoveSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Removes a skill from the space and from every bot that has it. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      },
+      "get": {
+        "operationId": "GetSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "One skill with its SKILL.md.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "UpdateSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSkillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "summary": "Changes a skill's name, description and steps. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/{skillId}/download": {
+      "get": {
+        "operationId": "DownloadSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "The skill as a zip archive that holds a folder with its name and its SKILL.md.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/status": {
       "get": {
         "operationId": "GetSpaceStatus",
@@ -21577,6 +22058,9 @@
     },
     {
       "name": "SimliEndpoints"
+    },
+    {
+      "name": "SkillEndpoints"
     },
     {
       "name": "SpaceEndpoints"

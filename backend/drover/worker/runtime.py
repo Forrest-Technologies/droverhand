@@ -84,6 +84,7 @@ from drover.worker.shaping import (
     result_loader,
     unlisted_tools,
 )
+from drover.worker.skills import skill_loader, skill_words
 from drover.worker.steering import Steering
 from drover.worker.summaries import ConversationSummarizer
 from drover.worker.tools import Governor
@@ -332,7 +333,10 @@ class Runtime:
                 b.status='active' AS bot_active,m.user_id IS NOT NULL AS visible,
                 c.id IS NOT NULL AS connected,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
-                (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
+                (SELECT text FROM user_output_styles WHERE user_id=$3) AS style,
+                (SELECT json_agg(json_build_object('name',s.name,'description',s.description)
+                   ORDER BY s.name) FROM bot_skills e JOIN skills s ON s.id=e.skill_id
+                 WHERE e.bot_id=b.id)::text AS skills
                 FROM threads t
                 LEFT JOIN bots b ON b.id=t.bot_id
                 LEFT JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
@@ -433,6 +437,7 @@ class Runtime:
         prompt.extend(
             [
                 row["instructions"],
+                skill_words(row["skills"]),
                 routine_words or "",
                 memory,
                 row["project_instructions"] or "",
@@ -444,6 +449,9 @@ class Runtime:
         if is_review(run["trigger"], row["thread_origin"]):
             # DailyReview.Instructions replaces everything else the run would be told.
             prompt = [routine_words or ""]
+        has_skills = row["skills"] is not None and not is_review(
+            run["trigger"], row["thread_origin"]
+        )
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         loaded = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         # The turn reads history as it was before this pass's mentions ran, with each mention's quoted
@@ -584,6 +592,7 @@ class Runtime:
             estimated=claim.calls.estimated,
             model=str(row["chosen_model"]),
             read_result=result_loader(self.pool, claim),
+            load_skill=skill_loader(self.pool, claim) if has_skills else None,
             too_long=lambda message: Refused("context_too_long", message),
             refusals=(ProviderTooLong,),
             secrets=secrets,
