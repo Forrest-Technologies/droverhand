@@ -563,6 +563,12 @@
       "shows": "Wave 57 Chromium sample covers the terminal and live screen with simulated streams at 360 and 1280 px in light and dark. A separate loopback WebSocket test receives a PNG and takes control through sandboxLiveScreen. A loopback terminal test covers signed-in input and resizing. No live sandbox, provider or device.",
       "source": "client/browser/sandboxLive.mjs",
       "date": "2026-12-21"
+    },
+    "react-skills": {
+      "level": "sample",
+      "shows": "Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, and the @ list in the composer at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/skills.mjs",
+      "date": "2026-12-22"
     }
   },
   "decisions": {
@@ -3144,6 +3150,63 @@
       "evidence": [
         "audit-sample"
       ]
+    },
+    {
+      "id": "bots.skills",
+      "title": "Write skills and give them to bots",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "missing",
+        "wave4": "missing"
+      },
+      "tested": "sample",
+      "operations": [
+        "ListSkills",
+        "GetSkill",
+        "CreateSkill",
+        "UpdateSkill",
+        "RemoveSkill",
+        "DownloadSkill",
+        "ListBotSkills",
+        "EnableBotSkill",
+        "DisableBotSkill"
+      ],
+      "actions": [
+        "skills",
+        "skill",
+        "botSkills",
+        "createSkill",
+        "updateSkill",
+        "removeSkill",
+        "switchSkill",
+        "downloadSkill"
+      ],
+      "sources": [
+        "client/src/SkillScreens.tsx",
+        "client/src/BotSkills.tsx",
+        "client/src/ComposerSkills.tsx",
+        "client/src/skillHandlers.ts"
+      ],
+      "tests": [
+        "client/tests/skills.test.mjs",
+        "client/tests/bot-skills.test.mjs",
+        "client/tests/composer-references.test.mjs",
+        "backend/tests/test_skills_postgres.py",
+        "backend/tests/test_skill_runs_postgres.py",
+        "backend/tests/test_skill_references_postgres.py"
+      ],
+      "evidence": [
+        "react-skills"
+      ],
+      "issues": [
+        {
+          "number": 153,
+          "role": "tracks"
+        }
+      ],
+      "gap": "Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.",
+      "package": "bot-extras"
     },
     {
       "id": "bots.memory-settings",

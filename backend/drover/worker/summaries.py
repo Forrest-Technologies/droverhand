@@ -469,6 +469,8 @@ def _lines(message: SummaryMessage) -> list[str]:
             said.append(cast("str", part["text"]))
         elif kind == "bot_mention":
             said.append("@" + str(part.get("bot_name") or ""))
+        elif kind == "skill_reference":
+            said.append("@" + str(part.get("name") or ""))
         elif kind == "handoff":
             output.append(f"{speaker}: {_escape(reference_text(part))}")
         elif kind == "thread_reference":

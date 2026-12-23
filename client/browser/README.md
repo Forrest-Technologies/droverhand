@@ -87,6 +87,7 @@ What the live Chromium smoke checks:
 7. With the viewport reduced to 360 × 375 px and to 360 × 240 px for a sign-in retry, the focused field and action stay visible. The check tests the button center before clicking can scroll it into view. It also checks the sample chat title for clipping.
 8. Settings → Notifications reports that mobile push is unavailable on this host. Escape returns focus to the Notifications row.
 9. [Workspace settings](workspaceSettings.mjs) covers extension theme preview, scoped storage and removal, policy and health permissions, and space fallback edits, retries and conflicts. It uses pointer and keyboard input in both color schemes at both widths.
+10. [Skills](skills.mjs) covers the library and its loading, empty, failed and member states, writing, refusing, downloading and removing a skill, the switches in the bot editor and their limit, and the `@` list in the composer by keyboard and touch, in both color schemes at both widths. Run `node client/browser/skills.mjs` alone after the static build, and set `DROVER_SKILL_SHOTS` to a directory to save the screens.
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 

@@ -5,7 +5,8 @@ export const tabs = ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'S
 export type Tab = typeof tabs[number]
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
-    Git: '/connections/git', Phone: '/connections/phone', Extensions: '/connections/extensions',
+    Git: '/connections/git', Phone: '/connections/phone', Skills: '/connections/skills',
+    Extensions: '/connections/extensions',
 } as const
 export type ConnectionTab = keyof typeof connections
 const settings = {

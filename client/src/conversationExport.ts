@@ -1,5 +1,5 @@
-// Bounded conversation export. The JSON session helper cannot carry a Markdown
-// file, so this uses the same authorize and bounded fetch ports as attachments.
+// Bounded conversation export and other files the server builds. The JSON session helper
+// cannot carry a Markdown file or an archive, so this uses the same authorize and bounded fetch ports as attachments.
 // Screens receive a receipt, never the conversation text.
 
 import type { AttachmentFetchResponse, AttachmentGateway } from './attachmentHandlers.ts'
@@ -23,7 +23,38 @@ export async function exportConversation(
 ): Promise<string | null> {
     const threadId = threadIdOf(args)
     const format = formatOf(args)
-    if (!files?.save) throw new Error('This device cannot save the conversation.')
+    return saveDownload(gateway, files, {
+        path: `threads/${encodeURIComponent(threadId)}/export?format=${encodeURIComponent(format)}`,
+        limit: conversationExportLimit,
+        cannotSave: 'This device cannot save the conversation.',
+        missing: 'That conversation is not available.',
+        tooLarge: 'The conversation is too large to save.',
+        unreadable: 'The server’s conversation file could not be read.',
+        accepts: (type) => acceptedType(format, type),
+        contentType: fallbackType(format),
+        fallbackName: format === 'json' ? 'conversation.json' : 'conversation.md',
+    })
+}
+
+/** One file the server builds for this space, saved on the device. */
+export type Download = {
+    path: string
+    limit: number
+    cannotSave: string
+    missing: string
+    tooLarge: string
+    unreadable: string
+    accepts: (type: string) => boolean
+    contentType: string
+    fallbackName: string
+}
+
+export async function saveDownload(
+    gateway: AttachmentGateway,
+    files: HostFileOperations | undefined,
+    file: Download,
+): Promise<string> {
+    if (!files?.save) throw new Error(file.cannotSave)
     const scope = openScope(gateway)
     const timeoutMs = gateway.timeoutMs ?? 100_000
     const controller = new AbortController()
@@ -34,32 +65,28 @@ export async function exportConversation(
         const response = await send(
             gateway,
             scope,
-            `/api/spaces/${encodeURIComponent(scope.spaceId)}/threads/${encodeURIComponent(threadId)}/export?format=${encodeURIComponent(format)}`,
+            `/api/spaces/${encodeURIComponent(scope.spaceId)}/${file.path}`,
             controller.signal,
         )
-        if (response.status === 404) throw new ApiError(404, 'That conversation is not available.')
+        if (response.status === 404) throw new ApiError(404, file.missing)
         if (!response.ok) throw await refused(response)
         const declared = contentLength(response.headers.get('content-length'))
-        if (declared !== null && declared > conversationExportLimit) {
-            throw new ApiError(413, 'The conversation is too large to save.')
-        }
+        if (declared !== null && declared > file.limit) throw new ApiError(413, file.tooLarge)
         const type = mediaType(response.headers.get('content-type') ?? '')
-        if (!acceptedType(format, type)) throw new Error('The server’s conversation file could not be read.')
+        if (!file.accepts(type)) throw new Error(file.unreadable)
         let bytes: Uint8Array
         try {
-            bytes = await response.bytes(conversationExportLimit, controller.signal)
+            bytes = await response.bytes(file.limit, controller.signal)
         } catch (error) {
             if (error instanceof Error && /larger than the limit/.test(error.message)) {
-                throw new ApiError(413, 'The conversation is too large to save.')
+                throw new ApiError(413, file.tooLarge)
             }
             throw error
         }
-        if (bytes.byteLength > conversationExportLimit) {
-            throw new ApiError(413, 'The conversation is too large to save.')
-        }
+        if (bytes.byteLength > file.limit) throw new ApiError(413, file.tooLarge)
         ensure(gateway, scope)
-        const name = safeName(fileNameOf(response.headers.get('content-disposition')), format)
-        await files.save({ name, contentType: type || fallbackType(format), bytes })
+        const name = safeName(fileNameOf(response.headers.get('content-disposition')), file.fallbackName)
+        await files.save({ name, contentType: type || file.contentType, bytes })
         ensure(gateway, scope)
         return `Saved ${name}.`
     } catch (error) {
@@ -188,8 +215,7 @@ function fileNameOf(value: string | null): string | null {
     return raw
 }
 
-function safeName(name: string | null, format: 'markdown' | 'json'): string {
-    const fallback = format === 'json' ? 'conversation.json' : 'conversation.md'
+function safeName(name: string | null, fallback: string): string {
     if (!name) return fallback
     const base = name.replace(/\\/g, '/').split('/').pop() ?? ''
     const cleaned = base.replace(/[^\w.\- ()]/g, '').trim()

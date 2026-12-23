@@ -185,6 +185,9 @@ test('every bot-configuration endpoint in contracts/openapi/v1.json is covered b
         '/api/spaces/{spaceId}/bots/{botId}/files',
         '/api/spaces/{spaceId}/bots/{botId}/main-thread',
         '/api/spaces/{spaceId}/bots/{botId}/side-chats',
+        // Skills arrived after this dated audit. The migration register records them as bots.skills.
+        '/api/spaces/{spaceId}/bots/{botId}/skills',
+        '/api/spaces/{spaceId}/bots/{botId}/skills/{skillId}',
         '/api/spaces/{spaceId}/bots/{botId}/threads',
     ])
 

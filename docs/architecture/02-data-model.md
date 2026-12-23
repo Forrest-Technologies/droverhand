@@ -119,16 +119,24 @@ Notes:
 - Removing a bot deletes the sandbox shares it gave and was given.
 - Model and memory numbers are bounded for every model, known to the catalog or not, and `reasoning_effort` is one short word: each change is copied into the append-only audit log.
 
-### Skills, reserved shape
+### Skills
 
-Not created in Phase 0. The model leaves room for them without redesign:
+A skill is a how-to a person writes once and gives to any bot ([ADR 0062](../adr/0062-a-skill-is-a-skill-md-file.md)). The code is in `backend/drover/skills/`.
 
-| Table | Key columns |
-| --- | --- |
-| `skills` | `id`, `name`, `description`, `instructions`, `source`, `trust`, `content_file_id null`, `content_hash` |
-| `bot_skills` | `bot_id`, `skill_id`, `enabled`, `position` |
+| Table | Class | Key columns |
+| --- | --- | --- |
+| `skills` | Space-owned | `id`, `name`, `description`, `document`, `content_hash`, `source`, `trust`, `created_at`, `updated_at`. Unique on `(space_id, name)` |
+| `bot_skills` | Space-owned | `bot_id`, `skill_id`. A row means the skill is on for that bot |
 
-A bot's instructions are assembled by the engine from an ordered list of instruction sources: the bot's own text first, then each enabled skill's description, with the skill body loaded on demand. Phase 0 has one source. A skill's scripts run only in the bot's sandbox, and a skill never carries grants: it can use only the tools the bot already holds. `trust` is always `untrusted` for imported content, which means its text is presented to the model as reference material, never as system instructions.
+- `document` is the whole standard `SKILL.md`: YAML frontmatter, then the steps as Markdown. `name` and `description` are copies taken from it on every save, for listing and lookup, and are never edited on their own. `content_hash` is its SHA-256.
+- A save takes a name, a description and steps. An edit replaces those three in the file and keeps every other frontmatter value, such as `license` or `metadata`. YAML comments are not kept. Anchors and aliases are refused, so a small file cannot expand into a large one.
+- A name is 1 to 64 characters of `a-z`, `0-9` and single hyphens, with none at either end, and a description is 1 to 1,024 characters. Both rules are the standard's.
+- `allowed-tools` in a file grants nothing and is never read. A skill can use only the tools its bot already holds.
+- `source` is `person` and `trust` is `trusted` for every row, and check constraints hold that. Imported skills and skills a bot proposes are issues [1298](https://github.com/Forrest-Technologies/droverhand/issues/1298) and [166](https://github.com/Forrest-Technologies/droverhand/issues/166); their text must not reach the system instructions.
+- Every member reads and downloads skills. Only owners and admins add, change or remove one, or switch one on or off for a bot. The download is `{name}.zip` holding `{name}/SKILL.md`, because the standard wants the folder named after the skill.
+- Removing a skill removes its `bot_skills` rows. Duplicating a bot copies them. A message that named the skill keeps the text it was sent with ([03-run-lifecycle.md](03-run-lifecycle.md#skills)).
+- Each change writes one `audit_log` row in the same transaction: `skill.created`, `skill.updated` and `skill.removed` with target `skill` and the name, description and `content_hash`, never the steps; `skill.enabled` and `skill.disabled` for a bot's switch.
+- `MaxSkillCharacters`, `MaxSkillsPerBot` and `MaxSkillsPerSpace` bound them ([16-deployment-policies.md](16-deployment-policies.md)). A space's settings `max_skill_characters`, `max_skills_per_bot` and `max_skills_per_space` may lower each, never raise it.
 
 ## Tools and connections
 

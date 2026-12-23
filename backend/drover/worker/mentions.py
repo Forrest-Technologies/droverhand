@@ -25,7 +25,7 @@ from drover.limits import _lower
 from drover.policy import Policy
 from drover.redaction import redact
 from drover.threads.handoff import append_note, dotnet_json, dotnet_json_string, reference_text
-from drover.threads.parts import _reading
+from drover.threads.parts import _reading, direct_text
 from drover.worker.delivery import append_in_place
 from drover.worker.ledger import Claim, append
 from drover.worker.tools import preview
@@ -72,20 +72,6 @@ def refusal_text(bot_name: str, reason: str) -> str:
     )
 
 
-def direct_text(parts: list[dict[str, Any]]) -> str:
-    """What the person wrote, with each mention and reference in their own words (ReadDirectText)."""
-    said: list[str] = []
-    for part in parts:
-        kind = part.get("type")
-        if kind == "text":
-            said.append(str(part.get("text", "")))
-        elif kind == "bot_mention":
-            said.append(f"@{part.get('bot_name', '')}")
-        elif kind == "thread_reference":
-            said.append(f"@#{part.get('title', '')}")
-    return "".join(said).strip()
-
-
 def _task_parts(parts: list[dict[str, Any]], secrets: Sequence[str]) -> list[dict[str, Any]]:
     task: list[dict[str, Any]] = []
     for part in parts:
@@ -94,6 +80,9 @@ def _task_parts(parts: list[dict[str, Any]], secrets: Sequence[str]) -> list[dic
             task.append({"type": "text", "text": redact(str(part.get("text", "")), secrets)})
         elif kind == "bot_mention":
             task.append({"type": "text", "text": f"@{part.get('bot_name', '')}"})
+        elif kind == "skill_reference":
+            # Only the name: the other bot loads the skill if it has it.
+            task.append({"type": "text", "text": f"@{part.get('name', '')}"})
         elif kind == "thread_reference":
             task.append(
                 part

@@ -624,6 +624,19 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Client actions: `rules`, `ruleOptions`, `createRule`, `updateRule`, `removeRule`, `enableRule`, `readRuleSentence`, `tryRules`, `setSpaceRuleForBot`
 - Bot settings: `rules.bot_rules_crud`, `rules.sentence_and_trial`, `rules.space_rule_bot_toggle`, `rules.suggest_rules`
 
+### bots.skills
+
+**Write skills and give them to bots.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
+
+- Gap: Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.
+- Work package: [bot-extras](work-packages.md#bot-extras)
+- Evidence, 2026-12-22: Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, and the @ list in the composer at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/skills.mjs](../../client/browser/skills.mjs)
+- Tests: [client/tests/skills.test.mjs](../../client/tests/skills.test.mjs), [client/tests/bot-skills.test.mjs](../../client/tests/bot-skills.test.mjs), [client/tests/composer-references.test.mjs](../../client/tests/composer-references.test.mjs), [backend/tests/test_skills_postgres.py](../../backend/tests/test_skills_postgres.py), [backend/tests/test_skill_runs_postgres.py](../../backend/tests/test_skill_runs_postgres.py), [backend/tests/test_skill_references_postgres.py](../../backend/tests/test_skill_references_postgres.py)
+- Current source: [client/src/SkillScreens.tsx](../../client/src/SkillScreens.tsx), [client/src/BotSkills.tsx](../../client/src/BotSkills.tsx), [client/src/ComposerSkills.tsx](../../client/src/ComposerSkills.tsx), [client/src/skillHandlers.ts](../../client/src/skillHandlers.ts)
+- Server operations: `ListSkills`, `GetSkill`, `CreateSkill`, `UpdateSkill`, `RemoveSkill`, `DownloadSkill`, `ListBotSkills`, `EnableBotSkill`, `DisableBotSkill`
+- Client actions: `skills`, `skill`, `botSkills`, `createSkill`, `updateSkill`, `removeSkill`, `switchSkill`, `downloadSkill`
+- Tracking issues: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153)
+
 ### bots.memory-settings
 
 **Memory, compaction and note limits.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.

@@ -348,7 +348,9 @@ A `needs_review` grant counts as `ask` until an admin accepts the change or the 
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 
-`tools_find` and `tools_use`, the lookup tools a run with many tools is given ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)), are the one exception to "every tool is a catalog row". They take no grant of their own because they widen nothing: they reach only the tools in the run's own list, which was built from effective grants, and a call made through `tools_use` is the real tool's call by the time the gate sees it.
+`tools_find` and `tools_use`, the lookup tools a run with many tools is given ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)), are an exception to "every tool is a catalog row". They take no grant of their own because they widen nothing: they reach only the tools in the run's own list, which was built from effective grants, and a call made through `tools_use` is the real tool's call by the time the gate sees it.
+
+`skill_load` passes the gate the same way ([03-run-lifecycle.md](03-run-lifecycle.md#skills)). It reads only the skills a person switched on for the run's own bot, checked against `bot_skills` at each call inside a `TenantScope`, and it calls nothing. Switching the skill on is the permission. `tools_find`, `tools_use`, `tool_result_read` and `skill_load` are recognized by identity, not by name, so a tool server's tool called `skill_load` still needs its grant.
 
 ### Approval levels
 

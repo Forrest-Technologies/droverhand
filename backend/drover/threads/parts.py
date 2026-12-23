@@ -2,6 +2,7 @@
 
 import json
 import unicodedata
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -11,6 +12,8 @@ from pydantic import BaseModel, StrictInt
 from drover.accounts.preferences import units
 from drover.data import TenantWork
 from drover.http import Problem
+
+_SKILL_NAMED = regex.compile(r"(?<![\w-])@([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
 
 
 class Reference(BaseModel):
@@ -37,6 +40,59 @@ def excerpt(text: str) -> str:
             break
         end = match.end()
     return flat[:end] + "…"
+
+
+def direct_text(parts: list[dict[str, Any]]) -> str:
+    """What the person wrote, with each mention and reference in their own words (ReadDirectText)."""
+    said: list[str] = []
+    for part in parts:
+        kind = part.get("type")
+        if kind == "text":
+            said.append(str(part.get("text", "")))
+        elif kind == "bot_mention":
+            said.append(f"@{part.get('bot_name', '')}")
+        elif kind == "skill_reference":
+            said.append(f"@{part.get('name', '')}")
+        elif kind == "thread_reference":
+            said.append(f"@#{part.get('title', '')}")
+    return "".join(said).strip()
+
+
+def written_text(parts: list[dict[str, Any]]) -> str:
+    """The words a person edits: the text parts, with each skill as the @name they chose."""
+    return "".join(
+        f"@{p['name']}" if p["type"] == "skill_reference" else p["text"]
+        for p in parts
+        if p["type"] in {"text", "skill_reference"}
+    )
+
+
+def rewritten(parts: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """The parts of a message with new words. A skill the message already names stays named where
+    its @name still stands, and is let go where it does not. No other name is looked for."""
+    skills: dict[str, list[dict[str, Any]]] = {}
+    kept: list[dict[str, Any]] = []
+    index = None
+    for part in parts:
+        if part["type"] in {"text", "skill_reference"}:
+            index = len(kept) if index is None else index
+            if part["type"] == "skill_reference":
+                skills.setdefault(part["name"], []).append(part)
+        else:
+            kept.append(part)
+    said: list[dict[str, Any]] = []
+    cursor = 0
+    for match in _SKILL_NAMED.finditer(text) if skills else ():
+        if not skills.get(match[1]):
+            continue
+        if match.start() > cursor:
+            said.append({"type": "text", "text": text[cursor : match.start()]})
+        said.append(skills[match[1]].pop(0))
+        cursor = match.end()
+    if text[cursor:].strip() or (text[cursor:] and said):
+        said.append({"type": "text", "text": text[cursor:]})
+    index = index or 0
+    return [*kept[:index], *said, *kept[index:]]
 
 
 def _escape(text: str) -> str:
@@ -78,15 +134,36 @@ def _reading(rows: list[asyncpg.Record]) -> tuple[str, str | None, bool]:
     return "\n".join(reversed(lines)), cutoff, cut
 
 
-async def _reference(work: TenantWork, ref: Reference) -> dict[str, object]:
+async def _skill(work: TenantWork, bot: UUID, skill: UUID) -> dict[str, object]:
+    """The skill as it is now, kept with the message. A skill that is not on for this bot and one
+    of another space get the same answer."""
+    row = await work.connection.fetchrow(
+        """SELECT s.name,s.document FROM skills s JOIN bot_skills e ON e.skill_id=s.id
+           WHERE s.id=$1 AND e.bot_id=$2""",
+        skill,
+        bot,
+    )
+    if row is None:
+        raise Problem(400, "This bot does not have that skill.")
+    return {
+        "type": "skill_reference",
+        "skill_id": str(skill),
+        "name": row["name"],
+        "document": row["document"],
+    }
+
+
+async def _reference(work: TenantWork, bot: UUID, ref: Reference) -> dict[str, object]:
     db = work.connection
+    if ref.kind == "skill":
+        return await _skill(work, bot, ref.id)
     if ref.kind == "bot":
         name = await db.fetchval("SELECT name FROM bots WHERE id=$1 AND status='active'", ref.id)
         if not name:
             raise Problem(400, "You cannot mention a bot you cannot message.")
         return {"type": "bot_mention", "bot_id": str(ref.id), "bot_name": name}
     if ref.kind != "conversation":
-        raise Problem(400, "A reference is a bot or a conversation.")
+        raise Problem(400, "A reference is a bot, a conversation or a skill.")
     title = await db.fetchval(
         """SELECT coalesce(nullif(trim(t.title),''),b.name,'A conversation')
        FROM threads t LEFT JOIN bots b ON t.bot_id=b.id WHERE t.id=$1""",
@@ -157,6 +234,7 @@ async def assemble(
     parts = [] if not quote else [await _quote(work, thread, quote)]
     encoded = text.encode("utf-16-le")
     cursor = 0
+    skills: dict[UUID, dict[str, object]] = {}
     for ref in sorted(refs, key=lambda r: r.start):
         start = ref.start * 2
         end = start + ref.length * 2
@@ -170,7 +248,14 @@ async def assemble(
             encoded[start:end].decode("utf-16-le")
         except UnicodeError as exc:
             raise Problem(400, "A reference does not match the message text.") from exc
-        parts.append(await _reference(work, ref))
+        if ref.kind == "skill" and ref.id in skills:
+            # The steps are kept once, however often the message names the skill.
+            parts.append(skills[ref.id])
+        else:
+            part = await _reference(work, thread["bot_id"], ref)
+            parts.append(part)
+            if ref.kind == "skill":
+                skills[ref.id] = {k: v for k, v in part.items() if k != "document"}
         cursor = end
     if cursor < len(encoded):
         parts.append({"type": "text", "text": encoded[cursor:].decode("utf-16-le")})
@@ -192,7 +277,7 @@ async def assemble(
         for file in files:
             r = by_id[file]
             image = r["content_type"].startswith("image/")
-            part: dict[str, object] = {
+            part = {
                 "type": "image" if image else "file",
                 "name": r["name"],
                 "file_id": str(file),

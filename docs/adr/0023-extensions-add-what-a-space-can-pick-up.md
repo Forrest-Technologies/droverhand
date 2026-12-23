@@ -55,7 +55,7 @@ something a person does to a bot, lived on another screen from the bot.
   without its bot, which became an ordinary bot of the space when it was imported.
 - **Skills are not a kind yet.** DroverHand has no skills: no table, no source for the agent framework, no way to give
   one to a bot. A file with a `skill` part is refused by name until issue 153 builds them, and that issue adds the
-  kind.
+  kind. *Amended by [ADR 0062](0062-a-skill-is-a-skill-md-file.md): skills exist now, and issue 1298 adds the kind.*
 - Not built with this decision: turning an extension off without removing it, and updating one in place.
 
 ## Reopen when

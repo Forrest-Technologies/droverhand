@@ -21,13 +21,13 @@ class TypegenTests(unittest.TestCase):
     def test_v1_dialect_inspection_counts_and_constructs(self):
         stats = inspect_dialect(self.baseline)
         self.assertEqual("3.2.0", stats["openapi"])
-        self.assertEqual(246, stats["path_count"])
-        self.assertEqual(296, stats["operation_count"])
-        self.assertEqual(324, stats["schema_count"])
+        self.assertEqual(251, stats["path_count"])
+        self.assertEqual(305, stats["operation_count"])
+        self.assertEqual(331, stats["schema_count"])
         self.assertGreater(stats["type_arrays"], 500)
         self.assertGreater(stats["numeric_string_unions"], 100)
-        self.assertEqual(69, stats["nullable_oneof_refs"])
-        self.assertEqual(7, stats["ref_siblings"])
+        self.assertEqual(70, stats["nullable_oneof_refs"])
+        self.assertEqual(8, stats["ref_siblings"])
         self.assertEqual(1, stats["empty_schemas"])
 
     def test_rejects_unverified_openapi_32_exclusive_keywords(self):
@@ -85,14 +85,14 @@ class TypegenTests(unittest.TestCase):
 
     def test_audit_gaps_matches_known_v1_schema_gaps(self):
         gaps = audit_gaps(self.baseline)
-        self.assertEqual(238, len(gaps["unlisted_path_parameters"]["spaceId"]))
-        self.assertEqual(8, len(gaps["unlisted_path_parameters"]["botId"]))
+        self.assertEqual(247, len(gaps["unlisted_path_parameters"]["spaceId"]))
+        self.assertEqual(11, len(gaps["unlisted_path_parameters"]["botId"]))
         self.assertEqual(["JsonElement"], gaps["empty_component_schemas"])
         self.assertFalse(gaps["has_security_schemes"])
         self.assertEqual(0, gaps["enum_count"])
 
         no_schema_ops = {op_id for _, _, op_id in gaps["responses_200_without_schema"]}
-        self.assertEqual(22, len(gaps["responses_200_without_schema"]))
+        self.assertEqual(23, len(gaps["responses_200_without_schema"]))
         for expected_op in ("WatchRun", "WatchSignals", "CallBot", "StartNativeSession", "RefreshNativeSession"):
             self.assertIn(expected_op, no_schema_ops)
 

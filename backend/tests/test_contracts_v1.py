@@ -49,7 +49,7 @@ def _app_no_db() -> FastAPI:
 def test_every_v1_openapi_operation_is_registered_on_the_python_server() -> None:
     spec = json.loads(OPENAPI_V1.read_bytes())
     assert spec["openapi"] == "3.2.0"
-    assert spec["info"]["version"] == "1.1.0"
+    assert spec["info"]["version"] == "1.2.0"
 
     contract_ops = {
         (method.upper(), _shape(path))

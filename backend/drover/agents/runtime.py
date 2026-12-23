@@ -74,12 +74,17 @@ from drover.agents.lookup import (
     READ_DESCRIPTION,
     READ_RESULT_NAME,
     READ_SCHEMA,
+    SKILL_DESCRIPTION,
+    SKILL_LOAD_NAME,
+    SKILL_SCHEMA,
     USE_DESCRIPTION,
     USE_NAME,
     USE_SCHEMA,
     VIA,
     LoadResult,
+    LoadSkill,
     ToolLookup,
+    load_skill,
     read_result,
 )
 from drover.agents.sessions import SessionKey, SessionStore
@@ -178,6 +183,8 @@ class RunRequest:
     reasoning_effort: str | None = None
     # Reads a stored result of this run's own tools for tool_result_read.
     read_result: LoadResult | None = None
+    # Reads a skill of this run's bot for skill_load. None when the bot has no skill on.
+    load_skill: LoadSkill | None = None
     too_long: Callable[[str], Exception] | None = None
     # What the provider raises when it says the request is too long; retried once, shorter.
     refusals: tuple[type[BaseException], ...] = ()
@@ -291,7 +298,7 @@ def lookup_tools(
         load is not None
         and request.fit is not None
         and request.fit.spill_characters > 0
-        and request.tools
+        and (request.tools or request.load_skill is not None)
     ):
         reader = load
 
@@ -299,6 +306,13 @@ def lookup_tools(
             return await read_result(arguments, reader)
 
         meta.append(_meta(READ_RESULT_NAME, READ_DESCRIPTION, READ_SCHEMA, read))
+    if request.load_skill is not None:
+        skills = request.load_skill
+
+        async def load_one(arguments: Mapping[str, JsonValue]) -> ToolOutcome:
+            return await load_skill(arguments, skills)
+
+        meta.append(_meta(SKILL_LOAD_NAME, SKILL_DESCRIPTION, SKILL_SCHEMA, load_one))
     return lookup, meta
 
 
