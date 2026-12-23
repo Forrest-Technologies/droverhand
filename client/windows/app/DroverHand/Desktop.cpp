@@ -63,7 +63,8 @@ private:
 winrt::handle MakeJob() {
     winrt::handle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // Only apps that a bot opened for the person ask to leave. A command cannot: its own job refuses.
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         throw std::runtime_error(kUnavailable);
     }
@@ -90,8 +91,11 @@ void DesktopHelper::Forget(const void *owner) {
         if (owner_ != owner) return;
         receive_ = nullptr;
     }
+    End();
+}
+
+void DesktopHelper::End() {
     const std::lock_guard lock(gate_);
-    // The program stops sharing and ends when its input closes.
     input_.close();
 }
 
@@ -112,7 +116,7 @@ void DesktopHelper::Open() {
     startup.StartupInfo.hStdOutput = output.write.get();
     startup.lpAttributeList = attributes.List();
     PROCESS_INFORMATION started{};
-    // Suspended until it is in the job, so nothing it starts can escape the job.
+    // Suspended until it is in the job, so what it starts begins there too.
     const DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
     if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, flags, nullptr, program.parent_path().c_str(), &startup.StartupInfo, &started)) {
         throw std::runtime_error(kUnavailable);

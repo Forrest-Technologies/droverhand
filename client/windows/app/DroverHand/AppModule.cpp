@@ -128,8 +128,8 @@ struct AppModule {
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
     REACT_METHOD(Notify, L"notify")
-    void Notify(std::string title, std::string body) noexcept {
-        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body)] { Host::Shared().Notify(title, body); });
+    void Notify(std::string title, std::string body, bool urgent) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent] { Host::Shared().Notify(title, body, urgent); });
     }
 
     REACT_METHOD(Status, L"secureStatus")

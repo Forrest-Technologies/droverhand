@@ -34,8 +34,8 @@ public:
 
     int Zoom() const { return zoom_; }
     void SetLightTheme(bool light);
-    /** Shows a Windows notification, unless the person is already looking at the app. */
-    void Notify(const std::wstring &title, const std::wstring &body);
+    /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);

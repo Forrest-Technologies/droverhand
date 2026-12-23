@@ -21,7 +21,9 @@ export function Pressable(props: Props) {
                 onAccessibilityTap: press,
                 accessibilityActions: offered,
                 onAccessibilityAction: (event: AccessibilityActionEvent) => {
-                    if (offered.some(({ name }) => name === event.nativeEvent.actionName)) press()
+                    const name = event.nativeEvent.actionName
+                    if (name === 'expand' && state?.expanded || name === 'collapse' && !state?.expanded) return
+                    if (offered.some((action) => action.name === name)) press()
                 },
             })}
         />

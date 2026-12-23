@@ -22,6 +22,17 @@ struct HostPackage : winrt::implements<HostPackage, rn::IReactPackageProvider> {
     void CreatePackage(rn::IReactPackageBuilder const &builder) noexcept { AddAttributedModules(builder, true); }
 };
 
+/** Ends sharing when the interface fails, because its controls are gone. */
+struct Failure : winrt::implements<Failure, rn::IRedBoxHandler> {
+    void ShowNewError(rn::IRedBoxErrorInfo const &, rn::RedBoxErrorType type) {
+        if (type != rn::RedBoxErrorType::JavaScriptSoft) drover::DesktopHelper::Shared().End();
+    }
+    // Without this, errors in a released app are not reported here.
+    bool IsDevSupportEnabled() { return true; }
+    void UpdateError(rn::IRedBoxErrorInfo const &) {}
+    void DismissRedBox() {}
+};
+
 std::wstring LogFile() {
     std::wstring path(MAX_PATH, L'\0');
     path.resize(GetEnvironmentVariableW(L"DROVER_LOG", path.data(), MAX_PATH));
@@ -35,6 +46,7 @@ void Configure(rn::ReactInstanceSettings const &settings) {
     settings.UseFastRefresh(false);
     settings.UseDirectDebugger(false);
     settings.UseDeveloperSupport(false);
+    settings.RedBoxHandler(winrt::make<Failure>());
     // Off unless a developer names a file. Error text can hold conversation content.
     if (const auto path = std::make_shared<std::wstring>(LogFile()); !path->empty()) {
         settings.NativeLogger([path](rn::LogLevel level, winrt::hstring const &message) {

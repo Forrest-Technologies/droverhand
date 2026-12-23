@@ -49,7 +49,7 @@ Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is 
 
 ## Desktop control
 
-Open **Computers** and choose **Pair this computer**. For each session, turn on the screen, then the mouse and keyboard, and add folders. A bar above every screen shows what a bot is doing, asks before a bot clicks or types in an app, and pauses or stops the session. A dialog covers it, but Esc pauses the screen from any app. A bot with screen access can see everything on the screen, and a bot with a folder can run commands with your Windows rights. Stopping a session that shared folders also ends the programs its commands started. The icon beside the clock says when bots can use the computer.
+Open **Computers** and choose **Pair this computer**. For each session, turn on the screen, then the mouse and keyboard, and add folders. A bar above every screen shows what a bot is doing, asks before a bot clicks or types in an app, and pauses or stops the session. A dialog covers it, but Esc pauses the screen from any app. A bot with screen access can see everything on the screen and use apps you allow in the background. **Mouse and keyboard** also lets it bring those apps to the front and take over. A bot with a folder can run commands with your Windows rights. Stopping a session that shared folders also ends the programs its commands started. The icon beside the clock says when bots can use the computer.
 
 `DroverHandDesktop.exe` does the work. It runs the same connector and screen host as the command line connector, and speaks one JSON object on each line over standard input and output:
 

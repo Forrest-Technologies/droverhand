@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from typing import Final
 
 OutputCallback = Callable[[str, str], Awaitable[None]]
+# Receives the process id of a command as soon as it starts. An OSError stops the command.
+StartedCallback = Callable[[int], None]
 
 _SECRET_NAME_PARTS: Final = (
     "TOKEN",
@@ -65,6 +67,7 @@ async def run_command(
     folder: str,
     timeout_seconds: float | None,
     output: OutputCallback,
+    started: StartedCallback | None = None,
 ) -> ProcessResult:
     if sys.platform == "win32":
         return await _run(
@@ -77,8 +80,9 @@ async def run_command(
             folder,
             timeout_seconds,
             output,
+            started,
         )
-    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output)
+    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output, started)
 
 
 async def run(
@@ -98,6 +102,7 @@ async def _run(
     folder: str,
     timeout_seconds: float | None,
     output: OutputCallback,
+    started: StartedCallback | None = None,
 ) -> ProcessResult:
     windows = sys.platform == "win32"
     try:
@@ -114,6 +119,13 @@ async def _run(
         )
     except OSError as error:
         raise OSError(f"{program} could not be started on this computer: {error}") from error
+
+    if started is not None:
+        try:
+            started(process.pid)
+        except OSError:
+            await _kill_tree(process)
+            raise
 
     gate = asyncio.Lock()
 

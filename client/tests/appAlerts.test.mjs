@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alertFor, sendAlert } from '../src/appAlerts.ts'
+import { alertsFor, sendAlert } from '../src/appAlerts.ts'
+
+const alertFor = (...args) => alertsFor(...args)[0]
 
 const quiet = { waitingForYou: false, hasNew: false, failed: false }
 const chat = (attention, more) => ({ id: 't1', botId: 'b1', attention: { ...quiet, ...attention }, ...more })
@@ -11,8 +13,8 @@ test('a new reply, a failure and a waiting approval each give one notice', () =>
     assert.deepEqual(alertFor(ended, [chat()], [chat({ hasNew: true })]), { bot: 'b1', kind: 'finished' })
     assert.deepEqual(alertFor(ended, [chat()], [chat({ failed: true })]), { bot: 'b1', kind: 'failed' })
     assert.deepEqual(alertFor(waiting, [chat()], [chat({ waitingForYou: true })]), { bot: 'b1', kind: 'waiting' })
-    // The open chat can already be read.
-    assert.equal(alertFor(ended, [chat()], [chat()], 't1').kind, 'finished')
+    // The open chat can already be read, so its run says how it ended.
+    assert.deepEqual(alertFor(ended, [chat({}, { activeRunId: 'r1' })], [chat()], 't1'), { bot: 'b1', kind: 'finished', run: 'r1' })
 })
 
 test('an approval comes before a finished run in one burst', () => {
@@ -36,11 +38,16 @@ test('a reconnection reports only what changed while it was away', () => {
     assert.equal(alertFor(again, [chat({ hasNew: true })], [chat({ hasNew: true })]), undefined)
 })
 
-test('a muted bot stays quiet and the notice names only the bot', async () => {
+test('muted bots and stopped runs are passed over for the next notice', async () => {
     const shown = []
-    const send = (notifies) => sendAlert(async () => ({ notifies }), (...words) => shown.push(words),
-        { bot: 'b1', kind: 'waiting' }, [{ id: 'b1', name: 'Rowan' }])
-    await send(false)
-    await send(true)
-    assert.deepEqual(shown, [['Rowan needs your approval', 'Open DroverHand to answer.']])
+    const request = async (action, args) => action === 'run' ? { status: args.run === 'done' ? 'completed' : 'cancelled' }
+        : { notifies: args.bot !== 'muted' }
+    const bots = [{ id: 'b1', name: 'Rowan' }, { id: 'b2', name: 'Wren' }]
+    const send = (...alerts) => sendAlert(request, (...words) => shown.push(words), alerts, bots)
+    await send({ bot: 'muted', kind: 'waiting' })
+    await send({ bot: 'b1', kind: 'finished', run: 'stopped' })
+    assert.deepEqual(shown, [])
+    await send({ bot: 'muted', kind: 'waiting' }, { bot: 'b1', kind: 'waiting' }, { bot: 'b2', kind: 'finished' })
+    await send({ bot: 'b2', kind: 'finished', run: 'done' })
+    assert.deepEqual(shown, [['Rowan needs your approval', 'Open DroverHand to answer.'], ['Wren finished', 'Open DroverHand to read the reply.']])
 })

@@ -38,6 +38,7 @@ export type DesktopHostPorts = {
     pickFolder(): Promise<string | null>
     /** Receives each state line, an empty line when the helper ends, and `busy` when another one runs. */
     listen(receive: (line: string) => void): void
+    /** Shows a question even over a dialog of this app, which covers the sharing bar. */
     notify(title: string, body: string): void
 }
 

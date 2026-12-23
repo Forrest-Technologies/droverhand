@@ -1,6 +1,6 @@
 import { Pending } from './Feedback'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { FlatList, Keyboard, View } from 'react-native'
+import { FlatList, Keyboard, Platform, View } from 'react-native'
 import { failure, type Bot, type Thread, type Request } from './client'
 import { Button, Face, Icon, Input, Problem, Row, T, s } from './ui'
 import { activityTime, chatSections, inbox, type Results, type Hit, type Cursor } from './chatIndex'
@@ -93,6 +93,8 @@ export default function Inbox({ role, bots, threads, current, request, open, sho
                             flex: 1,
                             minWidth: 0,
                             paddingLeft: 13,
+                            // The Windows field is square and would cover the rounded edge.
+                            paddingRight: Platform.OS === 'windows' ? 13 : 0,
                             gap: 5,
                             backgroundColor: c.card,
                             borderRadius: 15,

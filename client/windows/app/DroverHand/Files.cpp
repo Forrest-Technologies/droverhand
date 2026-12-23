@@ -130,7 +130,7 @@ void SaveFile(const std::filesystem::path &target, const Bytes &data) {
     // Windows scans the file and marks that it came from another computer. It deletes a file it blocks.
     winrt::com_ptr<IAttachmentExecute> attachment;
     if (FAILED(CoCreateInstance(CLSID_AttachmentServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(attachment.put())))) {
-        std::ofstream(target.wstring() + L":Zone.Identifier") << "[ZoneTransfer]\r\nZoneId=3\r\n";
+        std::ofstream(target.wstring() + L":Zone.Identifier", std::ios::binary) << "[ZoneTransfer]\r\nZoneId=3\r\n";
         return;
     }
     attachment->SetClientGuid(kAttachmentClient);

@@ -320,10 +320,11 @@ void Host::SetLightTheme(bool light) {
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void Host::Notify(const std::wstring &title, const std::wstring &body) {
-    DWORD front = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &front);
-    if (front != GetCurrentProcessId()) ShowIcon(NIF_INFO, title, body);
+void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent) {
+    const HWND front = GetForegroundWindow();
+    DWORD process = 0;
+    GetWindowThreadProcessId(front, &process);
+    if (urgent ? front != window_ : process != GetCurrentProcessId()) ShowIcon(NIF_INFO, title, body);
 }
 
 void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {

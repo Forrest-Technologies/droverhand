@@ -44,7 +44,7 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
-import { alertFor, appAlerts, sendAlert } from './appAlerts'
+import { alertsFor, appAlerts, sendAlert } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -653,9 +653,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             .then((list) => {
                 if (number !== readNumber.current || revision !== serial.current) return
                 setRecent(list)
-                const alert = alerts && alertFor(unalerted.current, recent, list, thread?.id)
+                const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
                 unalerted.current = []
-                if (alert) void sendAlert(request, alerts, alert, bots)
+                if (alerts && news.length) void sendAlert(request, alerts, news, bots)
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)

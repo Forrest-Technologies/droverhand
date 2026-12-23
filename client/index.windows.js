@@ -27,15 +27,15 @@ const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
-const notify = (title, body) => windowsModule('Drover').notify(title, body)
-bindAppAlerts(notify)
+const notify = (urgent) => (title, body) => windowsModule('Drover').notify(title, body, urgent)
+bindAppAlerts(notify(false))
 const helper = windowsModule('DroverDesktop')
 bindDesktopSharing({
     open: () => helper.open(),
     send: (command) => helper.send(command),
     pickFolder: () => windowsModule('DroverFiles').pickFolder(),
     listen: (receive) => events.addListener('droverDesktop', receive),
-    notify,
+    notify: notify(true),
 })
 const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({

@@ -6,13 +6,14 @@ import {
     Image,
     StyleSheet,
     Text,
-    TextInput,
+    type TextInput,
     View,
     type TextInputProps,
     type ViewStyle,
     type StyleProp,
 } from 'react-native'
 import { Pressable } from './Pressable'
+import { TextField } from './TextField'
 import CharacterArt from './CharacterArt'
 import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'
@@ -135,11 +136,14 @@ export function Icon({
     const disabled = React.useContext(Disabled)
     const c = useTheme()
     size ??= c.desktop?.icon ?? 23
+    const tint = disabled ? c.sub : color
     return (
         <Image
+            // Windows never redraws an image whose tint changes, so a new tint is a new image.
+            key={Platform.OS === 'windows' ? tint : undefined}
             accessible={false}
             source={{ uri: glyphs[name] }}
-            style={{ width: size, height: size, tintColor: disabled ? c.sub : color }}
+            style={{ width: size, height: size, tintColor: tint }}
         />
     )
 }
@@ -224,7 +228,7 @@ export function Input({
 }: TextInputProps & { label: string; ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
     const c = useTheme()
     return (
-        <TextInput
+        <TextField
             accessibilityLabel={label}
             placeholder={label}
             placeholderTextColor={c.sub}
@@ -452,18 +456,20 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
 export function SettingSwitch(props: React.ComponentProps<typeof Switch>) {
     const c = useTheme()
     // The web Switch limits its input to the height of the thumb, even with hitSlop.
-    if (Platform.OS === 'web') {
-        // Pressable handles Enter, but only binds Space for the button role.
+    // The Windows Switch loses its track while disabled.
+    if (Platform.OS === 'web' || Platform.OS === 'windows') {
         return (
             <Pressable
-                onKeyDown={(event) => {
+                // On the web, Pressable handles Enter, but only binds Space for the button role.
+                onKeyDown={Platform.OS === 'web' ? (event) => {
                     if (event.nativeEvent.key !== ' ' || props.disabled) return
                     event.preventDefault()
                     if (!event.nativeEvent.repeat) props.onValueChange?.(!props.value)
-                }}
+                } : undefined}
                 accessibilityRole="switch"
                 accessibilityLabel={props.accessibilityLabel}
                 aria-checked={!!props.value}
+                accessibilityState={{ checked: !!props.value, disabled: !!props.disabled }}
                 disabled={props.disabled}
                 onPress={() => props.onValueChange?.(!props.value)}
                 style={[s.center, { width: 48, height: 48 }]}

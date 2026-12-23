@@ -22,6 +22,8 @@ public:
     void Open();
     /** Writes one command line. */
     void Send(const std::string &line);
+    /** Tells the program to stop sharing and end, without waiting for it. */
+    void End();
     /** Asks the program to stop sharing and end, and ends it when it does not. */
     void Close();
 

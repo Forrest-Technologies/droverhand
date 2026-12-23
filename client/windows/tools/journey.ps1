@@ -121,10 +121,16 @@ try {
     Find '*northern trail is closed*' | Out-Null
     Enter 'Message*' 'A message from the Windows app'
     Save-Picture '04-composer'
+    # A mouse click moves focus out of the message first.
+    (Find 'Message*' 'Edit').SetFocus()
+    (Find 'Send' 'Button').SetFocus()
     Press 'Send' 'Button'
     Wait-Server 'message A message from the Windows app'
     Wait-Server 'reply streamed'
     Find '*over one open connection*' | Out-Null
+    Wait-For 'the message field to empty' {
+        !(Find 'Message*' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value.Trim()
+    } | Out-Null
     Save-Picture '05-reply'
 
     foreach ($tab in 'Projects', 'Crew', 'Connections', 'Settings', 'Computers') {
@@ -143,7 +149,7 @@ try {
     Find 'Start sharing' 'Button' | Out-Null
     Save-Picture '07-paired'
     if ($Screen) {
-        Press 'Screen'
+        Press 'Screen' 'Button'
         Press 'Start sharing' 'Button'
         # The first session downloads the pinned driver.
         Wait-Server 'shared screen \d+x\d+' 120

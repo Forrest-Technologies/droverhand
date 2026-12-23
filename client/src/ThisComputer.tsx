@@ -123,7 +123,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     } else if (phase === 'sharing') {
         body = (
             <View style={{ gap: 4 }}>
-                {!!state.screen && <T>{state.screen.control ? 'Sharing the screen, mouse and keyboard.' : 'Sharing the screen without the mouse and keyboard.'}</T>}
+                {!!state.screen && <T>{state.screen.control ? 'Sharing the screen, mouse and keyboard.' : 'Sharing the screen. Bots can use apps you allow in the background.'}</T>}
                 {!!state.folders.length && <T>Sharing files and commands in:</T>}
                 {state.folders.map((path) => <T key={path} kind="mono" one select>{path}</T>)}
             </View>
@@ -158,12 +158,12 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     } else {
         body = (
             <>
-                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen." value={screen}
+                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background." value={screen}
                     onValueChange={(value) => {
                         setScreen(value)
                         if (!value) setControl(false)
                     }} />
-                <Choice title="Mouse and keyboard" detail="Bots can click and type in the apps you allow."
+                <Choice title="Mouse and keyboard" detail="Bots can also bring apps you allow to the front and take over the mouse and keyboard."
                     value={control} disabled={!screen} onValueChange={setControl} />
                 <View style={{ gap: 4 }}>
                     <T>Folders</T>
