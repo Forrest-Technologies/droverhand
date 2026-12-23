@@ -191,6 +191,9 @@ try {
     await page.touchscreen.tap(235, 29);
     assert.equal((await handoff).userEntered, true);
     assert.equal(JSON.stringify(await run({ action: "console" })).includes("person-only-secret"), false);
+    await assert.rejects(run({ action: "handoff", find: "No such field" }), /No matching sensitive field/u);
+    await page.evaluate(() => console.log("nobody was asked"));
+    assert.match(JSON.stringify(await run({ action: "console" })), /nobody was asked/u);
     await page.evaluate(() => {
         const region = document.createElement("section");
         region.append("x".repeat(9_000));
@@ -221,8 +224,22 @@ try {
         && document.activeElement?.type === "password");
     await page.touchscreen.tap(330, 29);
     await stopped;
-    assert.equal(await page.evaluate(() => window[Symbol.for("droverhand.console")] === undefined), true);
     await page.locator("#drover-browser-control").waitFor({ state: "detached" });
+    // Without Continue the person may still be typing.
+    await run({ action: "read" });
+    await page.locator('[type="password"]').pressSequentially("still-typing");
+    assert.deepEqual((await run({ action: "console" })).entries, []);
+    // Asking for another field that is not there does not open it.
+    await assert.rejects(run({ action: "handoff", find: "No such field" }), /No matching sensitive field/u);
+    await page.locator('[type="password"]').pressSequentially("-on");
+    assert.deepEqual((await run({ action: "console" })).entries, []);
+    const again = run({ action: "handoff", find: "Protected value" });
+    await page.waitForFunction(() => document.activeElement?.type === "password");
+    await page.locator("#drover-browser-control").waitFor({ state: "attached" });
+    await page.touchscreen.tap(235, 29);
+    assert.equal((await again).userEntered, true);
+    await page.evaluate(() => console.log("open again"));
+    assert.deepEqual((await run({ action: "console" })).entries.map(entry => entry.text), ["open again"]);
     await page.evaluate(() => {
         document.body.replaceChildren();
         setTimeout(() => { document.body.innerHTML = "<button>Late content</button>"; }, 250);
@@ -230,6 +247,17 @@ try {
     const late = await run({ action: "read" });
     assert.equal(late.elements[0].name, "Late content");
     assert.doesNotMatch(late.text, /Stop|controls this tab/u);
+    // The button is out of view, so reaching it scrolls the page. That is not the page's answer.
+    await page.evaluate(() => {
+        document.body.innerHTML = '<div style="height:3000px">Far</div><button>Load totals</button><p></p>';
+        document.querySelector("button").onclick = () => setTimeout(() => {
+            document.querySelector("p").textContent = "Totals are ready";
+        }, 150);
+    });
+    const far = (await run({ action: "read" })).elements.find(element => element.name === "Load totals");
+    const totals = await run({ action: "click", element: far.ref, read: true });
+    assert.equal(totals.done, true);
+    assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");
 } finally {

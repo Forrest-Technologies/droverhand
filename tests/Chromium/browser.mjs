@@ -164,6 +164,59 @@ try {
     assert.equal(await pilotPage.getByRole("textbox", { name: "Message" }).inputValue(), "Queued browser work");
     assert.equal(await isActive(personGroup.tabId), true, "the pilot took focus from a person's tab");
 
+    progress("following the page a plan opens, and an address an app changes by itself");
+    const planned = (await fixture.run(browserJob("open", { url: `${site.origin}/plan`, read: true }))).result;
+    assert.match(planned.page.tree, /^\[e\d+\] link "Orders"/mu);
+    const plan = async (...steps) => (await fixture.run(browserJob("pilot", { tab: planned.tab, steps }))).result;
+    const crossed = await plan({ do: "click", on: '"Orders"' }, { do: "click", on: '"Export orders"' });
+    assert.deepEqual([crossed.ran, crossed.stop], [2, "done"], crossed.note);
+    assert.match(crossed.tree, /button "Exported"/u);
+    const stale = await plan({ do: "click", on: '"Back to plan"' }, { do: "click", x: 40, y: 40 });
+    assert.deepEqual([stale.ran, stale.stop], [1, "timeout"], stale.note);
+    assert.match(stale.tree, /link "Orders"/u);
+    const routed = await plan({ do: "click", on: '"Settings"' }, { do: "click", on: '"Save settings"' });
+    assert.deepEqual([routed.ran, routed.stop], [2, "done"], routed.note);
+    assert.match(routed.tree, /button "Saved"/u);
+
+    progress("returning the page an ordinary action led to");
+    const back = (await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/plan`, read: true }))).result;
+    assert.equal(back.page.url, `${site.origin}/plan`);
+    const orders = /^\[(e\d+)\] link "Orders"/mu.exec(back.page.tree)[1];
+    const followed = (await fixture.run(browserJob("click", { tab: planned.tab, element: orders, read: true }))).result;
+    assert.equal(followed.done, true);
+    assert.match(followed.page.tree, /button "Export orders"/u);
+    const loaded = /^\[(e\d+)\] button "Load totals"/mu.exec(followed.page.tree)[1];
+    const totals = (await fixture.run(browserJob("click", { tab: planned.tab, element: loaded, read: true }))).result;
+    assert.match(totals.page.tree, /Totals are ready/u, "the page was read before it had answered");
+    progress("using a tab again after a press that opened a page before it was let go");
+    for (const [name, request] of [["Leave now", { action: "click" }], ["Find", { action: "key", keys: ["enter"] }]]) {
+        const leaving = (await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/leave`, read: true }))).result;
+        const element = new RegExp(`^\\[(e\\d+)\\] \\w+ "${name}"`, "mu").exec(leaving.page.tree)[1];
+        if (request.keys) await fixture.run(browserJob("click", { tab: planned.tab, element }));
+        const left = await fixture.run(browserJob(request.action, { tab: planned.tab, element, ...request, read: true }));
+        assert.deepEqual([left.isError, left.result.done], [false, true], `${name}: ${left.result.error}`);
+        assert.match(left.result.page.tree, /button "Export orders"/u, name);
+        const again = await fixture.run(browserJob("read", { tab: planned.tab }));
+        assert.equal(again.isError, false, `${name}: ${again.result.error}`);
+        assert.match(again.result.text, /Export orders/u, name);
+        const marks = context.pages().find(page => page.url() === `${site.origin}/orders`).locator("#drover-browser-control");
+        assert.equal(await marks.count(), 1, `${name}: the page says more than once who controls it`);
+    }
+
+    const canvas = { tab: planned.tab, x: 200, y: 200, read: true, picture: true };
+    for (const [kind, shown] of [["plain", true], ["label", false], ["labelledby", false], ["shadow", false],
+        ["frame", false], ["foreign", false], ["object", false], ["closed", false], ["covered", false], ["modal", false],
+        ["behind", false], ["nested", false], ["component", false], ["inert", false], ["raised", false], ["clear", true], ["tiny", true], ["deep", true], ["words", true]]) {
+        await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/fields?kind=${kind}` }));
+        const point = await fixture.run(browserJob("click", canvas));
+        assert.equal(point.result.done, true, kind);
+        assert.match(point.result.page.tree, /Order form/u, kind);
+        assert.equal(typeof point.picture === "string", shown, `the picture of a page with a ${kind} field`);
+        assert.equal("picture" in point.result.page, shown, kind);
+    }
+    await fixture.run(browserJob("close", { tab: planned.tab }));
+    assert.equal(await isActive(personGroup.tabId), true, "following a page took focus from a person's tab");
+
     progress("typing without taking focus");
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
     assert.equal(await isActive(personGroup.tabId), true, "typing took focus");
@@ -317,6 +370,69 @@ try {
     const modeChange = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "mode", mode: "ask" }));
     await worker.evaluate(() => globalThis.finishResume());
     assert.equal(modeChange.ok, false, "a concurrent mode change was acknowledged while resuming");
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+
+    progress("keeping what a person typed in private out of the console after access starts again");
+    await fixture.run(browserJob("read", { tab: tabId }));
+    const secretEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
+    const entered = await controlPoint("Continue browser control after sensitive input");
+    await controlledPage.keyboard.type("kept-between-us");
+    await controlledPage.mouse.click(...entered);
+    assert.equal((await secretEntry).result.userEntered, true);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+    const replayed = await fixture.run(browserJob("console", { tab: tabId }));
+    assert.doesNotMatch(JSON.stringify(replayed.result), /kept-between-us/u);
+
+    progress("keeping the console closed after a private entry without Continue, until another page is there");
+    const pauseAndResume = async (between = async () => {}) => {
+        assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+        await between();
+        assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
+        await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+    };
+    const written = async () => JSON.stringify((await fixture.run(browserJob("console", { tab: tabId }))).result);
+    const unfinished = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" })).catch(error => error);
+    await controlPoint("Continue browser control after sensitive input");
+    await controlledPage.keyboard.type("not-yet-");
+    await pauseAndResume(() => unfinished);
+    await fixture.run(browserJob("read", { tab: tabId }));
+    await controlledPage.getByLabel("Password").pressSequentially("done");
+    assert.doesNotMatch(await written(), /typed/u);
+    await pauseAndResume(() => controlledPage.reload());
+    await fixture.run(browserJob("read", { tab: tabId }));
+    await controlledPage.evaluate(() => console.log("the page after it"));
+    assert.match(await written(), /the page after it/u);
+
+    progress("taking the mark off a page that showed a dialog when the person paused");
+    let dialog;
+    const noticed = new Promise(resolve => controlledPage.once("dialog", value => { dialog = value; resolve(); }));
+    await controlledPage.evaluate(() => { setTimeout(() => alert("Sample notice"), 0); });
+    await noticed;
+    await pauseAndResume(async () => {
+        await dialog.accept();
+        await controlledPage.waitForFunction(() => !document.getElementById("drover-browser-control"), null, { timeout: 3500 });
+    });
+
+    progress("showing a tooltip that comes late after pointing at something out of view");
+    const pointed = (await fixture.run(browserJob("open", { url: `${site.origin}/pointing`, read: true }))).result;
+    const about = /^\[(e\d+)\] button "About"/mu.exec(pointed.page.tree)[1];
+    const hint = (await fixture.run(browserJob("move", { tab: pointed.tab, element: about, read: true }))).result;
+    assert.match(hint.page.tree, /The late hint/u);
+    await fixture.run(browserJob("close", { tab: pointed.tab }));
+
+    progress("reporting a click as done when the person pauses while the page it opened loads");
+    const report = (await fixture.run(browserJob("open", { url: `${site.origin}/orders`, read: true }))).result;
+    const slow = /^\[(e\d+)\] link "Slow report"/mu.exec(report.page.tree)[1];
+    const interrupted = fixture.run(browserJob("click", { tab: report.tab, element: slow, read: true }));
+    await site.slow;
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+    const kept = await interrupted;
+    assert.equal(kept.isError, false);
+    assert.deepEqual([kept.result.done, kept.result.reason, kept.result.page], [true, "paused", undefined]);
+    assert.match(kept.result.note, /Do not repeat/u);
+    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
     await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
 
     progress("stopping control with Escape");
@@ -720,10 +836,82 @@ function connectorFixture() {
 function testSite() {
     let server;
     let origin;
+    const planPages = {
+        "/plan": `<main><a href="/orders">Orders</a> <button onclick="history.pushState({}, '', '/settings'); setTimeout(() => {
+            document.querySelector('main').innerHTML = '<button onclick=&quot;this.textContent=\\'Saved\\'&quot;>Save settings</button>'; }, 30)">Settings</button></main>`,
+        "/orders": `<main><a href="/plan">Back to plan</a> <button onclick="this.textContent='Exported'">Export orders</button>
+            <button onmouseover="this.dataset.over = 'yes'"
+                onclick="setTimeout(() => { this.nextElementSibling.textContent = 'Totals are ready'; }, 150)">Load totals</button><p></p>
+            <a href="/slow">Slow report</a></main>`,
+        "/pointing": `<main><div style="height: 3000px">Far</div><button onmouseenter="setTimeout(() => {
+            document.querySelector('p').textContent = 'The late hint'; }, 150)">About</button><p></p></main>`,
+        "/leave": `<main><button onmousedown="location.href='/orders'">Leave now</button>
+            <input aria-label="Find" onkeydown="if (event.key === 'Enter') location.href = '/orders'"></main>`,
+    };
+    const code = '<input value="sample 123">';
+    const fields = {
+        plain: `<label>Color ${code}</label>`,
+        label: `<label>Security code ${code}</label>`,
+        labelledby: `<b id="what">Card number</b><input aria-labelledby="what" value="sample 123">`,
+        shadow: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" }).innerHTML
+            = '<label>Security code ${code}</label>';</script>`,
+        frame: `<iframe srcdoc='<label>Security code ${code}</label>'></iframe>`,
+    };
+    let reached;
+    const slow = new Promise(resolve => { reached = resolve; });
     return {
         get origin() { return origin; },
+        slow,
         async listen() {
             server = http.createServer((request, response) => {
+                const address = new URL(request.url, origin);
+                if (address.pathname === "/slow") {
+                    reached();
+                    setTimeout(() => response.writeHead(200, { "content-type": "text/html" }).end("<p>Report</p>"), 3_000);
+                    return;
+                }
+                if (address.pathname === "/fields") {
+                    const kind = address.searchParams.get("kind");
+                    const foreign = `http://localhost:${server.address().port}/fields?kind=label`;
+                    const field = {
+                        ...fields,
+                        foreign: `<iframe src="${foreign}"></iframe>`,
+                        object: `<object data="${foreign}" type="text/html" width="300" height="150"></object>`,
+                        closed: `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "closed" })
+                            .innerHTML = '<iframe src="${foreign}"></iframe>';</script>`,
+                    };
+                    // A dialog takes the page behind it out of what the browser lists, but not out of the document.
+                    field.modal = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>
+                        <dialog><p>Order form</p>${field.closed}</dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    field.behind = `${fields.shadow}<dialog><p>Order form</p></dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    // An open root in a closed one, and one of a component that only shows words.
+                    const nested = inside => `<div id="host"></div><script>{ const outer = document.querySelector("#host")
+                        .attachShadow({ mode: "closed" }); outer.innerHTML = "<b></b><div></div>"; outer.querySelector("div")
+                        .attachShadow({ mode: "open" }).innerHTML = '${inside}'; }</script>`;
+                    field.nested = nested(fields.label);
+                    field.words = nested("<p>Nothing to fill in</p>");
+                    field.component = `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "open" })
+                        .innerHTML = '${fields.label}';</script>`;
+                    field.inert = `<div aria-hidden="true">${field.closed}</div>`;
+                    // A dialog is drawn apart from what it is in, so it shows here.
+                    field.raised = `<div style="opacity: 0"><dialog><p>Order form</p>${fields.frame}</dialog></div>
+                        <script>document.querySelector("dialog").showModal();</script>`;
+                    // The browser cannot send a page as deep as this as a tree.
+                    field.deep = `${"<div>".repeat(300)}${fields.plain}${"</div>".repeat(300)}`;
+                    // Frames that show nothing keep nothing back.
+                    field.clear = `<iframe style="opacity: 0" srcdoc="Nothing"></iframe>`;
+                    field.tiny = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>`;
+                    field.covered = `<iframe hidden srcdoc="Nothing"></iframe>${field.closed}`;
+                    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+                        `<!doctype html><html lang="en"><title>Fields</title><body><h1>Order form</h1>${field[kind]}</body></html>`);
+                    return;
+                }
+                const planPage = planPages[new URL(request.url, origin).pathname];
+                if (planPage) {
+                    setTimeout(() => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+                        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Plan sample</title><body>${planPage}</body></html>`), 60);
+                    return;
+                }
                 if (new URL(request.url, origin).pathname !== "/") {
                     response.writeHead(404).end();
                     return;
@@ -748,6 +936,9 @@ function testSite() {
                         const value = new FormData(event.currentTarget).get("message");
                         document.querySelector("#result").textContent = "Received " + value;
                         console.log("submitted " + value);
+                    });
+                    document.querySelector('[name="password"]').addEventListener("input", event => {
+                        console.log("typed " + event.target.value);
                     });</script></body></html>`);
             });
             await listen(server);

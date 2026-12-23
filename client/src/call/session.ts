@@ -14,6 +14,10 @@ import {
 } from './frames.ts'
 import type { CallHead, CaptureAvailability } from './ports.ts'
 
+const bytesPerMs = (limits.sampleRate * limits.bytesPerSample) / 1000
+/** Cutting less than this off the end of a finished answer is not talking over it. */
+const unheardTailMs = 150
+
 export type CallOptions = {
     spaceId: string
     threadId: string
@@ -67,6 +71,12 @@ export type CallState = {
     botWords: string
     answering: boolean
     droppingAnswer: boolean
+    /** The server sent the whole of the answer that is playing. */
+    answerSaid: boolean
+    /** How much sound that answer holds. */
+    answerBytes: number
+    /** `botWords` is a whole answer, so the next words replace it. */
+    wordsSaid: boolean
     answerStartedAt: number
     playedMs: number
     queuedBytes: number
@@ -135,6 +145,9 @@ export function createCallState(options: CallOptions): CallState {
         botWords: '',
         answering: false,
         droppingAnswer: false,
+        answerSaid: false,
+        answerBytes: 0,
+        wordsSaid: false,
         answerStartedAt: 0,
         playedMs: 0,
         queuedBytes: 0,
@@ -337,11 +350,13 @@ function applyText(state: CallState, frame: Record<string, unknown>) {
             const heardMs = Math.max(0, state.playedMs - state.answerStartedAt)
             state.toPlay = []
             state.flush = true
+            const heardAll = state.answerSaid && heardMs + unheardTailMs >= answerMs(state)
             state.queuedBytes = 0
             state.answering = false
-            state.droppingAnswer = true
+            // An answer said to its end sends no more sound: what comes next is the next answer.
+            state.droppingAnswer = !state.answerSaid
             state.phase = 'listening'
-            pushText(state, { type: messages.interrupt, heardMs })
+            if (!heardAll) pushText(state, { type: messages.interrupt, heardMs: Math.floor(heardMs) })
             return
         }
         state.phase = 'listening'
@@ -358,12 +373,15 @@ function applyText(state: CallState, frame: Record<string, unknown>) {
         if (state.droppingAnswer) return
         state.problem = null
         beginAnswer(state)
-        state.botWords += text(frame.text)
+        state.botWords = (state.wordsSaid ? '' : state.botWords) + text(frame.text)
+        state.wordsSaid = false
         state.phase = 'speaking'
         return
     }
     if (type === messages.botSaid) {
         state.droppingAnswer = false
+        state.answerSaid = true
+        state.wordsSaid = true
         const said = text(frame.text)
         if (said.length > 0) {
             state.problem = null
@@ -416,6 +434,7 @@ function receiveAudio(state: CallState, pcm: Uint8Array) {
     if (state.droppingAnswer || state.playback !== 'open' || pcm.byteLength === 0) return
     state.problem = null
     beginAnswer(state)
+    state.answerBytes += pcm.byteLength
     const copy = pcm.slice()
     const startHold = state.videoRequested && state.face === 'live' && state.queuedBytes === 0 && state.heldBytes === 0
     if (startHold || state.heldBytes > 0) holdAudio(state, copy)
@@ -477,10 +496,22 @@ function holdAudio(state: CallState, pcm: Uint8Array) {
 }
 
 function beginAnswer(state: CallState) {
-    if (state.answering) return
+    if (state.answering && !state.answerSaid) return
+    if (state.answering) {
+        // The next answer is heard once the one before it has played out.
+        state.answerStartedAt = Math.max(state.playedMs, state.answerStartedAt + answerMs(state))
+    } else {
+        state.answerStartedAt = state.playedMs
+        state.botWords = ''
+        state.wordsSaid = false
+    }
     state.answering = true
-    state.answerStartedAt = state.playedMs
-    state.botWords = ''
+    state.answerSaid = false
+    state.answerBytes = 0
+}
+
+function answerMs(state: CallState): number {
+    return state.answerBytes / bytesPerMs
 }
 
 function pushText(state: CallState, frame: Record<string, unknown>) {

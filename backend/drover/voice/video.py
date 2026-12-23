@@ -103,6 +103,15 @@ class Video:
         self._sent = self._shown = 0
         self._answer = self._number = self._bytes = 0
         self._person_started = False
+        # Whether the whole of the newest answer was sent to the client, and of the one that the
+        # person last talked over. An interruption is about the second.
+        self._answer_said = False
+        self._talked_over_said = False
+        # Whether the person talked over an answer and no sound of the next one was sent yet.
+        self._talked_over = False
+        # Whether sound of the answer after that one was sent. The word of an interruption crosses
+        # the network. When it comes later than that sound, the face has gone on already.
+        self._went_on = False
         self._session: asyncio.Task[None] | None = None
         self.speech: AvatarSpeech | None = None
         self._pending: tuple[Picture, float] | None = None
@@ -149,8 +158,8 @@ class Video:
                 self._shown = shown
                 self._wake.set()
         else:
-            if kind == "interrupt" and self.speech:
-                self.speech.interrupt()
+            if kind == "interrupt" and self.speech and not self._went_on:
+                self.speech.interrupt(more=not self._talked_over_said)
             return False
         return True
 
@@ -158,6 +167,10 @@ class Video:
         """Called with each frame after the client was sent it, so the face says what was heard."""
         if isinstance(frame, dict):
             kind = frame.get("type")
+            if kind == "bot_saying":
+                self._answer_said = False
+            elif kind == "bot_said":
+                self._answer_said = self._talked_over_said = True
             if kind in {"bot_said", "person_said"}:
                 interrupted = self.speech.resume() if self.speech else False
                 if interrupted or self._person_started or kind == "bot_said":
@@ -167,8 +180,17 @@ class Video:
             elif kind == "person_started":
                 self._bytes = 0
                 self._person_started = True
+                self._talked_over_said = self._answer_said
+                self._talked_over = True
+                self._went_on = False
             return
         self._number += 1
+        self._answer_said = False
+        if self._talked_over and self._talked_over_said:
+            self._talked_over = False
+            self._went_on = True
+            if self.speech and self.speech.unheard:
+                self.speech.interrupt(more=False)
         if not self._bytes:
             self._answer = self._number
         if self.speech:

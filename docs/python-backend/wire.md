@@ -134,7 +134,7 @@ Client to server:
 | `{"type":"video_on"}` | Turns the face on in a call under way. The voice goes on while it connects. |
 | `{"type":"video_off"}` | Closes the face's session at the provider. Pictures still on their way are dropped. |
 | `{"type":"avatar_ack","frames":N}` | `N` is the count of pictures the client has taken off the socket and shown since the call began. It is a running total, never a difference, so a lost or repeated acknowledgement does no harm. Send it after showing a picture and never wait for the voice to do so. A value that is not an integer, goes backwards or is larger than the number sent is ignored or held to the number sent. |
-| `{"type":"interrupt","heardMs":N}` | As before. With a face showing, the face also drops the rest of the answer. |
+| `{"type":"interrupt","heardMs":N}` | As before. With a face showing, the face also stops, and drops the rest of the answer when its end (`bot_said`) has not come yet. |
 
 Server to client:
 

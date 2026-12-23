@@ -671,6 +671,25 @@ async def test_running_job_keeps_session_however_long_and_status_changes() -> No
     assert len(changes) >= 3
 
 
+@pytest.mark.parametrize("picture", [False, True])
+async def test_a_pause_while_the_screen_settles_keeps_it_from_being_read(picture: bool) -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    screen.on_action = lambda call: jobs.pause() if call.name == "click" else None
+    screen.calls.clear()
+
+    result = await jobs.do(
+        "screen_queue",
+        _queue([{"do": "click", "element": "e12"}], settle_ms=1, picture=picture),
+        CALLER,
+    )
+
+    assert (result.result["ran"], result.result["reason"]) == (1, REFUSAL_PAUSED)
+    assert result.result.get("tree") is None and result.picture is None
+    assert [call.name for call in screen.calls if call.name in ("tree", "capture", "look")] == []
+
+
 async def test_pause_focus_and_take_over_stop_and_release() -> None:
     screen = FakeScreen()
     screen.need_foreground.add(FakeScreen.MAIL)

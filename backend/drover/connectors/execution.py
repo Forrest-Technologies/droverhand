@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 from uuid import UUID
 
@@ -9,10 +9,12 @@ import asyncpg
 
 from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
+from drover.catalog import builtins
 from drover.connectors.broker import ConnectorBroker, JobResult
 from drover.connectors.browser import valid_command
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.model_images import fit_image
+from drover.http import Problem
 
 _KINDS = {
     "local.browser": "browser",
@@ -40,6 +42,59 @@ _SCREEN_TOOLS = frozenset(name for name in _KINDS if name.startswith("local.")) 
     "local.list_files",
     "local.agent",
 }
+# The actions that may leave a browser tab showing something else.
+_PAGE_ACTIONS = frozenset(
+    {
+        "open",
+        "navigate",
+        "back",
+        "forward",
+        "reload",
+        "activate",
+        "click",
+        "doubleClick",
+        "move",
+        "drag",
+        "type",
+        "select",
+        "key",
+        "scroll",
+    }
+)
+# How much of a screen comes with an action. A longer one is read in parts with `find`.
+_MAX_SHOWN_TREE = 8_000
+_SHOWN_IDS = (
+    "These element ids replace all earlier ones. Points of an earlier picture no longer count."
+)
+_UNREAD = (
+    "The action was done, but the window could not be read after it. Do not repeat the action. "
+    "Look at the window before using an element or a point."
+)
+# The longest a screen may take to answer an action. A phone stops waiting once its words change.
+_SETTLE_MS = 250
+_ANDROID_SETTLE_MS = 800
+# A screen used by its picture may have no words to show that it changed, so it waits it all.
+_ANDROID_SIGHT_SETTLE_MS = 400
+# Asks for a JPEG. Without a quality a computer sends a PNG, which is several times larger.
+_PICTURE_QUALITY = 85
+_READ_SECONDS = 15.0
+# How a reading after a done action may fail. None of these make the action a failure.
+_UNANSWERED = (Problem, ValueError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError)
+# What a computer answers when it does not know queues. It has done nothing then.
+NO_QUEUE = (
+    "Unknown job kind.",
+    "This phone does not support job kind 'screen_queue'.",
+    "This connector does not do screen_queue jobs. Update the connector on this computer.",
+)
+# What a computer answers when an action broke off. Its input may have reached the screen by then.
+_BROKE_OFF = "The screen could not do that."
+# What a bot may say to each screen tool. A job holds nothing else: `steps` in a click would run
+# actions nobody asked the tool gate about.
+_ARGUMENTS = {
+    tool.name: frozenset(cast("Mapping[str, object]", tool.inputSchema["properties"]))
+    for tool in builtins()
+    if tool.name in _SCREEN_TOOLS
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +113,11 @@ class ConnectorCall:
     wait_seconds: float = 120.0
     root_thread: UUID | None = None
     root_run: UUID | None = None
+    # Whether an action may answer with the screen it left. The tool gate decides: the bot must
+    # also hold the grant to read that screen, and no rule may be waiting to judge the reading.
+    shows_screen: bool = False
+    # Whether that answer may be a picture too: the bot's own model must be able to see one.
+    shows_picture: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,23 +151,12 @@ class ConnectorExecution:
         if isinstance(computer, str):
             return self._error(computer)
         request = self._request(call, computer)
-        job_id = await self._broker.queue(
-            call.space_id,
-            call.user_id,
-            computer.id,
-            call.tool_call_id,
-            kind,
-            request,
-            bot_id=call.bot_id,
-            unattended=call.unattended,
-            shared=call.shared,
-        )
-        result = await self._broker.wait_result(
-            call.space_id,
-            call.user_id,
-            job_id,
-            timeout_seconds=call.wait_seconds,
-        )
+        step = self._step(call, computer.platform) if call.shows_screen else None
+        if step is not None:
+            shown = await self._act(call, computer, step)
+            if shown is not None:
+                return shown
+        result = await self._ask(call, computer, kind, request, call.wait_seconds)
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
         self.answered = True
@@ -134,22 +183,235 @@ class ConnectorExecution:
                 picture=(data, media),
             )
         outcome = self._outcome(call.tool_name, computer, result)
+        if call.tool_name == "local.browser" and not result.is_error:
+            return await self._tab_pictured(call, outcome, result.picture)
         if (
             call.tool_name == "local.look"
             and call.arguments.get("treeOnly") is not True
             and not result.is_error
             and result.picture
         ):
-            # Keep pixels out of JSON and preserve the coordinate system of the phone.
-            fitted = await fit_image(result.picture)
-            if fitted and isinstance(result.result, dict):
-                data, media, width, height = fitted
-                if (width, height) == (result.result.get("width"), result.result.get("height")):
-                    return ToolOutcome(outcome.result, picture=(data, media))
+            picture = await _picture_of(result)
+            if picture is not None:
+                return ToolOutcome(outcome.result, picture=picture)
             return self._error(
                 "The screen picture was invalid. Read the window again.", computer.name
             )
+        if (
+            call.shows_screen
+            and call.tool_name == "local.open"
+            and computer.platform == "android"
+            and not outcome.is_error
+        ):
+            return await self._opened(call, computer, outcome)
         return outcome
+
+    async def _ask(
+        self,
+        call: ConnectorCall,
+        computer: _Computer,
+        kind: str,
+        request: Mapping[str, object],
+        seconds: float,
+    ) -> JobResult | None:
+        job = await self._broker.queue(
+            call.space_id,
+            call.user_id,
+            computer.id,
+            call.tool_call_id,
+            kind,
+            dict(request),
+            bot_id=call.bot_id,
+            unattended=call.unattended,
+            shared=call.shared,
+        )
+        return await self._broker.wait_result(
+            call.space_id, call.user_id, job, timeout_seconds=seconds
+        )
+
+    @staticmethod
+    def _step(call: ConnectorCall, platform: str) -> dict[str, object] | None:
+        """The action as the one step of a queue, which answers with the window it left.
+
+        Reading a window forgets its last picture. So an action at a point of that picture brings
+        the next one back, or stays an ordinary job when the bot's model cannot see it. Typing
+        with no element may follow a picture, so it stays an ordinary job too.
+        """
+        given = call.arguments
+        point = {key: given[key] for key in ("x", "y") if key in given}
+        if not isinstance(given.get("window"), str) or (point and not call.shows_picture):
+            return None
+        element = given.get("element")
+        match call.tool_name:
+            case "local.click" if element is not None or point:
+                step = {
+                    "do": "click",
+                    "element": element,
+                    **point,
+                    "button": given.get("button"),
+                    "twice": given.get("double"),
+                }
+            case "local.type" if element is not None:
+                step = {"do": "type", "element": element, "text": given.get("text")}
+            # A repeat has a job of its own, and Home leaves the window altogether.
+            case "local.key" if "repeat" not in given and not _is_home(given, platform):
+                step = {"do": "key", "keys": given.get("keys")}
+            case "local.scroll":
+                step = {
+                    "do": "scroll",
+                    "element": element,
+                    **point,
+                    "direction": given.get("direction"),
+                    "amount": 3 if given.get("amount") is None else given["amount"],
+                }
+            case _:
+                return None
+        return {key: value for key, value in step.items() if value is not None}
+
+    async def _act(
+        self, call: ConnectorCall, computer: _Computer, step: Mapping[str, object]
+    ) -> ToolOutcome | None:
+        """Does one action and reads its window in the same trip, or None when nothing was done
+        because the computer does not know how."""
+        window = call.arguments["window"]
+        picture = "x" in step or "y" in step
+        settle = _SETTLE_MS
+        if computer.platform == "android":
+            settle = _ANDROID_SIGHT_SETTLE_MS if picture else _ANDROID_SETTLE_MS
+        result = await self._ask(
+            call,
+            computer,
+            "screen_click",
+            {
+                "run": call.run_id.hex,
+                "conversation": call.thread_id.hex,
+                "window": window,
+                "steps": [dict(step)],
+                "bot": computer.bot_name,
+                "picture": picture,
+                **({"quality": _PICTURE_QUALITY} if picture else {}),
+                "settleMs": settle,
+            },
+            call.wait_seconds,
+        )
+        if result is None:
+            return self._error("The computer did not finish this call in time.", computer.name)
+        value = result.result if isinstance(result.result, dict) else {}
+        if result.is_error and value.get("error") in NO_QUEUE:
+            return None
+        self.answered = True
+        # A computer that is paused or busy refuses the job as it refuses any other.
+        if result.is_error or (value.get("done") is False and "ran" not in value):
+            return self._outcome(call.tool_name, computer, result)
+        ran, stop = value.get("ran"), value.get("stop")
+        # A phone paused or locked right after the action still says that it ran.
+        if (
+            type(ran) is not int
+            or ran not in (0, 1)
+            or stop not in ("done", "refused", "timeout", "ambiguous")
+            or (ran == 0 and stop == "done")
+            # It broke off part way, so the input may be on the screen already.
+            or (ran == 0 and value.get("note") == _BROKE_OFF)
+        ):
+            return self._error(
+                "The computer did not confirm the action. Read the window before trying again.",
+                computer.name,
+            )
+        output: dict[str, object] = {"computer": computer.name, "done": ran == 1}
+        for key in ("note", "reason"):
+            if isinstance(value.get(key), str):
+                output[key] = value[key]
+        output.update(_shown(window, value, result.truncated))
+        seen = await _picture_of(result) if picture else None
+        if stop == "done" and "screen" not in output and not picture and call.shows_picture:
+            # A window without words, such as a game, is seen by its picture.
+            result = await self._look(call, computer, window) or result
+            seen = await _picture_of(result)
+            # The words may have come by now, and reading them numbered the elements anew.
+            late = result.result if isinstance(result.result, dict) else {}
+            output.update(_shown(window, late, result.truncated))
+        if seen is not None:
+            size = cast("Mapping[str, object]", result.result)
+            screen = cast("dict[str, object]", output.get("screen", {"window": window}))
+            output["screen"] = {
+                **screen,
+                "picture": {"width": size["width"], "height": size["height"]},
+            }
+        if stop == "done":
+            # The action is done, so a note can only be about the reading. On its own it sounds as
+            # if the action had failed, and the bot would do it again.
+            why = output.pop("note", None)
+            if "screen" not in output or (picture and seen is None):
+                output["note"] = f"{_UNREAD} {why}" if why else _UNREAD
+        return ToolOutcome(cast("JsonValue", output), picture=seen)
+
+    async def _look(
+        self, call: ConnectorCall, computer: _Computer, window: object, *, tree: bool = False
+    ) -> JobResult | None:
+        """Reads a window after an action that is done, so a failure here is only a missing answer."""
+        try:
+            read = await self._ask(
+                call,
+                computer,
+                "screen_look",
+                {
+                    "run": call.run_id.hex,
+                    "conversation": call.thread_id.hex,
+                    "window": window,
+                    **({"treeOnly": True} if tree else {"quality": _PICTURE_QUALITY}),
+                    "bot": computer.bot_name,
+                },
+                _READ_SECONDS,
+            )
+        except _UNANSWERED:
+            return None
+        return read if read is not None and not read.is_error else None
+
+    @staticmethod
+    async def _tab_pictured(
+        call: ConnectorCall, outcome: ToolOutcome, content: bytes | None
+    ) -> ToolOutcome:
+        """Adds the picture a tab sent with its page. When it did not arrive or cannot be read, the
+        action stands and the page does not speak of a picture."""
+        fitted = await fit_image(content) if content and call.shows_picture else None
+        shown = outcome.result.get("result") if isinstance(outcome.result, dict) else None
+        page = shown.get("page") if isinstance(shown, dict) else None
+        size = page.pop("picture", None) if isinstance(page, dict) else None
+        if not fitted or not isinstance(page, dict) or not isinstance(size, dict):
+            return outcome
+        data, media, width, height = fitted
+        page["picture"] = {**size, "width": width, "height": height}
+        return replace(outcome, picture=(data, media))
+
+    async def _opened(
+        self, call: ConnectorCall, computer: _Computer, outcome: ToolOutcome
+    ) -> ToolOutcome:
+        """Adds the window of the app a phone just opened, and what it shows.
+
+        The app is open already. A reading that fails is left out and never makes that a failure.
+        """
+        app = call.arguments.get("app")
+        opened = outcome.result
+        if not isinstance(app, str) or not isinstance(opened, dict) or opened.get("done") is False:
+            return outcome
+        base = {
+            "run": call.run_id.hex,
+            "conversation": call.thread_id.hex,
+            "bot": computer.bot_name,
+        }
+        try:
+            listed = await self._ask(call, computer, "screen_windows", base, _READ_SECONDS)
+        except _UNANSWERED:
+            return outcome
+        if listed is None or listed.is_error or not isinstance(listed.result, dict):
+            return outcome
+        window = _window_of(app, listed.result.get("windows"))
+        if window is None:
+            return outcome
+        read = await self._look(call, computer, window, tree=True)
+        value = read.result if read is not None else None
+        shown = _shown(window, value if isinstance(value, dict) else {}, False)
+        return ToolOutcome({**opened, "window": window, **cast("dict[str, JsonValue]", shown)})
 
     async def _choose(self, call: ConnectorCall) -> _Computer | str:
         async with TenantScope(
@@ -251,12 +513,24 @@ class ConnectorExecution:
                 "botId": str(call.bot_id),
                 "conversation": str(call.root_thread or call.thread_id),
                 "run": str(call.root_run or call.run_id),
+                # An add-on that does not know these answers as before.
+                **(
+                    {"read": True, **({"picture": True} if call.shows_picture else {})}
+                    if call.shows_screen and arguments.get("action") in _PAGE_ACTIONS
+                    else {}
+                ),
             }
         if call.tool_name in _SCREEN_TOOLS:
+            allowed = _ARGUMENTS[call.tool_name]
             return {
+                **{key: value for key, value in arguments.items() if key in allowed},
                 "run": call.run_id.hex,
                 "conversation": call.thread_id.hex,
-                **arguments,
+                **(
+                    {"quality": _PICTURE_QUALITY}
+                    if call.tool_name == "local.look" and arguments.get("treeOnly") is not True
+                    else {}
+                ),
                 "bot": computer.bot_name,
             }
         return arguments
@@ -306,3 +580,62 @@ class ConnectorExecution:
         if computer is not None:
             value = {"computer": computer, **value}
         return ToolOutcome(cast("JsonValue", value), True)
+
+
+def without_screen(outcome: ToolOutcome) -> ToolOutcome:
+    """The outcome of an action without what the computer shows."""
+    value = outcome.result
+    if not isinstance(value, dict):
+        return replace(outcome, picture=None)
+    kept = {key: item for key, item in value.items() if key not in ("screen", "window")}
+    tab = kept.get("result")
+    if isinstance(tab, dict):
+        kept["result"] = {key: item for key, item in tab.items() if key != "page"}
+    return replace(outcome, result=kept, picture=None)
+
+
+def _is_home(given: Mapping[str, object], platform: str) -> bool:
+    keys = given.get("keys")
+    names = [str(key).casefold() for key in keys] if isinstance(keys, list) else []
+    return names == ["home"] or (platform == "android" and names == ["super"])
+
+
+async def _picture_of(result: JobResult) -> tuple[bytes, str] | None:
+    """The picture a computer sent, when it can be read and has the size the points go by."""
+    fitted = await fit_image(result.picture) if result.picture else None
+    if not fitted or not isinstance(result.result, dict):
+        return None
+    data, media, width, height = fitted
+    if (width, height) != (result.result.get("width"), result.result.get("height")):
+        return None
+    return data, media
+
+
+def _shown(window: object, value: Mapping[str, object], cut: bool) -> dict[str, object]:
+    """The screen an action left, short enough to come with every action."""
+    tree = value.get("tree")
+    if not isinstance(tree, str) or not tree.strip():
+        return {}
+    screen: dict[str, object] = {"window": window, "tree": tree, "ids": _SHOWN_IDS}
+    if len(tree) > _MAX_SHOWN_TREE:
+        kept = tree[: _MAX_SHOWN_TREE + 1].rpartition("\n")[0]
+        screen["tree"] = kept or tree[:_MAX_SHOWN_TREE]
+        cut = True
+    if cut or value.get("truncated") is True:
+        screen["truncated"] = True
+    return {"screen": screen}
+
+
+def _window_of(app: str, windows: object) -> str | None:
+    """The window of the app that was asked for, by its name or its package."""
+    asked = app.strip().casefold()
+    for window in windows if isinstance(windows, list) else ():
+        if not isinstance(window, dict) or window.get("usable") is False:
+            continue
+        names = (window.get("app"), window.get("packageName"))
+        found = window.get("id")
+        if isinstance(found, str) and any(
+            isinstance(name, str) and name.casefold() == asked for name in names
+        ):
+            return found
+    return None

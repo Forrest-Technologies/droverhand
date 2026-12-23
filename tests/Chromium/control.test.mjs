@@ -6,6 +6,7 @@ function fakeChrome(options = {}) {
     const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1, windowId: 1 }]]);
     const calls = [];
     let nextGroupId = 7;
+    let loaderId = "document-1";
     let localStored = {};
     let sessionStored = {};
     return {
@@ -61,22 +62,25 @@ function fakeChrome(options = {}) {
         storage: {
             local: {
                 get: async () => localStored,
-                set: async value => { localStored = value; },
+                set: async value => { Object.assign(localStored, value); },
             },
             session: {
                 get: async () => sessionStored,
-                set: async value => { sessionStored = value; },
+                set: async value => { Object.assign(sessionStored, value); },
             },
+        },
+        // A reload of the add-on empties the session's storage and stops its old code.
+        reloadExtension() {
+            sessionStored = {};
+            for (const kind of Object.values(listeners)) kind.length = 0;
         },
         debugger: {
             onDetach: { addListener: listener => listeners.detach.push(listener) },
             onEvent: { addListener: listener => listeners.event.push(listener) },
             attach: async source => calls.push(["attach", source]),
             detach: async source => {
+                // As in the browser, nothing reports a detach that the add-on asked for.
                 calls.push(["detach", source]);
-                queueMicrotask(() => {
-                    for (const listener of listeners.detach) listener(source, "target_closed");
-                });
             },
             sendCommand: async (source, method, parameters) => {
                 calls.push([method, source, parameters]);
@@ -89,13 +93,25 @@ function fakeChrome(options = {}) {
                     ] };
                 }
                 if (method === "DOM.resolveNode") return { object: { objectId: "field" } };
+                if (parameters?.functionDeclaration?.startsWith("function holdsSecret")) {
+                    return { result: { value: options.secret === true } };
+                }
                 if (method === "Runtime.callFunctionOn") return { result: { value: true } };
+                if (method === "DOMSnapshot.captureSnapshot") {
+                    const inside = options.shadow ?? [];
+                    const shadowRootType = { index: inside.map((_, index) => index), value: inside.map(([kind]) => kind) };
+                    const nodes = {
+                        shadowRootType, nodeName: inside.map(([, name]) => name),
+                        backendNodeId: inside.map(([, , id]) => id), attributes: inside.map(([, , , ...attributes]) => attributes),
+                    };
+                    return { documents: [{ nodes }], strings: options.strings ?? [] };
+                }
                 if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
                 if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
                 if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
                 if (method === "Accessibility.getPartialAXTree") return { nodes: [{ role: { value: "textbox" } }] };
                 if (method === "DOM.describeNode" && parameters.backendNodeId === 22) return { node: { attributes: ["type", "password"] } };
-                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId } } };
                 if (method === "Page.createIsolatedWorld") return { executionContextId: 99 };
                 if (method === "Runtime.evaluate" && parameters.expression?.startsWith("globalThis.__droverHandoff(")) {
                     return { result: { value: true } };
@@ -106,14 +122,32 @@ function fakeChrome(options = {}) {
                         decodedBytes: 512, status: 200, protocol: "h2",
                     }] } };
                 }
+                if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function pageReady")) {
+                    return { result: { value: { ready: true, watched: false } } };
+                }
+                if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function watchPage")) {
+                    return { result: { value: { done: true, wordless: options.wordless === true } } };
+                }
+                if (method === "Runtime.evaluate" && parameters.expression?.startsWith("(function pageAnswer")) {
+                    if (options.busy) return await new Promise(() => {});
+                    return { result: { value: { settled: options.settles !== false } } };
+                }
                 if (method === "Runtime.evaluate" && parameters.expression?.includes("globalThis.devicePixelRatio")) {
                     return { result: { value: 2 } };
                 }
                 return {};
             },
         },
-        emitConsole(tabId, text) {
-            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: text }] });
+        emitConsole(tabId, text, timestamp = Date.now()) {
+            const args = [{ type: "string", value: text }];
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args, timestamp });
+        },
+        replacePage() { loaderId = "document-2"; },
+        emitNavigated(tabId, url) {
+            for (const listener of listeners.event) listener({ tabId }, "Page.frameNavigated", { frame: { id: "frame-1", url } });
+        },
+        emitDialog(tabId) {
+            for (const listener of listeners.event) listener({ tabId }, "Page.javascriptDialogOpening", {});
         },
         emitWorld(tabId, id) {
             const context = { name: "DroverChromiumControl", id, auxData: { frameId: "frame-1" } };
@@ -149,8 +183,9 @@ function fakeMobileChrome() {
     mobile.scripting = {
         executeScript: async details => [{
             frameId: 0,
-            result: details.world === "MAIN"
-                ? { done: true }
+            result: details.func.name === "pageReady" ? { ready: true, watched: false }
+                : details.func.name === "pageAnswer" ? { settled: true }
+                : details.world === "MAIN" || details.func.name === "watchPage" ? { done: true }
                 : { title: "Mobile page", text: "button Continue", elements: [{ ref: "m1", role: "button", name: "Continue" }] },
         }],
     };
@@ -223,8 +258,18 @@ test("screenshots are bounded to their dedicated result", async () => {
     const bounds = chrome.calls.findIndex((call, index) => index >= before && call[0] === "DOM.getBoxModel");
     assert(scroll >= before && scroll < bounds, "measure the target after bringing it into view");
     const moves = chrome.calls.slice(before).filter(call => call[0] === "Input.dispatchMouseEvent" && call[2].type === "mouseMoved");
-    assert(moves.length >= 2);
-    assert.notEqual(moves[0][2].x, moves.at(-1)[2].x);
+    assert.deepEqual(moves.map(call => [call[2].x, call[2].y]), [[20, 20]], "a click moves the pointer once, to its target");
+});
+
+test("a drag still travels between its two points while the button is held", async () => {
+    const before = chrome.calls.length;
+    await control.execute({ ...identity, action: "drag", tab: 1, x: 10, y: 10, toX: 210, toY: 10 });
+    const events = chrome.calls.slice(before).filter(call => call[0] === "Input.dispatchMouseEvent").map(call => call[2]);
+    const pressed = events.findIndex(event => event.type === "mousePressed");
+    const travel = events.slice(pressed + 1, -1);
+    assert.equal(events.at(-1).type, "mouseReleased");
+    assert(travel.length >= 8, "a page that follows a drag needs the way in between");
+    assert(travel.every(event => event.type === "mouseMoved" && event.button === "left"));
 });
 
 test("pilot batches actions and returns a fresh tree and picture", async () => {
@@ -299,36 +344,615 @@ test("pilot neutralizes page-made references and refuses normalized name collisi
     globalThis.chrome = chrome;
 });
 
-test("pilot stops before the next input when the page generation changes", async () => {
-    await control.release();
-    const navigatingChrome = fakeChrome();
-    globalThis.chrome = navigatingChrome;
-    const navigatingControl = await import(`../../src/Drover.Chromium/control.js?navigating=${Date.now()}`);
-    await navigatingControl.share(1, identity.origin);
-    const send = navigatingChrome.debugger.sendCommand;
-    let released = false;
-    navigatingChrome.debugger.sendCommand = async (...args) => {
+// A tab whose click opens `url`, as the browser reports it: loading first, then the committed address.
+async function openingPage(name, url, options = {}) {
+    const opening = fakeChrome(options);
+    globalThis.chrome = opening;
+    const opened = await import(`../../src/Drover.Chromium/control.js?${name}=${Date.now()}`);
+    await opened.share(1, identity.origin);
+    const send = opening.debugger.sendCommand;
+    let clicked = false;
+    opening.debugger.sendCommand = async (...args) => {
         const result = await send(...args);
-        if (!released && args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseReleased") {
-            released = true;
-            navigatingChrome.emitLoading(1);
+        if (!options.stays && !clicked && args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseReleased") {
+            clicked = true;
+            const tab = await opening.tabs.get(1);
+            tab.pendingUrl = url;
+            opening.emitLoading(1);
+            setTimeout(() => {
+                delete tab.pendingUrl;
+                tab.url = url;
+                opening.emitUpdated(1, { url });
+            }, 40);
         }
         return result;
     };
-    const result = await navigatingControl.execute({
-        ...identity, action: "pilot", tab: 1,
-        steps: [
-            { do: "click", element: "e19" },
-            { do: "click", element: "e19" },
-        ],
+    return {
+        chrome: opening,
+        run: (request, signal) => opened.execute({ ...identity, tab: 1, ...request }, signal),
+        presses: () => opening.calls.filter(([method, , details]) =>
+            method === "Input.dispatchMouseEvent" && details.type === "mousePressed").length,
+        close: async () => {
+            await opened.forgetAll();
+            globalThis.chrome = chrome;
+        },
+    };
+}
+
+for (const [what, step] of [
+    ["an element reference", { do: "click", element: "e19" }],
+    ["a point", { do: "click", x: 20, y: 20 }],
+    ["a point that waits for words", { do: "click", x: 20, y: 20, see: "Continue" }],
+    ["a key", { do: "key", keys: ["enter"] }],
+]) {
+    test(`pilot never sends ${what} chosen on the page before`, async () => {
+        const page = await openingPage("stale", "https://example.test/next");
+        const result = await page.run({ action: "pilot", steps: [{ do: "click", element: "e19" }, step] });
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "timeout", "the step can be judged again");
+        assert.equal(result.reason, undefined);
+        assert.match(result.note, /page changed/u);
+        assert.match(result.tree, /^\[e19\] button "Continue"/mu, "the stop brings the page there is now");
+        assert.equal(page.presses(), 1);
+        assert(!page.chrome.calls.some(([method]) => method === "Input.dispatchKeyEvent"));
+        await page.close();
     });
-    assert.equal(result.ran, 1);
-    assert.equal(result.stop, "refused");
-    assert.match(result.note, /page changed/u);
-    assert.equal(navigatingChrome.calls.filter(([method, , details]) =>
-        method === "Input.dispatchMouseEvent" && details.type === "mousePressed").length, 1);
-    await navigatingControl.forgetAll();
-    globalThis.chrome = chrome;
+}
+
+test("pilot goes on by name on a page of the same site", async () => {
+    const page = await openingPage("follows", "https://example.test/next");
+    const result = await page.run({ action: "pilot", steps: [
+        { do: "click", element: "e19" },
+        { do: "wait", ms: 1 },
+        { do: "click", on: '"Continue"' },
+    ] });
+    assert.deepEqual([result.ran, result.stop], [3, "done"]);
+    assert.equal(page.presses(), 2);
+    await page.close();
+});
+
+test("pilot reads the page its last step opened", async () => {
+    const page = await openingPage("last", "https://example.test/next");
+    const result = await page.run({ action: "pilot", steps: [{ do: "click", element: "e19" }] });
+    assert.deepEqual([result.ran, result.stop], [1, "done"]);
+    assert.match(result.tree, /^\[e19\] button "Continue"/mu);
+    await page.close();
+});
+
+test("pilot does not follow a click to another site", async () => {
+    const page = await openingPage("elsewhere", "https://other.test/");
+    const result = await page.run({ action: "pilot", steps: [
+        { do: "click", element: "e19" },
+        { do: "click", on: '"Continue"' },
+    ] });
+    assert.deepEqual([result.ran, result.stop, result.reason], [1, "refused", "needs_person"]);
+    assert.match(result.note, /another site/u);
+    assert.equal(result.tree, undefined);
+    assert.equal(page.presses(), 1);
+    await page.close();
+});
+
+for (const [what, steps, ran, stop] of [
+    ["a point after a wait", [{ do: "wait", ms: 1 }, { do: "click", x: 20, y: 20 }], 2, "timeout"],
+    ["a key after a wait", [{ do: "wait", ms: 1 }, { do: "key", keys: ["enter"] }], 2, "timeout"],
+    ["a key after a wait for something to go", [{ do: "wait", gone: "Never present" }, { do: "key", keys: ["enter"] }], 2, "timeout"],
+    ["an element reference after a named control", [{ do: "click", on: '"Continue"' }, { do: "click", element: "e19" }], 2, "timeout"],
+    ["a point after a named control", [{ do: "click", on: '"Continue"' }, { do: "click", x: 20, y: 20 }], 2, "timeout"],
+    ["a key after a named control", [{ do: "click", on: '"Continue"' }, { do: "key", keys: ["tab"] }], 3, "done"],
+]) {
+    test(`pilot on a page that an earlier step opened: ${what}`, async () => {
+        const page = await openingPage("later", "https://example.test/next");
+        const result = await page.run({ action: "pilot", steps: [{ do: "click", element: "e19" }, ...steps] });
+        assert.deepEqual([result.ran, result.stop], [ran, stop]);
+        assert.equal(page.presses(), 1 + steps.filter(step => step.on).length, "nothing chosen on the first page was sent");
+        await page.close();
+    });
+}
+
+test("pilot reads as soon as the page has answered, and only waits so long for one that does not", async () => {
+    for (const [settles, settleMs, least, most] of [[true, undefined, 0, 300], [false, 200, 180, 480], [false, 0, 0, 150]]) {
+        const page = await openingPage("settles", "https://example.test/next", { settles });
+        // A step that opens nothing.
+        const started = performance.now();
+        const result = await page.run({ action: "pilot", steps: [{ do: "key", keys: ["tab"] }], settleMs });
+        const spent = performance.now() - started;
+        assert.equal(result.stop, "done");
+        assert(spent >= least && spent < most, `settled=${settles}, settleMs=${settleMs}: ${Math.round(spent)} ms`);
+        await page.close();
+    }
+});
+
+test("an ordinary action brings the page it led to only when it is asked for", async () => {
+    const page = await openingPage("shows", "https://example.test/next");
+    const plain = await page.run({ action: "key", keys: ["tab"] });
+    assert.deepEqual(plain, { done: true });
+    const shown = await page.run({ action: "click", element: "e19", read: true });
+    assert.equal(shown.done, true);
+    assert.equal(shown.page.url, "https://example.test/next");
+    assert.match(shown.page.tree, /^\[e19\] button "Continue"/mu);
+    assert.doesNotMatch(shown.page.tree, /secret/u);
+    await page.close();
+});
+
+test("input that was delivered is not called a failure when the person stops the reading after it", async () => {
+    const page = await openingPage("stopped", "https://example.test/", { settles: false, stays: true });
+    const stop = new AbortController();
+    const running = page.run({ action: "click", element: "e19", read: true }, stop.signal);
+    while (page.presses() === 0) await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 60));
+    stop.abort(new DOMException("Paused.", "AbortError"));
+    const result = await running;
+    assert.deepEqual([result.done, result.reason, result.page], [true, "paused", undefined]);
+    assert.match(result.note, /Do not repeat/u);
+    await page.close();
+});
+
+for (const [address, ups] of [["https://example.test/found", 1], [null, 0]]) {
+    test(`a key that ${address ? "changes the address" : "opens a page"} is done, and only the same page gets its end`, async () => {
+        const page = await openingPage("entered", "https://example.test/", { stays: true });
+        const send = page.chrome.debugger.sendCommand;
+        page.chrome.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[2]?.type === "keyDown") {
+                const tab = await page.chrome.tabs.get(1);
+                if (address) {
+                    tab.url = address;
+                    page.chrome.emitUpdated(1, { url: address });
+                } else {
+                    tab.pendingUrl = "https://example.test/next";
+                    setTimeout(() => { delete tab.pendingUrl; page.chrome.emitUpdated(1, { url: tab.url }); }, 30);
+                }
+            }
+            return result;
+        };
+        const result = await page.run({ action: "key", keys: ["enter"], read: true });
+        assert.equal(result.done, true);
+        assert.equal(/before the key or button was let go/u.test(result.note ?? ""), ups === 0);
+        assert.match(result.page.tree, /button "Continue"/u);
+        assert.equal(page.chrome.calls.filter(call => call[2]?.type === "keyUp").length, ups);
+        await assert.rejects(page.run({ action: "key", keys: ["enter", "tab"] }), /Stopped after [12] input event/u,
+            "a key meant for the page before is still refused");
+        await page.close();
+    });
+}
+
+test("a double click whose first click opened a page is done and is not sent again", async () => {
+    const page = await openingPage("twice", "https://example.test/next");
+    const result = await page.run({ action: "doubleClick", element: "e19", read: true });
+    assert.equal(result.done, true);
+    assert.match(result.note, /first click changed the page/u);
+    assert.equal(result.page.url, "https://example.test/next");
+    assert.equal(page.presses(), 1);
+    await page.close();
+});
+
+test("a page that stops answering ends a plan, and letting go of it does not wait either", async () => {
+    const page = await openingPage("frozen", "https://example.test/", { stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    let frozen = false;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (frozen) return await new Promise(() => {});
+        const result = await send(...args);
+        frozen = args[2]?.type === "mouseReleased";
+        return result;
+    };
+    // A signal's own timer does not keep Node running.
+    const running = setInterval(() => {}, 1_000);
+    const timeout = AbortSignal.timeout;
+    AbortSignal.timeout = milliseconds => timeout.call(AbortSignal, Math.min(milliseconds, 200));
+    try {
+        const result = await page.run({ action: "pilot", steps: [{ do: "click", element: "e19" }] });
+        assert.deepEqual([result.ran, result.stop, result.tree], [1, "refused", undefined]);
+        assert.match(result.note, /did not respond/u);
+        await page.close();
+    } finally {
+        AbortSignal.timeout = timeout;
+        clearInterval(running);
+    }
+});
+
+for (const request of [{ action: "back" }, { action: "navigate", url: "https://example.test/next" },
+    { action: "open", tab: undefined, url: "https://example.test/next" }]) {
+    test(`${request.action} is not called a failure when the person stops the reading after it`, async () => {
+        const page = await openingPage(`stopped-${request.action}`, "https://example.test/", { stays: true });
+        const stop = new AbortController();
+        const send = page.chrome.debugger.sendCommand;
+        page.chrome.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Accessibility.getFullAXTree") {
+                stop.abort(new DOMException("Paused.", "AbortError"));
+                return await new Promise(() => {});
+            }
+            return await send(...args);
+        };
+        const changed = page.chrome.tabs.update;
+        page.chrome.tabs.update = async (id, details) => {
+            const tab = await changed(id, details);
+            if (details.url) page.chrome.emitUpdated(id, details);
+            return tab;
+        };
+        const goBack = page.chrome.tabs.goBack;
+        page.chrome.tabs.goBack = async id => {
+            await goBack(id);
+            page.chrome.emitUpdated(id, { url: "https://example.test/" });
+        };
+        const result = await page.run({ ...request, read: true }, stop.signal);
+        assert.deepEqual([result.done, result.reason, result.page], [true, "paused", undefined]);
+        assert.match(result.note, /Do not repeat/u);
+        await page.close();
+    });
+}
+
+test("an answer to a stop keeps what was said about the action, however often it is made", () => {
+    const click = { action: "click" };
+    const once = control.doneBeforeStop(click, { done: true, note: "Only one click was sent.", page: {} });
+    assert.match(once.note, /^Only one click was sent\. The person stopped/u);
+    assert.deepEqual(control.doneBeforeStop(click, once), once);
+    assert.equal(control.doneBeforeStop(click, { error: "No tab" }), null);
+    assert.equal(control.doneBeforeStop({ action: "read" }, { tab: 1, text: "Private" }), null);
+});
+
+test("a finished touch action stays done when the person stops access while the page answers it", async () => {
+    const mobile = fakeMobileChrome();
+    globalThis.chrome = mobile;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?touch-stop=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const stop = new AbortController();
+        const inject = mobile.scripting.executeScript;
+        mobile.scripting.executeScript = async details => {
+            const { action } = details.args?.[2] ?? {};
+            if (action === "click") {
+                stop.abort(new DOMException("Paused.", "AbortError"));
+                return [{ frameId: 0, result: { done: true } }];
+            }
+            return await inject(details);
+        };
+        const result = await driver.execute({ ...identity, action: "click", tab: 1, element: "m1" }, stop.signal);
+        assert.deepEqual([result.done, result.reason], [true, "paused"]);
+        await driver.forgetAll();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+async function privatePage(name, ends = true) {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    const logged = [];
+    const log = text => {
+        logged.push([text, Date.now()]);
+        browser.emitConsole(1, ...logged.at(-1));
+    };
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        // The browser repeats what the page logged before, with its own time, whoever attaches.
+        if (args[1] === "Runtime.enable") for (const entry of logged) browser.emitConsole(1, ...entry);
+        if (args[2]?.expression?.startsWith("globalThis.__droverHandoff(")) {
+            log("typed private words");
+            await later();
+            return { result: { value: ends } };
+        }
+        return await send(...args);
+    };
+    let loads = 0;
+    const load = async () => await import(`../../src/Drover.Chromium/control.js?${name}${++loads}=${Date.now()}`);
+    return {
+        browser, load, log,
+        enter: driver => driver.execute({ ...identity, action: "handoff", tab: 1, find: "password" }),
+        seen: async driver => (await driver.execute({ ...identity, action: "console", tab: 1 })).entries.map(entry => entry.text),
+    };
+}
+
+function later() {
+    return new Promise(resolve => setTimeout(resolve, 5));
+}
+
+test("what the page logged during a private entry stays out of the console, also after the add-on slept or was reloaded", async () => {
+    try {
+        const { browser, load, log, enter, seen } = await privatePage("entry");
+        const first = await load();
+        await first.share(1, identity.origin);
+        log("before");
+        assert.deepEqual(await seen(first), ["before"], "an ordinary page keeps its earlier output");
+        await first.release();
+        assert.deepEqual(await seen(first), ["before"], "output that comes again is not listed twice");
+        await enter(first);
+        assert.deepEqual(await seen(first), []);
+        await first.release();
+        const second = await load();
+        assert.deepEqual(await seen(second), []);
+        await later();
+        log("later output");
+        assert.deepEqual(await seen(second), ["later output"]);
+        await second.release();
+        browser.reloadExtension();
+        const third = await load();
+        await third.share(1, identity.origin);
+        assert.deepEqual(await seen(third), []);
+        // The person goes back to the page, and the browser repeats what it logged there.
+        browser.emitNavigated(1, "https://example.test/next");
+        browser.emitConsole(1, "typed private words", Date.now() - 1_000);
+        await later();
+        log("next page");
+        assert.deepEqual(await seen(third), ["next page"]);
+        await third.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a private entry that ended without Continue keeps the console closed until another page is there", async () => {
+    try {
+        const { browser, load, log, enter, seen } = await privatePage("unfinished", false);
+        const driver = await load();
+        await driver.share(1, identity.origin);
+        await assert.rejects(enter(driver), /handoff was stopped/u);
+        await later();
+        log("still typing");
+        assert.deepEqual(await seen(driver), []);
+        await driver.release();
+        log("and typing");
+        assert.deepEqual(await seen(driver), []);
+        // The add-on is reloaded while the person types.
+        browser.reloadExtension();
+        const second = await load();
+        await second.share(1, identity.origin);
+        await later();
+        log("and on");
+        assert.deepEqual(await seen(second), []);
+        browser.emitNavigated(1, "https://example.test/next");
+        await later();
+        log("next page");
+        assert.deepEqual(await seen(second), ["next page"]);
+
+        await assert.rejects(enter(second), /handoff was stopped/u);
+        await second.release();
+        // No one tells of a page that is replaced while access is paused.
+        browser.replacePage();
+        await second.execute({ ...identity, action: "read", tab: 1 });
+        await later();
+        log("page of its own");
+        assert.deepEqual(await seen(second), ["page of its own"]);
+        await second.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a private entry the person was never asked for leaves the console open", async () => {
+    try {
+        const { browser, load, log, enter, seen } = await privatePage("unasked");
+        const driver = await load();
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "DOM.focus") throw new Error("Element is not focusable");
+            return await send(...args);
+        };
+        await assert.rejects(enter(driver), /not focusable/u);
+        log("still here");
+        assert.deepEqual(await seen(driver), ["still here"]);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a dialog that was open when access stopped does not lock the tab for good", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?dialog=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        browser.emitDialog(1);
+        await assert.rejects(driver.execute({ ...identity, action: "read", tab: 1 }), /dialog is open/u);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            // A page behind a dialog answers once the person has closed it.
+            return args[2]?.expression?.includes("__droverRemove?.()") ? await new Promise(() => {}) : result;
+        };
+        const started = performance.now();
+        await driver.release();
+        assert(performance.now() - started < 800, "stopping waited for the page behind the dialog");
+        const [removed, detached] = [call => call[2]?.expression?.includes("__droverRemove?.()"), call => call[0] === "detach"]
+            .map(wanted => browser.calls.findIndex(wanted));
+        assert(removed !== -1 && removed < detached, "the page was left with the mark of a bot that has stopped");
+        assert.match((await driver.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
+        browser.debugger.sendCommand = send;
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a page that never answers cannot hold an attach up", async t => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    const timeout = AbortSignal.timeout;
+    const limits = [];
+    t.mock.method(AbortSignal, "timeout", ms => {
+        limits.push(ms);
+        return timeout.call(AbortSignal, ms / 100);
+    });
+    // A signal's own timer does not keep Node running.
+    const running = setInterval(() => {}, 1_000);
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        const result = await send(...args);
+        return args[1] === "Accessibility.enable" ? await new Promise(() => {}) : result;
+    };
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?frozen=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await assert.rejects(driver.execute({ ...identity, action: "read", tab: 1 }), /did not respond/u);
+        assert.equal(limits[0], 10_000);
+        assert.equal(browser.calls.filter(([method]) => method === "detach").length, 1);
+        browser.debugger.sendCommand = send;
+        assert.match((await driver.execute({ ...identity, action: "read", tab: 1 })).text, /Continue/u);
+        await driver.release();
+    } finally {
+        clearInterval(running);
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a page that replaced the pressed one is never sent the release, and the tab can be used again", async () => {
+    const page = await openingPage("replaced", "https://example.test/", { stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression?.startsWith("window === window.top")) return { result: { value: true } };
+        const result = await send(...args);
+        if (args[2]?.type === "mousePressed") {
+            // The new page is there at once, so only its own world tells it from the one before.
+            page.chrome.emitUpdated(1, { url: "https://example.test/" });
+            page.chrome.emitWorld(1, 100);
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        return result;
+    };
+    const result = await page.run({ action: "click", element: "e19" });
+    assert.equal(result.done, true);
+    assert.match(result.note, /before the key or button was let go/u);
+    assert(!page.chrome.calls.some(call => call[2]?.type === "mouseReleased"));
+    const attaches = () => page.chrome.calls.filter(([method]) => method === "attach").length;
+    const before = attaches();
+    assert.match((await page.run({ action: "read" })).text, /Continue/u);
+    assert.equal(attaches(), before + 1);
+    await page.close();
+});
+
+test("a chord that changes the address lets every key go", async () => {
+    const page = await openingPage("chord", "https://example.test/", { stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        const result = await send(...args);
+        if (args[2]?.type === "keyDown") page.chrome.emitUpdated(1, { url: "https://example.test/#sent" });
+        return result;
+    };
+    assert.equal((await page.run({ action: "key", keys: ["control", "enter"] })).done, true);
+    const ends = page.chrome.calls.filter(call => call[2]?.type === "keyUp").map(call => call[2].key);
+    assert.deepEqual(ends, ["Enter", "Control"]);
+    await page.close();
+});
+
+test("a chord says so when the page changed before its last key was let go", async () => {
+    const page = await openingPage("held", "https://example.test/", { stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression?.startsWith("window === window.top")) return { result: { value: true } };
+        const result = await send(...args);
+        if (args[2]?.type === "keyUp" && args[2].key === "Enter") {
+            page.chrome.emitUpdated(1, { url: "https://example.test/" });
+            page.chrome.emitWorld(1, 100);
+            await later();
+        }
+        return result;
+    };
+    const result = await page.run({ action: "key", keys: ["control", "enter"] });
+    assert.equal(result.done, true);
+    assert.match(result.note, /before the key or button was let go/u);
+    await page.close();
+});
+
+test("a page too busy to answer cannot hold an action up", async () => {
+    const page = await openingPage("busy", "https://example.test/", { busy: true, stays: true });
+    // A signal's own timer does not keep Node running.
+    const running = setInterval(() => {}, 1_000);
+    const started = performance.now();
+    const result = await page.run({ action: "click", element: "e19", read: true });
+    assert.equal(result.done, true);
+    assert.match(result.page.tree, /button "Continue"/u);
+    assert(performance.now() - started < 3_000);
+    clearInterval(running);
+    await page.close();
+});
+
+test("a picture nobody asked for never shows a filled protected field", async () => {
+    const nodes = [{ role: { value: "button" }, name: { value: "Continue" }, backendDOMNodeId: 19 }];
+    const page = await openingPage("secret", "https://example.test/", { secret: true, stays: true, nodes });
+    const result = await page.run({ action: "click", x: 20, y: 20, read: true, picture: true });
+    assert.equal(result.done, true);
+    assert.doesNotMatch(result.page.tree, /secret/u);
+    assert.equal("picture" in result || "picture" in result.page, false);
+    await page.close();
+
+    // A script cannot open a closed root, so what may hold text in one is handed to the check.
+    const rooted = await openingPage("rooted", "https://example.test/", {
+        stays: true, nodes, strings: ["open", "closed", "user-agent", "INPUT", "#text", "DIV", "IFRAME", "role", "class", "textbox", "button"],
+        shadow: [[0, 3, 30], [1, 6, 31], [1, 4, 32], [1, 5, 33, 8, 10, 7, 9], [1, 5, 34, 8, 7], [2, 3, 35], [1, 5, 36, 7, 10]],
+    });
+    assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
+    const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
+    assert.deepEqual(check[2].arguments.slice(2), Array(3).fill({ objectId: "field" }));
+    const handed = rooted.chrome.calls.filter(call => call[0] === "DOM.resolveNode" && call[2].objectGroup?.startsWith("drover-picture-"));
+    assert.deepEqual(handed.map(call => call[2].backendNodeId), [30, 31, 33]);
+    await rooted.close();
+
+    // The page cannot always tell. What `read` keeps back counts by itself.
+    const kept = await openingPage("kept", "https://example.test/", { stays: true });
+    const covered = await kept.run({ action: "click", x: 20, y: 20, read: true, picture: true });
+    assert.equal(covered.done, true);
+    assert.equal("picture" in covered || "picture" in covered.page, false);
+    await kept.close();
+});
+
+test("a page used by its picture answers with the next one, and only when it is asked for", async () => {
+    const page = await openingPage("pictured", "https://example.test/", { nodes: [], wordless: true, stays: true });
+    const point = { action: "click", x: 20, y: 20, read: true };
+    const blind = await page.run(point);
+    assert.deepEqual([blind.done, blind.page.tree], [true, ""]);
+    assert.equal("picture" in blind || "picture" in blind.page, false);
+    const size = { width: 800, height: 600, cssWidth: 800, cssHeight: 600 };
+    // A point is a place in a picture. A key is not, but this page has no control to go by.
+    for (const action of [point, { action: "key", keys: ["ArrowUp"], read: true }]) {
+        const seen = await page.run({ ...action, picture: true });
+        assert.equal(seen.done, true);
+        assert.equal(seen.picture, "cG5n");
+        assert.deepEqual(seen.page.picture, size);
+    }
+    const capture = page.chrome.calls.findLast(call => call[0] === "Page.captureScreenshot");
+    assert.deepEqual([capture[2].format, capture[2].quality], ["jpeg", 85]);
+    await page.close();
+
+    const opened = await openingPage("wordless", "https://example.test/next", { nodes: [] });
+    const next = await opened.run({ ...point, picture: true });
+    assert.deepEqual([next.page.url, next.page.tree, next.picture], ["https://example.test/next", "", "cG5n"]);
+    await opened.close();
+
+    const named = await openingPage("named", "https://example.test/");
+    const words = await named.run({ action: "key", keys: ["tab"], read: true, picture: true });
+    assert.match(words.page.tree, /button "Continue"/u);
+    assert.equal("picture" in words, false, "a page with named controls needs no picture");
+    await named.close();
+});
+
+test("a picture that cannot be taken leaves the action and its page as they are", async () => {
+    const page = await openingPage("unpictured", "https://example.test/", { nodes: [], wordless: true, stays: true });
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (args[1] === "Page.captureScreenshot" && args[2].quality !== 1) throw new Error("No surface");
+        return await send(...args);
+    };
+    const result = await page.run({ action: "click", x: 20, y: 20, read: true, picture: true });
+    assert.equal(result.done, true);
+    assert.equal(result.page.url, "https://example.test/");
+    assert.equal("picture" in result || "picture" in result.page, false);
+    await page.close();
+});
+
+test("a page that cannot be read never turns a delivered action into a failure", async () => {
+    const page = await openingPage("unread", "https://example.test/next");
+    const send = page.chrome.debugger.sendCommand;
+    page.chrome.debugger.sendCommand = async (...args) => {
+        if (args[1] === "Accessibility.getFullAXTree") throw new Error("The tree is unavailable.");
+        return await send(...args);
+    };
+    assert.deepEqual(await page.run({ action: "key", keys: ["tab"], read: true }), { done: true });
+    // What was not read may hold something private, so no picture of it comes unasked either.
+    assert.deepEqual(await page.run({ action: "click", x: 20, y: 20, read: true, picture: true }), { done: true });
+    await page.close();
 });
 
 test("pilot does not infer a unique or missing control from a truncated tree", async () => {
@@ -556,6 +1180,10 @@ test("mobile Chromium keeps strict ownership without a tab-groups API", async ()
     assert.equal(pilot.stop, "done");
     assert.match(pilot.tree, /^\[m1\] button "Continue"/mu);
     assert.equal("picture" in pilot, false);
+    const clicked = await mobileControl.execute({ ...identity, action: "click", tab: 1, element: "m1", read: true, picture: true });
+    assert.deepEqual([clicked.page.url, clicked.page.tree.split("\n")[0], "picture" in clicked], ["https://example.test/", '[m1] button "Continue"', false]);
+    const opened = await mobileControl.execute({ ...identity, action: "open", url: "https://new.test/", read: true });
+    assert.equal(opened.page.url, "https://new.test/");
     await mobileChrome.tabs.update(1, { url: "https://drover.test/private" });
     await assert.rejects(mobileControl.execute({ ...identity, action: "read", tab: 1 }), /ordinary web tabs/);
     await mobileControl.forgetAll();

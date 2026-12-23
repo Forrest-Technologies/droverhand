@@ -1746,6 +1746,10 @@ class ScreenJobs:
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
         if ran > 0 and job.settle_ms is not None and job.settle_ms > 0:
             await self._sleep(min(job.settle_ms, MAX_SETTLE_MS) / 1000.0)
+        # A person who paused meanwhile keeps the screen to themselves. What ran is still said.
+        paused = _queue_result(ran, QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+        if self.paused:
+            return _ok(paused)
         try:
             if job.picture:
                 ask = ScreenPictureAsk(
@@ -1756,6 +1760,8 @@ class ScreenJobs:
                     job.quality if job.quality is not None and 1 <= job.quality <= 100 else None,
                 )
                 capture = await self._screen.capture(window, ask)
+                if self.paused:
+                    return _ok(paused)
                 if self._can_be_sent(capture, ask):
                     with self._lock:
                         self._pictures[window] = ScreenSize(capture.width, capture.height)
@@ -1782,6 +1788,8 @@ class ScreenJobs:
             with self._lock:
                 self._pictures.pop(window, None)
             tree = await self._screen.read_tree(window)
+            if self.paused:
+                return _ok(paused)
             return _ok(
                 _queue_result(
                     ran,

@@ -133,6 +133,10 @@ class Remote:
         # Whether a command's output may go to the log as it comes, and whether it did.
         self.live = False
         self.streamed = False
+        # Whether an action on a computer may answer with the screen it left.
+        self.shows_screen = False
+        # Whether that may be a picture, for a model that sees them.
+        self.shows_picture = False
         # The run's own model key, held back and removed from the live output like the command's.
         self.secrets: Sequence[str] = ()
         self.pool = pool
@@ -306,6 +310,8 @@ class Remote:
                 shared=root["audience_user_id"] != c.user,
                 root_thread=root["thread_id"],
                 root_run=c.root or c.run,
+                shows_screen=self.shows_screen,
+                shows_picture=self.shows_screen and self.shows_picture,
             )
 
             async def dispatch() -> ToolOutcome:
