@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 
@@ -48,4 +48,14 @@ test('each native module the entry point asks for exists in the Windows host', (
     const native = sources.map((name) => read(`../windows/app/DroverHand/${name}.cpp`)).join('\n')
     assert.ok(wanted.size >= 7, [...wanted].join())
     for (const name of wanted) assert.match(native, new RegExp(`REACT_MODULE\\(\\w+, L"${name}"\\)`))
+})
+
+test('each Windows source replaces a shared file with the same extension', () => {
+    // Metro tries name.ts before name.windows.tsx, so a different extension silently loses.
+    const folder = new URL('../src/', import.meta.url)
+    for (const name of readdirSync(folder).filter((file) => /\.windows\.tsx?$/.test(file))) {
+        const [stem, extension] = name.split('.windows')
+        const other = extension === '.ts' ? '.tsx' : '.ts'
+        assert.ok(!existsSync(new URL(stem + other, folder)), name)
+    }
 })
