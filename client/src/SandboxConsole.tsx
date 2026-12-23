@@ -271,7 +271,7 @@ function Desktop({ request, bot }: { request: Request; bot: string }) {
                     {point => <ScreenControls point={point} input={refresh} />}
                 </ScreenTarget>
                 <Button title="Open terminal" press={() => refresh({ kind: 'open_terminal' })} />
-            </> : <Image accessibilityLabel="Sandbox screen snapshot" source={{ uri: frame.screenshot }}
+            </> : <Image accessible accessibilityLabel="Sandbox screen snapshot" source={{ uri: frame.screenshot }}
                 style={{ width: '100%', aspectRatio: frame.width / frame.height }} onError={failed} />)}
         </>
     )

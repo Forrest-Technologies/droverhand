@@ -27,8 +27,11 @@ Stop-Process $open
 $open.WaitForExit()
 
 & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode light -Screen
-& (Join-Path $PSScriptRoot 'features.ps1') -Stage $folder -Pictures $Pictures
-& (Join-Path $PSScriptRoot 'voice.ps1') -Stage $folder -Pictures $Pictures
+# Both run, so one failure does not hide another.
+$problems = foreach ($check in 'features', 'voice') {
+    try { & (Join-Path $PSScriptRoot "$check.ps1") -Stage $folder -Pictures $Pictures | Out-Host } catch { "$check`: $_" }
+}
+if ($problems) { throw ($problems -join "`n") }
 # This one leaves the computer paired, so removing the app has a pairing to remove.
 & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode dark -Paired
 # As it is when a person removes the app while its notifications are on.

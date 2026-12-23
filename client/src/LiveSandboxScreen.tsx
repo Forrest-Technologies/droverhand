@@ -230,7 +230,7 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
             <View pointerEvents="none" style={s.fill}>
                 {/* Windows keeps the size of the first picture, so another size needs a new view. */}
                 <Image key={Platform.OS === 'windows' ? frame.width + 'x' + frame.height : undefined}
-                    accessibilityLabel={name + (input ? ' screen, exclusive control' : ' screen, view only')}
+                    accessible accessibilityLabel={name + (input ? ' screen, exclusive control' : ' screen, view only')}
                     source={{ uri: frame.screenshot }} style={s.fill} resizeMode="stretch" onLoad={ready} onError={failed} />
             </View>
         </View>

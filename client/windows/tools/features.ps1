@@ -284,22 +284,23 @@ try {
         $folder = New-Item (Join-Path $env:TEMP 'drover-shared') -ItemType Directory -Force
         [IO.File]::WriteAllText("$folder\shared.txt", 'words from this computer')
         Press 'Computers' 'Button'
+        # The journey before this one paired the computer with a server that is gone.
+        Press 'Remove pairing' 'Button'
+        Find 'Remove this pairing?*' | Out-Null
+        Press 'Remove pairing' 'Button'
         Press 'Pair this computer' 'Button'
         Press 'Add a folder' 'Button'
         Answer-Dialog '1152' "$folder"
         Find "Do not share $folder" 'Button' | Out-Null
         Press 'Screen' 'Button'
         Press 'Start sharing' 'Button'
+        Press 'Share these folders' 'Button'
         Wait-Server 'result read_file .*words from this computer' 120
         Press 'Allow in this chat' 'Button'
         Wait-Server 'result screen_open' 60
         Save-Screen 'folder-and-app'
         Press 'Stop sharing' 'Button'
         Find 'Stopped. No access is active.' | Out-Null
-        Press 'Remove pairing' 'Button'
-        Find 'Remove this pairing?*' | Out-Null
-        Press 'Remove pairing' 'Button'
-        Wait-Server 'unpaired'
     }
 
     Press 'Settings' 'Button'

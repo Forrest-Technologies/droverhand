@@ -180,7 +180,7 @@ const server = http.createServer(async (request, response) => {
         available: true, hasSandbox: true, state: 'running', screenStream: true, lastUsedAt: null, desktop: true,
         botWorking: false, desktopOffered: true, pausedByPersonAt: null, terminal: true,
     })
-    if (pathname.endsWith('/files/rules')) return reply({ maxFileBytes: 1_000_000, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: false })
+    if (pathname.endsWith('/files/rules') || pathname.endsWith('/attachment-rules')) return reply({ maxFileBytes: 1_000_000, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: false })
     if (pathname === `${chat}/files` && request.method === 'POST') {
         const parts = []
         for await (const part of request) parts.push(part)
