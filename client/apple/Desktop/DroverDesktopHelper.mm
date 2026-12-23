@@ -27,7 +27,7 @@ static NSString *const DroverDesktopPairing = @"drover.desktop.pairing";
 
 /// The answer to a line in which the helper asks for its pairing or changes it. Nil for each other
 /// line. This app keeps the pairing in its Keychain, because a command that a bot runs can read
-/// each file of the person.
+/// each file of the person. The app's JavaScript cannot reach it either.
 static NSString *_Nullable DroverDesktopAnswer(NSString *line) {
     if (![line hasPrefix:@"{\"pairing\":"]) return nil;
     NSDictionary *message = [NSJSONSerialization JSONObjectWithData:[line dataUsingEncoding:NSUTF8StringEncoding]
@@ -39,12 +39,12 @@ static NSString *_Nullable DroverDesktopAnswer(NSString *line) {
     NSString *value = nil;
     BOOL done = NO;
     if ([action isEqual:@"load"]) {
-        value = [DroverKeychain get:DroverDesktopPairing error:&error];
+        value = [DroverKeychain getNative:DroverDesktopPairing error:&error];
         done = !error;
     } else if ([action isEqual:@"save"]) {
-        done = [DroverKeychain set:DroverDesktopPairing value:request[@"value"] error:&error];
+        done = [DroverKeychain setNative:DroverDesktopPairing value:request[@"value"] error:&error];
     } else if ([action isEqual:@"delete"]) {
-        done = [DroverKeychain remove:DroverDesktopPairing error:&error];
+        done = [DroverKeychain removeNative:DroverDesktopPairing error:&error];
     }
     NSDictionary *answer = @{
         @"do" : @"pairing",
@@ -127,12 +127,16 @@ static void DroverDesktopClose(int &file) {
         if (size <= 0) break;
         text.append(part.data(), size);
         for (size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n')) {
-            // The helper writes ASCII only.
-            NSString *line = @(text.substr(0, end).c_str());
-            text.erase(0, end + 1);
-            NSString *answer = DroverDesktopAnswer(line);
-            if (answer) [self send:answer];
-            else receive(line);
+            // This block runs until the helper ends, so without a pool of its own each line, and
+            // each pairing in it, would stay in memory until then.
+            @autoreleasepool {
+                // The helper writes ASCII only.
+                NSString *line = @(text.substr(0, end).c_str());
+                text.erase(0, end + 1);
+                NSString *answer = DroverDesktopAnswer(line);
+                if (answer) [self send:answer];
+                else receive(line);
+            }
         }
     }
     close(output);

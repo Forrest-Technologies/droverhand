@@ -85,7 +85,11 @@ int main(int argc, char **argv) {
         // The helper gets its pairing from the Keychain, and the receiver never sees it.
         NSString *kept = @"{\"origin\":\"http://127.0.0.1:1\",\"refreshToken\":\"private-credential\","
                           "\"connectorId\":\"c1\",\"connectorName\":\"Bür\u014d\",\"accountName\":\"A\",\"spaceName\":\"S\"}";
-        expect([DroverKeychain set:@"drover.desktop.pairing" value:kept error:nil], "the stand-in Keychain works");
+        expect([DroverKeychain setNative:@"drover.desktop.pairing" value:kept error:nil], "the stand-in Keychain works");
+        // This is what JavaScript can do.
+        expect(![DroverKeychain get:@"drover.desktop.pairing" error:nil], "the bridge cannot read the pairing");
+        expect([DroverKeychain set:@"drover.desktop.pairing" value:@"{}" error:nil], "the bridge has its own item");
+        expect([DroverKeychain clearPrefix:@"drover." error:nil], "the bridge clears all that it can");
         Lines *third = [Lines new];
         BOOL __block seen = NO;
         BOOL (^watched)(NSString *) = ^BOOL(NSString *line) {

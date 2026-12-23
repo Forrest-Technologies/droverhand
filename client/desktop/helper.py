@@ -42,6 +42,7 @@ from drover.desktop_screen.connector import DesktopConnector
 from drover.desktop_screen.host import DesktopScreenHost
 from drover.desktop_screen.models import ScreenAppAnswer
 from drover.desktop_screen.platform_host import create_host
+from drover.desktop_screen.sentences import MACOS_TOO_OLD_SENTENCE
 
 MAX_LINE = 64 * 1024
 MAX_FOLDERS = 16
@@ -474,6 +475,8 @@ class Desktop:
     async def _unavailable(self, host: DesktopScreenHost) -> str:
         """Says why the screen cannot be shared, and opens the settings page of a permission."""
         state = host.state
+        if any(check.finding is ScreenFinding.SYSTEM_TOO_OLD for check in state.checks):
+            return MACOS_TOO_OLD_SENTENCE
         missing = [
             PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
         ]

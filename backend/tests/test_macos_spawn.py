@@ -9,8 +9,10 @@ import asyncio
 import ctypes
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +20,31 @@ import pytest
 
 from drover.connector_cli.local_process import POSIX_SHELL, run_command, screen_shell
 from drover.desktop_screen import macos_spawn
+from drover.desktop_screen.checks import ScreenCheck, ScreenCheckKind, ScreenFinding
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.errors import ScreenStartError
-from drover.desktop_screen.macos_spawn import NotPinnedError, launch_requirement, start_checked
+from drover.desktop_screen.macos_spawn import (
+    CheckedProcess,
+    NotPinnedError,
+    launch_requirement,
+    start_checked,
+)
 from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
 only_macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS starts these programs")
 OTHER = "0" * 40
+
+
+def _macos_holds_programs() -> bool:
+    """macOS ignores the requirement of a start while System Integrity Protection is off.
+
+    GitHub's hosted Macs run in that way.
+    """
+    shown = subprocess.run(
+        ["/usr/bin/csrutil", "status"], capture_output=True, text=True, check=False
+    ).stdout
+    return shown.splitlines()[:1] == ["System Integrity Protection status: enabled."]
 
 
 def _code_hashes(program: str) -> list[str]:
@@ -61,11 +80,12 @@ async def test_the_pinned_program_runs_with_its_pipes_and_nothing_else() -> None
     os.set_inheritable(left, True)
     try:
         listed, reader, writer = await start_checked(
-            "/bin/sh",
+            # Not sh, which macOS replaces with bash after the start.
+            "/bin/bash",
             # The last command keeps it there for the look at its running code.
             ["-c", f"echo $ONLY $HOME; test -e /dev/fd/{left} || echo closed; read line"],
             {"ONLY": "this"},
-            _code_hashes("/bin/sh"),
+            _code_hashes("/bin/bash"),
         )
         writer.close()
         words = (await asyncio.wait_for(reader.read(), 5)).split()
@@ -85,7 +105,8 @@ async def test_a_program_with_another_code_hash_never_runs(
     with pytest.raises(NotPinnedError):
         await start_checked("/usr/bin/touch", [str(mark)], {}, hashes)
 
-    assert not mark.exists()
+    # Without the protection of macOS, the second look can come after the first steps.
+    assert not mark.exists() or (hashes == [OTHER] and not _macos_holds_programs())
 
 
 @only_macos
@@ -94,6 +115,8 @@ async def test_macos_itself_ends_another_program_before_its_first_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
 ) -> None:
     """Without the later look at the running code, which another program could come before."""
+    if not known and not _macos_holds_programs():
+        pytest.skip("System Integrity Protection is off, so macOS does not check the start")
     monkeypatch.setattr(macos_spawn, "_has_code_hash", lambda *_arguments: True)
     mark = tmp_path / "ran"
     hashes = [OTHER, *(_code_hashes("/usr/bin/touch") if known else [])]
@@ -128,10 +151,9 @@ async def test_an_old_macos_is_named_and_starts_nothing(
 
     def old(self: Any, target: Any, message: str, *arguments: Any, result: Any = None) -> Any:
         assert message != "launchAndReturnError:"
-        if message == "respondsToSelector:":
+        if message == "instancesRespondToSelector:":
             return False
-        kind = {} if message in ("init", "alloc") else {"result": result}
-        return send(self, target, message, *arguments, **kind)
+        return send(self, target, message, *arguments, result=result)
 
     async def ready(_store: DriverStore) -> str:
         return "/bin/cat"
@@ -139,6 +161,9 @@ async def test_an_old_macos_is_named_and_starts_nothing(
     monkeypatch.setattr(DriverStore, "ready", ready)
     monkeypatch.setattr(macos_spawn._Foundation, "send", old)
 
+    assert (await source.check()).checks == (
+        ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.SYSTEM_TOO_OLD),
+    )
     with pytest.raises(ScreenStartError, match=re.escape(MACOS_TOO_OLD_SENTENCE)):
         await source.start(lambda: None)
 
@@ -151,6 +176,74 @@ async def test_a_checked_program_can_be_ended() -> None:
 
     assert await asyncio.wait_for(process.wait(), 5) == -9
     writer.close()
+
+
+@only_macos
+async def test_a_late_end_does_not_reach_a_program_that_got_the_same_process_id() -> None:
+    process, _, writer = await start_checked("/bin/cat", [], {}, _code_hashes("/bin/cat"))
+    other = await asyncio.create_subprocess_exec("/bin/sleep", "600")
+    try:
+        os.kill(process.pid, signal.SIGKILL)
+        until = time.monotonic() + 5
+        while _is_known(process.pid) and time.monotonic() < until:
+            time.sleep(0.01)  # noqa: ASYNC251 - the loop must not hear of the end yet
+        assert not _is_known(process.pid) and process.returncode is None
+
+        process.pid = other.pid
+        process.kill()
+
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(other.wait(), 0.3)
+        assert await asyncio.wait_for(process.wait(), 5) == -9
+    finally:
+        other.kill()
+        await other.wait()
+        writer.close()
+
+
+def _is_known(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@only_macos
+@pytest.mark.parametrize("failing", ["connect_read_pipe", "connect_write_pipe"])
+async def test_a_start_that_is_canceled_ends_its_program_and_leaves_the_next_one_alone(
+    monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    loop = asyncio.get_running_loop()
+    reached = asyncio.Event()
+    started: list[CheckedProcess] = []
+    begin = CheckedProcess.__init__
+
+    def noted(self: CheckedProcess, *arguments: Any) -> None:
+        begin(self, *arguments)
+        started.append(self)
+
+    async def hang(*_arguments: object) -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(CheckedProcess, "__init__", noted)
+    hashes = _code_hashes("/bin/cat")
+    with monkeypatch.context() as patched:
+        patched.setattr(loop, failing, hang)
+        first = asyncio.create_task(start_checked("/bin/cat", ["-u"], {}, hashes))
+        await asyncio.wait_for(reached.wait(), 5)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    assert await asyncio.wait_for(started[0].wait(), 5) == -9
+
+    # It gets the same file numbers.
+    process, reader, writer = await start_checked("/bin/cat", ["-u"], {}, hashes)
+    writer.write(b"heard\n")
+    assert await asyncio.wait_for(reader.readline(), 5) == b"heard\n"
+    writer.close()
+    assert await asyncio.wait_for(process.wait(), 5) == 0
 
 
 @only_macos

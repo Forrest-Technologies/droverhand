@@ -24,7 +24,14 @@ import helper
 from aiohttp import web
 
 from drover.connector_cli.api import ConnectorCredential
-from drover.desktop_screen.checks import ScreenAppRequest, ScreenReadiness, ScreenState
+from drover.desktop_screen.checks import (
+    ScreenAppRequest,
+    ScreenCheck,
+    ScreenCheckKind,
+    ScreenFinding,
+    ScreenReadiness,
+    ScreenState,
+)
 from drover.desktop_screen.models import ScreenAppAnswer
 
 
@@ -76,8 +83,12 @@ class Server:
 
     def __init__(self) -> None:
         self.code = "ABCD-EFGH-JKLM"
-        self.token = secrets.token_urlsafe()
-        self.refresh = secrets.token_urlsafe()
+        # Each pairing and each refresh gives two new tokens. The refresh token before stays valid
+        # until the new access token is used, for an answer that never arrived.
+        self.token = ""
+        self.refresh = ""
+        self.issued: list[str] = []
+        self.valid: set[str] = set()
         self.jobs = {
             "shared": "sample.txt",
             "outside": "../outside.txt",
@@ -103,17 +114,21 @@ class Server:
         await self.runner.cleanup()
 
     async def respond(self, request: web.Request) -> web.Response:
-        tokens = {"accessToken": self.token, "refreshToken": self.refresh, "expiresIn": 1200}
         if request.path.endswith("/pair"):
             if (await request.json())["code"] != self.code:
                 return web.Response(status=401)
             names = {"connectorName": "Test", "accountName": "Tester", "spaceName": "Local space"}
-            return web.json_response({**tokens, **names, "connectorId": "1"})
+            return web.json_response({**self.renew(), **names, "connectorId": "1"})
         if self.revoked:
             return web.Response(status=401)
         if request.path.endswith("/refresh"):
-            return web.json_response(tokens)
-        assert request.headers.get("Authorization") == "Bearer " + self.token
+            used = (await request.json())["refreshToken"]
+            if used not in self.valid:
+                return web.Response(status=401)
+            return web.json_response(self.renew(used))
+        if request.headers.get("Authorization") != "Bearer " + self.token:
+            return web.Response(status=401)
+        self.valid = {self.refresh}
         if request.path.endswith("/state"):
             self.states.append(await request.json())
         elif request.path.endswith("/claim") and self.jobs:
@@ -140,6 +155,13 @@ class Server:
         else:
             await asyncio.sleep(0.05)
         return web.Response(status=204)
+
+
+    def renew(self, *used: str) -> dict:
+        self.token, self.refresh = secrets.token_urlsafe(), secrets.token_urlsafe()
+        self.issued += (self.token, self.refresh)
+        self.valid = {self.refresh, *used}
+        return {"accessToken": self.token, "refreshToken": self.refresh, "expiresIn": 1200}
 
 
 class Program:
@@ -267,7 +289,7 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             if driver:
                 await check_screen(app, server)
             await app.end()
-            for secret in (server.token, server.refresh, server.code):
+            for secret in (*server.issued, server.code):
                 assert secret not in app.text
 
         files = [path for path in home.rglob("*") if path.is_file() and path.name != "keychain"]
@@ -279,8 +301,13 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             await app.phase("ready")
             async with Program(command, home) as second:
                 assert await asyncio.wait_for(second.process.wait(), 20) == helper.BUSY
+            renewed = len(server.issued)
             app.send("start", folders=[str(folder)])
             await app.phase("sharing")
+            # Only the newest kept token gets an answer here.
+            async with asyncio.timeout(15):
+                while len(server.issued) == renewed or len(server.valid) > 1:
+                    await asyncio.sleep(0.02)
             await app.end()
 
         if WINDOWS or app.packaged:
@@ -353,11 +380,18 @@ class FakeHost:
         self.paused = False
         self.answers: list[tuple[str, ScreenAppAnswer]] = []
         self.asking = (ScreenAppRequest("q1", "Bot", "Editor", True),)
+        self.checks: tuple[ScreenCheck, ...] = ()
 
     @property
     def state(self) -> ScreenState:
         return ScreenState(
-            ScreenReadiness.READY, True, True, (), paused=self.paused, asking=self.asking
+            ScreenReadiness.READY,
+            True,
+            True,
+            (),
+            paused=self.paused,
+            asking=self.asking,
+            checks=self.checks,
         )
 
     def pause(self) -> None:
@@ -454,6 +488,14 @@ async def check_app_pairing(home: Path) -> None:
     assert not list(home.rglob("*"))
 
 
+async def check_old_system(home: Path) -> None:
+    """The app says what the Mac needs, and not only that there is no screen."""
+    host = FakeHost()
+    host.checks = (ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.SYSTEM_TOO_OLD),)
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    assert "macOS 14.4" in await desktop._unavailable(host)  # type: ignore[arg-type]
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -468,7 +510,13 @@ async def main() -> None:
     command = [str(options.program)] if options.program else [sys.executable, "-B", str(source)]
     command.append("1.2.3")
     check_names()
-    for check in (check_answers, check_stop_before_start, check_retry, check_app_pairing):
+    for check in (
+        check_answers,
+        check_stop_before_start,
+        check_retry,
+        check_app_pairing,
+        check_old_system,
+    ):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))
     # The driver can hold its program file for a moment after it ends.

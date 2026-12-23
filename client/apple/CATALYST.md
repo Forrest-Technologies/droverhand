@@ -116,13 +116,13 @@ Notices fail closed when a vendored text, the pinned Hermes license, a JavaScrip
 
 Open **Computers** and choose **Pair this computer**. The screens and rules are the ones of the [Windows app](../windows/README.md#desktop-control). [ADR 0064](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md) records why the Mac app does this itself.
 
-`Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. `Desktop/DroverDesktopHelper.mm` keeps the pairing in the app's Keychain, because a command that a bot runs can read the person's files.
+`Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. `Desktop/DroverDesktopHelper.mm` keeps the pairing in the app's Keychain, because a command that a bot runs can read the person's files. It uses the native items of `Keychain.h`, which the bridge does not offer to JavaScript.
 
 - **Permissions.** The first time a person shares the screen, macOS asks for Accessibility and Screen Recording for DroverHand. The card names what is missing. Starting again opens the right page of System Settings.
 - **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions. It forgets the pairing when it quits.
-- **macOS 14.4.** The screen needs it. Folders work from macOS 14.0.
+- **macOS 14.4.** The screen needs it. On an older macOS the app says so before it asks for any permission. Folders work from macOS 14.0.
 - **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.
-- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs.
+- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs. With System Integrity Protection off, macOS skips this check, and the helper ends the wrong program just after its start.
 
 `Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server and a stand-in for the Keychain. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 

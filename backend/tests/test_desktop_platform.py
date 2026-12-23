@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from drover.desktop_screen import platform_host, posix_host
-from drover.desktop_screen.checks import ScreenFacts, ScreenFix, ScreenReadiness
+from drover.desktop_screen.checks import ScreenFacts, ScreenFinding, ScreenFix, ScreenReadiness
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_source import NoStopKey
 from drover.desktop_screen.driver_store import DriverStore
+from drover.desktop_screen.host import DesktopScreenHost, MemorySettingsStore
 
 
 async def test_wayland_never_starts_the_pinned_driver(
@@ -39,6 +40,7 @@ async def test_macos_requires_signed_host_session_and_permissions(
 ) -> None:
     pin = DriverPin.read()
     monkeypatch.setattr(posix_host, "stop_key", lambda **kwargs: NoStopKey())
+    monkeypatch.setattr(platform_host, "can_start_checked", lambda: True)
     source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
     signed = AsyncMock(return_value=False)
     monkeypatch.setattr(platform_host, "_signed_runtime", signed)
@@ -56,11 +58,36 @@ async def test_macos_requires_signed_host_session_and_permissions(
     source.dispose()
 
 
+async def test_an_old_macos_is_named_before_any_prompt_or_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = DriverPin.read()
+    monkeypatch.setattr(posix_host, "stop_key", lambda **kwargs: NoStopKey())
+    monkeypatch.setattr(platform_host, "can_start_checked", lambda: False)
+    asked, started = AsyncMock(), AsyncMock()
+    probes = posix_host.MacScreenProbes(asked, asked, asked, asked, asked)
+    monkeypatch.setattr(posix_host, "macos_probes", lambda: probes)
+    monkeypatch.setattr(DriverStore, "ready", started)
+    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
+    host = DesktopScreenHost(source, MemorySettingsStore(), tmp_path / "apps")
+    try:
+        await host.open("test")
+        await host.set_allowed(True)
+        assert host.state.checks[0].finding is ScreenFinding.SYSTEM_TOO_OLD
+        assert host.state.readiness is ScreenReadiness.DESKTOP_NOT_SUPPORTED
+        assert host.jobs is None
+        asked.assert_not_called()
+        started.assert_not_called()
+    finally:
+        host.dispose()
+
+
 async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pin = DriverPin.read()
     monkeypatch.setattr(posix_host, "stop_key", lambda **kwargs: NoStopKey())
+    monkeypatch.setattr(platform_host, "can_start_checked", lambda: True)
     monkeypatch.setattr(platform_host, "_signed_runtime", AsyncMock(return_value=True))
     opened = AsyncMock()
     monkeypatch.setattr(platform_host, "_open_settings", opened)

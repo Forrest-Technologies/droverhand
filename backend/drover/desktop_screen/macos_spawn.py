@@ -24,7 +24,6 @@ from typing import Any, Final
 _FRAMEWORKS: Final = "/System/Library/Frameworks/{0}.framework/{0}"
 _CODE_HASH = re.compile(r"[0-9a-f]{40}")
 _UTF8: Final = 0x08000100
-_SINT32: Final = 3
 
 # <spawn.h>
 _SET_SIGNAL_DEFAULTS: Final = 0x0004
@@ -32,6 +31,10 @@ _REPLACE_THIS_PROCESS: Final = 0x0040
 
 # <Foundation/NSTask.h>
 _ENDED_BY_SIGNAL: Final = 2
+
+# <mach/task_info.h>
+_AUDIT_TOKEN: Final = 15
+_AuditToken = ctypes.c_uint32 * 8
 
 _NOT_STARTED: Final = 126
 
@@ -54,6 +57,7 @@ class CheckedProcess:
 
     def __init__(self, foundation: _Foundation, task: ctypes.c_void_p) -> None:
         self.pid = int(foundation.send(task, "processIdentifier", result=ctypes.c_int))
+        self.identity = _identity(self.pid)
         self.returncode: int | None = None
         loop = asyncio.get_running_loop()
         self._ended: asyncio.Future[int] = loop.create_future()
@@ -71,9 +75,11 @@ class CheckedProcess:
         threading.Thread(target=wait, name="screen-driver", daemon=True).start()
 
     def kill(self) -> None:
-        if self.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(self.pid, signal.SIGKILL)
+        # Foundation collects an ended program on a thread of its own. The process id can then
+        # belong to another program before this class hears of the end, so it is not used here.
+        if self.returncode is None and self.identity is not None:
+            library: Any = ctypes.CDLL(None)
+            library.proc_signal_with_audittoken(self.identity, signal.SIGKILL)
 
     async def wait(self) -> int:
         return await asyncio.shield(self._ended)
@@ -96,10 +102,15 @@ async def start_checked(
     it. So macOS gets the hashes together with the start, and ends any other program before its
     first instruction. From there macOS checks each page of the program against the same hash.
     Afterwards the running code is read once more, so a mistake in the hand-over is not missed.
+
+    With System Integrity Protection off, macOS skips the first check, and only the second one
+    ends another program. Such a Mac does not keep other programs out of DroverHand itself either.
     """
     if not code_hashes or not all(_CODE_HASH.fullmatch(item) for item in code_hashes):
         raise NotPinnedError
     foundation = _Foundation()
+    if not foundation.holds_programs():
+        raise TooOldError
     commands, to_driver = os.pipe()
     from_driver, answers = os.pipe()
     try:
@@ -114,7 +125,7 @@ async def start_checked(
     process = CheckedProcess(foundation, task)
     pinned = False
     try:
-        pinned = await asyncio.to_thread(_has_code_hash, process.pid, code_hashes)
+        pinned = await asyncio.to_thread(_has_code_hash, process.identity, code_hashes)
     finally:
         if not pinned:
             process.kill()
@@ -127,18 +138,30 @@ async def start_checked(
     reader = asyncio.StreamReader()
     answering = os.fdopen(from_driver, "rb", 0)
     commanding = os.fdopen(to_driver, "wb", 0)
+    reading: asyncio.ReadTransport | None = None
     try:
-        await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), answering)
+        reading, _ = await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(reader), answering
+        )
         transport, protocol = await loop.connect_write_pipe(
             lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader()), commanding
         )
     except BaseException:
         # Nobody would hold the driver then.
         process.kill()
+        if reading is not None:
+            # Closing the file alone would leave its number with the loop, and the next driver,
+            # which can get the same number, would never be heard.
+            reading.close()
         answering.close()
         commanding.close()
         raise
     return process, reader, asyncio.StreamWriter(transport, protocol, None, loop)
+
+
+def can_start_checked() -> bool:
+    """Whether this macOS is new enough for ``start_checked``."""
+    return _Foundation().holds_programs()
 
 
 class _Foundation:
@@ -185,6 +208,17 @@ class _Foundation:
     def texts(self, values: Sequence[str]) -> Any:
         return (ctypes.c_void_p * len(values))(*(self.text(value).value for value in values))
 
+    def holds_programs(self) -> bool:
+        """Whether NSTask takes a requirement for the program, which it does since macOS 14.4."""
+        return bool(
+            self.send(
+                self._runtime.objc_getClass(b"NSTask"),
+                "instancesRespondToSelector:",
+                ctypes.c_void_p(self._runtime.sel_registerName(b"setLaunchRequirementData:")),
+                result=ctypes.c_bool,
+            )
+        )
+
     def start(
         self,
         program: str,
@@ -197,14 +231,6 @@ class _Foundation:
         with self.pool():
             task = self.send(self.make("NSTask", "alloc"), "init")
             try:
-                set_rule = self._runtime.sel_registerName(b"setLaunchRequirementData:")
-                if not self.send(
-                    task,
-                    "respondsToSelector:",
-                    ctypes.c_void_p(set_rule),
-                    result=ctypes.c_bool,
-                ):
-                    raise TooOldError
                 rule = launch_requirement(code_hashes)
                 count = ctypes.c_size_t
                 url = self.make("NSURL", "fileURLWithPath:", self.text(program))
@@ -327,14 +353,30 @@ def _strings(values: Sequence[str]) -> Any:
     return (ctypes.c_char_p * (len(values) + 1))(*map(os.fsencode, values), None)
 
 
-def _has_code_hash(pid: int, code_hashes: Sequence[str]) -> bool:
+def _identity(pid: int) -> Any | None:
+    """What macOS calls this one process, and no later one with the same id. None if it ended."""
+    library: Any = ctypes.CDLL(None)
+    own = ctypes.c_uint32.in_dll(library, "mach_task_self_")
+    task = ctypes.c_uint32()
+    if library.task_name_for_pid(own, pid, ctypes.byref(task)):
+        return None
+    identity = _AuditToken()
+    size = ctypes.c_uint32(len(identity))
+    error = library.task_info(task, _AUDIT_TOKEN, identity, ctypes.byref(size))
+    library.mach_port_deallocate(own, task)
+    return None if error else identity
+
+
+def _has_code_hash(identity: Any | None, code_hashes: Sequence[str]) -> bool:
     """Whether macOS runs this process from intact code with one of these hashes."""
+    if identity is None:
+        return False
     core: Any = ctypes.CDLL(_FRAMEWORKS.format("CoreFoundation"))
     security: Any = ctypes.CDLL(_FRAMEWORKS.format("Security"))
     pointer = ctypes.c_void_p
     for function, result, arguments in (
         (core.CFStringCreateWithCString, pointer, [pointer, ctypes.c_char_p, ctypes.c_uint32]),
-        (core.CFNumberCreate, pointer, [pointer, ctypes.c_long, pointer]),
+        (core.CFDataCreate, pointer, [pointer, ctypes.c_char_p, ctypes.c_long]),
         (
             core.CFDictionaryCreate,
             pointer,
@@ -367,12 +409,12 @@ def _has_code_hash(pid: int, code_hashes: Sequence[str]) -> bool:
         return None if call(ctypes.byref(found)) or not found.value else made(found.value)
 
     try:
-        number = made(core.CFNumberCreate(None, _SINT32, ctypes.byref(ctypes.c_int32(pid))))
+        token = made(core.CFDataCreate(None, bytes(identity), ctypes.sizeof(identity)))
         asked = made(
             core.CFDictionaryCreate(
                 None,
-                ctypes.byref(ctypes.c_void_p.in_dll(security, "kSecGuestAttributePid")),
-                ctypes.byref(number),
+                ctypes.byref(ctypes.c_void_p.in_dll(security, "kSecGuestAttributeAudit")),
+                ctypes.byref(token),
                 1,
                 ctypes.addressof(ctypes.c_byte.in_dll(core, "kCFTypeDictionaryKeyCallBacks")),
                 ctypes.addressof(ctypes.c_byte.in_dll(core, "kCFTypeDictionaryValueCallBacks")),

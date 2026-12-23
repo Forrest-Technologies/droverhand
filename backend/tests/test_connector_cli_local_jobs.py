@@ -304,8 +304,8 @@ async def test_cancel_kills_the_whole_process_tree(tmp_path: Path) -> None:
             Collector(),
         )
     )
-    await _until(marker.exists, 8)
-    assert marker.exists()
+    # The file is there a moment before its text.
+    await _until(lambda: marker.exists() and bool(marker.read_text(encoding="ascii").strip()), 8)
     pid = int(marker.read_text(encoding="ascii").strip())
 
     task.cancel()

@@ -150,6 +150,9 @@ async def _run(
             started(process.pid)
         except OSError:
             await _kill_tree(process)
+            # It never ran, so nothing else holds its pipes and they close with it.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.communicate(), timeout=5)
             raise
     if process.stdin is not None:
         process.stdin.write(b"go\n")

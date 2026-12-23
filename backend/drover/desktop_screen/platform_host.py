@@ -26,7 +26,12 @@ from drover.desktop_screen.driver_source import DriverScreenSource
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.host import DesktopScreenHost, MemorySettingsStore
-from drover.desktop_screen.macos_spawn import NotPinnedError, TooOldError, start_checked
+from drover.desktop_screen.macos_spawn import (
+    NotPinnedError,
+    TooOldError,
+    can_start_checked,
+    start_checked,
+)
 from drover.desktop_screen.programs import create_opening
 from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
@@ -152,6 +157,9 @@ class _MacSource(DriverScreenSource):
 
         if self.store.artifact is None:
             return NOT_IN_THIS_BUILD
+        # First, so that nobody gives permissions or downloads a driver for nothing.
+        if not can_start_checked():
+            return _mac_build(ScreenFinding.SYSTEM_TOO_OLD)
         if not await _signed_runtime():
             return _mac_build(ScreenFinding.UNSIGNED_BUILD)
         probes = macos_probes()
