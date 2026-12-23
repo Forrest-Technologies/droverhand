@@ -12,13 +12,15 @@ export type ServiceProps = {
     tabs: React.ReactNode
 }
 
-export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, children }: {
+export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, busy, children }: {
     space: string
     tabs?: React.ReactNode
     title?: string
     back?: () => void
     backTitle?: string
     refresh?: () => void
+    /** Holds back a reload while a request is under way. */
+    busy?: boolean
     children: React.ReactNode
 }) {
     const c = useTheme()
@@ -30,7 +32,7 @@ export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to c
                     <T kind={title ? 'name' : 'title'} one>{title ?? 'Connections'}</T>
                     <T kind="sub" one>{space}</T>
                 </View>
-                {refresh && <Button title="Reload saved connections" icon="↻" press={refresh} />}
+                {refresh && <Button title="Reload saved connections" icon="↻" disabled={busy} press={refresh} />}
             </View>
             <SectionPane tabs={tabs}>
                 <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">

@@ -132,10 +132,6 @@ export default function Connections({ beforeLeave, request, space, manage, secti
         }
     }
 
-    if (section === 'Decision model' && !onReady) {
-        return <DecisionModelSettings request={request} manage={manage} space={space} back={() => choose?.('Models')} />
-    }
-
     function signedIn(connection: Connection) {
         edit(false)
         reset()
@@ -175,6 +171,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
     if (!onReady) {
         const props = { request, space, manage, tabs }
         if (section === 'Tools') return <ToolServers beforeLeave={beforeLeave} {...props} />
+        if (section === 'Decision model') return <DecisionModelSettings {...props} />
         if (section === 'Git') return <GitAccounts {...props} />
         if (section === 'Phone') return <PhoneProviders {...props} />
         if (section === 'Skills') return <Skills {...{ beforeLeave, skill }} {...props} />
