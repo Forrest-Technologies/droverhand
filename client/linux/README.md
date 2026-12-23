@@ -84,6 +84,7 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 ## Known limits
 
 - No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
-- Notifications arrive only while the app is open.
+- Notifications arrive only while the app is open. Pressing one shows the app, but does not open its chat.
+- A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.
 - Files cannot be dropped on the window or pasted into a message yet. Use the attach button.
