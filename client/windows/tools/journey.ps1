@@ -119,13 +119,13 @@ try {
 
     Press '*Sample Planner*' 'Button'
     Find '*northern trail is closed*' | Out-Null
-    Enter 'Message*' 'A message from the Windows app'
+    Enter 'Message*' "A message from`nthe Windows app"
     Save-Picture '04-composer'
     # A mouse click moves focus out of the message first.
     (Find 'Message*' 'Edit').SetFocus()
     (Find 'Send' 'Button').SetFocus()
     Press 'Send' 'Button'
-    Wait-Server 'message A message from the Windows app'
+    Wait-Server 'message "A message from\\nthe Windows app"'
     Wait-Server 'reply streamed'
     Find '*over one open connection*' | Out-Null
     Wait-For 'the message field to empty' {

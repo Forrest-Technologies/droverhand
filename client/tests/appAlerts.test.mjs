@@ -41,10 +41,11 @@ test('a reconnection reports only what changed while it was away', () => {
 test('muted bots and stopped runs are passed over for the next notice', async () => {
     const shown = []
     const request = async (action, args) => action === 'run' ? { status: args.run === 'done' ? 'completed' : 'cancelled' }
-        : { notifies: args.bot !== 'muted' }
+        : args.bot === 'unknown' ? Promise.reject(new Error('offline')) : { notifies: args.bot !== 'muted' }
     const bots = [{ id: 'b1', name: 'Rowan' }, { id: 'b2', name: 'Wren' }]
     const send = (...alerts) => sendAlert(request, (...words) => shown.push(words), alerts, bots)
     await send({ bot: 'muted', kind: 'waiting' })
+    await send({ bot: 'unknown', kind: 'waiting' })
     await send({ bot: 'b1', kind: 'finished', run: 'stopped' })
     assert.deepEqual(shown, [])
     await send({ bot: 'muted', kind: 'waiting' }, { bot: 'b1', kind: 'waiting' }, { bot: 'b2', kind: 'finished' })

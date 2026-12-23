@@ -149,7 +149,7 @@ const server = http.createServer(async (request, response) => {
         runs.set(runId, 'running')
         const message = row('user', text, runId)
         messages.push(message)
-        console.log(`message ${text}`)
+        console.log(`message ${JSON.stringify(text)}`)
         return reply({ message, run: { id: runId, threadId: threads[0].id } })
     }
     if (pathname.endsWith('/models')) return reply({ botModel: 'sample', botModelName: 'Sample model', models: [] })

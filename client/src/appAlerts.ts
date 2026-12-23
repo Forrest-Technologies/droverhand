@@ -69,7 +69,7 @@ export async function sendAlert(request: Request, host: ShowAlert, alerts: reado
             if (run?.status !== 'completed') continue
         }
         const setting = await request<BotNotifySetting>('botNotify', { bot: alert.bot }).catch(() => undefined)
-        if (setting?.notifies === false) continue
+        if (!setting?.notifies) continue
         const [verb, body] = words[alert.kind]
         return host(`${bots.find((bot) => bot.id === alert.bot)?.name ?? 'A bot'} ${verb}`, body)
     }

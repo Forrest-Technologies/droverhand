@@ -22,8 +22,10 @@ public:
     void Open();
     /** Writes one command line. */
     void Send(const std::string &line);
-    /** Tells the program to stop sharing and end, without waiting for it. */
+    /** Tells the program to stop sharing and end, without waiting for it. Ends it when it does not. */
     void End();
+    /** Ends sharing until the app restarts. React Native reports only its first fatal error, so a later one could go unseen. */
+    void Fail();
     /** Asks the program to stop sharing and end, and ends it when it does not. */
     void Close();
 
@@ -38,6 +40,7 @@ private:
     winrt::handle process_;
     winrt::handle input_;
     winrt::handle job_;
+    bool failed_ = false;
 };
 
 } // namespace drover

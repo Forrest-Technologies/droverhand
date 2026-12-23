@@ -25,7 +25,7 @@ struct HostPackage : winrt::implements<HostPackage, rn::IReactPackageProvider> {
 /** Ends sharing when the interface fails, because its controls are gone. */
 struct Failure : winrt::implements<Failure, rn::IRedBoxHandler> {
     void ShowNewError(rn::IRedBoxErrorInfo const &, rn::RedBoxErrorType type) {
-        if (type != rn::RedBoxErrorType::JavaScriptSoft) drover::DesktopHelper::Shared().End();
+        if (type != rn::RedBoxErrorType::JavaScriptSoft) drover::DesktopHelper::Shared().Fail();
     }
     // Without this, errors in a released app are not reported here.
     bool IsDevSupportEnabled() { return true; }

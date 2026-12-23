@@ -158,7 +158,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     } else {
         body = (
             <>
-                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background." value={screen}
+                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background. Apps they open stay open after you stop." value={screen}
                     onValueChange={(value) => {
                         setScreen(value)
                         if (!value) setControl(false)

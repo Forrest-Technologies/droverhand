@@ -60,7 +60,6 @@ class Commands:
             ("CreateJobObjectW", handle, (handle, ctypes.c_wchar_p)),
             ("OpenProcess", handle, (number, ctypes.c_int, number)),
             ("AssignProcessToJobObject", ctypes.c_int, (handle, handle)),
-            ("WaitForSingleObject", number, (handle, number)),
             ("TerminateJobObject", ctypes.c_int, (handle, number)),
             ("CloseHandle", ctypes.c_int, (handle,)),
         ):
@@ -68,19 +67,22 @@ class Commands:
             function.restype = result
             function.argtypes = arguments
         self.kernel = kernel
+        self.resume = ctypes.WinDLL("ntdll").NtResumeProcess
+        self.resume.restype = ctypes.c_long
+        self.resume.argtypes = (handle,)
         self.job = kernel.CreateJobObjectW(None, None)
         if not self.job:
             raise OSError("Windows could not prepare commands.")
 
     def add(self, process: int) -> None:
-        """Called before the shell has loaded, so what it starts joins the group too."""
-        # SYNCHRONIZE | PROCESS_SET_QUOTA | PROCESS_TERMINATE
-        handle = self.kernel.OpenProcess(0x100101, 0, process)
+        """Groups a suspended command and lets it run, so what it starts joins the group too."""
+        # PROCESS_SUSPEND_RESUME | PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        handle = self.kernel.OpenProcess(0x901, 0, process)
         if not handle:
             raise OSError("Windows could not group this command.")
         try:
-            if not self.kernel.AssignProcessToJobObject(self.job, handle) and (
-                self.kernel.WaitForSingleObject(handle, 0) != 0
+            if not self.kernel.AssignProcessToJobObject(self.job, handle) or (
+                self.resume(handle) < 0
             ):
                 raise OSError("Windows could not group this command.")
         finally:
@@ -318,7 +320,12 @@ class Desktop:
                 finally:
                     if self.host:
                         self.host.reconnect = None
-                    await runner.stop()
+                    try:
+                        # Now, and again below for a command that starts while the runner stops.
+                        if self.commands:
+                            self.commands.end()
+                    finally:
+                        await runner.stop()
         finally:
             try:
                 if self.commands:

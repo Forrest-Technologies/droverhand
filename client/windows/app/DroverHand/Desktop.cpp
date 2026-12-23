@@ -16,6 +16,7 @@ namespace {
 
 constexpr char kUnavailable[] = "Desktop control could not start. Reinstall DroverHand.";
 constexpr char kClosed[] = "Desktop control stopped. Try again.";
+constexpr char kFailed[] = "DroverHand had a problem. Close it and open it again to share this computer.";
 constexpr DWORD kPipeSize = 64 * 1024;
 constexpr DWORD kCloseWaitMs = 5000;
 constexpr DWORD kExitWaitMs = 1000;
@@ -96,11 +97,28 @@ void DesktopHelper::Forget(const void *owner) {
 
 void DesktopHelper::End() {
     const std::lock_guard lock(gate_);
+    if (!input_) return;
+    winrt::handle process, job;
+    const HANDLE self = GetCurrentProcess();
+    DuplicateHandle(self, process_.get(), self, process.put(), SYNCHRONIZE, FALSE, 0);
+    DuplicateHandle(self, job_.get(), self, job.put(), 0, FALSE, DUPLICATE_SAME_ACCESS);
     input_.close();
+    std::thread([process = std::move(process), job = std::move(job)] {
+        if (!process || WaitForSingleObject(process.get(), kCloseWaitMs) != WAIT_OBJECT_0) TerminateJobObject(job.get(), 1);
+    }).detach();
+}
+
+void DesktopHelper::Fail() {
+    {
+        const std::lock_guard lock(gate_);
+        failed_ = true;
+    }
+    End();
 }
 
 void DesktopHelper::Open() {
     const std::lock_guard lock(gate_);
+    if (failed_) throw std::runtime_error(kFailed);
     if (process_) return;
     const auto program = ProgramFolder() / L"Desktop" / L"DroverHandDesktop.exe";
     std::wstring command = L"\"" + program.wstring() + L"\" " + Wide(DROVER_VERSION);

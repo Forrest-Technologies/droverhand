@@ -127,14 +127,25 @@ jobs:
         run: |
           # The complete draft replaces the old release, so one never holds two versions.
           remove() {
-            if gh release view "$1" >/dev/null 2>&1; then gh release delete "$1" --yes; fi
+            local found
+            if found="$(gh release view "$1" 2>&1)"; then
+              gh release delete "$1" --yes
+            elif [ "$found" != 'release not found' ]; then
+              echo "$found" >&2
+              return 1
+            fi
           }
           remove windows-next
           gh release create windows-next release/* --draft --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "$TITLE" \
             --notes "Preview installers for Windows on x64 and ARM64, each with a SHA-256 checksum. They are not signed yet, so Windows SmartScreen warns before the first start."
           remove windows
-          if gh api "repos/$GH_REPO/git/ref/tags/windows" >/dev/null 2>&1; then
+          tag="$(gh api "repos/$GH_REPO/git/matching-refs/tags/windows" --jq '.[] | select(.ref == "refs/tags/windows") | .ref')"
+          if [ -n "$tag" ]; then
             gh api --method DELETE "repos/$GH_REPO/git/refs/tags/windows"
           fi
-          gh release edit windows-next --tag windows --draft=false
+          for wait in 5 20 60 0; do
+            if gh release edit windows-next --tag windows --draft=false; then exit 0; fi
+            sleep "$wait"
+          done
+          exit 1
