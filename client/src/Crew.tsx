@@ -914,6 +914,7 @@ function Profile({
     const portraitAt = (size: number) => bot &&
         (picture && !broken ? (
             <Image
+                accessible
                 accessibilityLabel="Picture preview"
                 source={{ uri: picture }}
                 resizeMode="cover"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NativeEventEmitter } from 'react-native'
+import { AccessibilityInfo, NativeEventEmitter } from 'react-native'
 import type { SendShortcut } from './typing'
 import { windowsModule } from './windowsNative'
 
@@ -34,7 +34,10 @@ function scale(step: unknown) {
 export function useWorkspaceZoom() {
     const [zoom, setZoom] = useState(() => scale(native.zoomStep()))
     useEffect(() => {
-        const sub = new NativeEventEmitter().addListener('droverZoom', (step) => setZoom(scale(step)))
+        const sub = new NativeEventEmitter().addListener('droverZoom', (step) => {
+            setZoom(scale(step))
+            AccessibilityInfo.announceForAccessibility('Zoom ' + Math.round(scale(step) * 100) + ' percent')
+        })
         return () => sub.remove()
     }, [])
     return zoom

@@ -36,6 +36,8 @@ RestartApplications=no
 
 [Messages]
 OnlyOnTheseArchitectures=This download is for a different kind of Windows computer.%n%nGet the other DroverHand download: ARM64 for Windows on Arm, x64 for every other computer.
+SetupAppRunningError=DroverHand is open.%n%nClose its window. If its icon is still beside the clock, right-click the icon and choose Quit DroverHand. Then choose OK to continue, or Cancel to exit.
+UninstallAppRunningError=DroverHand is open.%n%nClose its window. If its icon is still beside the clock, right-click the icon and choose Quit DroverHand. Then choose OK to continue, or Cancel to exit.
 
 [Tasks]
 Name: desktop; Description: "Add a desktop shortcut"; Flags: unchecked
@@ -58,6 +60,8 @@ Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueData: 
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\DefaultIcon"; ValueType: string; ValueData: "{app}\DroverHand.exe,0"
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\shell\open\command"; ValueType: string; ValueData: """{app}\DroverHand.exe"" ""%1"""
+; The app adds this entry when a person turns on its notifications.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "DroverHand"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\Forrest Technologies\DroverHand"; Flags: dontcreatekey uninsdeletekey
 
 [UninstallDelete]

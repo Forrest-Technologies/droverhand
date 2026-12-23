@@ -126,7 +126,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
-- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
+- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/MessageRow.tsx](../../client/src/MessageRow.tsx), [client/src/MessageRow.windows.tsx](../../client/src/MessageRow.windows.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
 - Server operations: `ChangeMessage`, `EditMessage`, `DeleteMessage`, `RestoreMessage`, `RegenerateReply`, `ShowMessageVersion`, `RetryRun`
 - Client actions: `rewrite`, `resend`, `regenerate`, `removeTurn`, `undoTurn`, `showVersion`, `retryRun`
 
@@ -1330,7 +1330,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Windows app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
 - Tests: [client/windows/tools/journey.ps1](../../client/windows/tools/journey.ps1), [client/tests/windowsRuntime.test.mjs](../../client/tests/windowsRuntime.test.mjs)

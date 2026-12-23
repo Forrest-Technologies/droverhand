@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { Platform, ScrollView, View } from 'react-native'
+import { AccessibilityInfo, Platform, ScrollView, View } from 'react-native'
 import { Pressable } from './Pressable'
 import type { BotSkill } from './skills'
 import { useTheme } from './theme'
@@ -30,6 +30,11 @@ export default function ComposerSkills({ skills, active, choose }: {
         else if (row.y + row.height > y + height)
             list.current?.scrollTo({ y: row.y + row.height - height, animated: false })
     }, [current?.id])
+    const spoken = current && `@${current.name}, ${current.description}, ${active + 1} of ${skills.length}`
+    useEffect(() => {
+        // The Windows field cannot name its active option, and the focus never reaches it.
+        if (Platform.OS === 'windows' && spoken) AccessibilityInfo.announceForAccessibility(spoken)
+    }, [spoken])
     return (
         <ScrollView
             ref={list}

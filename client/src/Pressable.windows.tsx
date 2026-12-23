@@ -1,5 +1,5 @@
-import React from 'react'
-import { Pressable as Base, type AccessibilityActionEvent, type GestureResponderEvent } from 'react-native'
+import React, { useState } from 'react'
+import { Pressable as Base, type AccessibilityActionEvent, type GestureResponderEvent, type PressableStateCallbackType } from 'react-native'
 
 type Props = React.ComponentProps<typeof Base>
 
@@ -8,6 +8,8 @@ const actions = [{ name: 'expand' }, { name: 'collapse' }, { name: 'select' }, {
 /** React Native for Windows lets Narrator press a control only when it handles these events itself. */
 export function Pressable(props: Props) {
     const state = props.accessibilityState
+    const { style } = props
+    const [hovered, hover] = useState(false)
     const usable = !!props.onPress && !props.disabled
     // Windows offers each action as a control pattern, so name only those the state supports.
     const offered = actions.filter(({ name }) => name === 'toggle' ? state?.checked !== undefined
@@ -17,6 +19,12 @@ export function Pressable(props: Props) {
     return (
         <Base
             {...props}
+            // React Native for Windows reports the mouse but leaves it out of the style.
+            {...(typeof style === 'function' && {
+                style: (now: PressableStateCallbackType) => style({ ...now, hovered } as PressableStateCallbackType),
+                onHoverIn: () => hover(true),
+                onHoverOut: () => hover(false),
+            })}
             {...(usable && {
                 onAccessibilityTap: press,
                 accessibilityActions: offered,

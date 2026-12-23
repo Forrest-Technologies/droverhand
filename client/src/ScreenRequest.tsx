@@ -1,6 +1,7 @@
 import { TimestampLabel } from './TimestampLabel'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, AppState, View } from 'react-native'
+import { AppState, View } from 'react-native'
+import { confirm } from './confirm'
 import { failure, type Request } from './client'
 import type { WaitingCallView } from './runDetail'
 import {
@@ -295,14 +296,12 @@ export default function ScreenRequest({
     function confirmStop() {
         const hold = status?.hold
         if (!hold) return
-        Alert.alert(
-            'Stop the run that holds this screen?',
-            'This ends the bot’s run. Work already done is kept in its activity.',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Stop run', style: 'destructive', onPress: () => void stopHeldRun() },
-            ],
-        )
+        confirm({
+            title: 'Stop the run that holds this screen?',
+            detail: 'This ends the bot’s run. Work already done is kept in its activity.',
+            keep: 'Cancel',
+            action: 'Stop run',
+        }, () => void stopHeldRun())
     }
     if (!handover) {
         return (

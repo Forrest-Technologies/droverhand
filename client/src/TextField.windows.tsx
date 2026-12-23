@@ -74,6 +74,9 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
                 props.onChange?.({ ...event, nativeEvent: { ...event.nativeEvent, text: lines(event.nativeEvent.text) } })
             }}
             onChangeText={(next) => props.onChangeText?.(lines(next))}
+            // Windows names the Escape key by its control character.
+            onKeyPress={props.onKeyPress && ((event) => props.onKeyPress?.(event.nativeEvent.key === '\u001b'
+                ? { ...event, nativeEvent: { ...event.nativeEvent, key: 'Escape' } } : event))}
             onSubmitEditing={(event) => {
                 settle(event)
                 props.onSubmitEditing?.(event)

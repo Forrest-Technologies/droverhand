@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { notificationPreference, notificationFailure, notificationHost } from '../src/notificationPreference.ts'
+import { alertState, alertsWhileOpen, sendAlert } from '../src/appAlerts.ts'
 
 const off = { status: 'off', available: true, permission: 'undetermined', problem: null }
 const on = { ...off, status: 'on', permission: 'granted' }
@@ -222,4 +223,40 @@ test('unconfirmed native changes require a read before another write', () => {
         assert.equal(view.action, 'notifications')
         assert.doesNotMatch(JSON.stringify(view), /Sample private/)
     }
+})
+
+test('Linux leaves the choice to the desktop, and never offers a button that does nothing', async () => {
+    assert.equal(notificationHost('linux', false), 'linux')
+    const shown = []
+    const host = alertsWhileOpen((...notice) => shown.push(notice))
+    const view = notificationPreference(await alertState(host, 'notifications'), undefined, 'linux')
+    assert.match(view.title, /while DroverHand is open/)
+    assert.equal(view.action, undefined)
+    host.listen(() => {})()
+    const chat = { bot: 'b1', chat: 'c1', kind: 'waiting' }
+    await sendAlert(async () => ({ notifies: true }), host, [chat], [{ id: 'b1', name: 'Sample' }])
+    assert.equal(shown.length, 1)
+})
+
+test('Windows says that alerts keep the app running, and recovers when the choice is not saved', () => {
+    assert.equal(notificationHost('windows', false), 'windows')
+    const view = (status, action) => notificationPreference({ status, problem: null }, action, 'windows')
+    for (const action of [undefined, 'disableNotifications']) {
+        const consent = view('off', action)
+        assert.equal(consent.action, 'enableNotifications')
+        assert.match(consent.note, /keeps running.*sign in to Windows/)
+    }
+    for (const action of [undefined, 'enableNotifications']) {
+        const enabled = view('on', action)
+        assert.equal(enabled.action, 'disableNotifications')
+        assert.match(enabled.detail, /keeps running/)
+        assert.match(enabled.privacy, /never shows/)
+    }
+    for (const failed of [view('off', 'enableNotifications'), view('on', 'disableNotifications'),
+        notificationFailure('enableNotifications', new Error('Sample private failure'), 'windows')]) {
+        assert.equal(failed.error, true)
+        assert.equal(failed.action, 'notifications')
+        assert.match(failed.detail, /Windows couldn’t save/)
+    }
+    assert.equal(view('signed-out').action, undefined)
 })

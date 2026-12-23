@@ -4,7 +4,7 @@ import { inspect } from 'node:util'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { ApiError } from '../src/http.ts'
 import { memoryStore } from '../src/session.ts'
-import { canUseScreen, screenUnavailable, screenPoint, ScreenAccessProblem } from '../src/screenAccess.ts'
+import { canUseScreen, screenUnavailable, screenPoint, typedPieces, ScreenAccessProblem } from '../src/screenAccess.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
 
 const ids = {
@@ -368,4 +368,14 @@ test('opening a screen requires an existing desktop, including one that can be r
     ]) {
         assert.ok(screenUnavailable(sandboxStatus(change)))
     }
+})
+
+test('a long paste is typed in parts the server takes, and text it refuses is never sent', () => {
+    assert.deepEqual(typedPieces('one\r\ntwo\rthree'), ['one\ntwo\nthree'])
+    const long = 'a'.repeat(199) + '😀' + 'b'.repeat(250)
+    const pieces = typedPieces(long)
+    assert.equal(pieces.join(''), long)
+    assert.deepEqual(pieces.map((piece) => piece.length), [199, 200, 52])
+    assert.deepEqual(typedPieces(''), [])
+    for (const bad of ['\u001b[31m', 'a\ud83d', 'a'.repeat(4001)]) assert.equal(typedPieces(bad), undefined)
 })

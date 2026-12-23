@@ -11,6 +11,8 @@ namespace {
 constexpr size_t kMaxBody = 64 * 1024 * 1024;
 constexpr size_t kMaxFrame = 1024 * 1024;
 constexpr size_t kMaxQueued = 4 * 1024 * 1024;
+// A message without content has no size, but takes memory too.
+constexpr size_t kMaxWaiting = 4096;
 constexpr DWORD kChunk = 16 * 1024;
 constexpr DWORD kConnectMs = 60'000;
 
@@ -368,7 +370,7 @@ struct SocketSessions::Link : Channel {
         partial.insert(partial.end(), buffer.begin(), buffer.begin() + frame.dwBytesTransferred);
         const bool text = frame.eBufferType == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE;
         const bool whole = text || frame.eBufferType == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE;
-        if (partial.size() > kMaxFrame || queued + partial.size() > kMaxQueued) {
+        if (partial.size() > kMaxFrame || queued + partial.size() > kMaxQueued || inbox.size() >= kMaxWaiting) {
             failed = true;
             return;
         }

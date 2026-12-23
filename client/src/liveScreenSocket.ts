@@ -70,8 +70,10 @@ export function assertLiveScreenUrl(url: string, origin: string): void {
     let parsed: URL
     let expected: string
     try {
-        expected = parseOrigin(origin).replace(/^http/, 'ws')
-        parsed = new URL(url)
+        if (!/^wss?:/.test(url)) throw new Error(unreachable)
+        expected = parseOrigin(origin)
+        // React Native's URL reads the parts of an HTTP address only. For ws and wss it finds no origin.
+        parsed = new URL(url.replace(/^ws/, 'http'))
     } catch {
         throw new Error(unreachable)
     }

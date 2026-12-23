@@ -3,7 +3,7 @@ import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createWindowsSecureStorage } from './src/bridge.windows'
-import { bindAppAlerts } from './src/appAlerts'
+import { alertsWhileOpen, bindAppAlerts } from './src/appAlerts'
 import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
 import { bindDesktopSharing } from './src/desktopSharing'
@@ -15,7 +15,7 @@ import { windowsModule } from './src/windowsNative'
 const events = new NativeEventEmitter()
 bindAppleHttp(windowsModule('DroverHttp'))
 const notify = (urgent) => (title, body) => windowsModule('Drover').notify(title, body, urgent)
-bindAppAlerts(notify(false))
+bindAppAlerts(alertsWhileOpen(notify(false)))
 const helper = windowsModule('DroverDesktop')
 bindDesktopSharing({
     open: () => helper.open(),

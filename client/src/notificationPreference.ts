@@ -61,13 +61,6 @@ export function notificationPreference(
     }
     if (state.status === 'unconfigured') {
         if (web) return webUnavailable
-        if (host === 'windows' || host === 'linux') return {
-            title: 'On while DroverHand is open',
-            detail: host === 'windows'
-                ? 'Windows tells you when a bot finishes or needs your approval and another window is in front. To turn this off, open Notifications in Windows Settings.'
-                : 'Your desktop tells you when a bot finishes or needs your approval and another window is in front. To turn this off, open Notifications in your system settings.',
-            privacy: 'A notification names the bot. It never shows what the bot wrote.',
-        }
         return {
             title: 'Unavailable in this app',
             detail: host === 'device'
@@ -79,6 +72,15 @@ export function notificationPreference(
     const failed = () => notificationFailure(action, undefined, host)
     if (state.status !== 'on' && state.status !== 'off') return failed()
     const on = state.status === 'on'
+    if (host === 'windows') {
+        const wanted = action === 'notifications' ? on : action === 'enableNotifications'
+        return on === wanted ? windowsPreference(on) : failed()
+    }
+    if (host === 'linux') return {
+        title: 'On while DroverHand is open',
+        detail: 'Your desktop tells you when a bot finishes or needs your approval and another window is in front. To turn this off, open Notifications in your system settings.',
+        privacy: 'A notification names the bot. It never shows what the bot wrote.',
+    }
     if (action === 'disableNotifications') {
         if (on || state.problem) return failed()
         if (state.permission === 'denied') {
@@ -165,6 +167,27 @@ export function notificationPreference(
     }
 }
 
+/** The Windows app sends its own notifications, so it has to keep running. */
+function windowsPreference(on: boolean): NotificationPreference {
+    const running = 'after you close its window, and starts when you sign in to Windows.'
+    const privacy = 'A notification names the bot. It never shows what the bot wrote.'
+    if (!on) return {
+        title: 'Off on this computer',
+        detail: 'Get alerts when a bot finishes, fails or needs your approval in the space you have open.',
+        note: 'DroverHand then keeps running beside the clock ' + running,
+        privacy,
+        action: 'enableNotifications',
+    }
+    return {
+        title: 'On for this computer',
+        detail: 'DroverHand keeps running beside the clock ' + running,
+        note: 'Click an alert to open its chat. Alerts cover the space you have open. Windows Settings can still silence them.',
+        privacy,
+        crewHint: 'To mute one bot, choose Notifications on its card in Crew.',
+        action: 'disableNotifications',
+    }
+}
+
 export function notificationFailure(
     action: NotificationAction,
     reason?: unknown,
@@ -199,6 +222,14 @@ export function notificationFailure(
             detail: host === 'web'
                 ? 'Allow notifications in your browser’s site settings, then check again.'
                 : permissionHelp[host],
+            action: 'notifications',
+            error: true,
+        }
+    }
+    if (host === 'windows' && action !== 'notifications') {
+        return {
+            title: 'Couldn’t turn notifications ' + (action === 'enableNotifications' ? 'on' : 'off'),
+            detail: 'Windows couldn’t save this setting. Try again.',
             action: 'notifications',
             error: true,
         }

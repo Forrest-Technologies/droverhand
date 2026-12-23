@@ -1,6 +1,7 @@
 // Contract v1 sandbox screen: what a person needs to see a bot's screen and use it.
 // Wire payloads stay in this module. No problem message here repeats typed text.
 
+import type { WheelTurn } from './wheel.ts'
 import { readSandboxStatus } from './botSandbox.ts'
 import { idOf } from './waitingResponses.ts'
 
@@ -11,6 +12,9 @@ export const screenHeight = 768
 const maxTypedUnits = 2000
 const controlCharacter = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
 const loneSurrogate = /[\ud800-\udfff]/u
+// The sandbox types about 80 characters a second, and a screen waits 10 seconds for an answer.
+const typedPiece = 200
+const maxTyped = 4000
 const buttons = ['left', 'right', 'middle']
 const directions = ['up', 'down', 'left', 'right']
 const keyNames = new Set([
@@ -160,6 +164,21 @@ function scrollOf(args: Record<string, unknown>): ScreenInput {
     return input
 }
 
+/** The parts in which a text is typed, or undefined when it can't be. */
+export function typedPieces(value: string) {
+    const text = value.replace(/\r\n?/g, '\n')
+    if (text.length > maxTyped || controlCharacter.test(text) || loneSurrogate.test(text)) return undefined
+    const pieces: string[] = []
+    for (let start = 0; start < text.length;) {
+        let end = start + typedPiece
+        // An emoji stays in one part.
+        if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1]!)) end--
+        pieces.push(text.slice(start, end))
+        start = end
+    }
+    return pieces
+}
+
 function pointOf(x: unknown, y: unknown): { x: number; y: number } {
     if (!isWhole(x) || !isWhole(y) || x < 0 || y < 0 || x >= screenWidth || y >= screenHeight) {
         throw new ScreenAccessProblem('Choose a point on the screen.')
@@ -227,4 +246,18 @@ export function screenUnavailable(status: ScreenStatus): string | undefined {
     if (status.state === 'starting') return 'The sandbox is starting.'
     if (status.state === 'replacing') return 'The sandbox is being replaced.'
     return 'There’s no running sandbox to show.'
+}
+
+// Windows counts 120 for one notch of a wheel, which scrolls three lines.
+const lineTurn = 40
+
+/** Whole lines for a turn. A touchpad sends many small ones, so `rest` keeps what is left. */
+export function wheelLinesOf(rest: WheelTurn, turn: number, sideways: boolean): number {
+    if (rest.sideways !== sideways || rest.turn * turn < 0) rest.turn = 0
+    rest.sideways = sideways
+    rest.turn += turn
+    // Adding zero turns -0 into 0.
+    const lines = Math.trunc(rest.turn / lineTurn) + 0
+    rest.turn -= lines * lineTurn
+    return lines
 }

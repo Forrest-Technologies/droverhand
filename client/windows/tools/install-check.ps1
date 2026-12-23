@@ -26,10 +26,19 @@ if (!$refused.ExitCode -or $open.HasExited) { throw 'The installer replaced an o
 Stop-Process $open
 $open.WaitForExit()
 
-foreach ($mode in 'light', 'dark') {
-    & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light') -Paired:($mode -eq 'dark')
+& (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode light -Screen
+# Both run, so one failure does not hide another.
+$problems = foreach ($check in 'features', 'voice') {
+    try { & (Join-Path $PSScriptRoot "$check.ps1") -Stage $folder -Pictures $Pictures | Out-Host } catch { "$check`: $_" }
 }
+if ($problems) { throw ($problems -join "`n") }
+# This one leaves the computer paired, so removing the app has a pairing to remove.
+& (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode dark -Paired
+# As it is when a person removes the app while its notifications are on.
+$startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Set-ItemProperty $startup DroverHand "`"$folder\DroverHand.exe`" --background"
 
 Start-Quiet (Get-ChildItem $folder 'unins*.exe' | Select-Object -First 1).FullName 'Removing'
 foreach ($path in "$folder\DroverHand.exe", $scheme, "$env:LOCALAPPDATA\DroverHand", 'HKCU:\Software\Forrest Technologies\DroverHand') { if (Test-Path $path) { throw "Removing left $path behind." } }
+if ((Get-ItemProperty $startup).DroverHand) { throw 'Removing left the app in the startup list.' }
 Write-Output 'Install, update, use and removal passed.'
