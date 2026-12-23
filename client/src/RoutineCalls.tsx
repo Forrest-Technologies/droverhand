@@ -1,5 +1,6 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useEffect, useState } from 'react'
-import { Modal, SafeAreaView, View } from 'react-native'
+import { SafeAreaView, View } from 'react-native'
 import type { BotRoutine, RoutineDelivery, RoutineDeliveryCursor, RoutineDeliveryPage } from './botRoutines'
 import type { Request } from './client'
 import { actions, type Review } from './AutomationControls'
@@ -183,11 +184,11 @@ function DeliveryLog({ request, bot, routineId }: LogProps) {
                 <Delivery key={row.id} row={row} zone={zone} inspect={inspect} />
             ))}
             {run && (
-                <Modal visible accessibilityLabel="Run details" onRequestClose={() => inspect(undefined)}>
+                <Inspector visible accessibilityLabel="Run details" onRequestClose={() => inspect(undefined)}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <RunDetail id={run} request={request} close={() => inspect(undefined)} />
                     </SafeAreaView>
-                </Modal>
+                </Inspector>
             )}
         </View>
     )

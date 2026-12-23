@@ -1,7 +1,8 @@
+import { Inspector } from './ScreenNavigation'
 import { TimestampLabel } from './TimestampLabel'
 import { focusControl, FocusTarget, Pending } from './Feedback'
 import React, { useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Message, type Thread, type Request, type Reaction } from './client'
 import Copy from './Copy'
 import { canCopy, actions, reactions, type Removed } from './messageActions'
@@ -82,22 +83,23 @@ export default function MessagePanel({
             setBusy(false)
         }
     }
-    if (inspect && m.runId)
-        return <RunDetail id={m.runId} request={request} close={() => open(false)} retried={changed} />
-    return (
-        <View style={s.fill} onKeyDown={event => {
-            if (event.nativeEvent.key === 'Escape' && !busy && !mode) {
-                event.preventDefault()
-                close()
-            }
-        }}>
+    function leave() {
+        if (busy) return
+        if (inspect) open(false)
+        else if (mode) setMode(undefined)
+        else close()
+    }
+    const panel = inspect && m.runId ? (
+        <RunDetail id={m.runId} request={request} close={leave} retried={changed} />
+    ) : (
+        <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button
                     ref={back}
                     title={mode ? 'Back to message' : 'Close message'}
                     icon="‹"
                     disabled={busy}
-                    press={() => (mode ? (setMode(undefined), setError('')) : close())}
+                    press={() => { setError(''); leave() }}
                 />
                 <View style={s.fill}>
                     <T kind="name">
@@ -302,5 +304,10 @@ export default function MessagePanel({
                 )}
             </ScrollView>
         </View>
+    )
+    return (
+        <Inspector visible onRequestClose={leave} supportedOrientations={['portrait', 'landscape']}>
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>{panel}</SafeAreaView>
+        </Inspector>
     )
 }

@@ -1,3 +1,4 @@
+import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import { connections, type ConnectionTab } from './screenRoutes'
 import React, { useRef, useState } from 'react'
@@ -163,15 +164,11 @@ export default function Connections({ beforeLeave, request, space, manage, secti
         )
     }
 
-    const tabs = (
-        <View style={[s.row, { flexWrap: 'wrap', padding: s.bar.paddingHorizontal }]}>
-            {(Object.keys(connections) as ConnectionTab[]).map((name) => (
-                <Button key={name} title={name} active={section === name}
-                    style={{ flexGrow: 1 }}
-                    press={() => choose?.(name)} />
-            ))}
-        </View>
-    )
+    const tabs = (Object.keys(connections) as ConnectionTab[]).map((name) => (
+        <Button key={name} title={name} active={section === name}
+            style={{ flexGrow: 1, maxWidth: '100%' }}
+            press={() => choose?.(name)} />
+    ))
     if (!onReady) {
         const props = { request, space, manage, tabs }
         if (section === 'Tools') return <ToolServers beforeLeave={beforeLeave} {...props} />
@@ -252,8 +249,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
                     press={reload}
                 />
             </View>
-            <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
-                {!source && !onReady && !busy && tabs}
+            <SectionPane tabs={!source && !onReady && !busy && tabs}>
                 {busy ? (
                     <View style={s.inset}>
                         <Pending focus>{working}</Pending>
@@ -284,7 +280,8 @@ export default function Connections({ beforeLeave, request, space, manage, secti
                                         </T>
                                     )}
                                     {models.loading ? null : manage ? (
-                                        <Button title="Connect a model" mark="Plus" primary press={() => edit(true)} />
+                                        <Button title="Connect a model" mark="Plus" primary style={s.listAction}
+                                            press={() => edit(true)} />
                                     ) : (
                                         <Button title="Sign in to a provider" press={() => edit(true)} />
                                     )}
@@ -368,7 +365,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
                         )}
                     />
                 )}
-            </View>
+            </SectionPane>
         </View>
     )
 }

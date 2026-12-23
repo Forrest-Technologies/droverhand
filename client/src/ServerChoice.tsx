@@ -4,7 +4,7 @@ import { openExternal } from './bridge'
 import { call, failure } from './client'
 import { checkAddress } from './checkAddress'
 import { entryMarkSize, useTheme } from './theme'
-import { Button, Face, Input, T, s } from './ui'
+import { BrandMark, Button, Input, T, s } from './ui'
 
 const httpsGuide = 'https://github.com/Forrest-Technologies/droverhand/blob/develop/docs/self-hosting.md#reaching-droverhand-from-other-devices'
 
@@ -46,9 +46,9 @@ export function Connect({ initial, connected, error, setError }: {
 
     return (
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
-            contentContainerStyle={[s.page, { maxWidth: s.dialog.maxWidth, flexGrow: 1, justifyContent: 'center' }]}>
+            contentContainerStyle={[s.page, s.entry]}>
             <View style={[s.group, { alignItems: 'center', marginBottom: s.group.gap }]}>
-                <Face full size={entryMarkSize} />
+                <BrandMark size={entryMarkSize} />
                 <T kind="title" center>Connect to your server</T>
                 <T kind="sub" center>DroverHand runs on a server you or someone you know hosts.</T>
             </View>

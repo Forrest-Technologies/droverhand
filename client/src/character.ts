@@ -17,6 +17,21 @@ export const presets: Record<Character['family'], Character> = {
     sprout: { family: 'sprout', color: 'iris', expression: 'wink', tilt: 'right' },
 }
 
+// Index of the readable theme hue nearest each shell pigment.
+export const characterHue: Record<Character['color'], number> = {
+    amber: 3, coral: 1, rose: 0, iris: 10, sky: 7, jade: 6,
+}
+
+// The same automatic look is used for the rail, conversation and editor.
+export const officeLooks: Character[] = [
+    presets.beacon,
+    { ...presets.fox, color: 'coral' },
+    presets.orbit,
+    { ...presets.orbit, color: 'jade', expression: 'bright' },
+    { ...presets.fox, color: 'iris', tilt: 'right' },
+    { ...presets.sprout, color: 'amber' },
+]
+
 export function readCharacter(value: unknown): Character | undefined {
     if (!value || typeof value !== 'object') return
     const { family, color, expression, tilt } = value as Character

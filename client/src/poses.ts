@@ -76,11 +76,12 @@ export function characterIndex(id?: string) {
 
 // The first bytes of time-ordered IDs often match. Distribute the available drawings
 // in a stable order so sorting, searching and moving a bot never shuffle its appearance.
-export function charactersFor(crew: readonly { id: string }[]) {
+export function charactersFor(crew: readonly { id: string }[], drawings = 3) {
+    if (!Number.isInteger(drawings) || drawings < 1) throw new RangeError('A crew needs at least one drawing.')
     const result = new Map<string, number>()
-    const counts = [0, 0, 0]
+    const counts = Array<number>(drawings).fill(0)
     for (const id of [...new Set(crew.map((bot) => bot.id))].sort()) {
-        const preferred = characterIndex(id)
+        const preferred = characterIndex(id) % drawings
         const least = Math.min(...counts)
         let key = preferred
         while (counts[key] !== least) key = (key + 1) % counts.length

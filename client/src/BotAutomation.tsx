@@ -119,12 +119,17 @@ export default function BotAutomation({
     const canToggle = editable || routine?.enabled || (rule?.allBots && rule.enabled && !rule.locked)
     const top = useRef<React.ComponentRef<typeof View>>(null)
     const sending = useRef(false)
+    const focusEditor = useRef(false)
+    React.useLayoutEffect(() => {
+        if (focusEditor.current) top.current?.focus()
+        focusEditor.current = false
+    }, [editing])
     function open(target?: Item | 'new') {
         report('')
         expand(false)
         show(false)
+        focusEditor.current = Platform.OS === 'web' && target !== editing
         edit(target)
-        if (Platform.OS === 'web') requestAnimationFrame(() => top.current?.focus())
     }
     function cancel() {
         review(undefined)

@@ -103,7 +103,7 @@ function Viewer({ file, request, project, close, actions }: Props) {
                     />
                 )}
             </View>
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={[s.page, (typeof contents === 'string' || !!contents?.pages) && s.workspace]}>
                 {(!!status || !!saving) && (
                     <View accessibilityRole={saveFailed ? 'alert' : undefined} accessibilityLiveRegion="polite">
                         <T kind="sub" color={saveFailed ? c.error : c.sub}>{saving ? 'Saving file…' : status}</T>

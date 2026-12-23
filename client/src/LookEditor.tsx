@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { View, useWindowDimensions } from 'react-native'
 import { Button, Icon, Input, T, s } from './ui'
 import { editor as e, enamel, shell, useTheme } from './theme'
-import { characterName, colors, expressions, families, label, presets, randomCharacter, tilts, type Character } from './character'
+import { characterName, colors, expressions, families, label, officeLooks, presets, randomCharacter, tilts, type Character } from './character'
 import CharacterArt from './CharacterArt'
 import Expressions from './Expressions'
 import type { Bot } from './client'
@@ -42,7 +42,7 @@ export default function LookEditor({
     const [randomized, remember] = useState<{ before: LookDraft; after: LookDraft; edited: boolean }>()
     const undo = randomized?.after === draft ? randomized : undefined
     const current = active === 'Character' ? character : undefined
-    const base = character ?? [presets.beacon, presets.fox, presets.sprout][originalIndex]
+    const base = character ?? (c.quiet ? officeLooks : [presets.beacon, presets.fox, presets.sprout])[originalIndex]
     function design(next?: Character) {
         change({ character: next, symbol: '', picture: null })
     }

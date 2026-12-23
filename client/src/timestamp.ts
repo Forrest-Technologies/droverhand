@@ -8,11 +8,20 @@ export function timeAgo(elapsed: number) {
     return `${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
-export function timestamp(iso: string, now: number) {
+export function dayHeading(iso: string, previous?: string) {
+    const when = new Date(iso)
+    if (!Number.isFinite(when.getTime()) || (previous && new Date(previous).toDateString() === when.toDateString())) return ''
+    return when.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
+}
+
+export function timestamp(iso: string, now: number, format?: import('./typing').ChatPreferences['time']) {
     const when = new Date(iso)
     if (!Number.isFinite(when.getTime())) return ''
+    if (format === 'Relative' && now >= when.getTime()) return timeAgo(now - when.getTime())
+    if (format === 'TwentyFourHour') return when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
     const today = new Date(now)
     const clock = when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    if (format === 'TwelveHour') return clock
     const date = when.toDateString() === today.toDateString() ? '' : when.toLocaleDateString('en-US', {
         month: 'short', day: 'numeric',
         year: when.getFullYear() === today.getFullYear() ? undefined : 'numeric',

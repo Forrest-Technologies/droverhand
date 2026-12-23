@@ -1,5 +1,6 @@
+import { Inspector } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
-import { AppState, Modal, Platform, SafeAreaView, ScrollView, View } from 'react-native'
+import { AppState, Platform, SafeAreaView, ScrollView, View } from 'react-native'
 import type { Bot, History, Request } from './client'
 import { checkWork, isHandoff, type Handoff, type Work } from './richHistory'
 import type { ActivityToolView } from './runDetail'
@@ -189,7 +190,7 @@ export function DelegatedWork({ request, target, close, bot, outcome, reconnecti
     const reconnect = outcome === 'running' && reconnecting
     const live = watching && active && !!history && !loading && !error && !reconnect
     return (
-        <Modal visible onRequestClose={close} presentationStyle="pageSheet"
+        <Inspector visible onRequestClose={close} presentationStyle="pageSheet"
             onShow={() => focusControl(back.current)}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <View style={[s.bar, { borderColor: c.line }]}>
@@ -242,6 +243,6 @@ export function DelegatedWork({ request, target, close, bot, outcome, reconnecti
                 </ScrollView>
                 {(before || away) && <Button title="Latest work" press={latest} />}
             </SafeAreaView>
-        </Modal>
+        </Inspector>
     )
 }

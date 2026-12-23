@@ -1,6 +1,7 @@
+import { Inspector } from './ScreenNavigation'
 import { Pending } from './Feedback'
 import React, { useState } from 'react'
-import { Modal, SafeAreaView, ScrollView, View, useWindowDimensions } from 'react-native'
+import { SafeAreaView, ScrollView, View, useWindowDimensions } from 'react-native'
 import { Button, Icon, Input, Problem, T, s } from './ui'
 import { feedback, useTheme } from './theme'
 import { Choices, type Option } from './EditorChoices'
@@ -58,7 +59,7 @@ type ConfirmationProps = Omit<Review, 'save'> & {
 export function Confirmation(props: ConfirmationProps) {
     const c = useTheme()
     return (
-        <Modal
+        <Inspector
             accessibilityLabel={props.title}
             visible
             onRequestClose={() => {
@@ -68,7 +69,7 @@ export function Confirmation(props: ConfirmationProps) {
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <ConfirmationBody {...props} />
             </SafeAreaView>
-        </Modal>
+        </Inspector>
     )
 }
 
