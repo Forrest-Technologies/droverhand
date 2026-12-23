@@ -1,5 +1,5 @@
 import { installAbort, installTextDecoder } from './src/windowsRuntime'
-import { AppRegistry, Dimensions, NativeEventEmitter } from 'react-native'
+import { AppRegistry, AppState, Dimensions, NativeEventEmitter } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
@@ -26,20 +26,34 @@ const events = new NativeEventEmitter()
 // React Native for Windows reads the size of the window once, in pixels, and with its borders.
 const resize = (size) => Dimensions.set({ windowPhysicalPixels: size, screenPhysicalPixels: size })
 events.addListener('droverWindow', resize)
-resize(windowsModule('Drover').windowSize())
+const host = windowsModule('Drover')
+resize(host.windowSize())
+// It also never says that the window was closed or minimized, or that animations were turned off.
+const report = (state) => events.emit('appStateDidChange', { app_state: state })
+events.addListener('droverState', report)
+events.addListener('droverMotion', (reduced) => events.emit('REDUCE_MOTION_EVENT', reduced))
+// React Native listens for the state once AppState has loaded.
+if (AppState.isAvailable) report(host.windowState())
 const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
-const notify = (urgent) => (title, body) => windowsModule('Drover').notify(title, body, urgent)
-bindAppAlerts(notify(false))
+bindAppAlerts({
+    show: (title, body, chat) => host.notify(title, body, false, chat),
+    on: () => host.runsInBackground(),
+    turn: (on) => host.runInBackground(on),
+    listen(open) {
+        const sub = events.addListener('droverNotice', open)
+        return () => sub.remove()
+    },
+})
 const helper = windowsModule('DroverDesktop')
 bindDesktopSharing({
     open: () => helper.open(),
     send: (command) => helper.send(command),
     pickFolder: () => windowsModule('DroverFiles').pickFolder(),
     listen: (receive) => events.addListener('droverDesktop', receive),
-    notify: notify(true),
+    notify: (title, body) => host.notify(title, body, true, ''),
 })
 const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({

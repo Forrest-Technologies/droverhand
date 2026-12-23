@@ -19,6 +19,7 @@ import {
 } from './sandboxManagementHandlers'
 import { useTheme } from './theme'
 import { Button, Face, Input, T, s } from './ui'
+import { useWheelHeld } from './wheel'
 
 type Props = {
     bot: Bot
@@ -101,6 +102,7 @@ export default function SandboxConsole(props: Props) {
         refresh()
     }
     useBackAction(!power, close)
+    const held = useWheelHeld()
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -113,7 +115,7 @@ export default function SandboxConsole(props: Props) {
                 {manage && !screen && <Button title="Refresh sandbox" icon="↻" disabled={busy} press={refresh} />}
             </View>
             <ScrollView key={title} contentContainerStyle={[s.page, !!screen && s.workspace]} keyboardShouldPersistTaps="handled"
-                automaticallyAdjustKeyboardInsets>
+                automaticallyAdjustKeyboardInsets scrollEnabled={!held}>
                 {screen === 'terminal' ? <SandboxTerminal request={request} bot={bot.id} working={!!status?.botWorking} fallback={close} />
                     : screen === 'live' ? <LiveSandboxScreen request={request} bot={bot.id} name={bot.name}
                         working={!!status?.botWorking} fallback={() => view('snapshot')} />
@@ -271,7 +273,7 @@ function Desktop({ request, bot }: { request: Request; bot: string }) {
                     {point => <ScreenControls point={point} input={refresh} />}
                 </ScreenTarget>
                 <Button title="Open terminal" press={() => refresh({ kind: 'open_terminal' })} />
-            </> : <Image accessibilityLabel="Sandbox screen snapshot" source={{ uri: frame.screenshot }}
+            </> : <Image accessible accessibilityLabel="Sandbox screen snapshot" source={{ uri: frame.screenshot }}
                 style={{ width: '100%', aspectRatio: frame.width / frame.height }} onError={failed} />)}
         </>
     )

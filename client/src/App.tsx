@@ -39,13 +39,14 @@ import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Ro
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
+import { DialogShade } from './Modal'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
-import { alertsFor, appAlerts, sendAlert } from './appAlerts'
+import { alertsFor, appAlerts, sendAlert, whileHidden } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -88,6 +89,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const [serverStep, setServerStep] = useState<'browser' | 'connect' | 'checked'>(initialStep)
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
+    const [offline, setOffline] = useState(false)
     const [space, setSpace] = useState<Space>()
     const [passwordReset, setPasswordReset] = useState(false)
     const [setup, setSetup] = useState<SetupStatus>()
@@ -116,6 +118,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         setPerson(account)
         setSpace(account.spaces[0])
         setError('')
+        setOffline(false)
     }
     useEffect(() => {
         call<string | null>('address')
@@ -130,9 +133,29 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 if (previous) enter(previous)
                 else if (serverStep === 'browser') await checkSetup(value, false)
             })
-            .catch((e) => setError(failure(e)))
+            .catch((e) => {
+                setError(failure(e))
+                setOffline(true)
+            })
             .finally(() => setBusy(false))
     }, [])
+    // An app that started with Windows can be ahead of the network, and nobody sees it fail.
+    const waiting = offline && !busy && !person && serverStep === 'connect' && !!appAlerts()?.on()
+    const entered = React.useEffectEvent(enter)
+    useEffect(() => {
+        if (!waiting) return
+        // Without a session, only a person can sign in again.
+        return whileHidden(AppState, async () => {
+            const server = address || await call<string | null>('address')
+            return { server, previous: server ? await call<Person | null>('resume', { address: server }) : null }
+        }, ({ server, previous }) => {
+            if (server) setAddress(server)
+            if (previous) return entered(previous)
+            // The server answered, so the connection is no longer the problem.
+            setOffline(false)
+            setError('')
+        })
+    }, [waiting, address])
     useEffect(() => {
         if (busy || (person && space)) return
         return fileSharing()?.watch(false, review => {
@@ -408,6 +431,7 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
                 <Workspace {...props} {...{ styles, request }} />
+                <DialogShade />
             </SafeAreaView>
         </Theme.Provider>
     )
@@ -429,6 +453,15 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
+    // On Windows, closing the window can leave the app running, and nothing says what is shared then.
+    // Elsewhere a minimized window is in the background too, and there sharing goes on.
+    useEffect(() => {
+        if (Platform.OS !== 'windows') return
+        const observer = AppState.addEventListener('change', (next) => {
+            if (next === 'background') void thisComputer?.stop()
+        })
+        return () => observer.remove()
+    }, [thisComputer])
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
@@ -649,6 +682,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             ++serial.current
         }
     }, [])
+    const openAlert = React.useEffectEvent((id: string) => {
+        const chat = recent.find((item) => item.id === id)
+        // Without a chat, several sent one. The list shows them first.
+        if (chat || !id) guard(() => chat ? show(chat) : load('Chats'))
+    })
+    useEffect(() => alerts?.listen((id) => openAlert(id)), [alerts])
     const receive = React.useEffectEvent((batch: Signal[]) => {
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
@@ -705,16 +744,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             })
             if (resuming) receive([{ kind: 'reconnected' }])
         }
-        if (AppState.currentState !== 'background') start()
+        // An app that shows its own notifications has to hear of them with its window closed.
+        if (alerts || AppState.currentState !== 'background') start()
         const observer = AppState.addEventListener('change', (next) => {
-            if (next === 'background') stop()
+            if (next === 'background' && !alerts) stop()
             else if (next === 'active') start(true)
         })
         return () => {
             observer.remove()
             stop()
         }
-    }, [request, watching])
+    }, [request, watching, alerts])
     const bot = bots.find((b) => b.id === thread?.botId)
     function show(t: Thread, focus?: string, replace = false) {
         ++serial.current

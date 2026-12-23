@@ -221,7 +221,7 @@ function Picture({ uri, label, aspectRatio }: { uri: string; label: string; aspe
     const [failed, fail] = useState(false)
     if (failed) return <T>Couldn’t display the picture. Save the file to open it.</T>
     return (
-        <Image source={{ uri }} resizeMode="contain" accessibilityLabel={label} onError={() => fail(true)}
+        <Image source={{ uri }} resizeMode="contain" accessible accessibilityLabel={label} onError={() => fail(true)}
             style={{ width: '100%', aspectRatio, maxHeight: previewImageHeight }} />
     )
 }

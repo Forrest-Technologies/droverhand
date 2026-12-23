@@ -4,6 +4,7 @@ import type { Request } from './client'
 import { focusControl } from './Feedback'
 import { SandboxKeyboard, type KeyboardRef } from './SandboxKeyboard'
 import { terminalKey } from './sandboxKeys'
+import { leaveChord } from './screenKeys'
 import { openTerminal } from './sandboxSessions'
 import { TerminalGrid } from './terminalGrid'
 import { useSandboxSession } from './useSandboxSession'
@@ -68,7 +69,7 @@ function Terminal({ request, bot, fallback, working, width }: Props & { width: n
         closed: 'This terminal closed.',
         unavailable: 'Interactive terminal unavailable. You can still run individual commands.',
         hidden: 'Disconnected while the app was hidden.',
-        open: 'Ctrl+Shift+Escape leaves the keyboard. Stop sends Ctrl+C.',
+        open: leaveChord + ' leaves the keyboard. Stop sends Ctrl+C.',
     }[phase]
     return (
         <View style={s.group}>

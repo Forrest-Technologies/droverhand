@@ -29,3 +29,12 @@ export function fillStyle(style: Style | undefined, children: unknown) {
     }
     return fill
 }
+
+/**
+ * Windows draws the background and the lines of a part of a text only when the part has another color
+ * than the text around it, or an opacity of its own.
+ */
+export function partStyle<T extends { backgroundColor?: unknown; textDecorationLine?: unknown; opacity?: unknown }>(style?: T) {
+    if (!style || style.opacity !== undefined || !(style.backgroundColor || style.textDecorationLine)) return style
+    return { ...style, opacity: 1 }
+}

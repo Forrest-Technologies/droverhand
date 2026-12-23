@@ -473,7 +473,7 @@ Tracking: [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434
 
 **Windows, Linux and old desktop downloads.** Maintainers record what desktop people get, and the releases page says so.
 
-- [Windows app](capabilities.md#hostwindows): partial. Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
+- [Windows app](capabilities.md#hostwindows): partial. Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
 - [Linux desktop app](capabilities.md#hostlinux): missing. No replacement and no decision about one. The browser client is the current path.
 - [Windows installer](capabilities.md#releasewindows-installer): partial. Both installers are built and checked together. They are not signed.
 - [Linux AppImage](capabilities.md#releaselinux-appimage): missing. The old AppImage remains on the releases page and gets no fixes.

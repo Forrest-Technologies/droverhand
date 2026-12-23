@@ -342,6 +342,8 @@ export function Face({
     const fallback =
         photo && photo.id === bot?.fileId ? (
             <Image
+                // Windows keeps the size of the first picture, so another photo needs a new view.
+                key={Platform.OS === 'windows' ? photo.id : undefined}
                 accessible={false}
                 source={{ uri: photo.uri }}
                 style={{ width: size, height: size, borderRadius: size * 0.48 }}

@@ -5,9 +5,17 @@
 #include "Version.h"
 #include "Work.h"
 
+#include <algorithm>
+#include <array>
 #include <fstream>
+#include <set>
+
+#include <commctrl.h>
 
 namespace drover {
+
+namespace comp = winrt::Microsoft::ReactNative::Composition;
+using keys = winrt::Windows::System::VirtualKeyModifiers;
 
 REACT_STRUCT(AppBuild)
 struct AppBuild {
@@ -39,6 +47,20 @@ struct WindowMetrics {
     double densityDpi = USER_DEFAULT_SCREEN_DPI;
 };
 
+REACT_STRUCT(WheelEvent)
+struct WheelEvent {
+    REACT_FIELD(turn)
+    int turn = 0;
+    REACT_FIELD(sideways)
+    bool sideways = false;
+};
+
+/** The view whose wheel turns are reported. */
+struct WatchedView {
+    winrt::Microsoft::ReactNative::ComponentView view{nullptr};
+    winrt::event_token token;
+};
+
 REACT_STRUCT(TransferEvent)
 struct TransferEvent {
     REACT_FIELD(ticket)
@@ -47,7 +69,53 @@ struct TransferEvent {
     std::optional<std::string> problem;
 };
 
+/** The open dialogs, the last one in front. Only the UI thread uses it. */
+struct OpenDialog {
+    int view;
+    comp::ComponentView content;
+    comp::RootComponentView root;
+    /** The content of the window that opened it. */
+    comp::RootComponentView opener;
+};
+
 namespace {
+
+/** The content of a view's window, or null once the view is taken out of it. View::Root() would crash then. */
+comp::RootComponentView RootOf(rn::ComponentView view) noexcept {
+    while (view) {
+        if (const auto root = view.try_as<comp::RootComponentView>()) return root;
+        view = view.Parent();
+    }
+    return nullptr;
+}
+
+/** Gives a window's content the keyboard. React Native only remembers which control had it. */
+void TakeKeyboard(const comp::RootComponentView &root) noexcept {
+    try {
+        // A closed window's content has no island any more.
+        const auto host = root ? root.ReactNativeIsland() : nullptr;
+        if (const auto island = host ? host.Island() : nullptr) {
+            winrt::Microsoft::UI::Input::InputFocusController::GetForIsland(island).TrySetFocus();
+        }
+    } catch (const winrt::hresult_error &) {
+        // Its window is closing.
+    }
+}
+
+/** Whether a control of this window has the focus. React Native can leave it with one that is gone. */
+bool HasFocus(const comp::RootComponentView &root) noexcept {
+    auto view = root.GetFocusedComponent();
+    while (view && view != root.as<rn::ComponentView>()) view = view.Parent();
+    return view != nullptr;
+}
+
+/** A dialog without a focus hears no key. It starts so, and is so again when its content changes. */
+void FocusContent(const comp::ComponentView &content) noexcept {
+    const auto root = RootOf(content);
+    if (!root) return;
+    if (HasFocus(root)) TakeKeyboard(root);
+    else content.TryFocus(Host::Shared().ByKeyboard() ? rn::FocusState::Keyboard : rn::FocusState::Pointer);
+}
 
 constexpr char kSecure[] = "secure";
 constexpr char kSecureFailed[] = "Secure storage is unavailable.";
@@ -97,6 +165,28 @@ WindowMetrics Measure() {
     return metrics;
 }
 
+/** Asks before an action. Enter and Esc both choose the button that changes nothing. */
+bool Confirm(const std::wstring &title, const std::wstring &detail, const std::wstring &keep, const std::wstring &action) {
+    const std::array<TASKDIALOG_BUTTON, 2> buttons{{{IDOK, action.c_str()}, {IDCANCEL, keep.c_str()}}};
+    // The question can come from a dialog, which has a window of its own.
+    HWND owner = GetForegroundWindow();
+    DWORD process = 0;
+    GetWindowThreadProcessId(owner, &process);
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = process == GetCurrentProcessId() ? owner : Host::Shared().Window();
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    config.pszWindowTitle = L"DroverHand";
+    config.pszMainInstruction = title.c_str();
+    config.pszContent = detail.c_str();
+    config.cButtons = static_cast<UINT>(buttons.size());
+    config.pButtons = buttons.data();
+    config.nDefaultButton = IDCANCEL;
+    int chosen = IDCANCEL;
+    winrt::check_hresult(TaskDialogIndirect(&config, &chosen, nullptr, nullptr));
+    return chosen == IDOK;
+}
+
 std::string Notices() {
     std::ifstream file(ProgramFolder() / L"THIRD-PARTY-NOTICES.txt", std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -123,6 +213,18 @@ struct AppModule {
                 },
             .link = [this] { linked(true); },
             .share = [this] { shared(true); },
+            .state = [this] { stateChanged(Host::Shared().State()); },
+            .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
+            .key = [this](int key) { keyed(key); },
+            .text = [this](std::string text) { typed(std::move(text)); },
+            .refocus = [dialogs = dialogs_] {
+                if (dialogs->empty()) return false;
+                const auto root = RootOf(dialogs->back().content);
+                if (!root || HasFocus(root)) return false;
+                FocusContent(dialogs->back().content);
+                return true;
+            },
+            .notice = [this](std::string chat) { noticeOpened(std::move(chat)); },
         });
     }
 
@@ -163,8 +265,90 @@ struct AppModule {
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
     REACT_METHOD(Notify, L"notify")
-    void Notify(std::string title, std::string body, bool urgent) noexcept {
-        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent] { Host::Shared().Notify(title, body, urgent); });
+    void Notify(std::string title, std::string body, bool urgent, std::string chat) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent, chat = std::move(chat)] {
+            Host::Shared().Notify(title, body, urgent, chat);
+        });
+    }
+
+    REACT_SYNC_METHOD(State, L"windowState")
+    std::string State() noexcept { return Host::Shared().State(); }
+
+    REACT_SYNC_METHOD(Stays, L"runsInBackground")
+    bool Stays() noexcept { return Host::Shared().Stays(); }
+
+    REACT_METHOD(SetStays, L"runInBackground")
+    void SetStays(bool stays, rn::ReactPromise<void> promise) noexcept {
+        context_.UIDispatcher().Post([stays, promise] {
+            Settle(promise, "notifications", "Windows could not save this setting.", [&] { Host::Shared().SetStays(stays); });
+        });
+    }
+
+    REACT_METHOD(HoldKeys, L"holdKeys")
+    void HoldKeys(std::vector<int> keys) noexcept {
+        context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
+    }
+
+    /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
+    // React Native shows its views in the same queue, so every view sent before is in place by then.
+    REACT_METHOD(ViewsMounted, L"viewsMounted")
+    void ViewsMounted(rn::ReactPromise<void> promise) noexcept {
+        context_.UIDispatcher().Post([promise] { promise.Resolve(); });
+    }
+
+    REACT_METHOD(DialogOpened, L"dialogOpened")
+    void DialogOpened(int view, int place) noexcept {
+        context_.UIDispatcher().Post([dialogs = dialogs_, context = context_.Handle(), view, place] {
+            const auto content = comp::CompositionUIService::ComponentFromReactTag(context, view).try_as<comp::ComponentView>();
+            if (!content) return;
+            const auto opener = comp::CompositionUIService::ComponentFromReactTag(context, place);
+            dialogs->push_back({view, content, RootOf(content), RootOf(opener)});
+            FocusContent(content);
+        });
+    }
+
+    /** Gives the keyboard back to the window that opened the dialog. */
+    REACT_METHOD(DialogClosed, L"dialogClosed")
+    void DialogClosed(int view) noexcept {
+        context_.UIDispatcher().Post([dialogs = dialogs_, view] {
+            const auto dialog = std::ranges::find(*dialogs, view, &OpenDialog::view);
+            if (dialog == dialogs->end()) return;
+            const auto [root, opener] = std::pair(dialog->root, dialog->opener);
+            // React closes a dialog before the ones it opened.
+            for (auto &other : *dialogs) {
+                if (root && other.opener == root) other.opener = opener;
+            }
+            const bool front = std::next(dialog) == dialogs->end();
+            dialogs->erase(dialog);
+            DWORD process = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &process);
+            if (front && process == GetCurrentProcessId()) TakeKeyboard(opener);
+        });
+    }
+
+    /** Reports wheel turns over one view, in any window of the app. The view 0 ends it. */
+    REACT_METHOD(WatchWheel, L"watchWheel")
+    void WatchWheel(int view) noexcept {
+        context_.UIDispatcher().Post([watched = watched_, context = context_.Handle(), report = wheeled, view] {
+            if (watched->view) watched->view.PointerWheelChanged(watched->token);
+            watched->view = view ? comp::CompositionUIService::ComponentFromReactTag(context, view) : nullptr;
+            if (!watched->view) return;
+            watched->token = watched->view.PointerWheelChanged([report](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
+                const auto turned = args.GetCurrentPoint(-1).Properties();
+                const bool sideways = turned.IsHorizontalMouseWheel();
+                // Shift turns the wheel sideways, and down becomes right, as in other Windows apps.
+                const bool shifted = !sideways && (args.KeyModifiers() & keys::Shift) == keys::Shift;
+                report({shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted});
+                args.Handled(true);
+            });
+        });
+    }
+
+    REACT_METHOD(Ask, L"confirm")
+    void Ask(std::string title, std::string detail, std::string keep, std::string action, rn::ReactPromise<bool> promise) noexcept {
+        Dialog([title = Wide(title), detail = Wide(detail), keep = Wide(keep), action = Wide(action), promise] {
+            Settle(promise, "confirm", "Windows could not ask this question.", [&] { return Confirm(title, detail, keep, action); });
+        });
     }
 
     REACT_METHOD(Status, L"secureStatus")
@@ -202,9 +386,23 @@ struct AppModule {
     std::function<void(bool)> linked;
     REACT_EVENT(shared, L"droverShare")
     std::function<void(bool)> shared;
+    REACT_EVENT(stateChanged, L"droverState")
+    std::function<void(std::string)> stateChanged;
+    REACT_EVENT(motionChanged, L"droverMotion")
+    std::function<void(bool)> motionChanged;
+    REACT_EVENT(wheeled, L"droverWheel")
+    std::function<void(WheelEvent)> wheeled;
+    REACT_EVENT(keyed, L"droverKey")
+    std::function<void(int)> keyed;
+    REACT_EVENT(typed, L"droverText")
+    std::function<void(std::string)> typed;
+    REACT_EVENT(noticeOpened, L"droverNotice")
+    std::function<void(std::string)> noticeOpened;
 
 private:
     rn::ReactContext context_;
+    std::shared_ptr<std::vector<OpenDialog>> dialogs_ = std::make_shared<std::vector<OpenDialog>>();
+    std::shared_ptr<WatchedView> watched_ = std::make_shared<WatchedView>();
     std::shared_ptr<SecretFiles> secrets_ = std::make_shared<SecretFiles>(DataFolder() / L"Secrets");
 };
 

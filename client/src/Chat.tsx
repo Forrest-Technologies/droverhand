@@ -44,6 +44,7 @@ import Reply from './Reply'
 import Copy from './Copy'
 import { messagePreview, toolGroups } from './messageReading'
 import ReplyLinks from './ReplyLinks'
+import { MessageActions, MessageRow } from './MessageRow'
 import MessagePanel from './MessagePanel'
 import {
     canCopy,
@@ -87,6 +88,7 @@ import type { BotSkill, BotSkills } from './skills'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+const scrollKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ']
 type MessageContextEvent = {
     target?: {
         closest(query: string): unknown
@@ -277,15 +279,18 @@ export default function Chat({
                       if (e.nativeEvent.buttons === 1) webScroll()
                   },
                   onKeyDown: (e: { nativeEvent: { key: string } }) => {
-                      if (
-                          ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(
-                              e.nativeEvent.key,
-                          )
-                      )
-                          webScroll()
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
                   },
               }
-            : {}
+            : Platform.OS === 'windows' ? {
+                  // Dragging the scroll bar moves the mouse with its button down.
+                  onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
+                      if (e.nativeEvent.buttons === 1) webScroll()
+                  },
+                  onKeyDown: (e: { nativeEvent: { key: string } }) => {
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
+                  },
+              } : {}
     useEffect(() => () => clearTimeout(gesture.current), [])
     const input = useRef<Draft>(emptyDraft),
         caret = useRef<number | undefined>(undefined),
@@ -1094,8 +1099,8 @@ export default function Chat({
         const readingAloud = audio.phase === 'playing' && audio.id === m.id
         const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
         const buttons = (
-            <View
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { actions: 'message' } } : {})}
+            <MessageActions
+                quiet={contextual}
                 style={[
                     s.row,
                     {
@@ -1155,15 +1160,20 @@ export default function Chat({
                         </View>}
                     </Button>
                 </View>
-            </View>
+            </MessageActions>
         )
         return (
-            <View
+            <MessageRow
+                quiet={contextual}
                 {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: MessageContextEvent) => {
                         if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
                         event.preventDefault()
                         setActionId(m.id)
+                    },
+                    // Windows has no context menu event. It reports the right button on its own.
+                    onAuxClick: (event: { nativeEvent: { button: number } }) => {
+                        if (Platform.OS === 'windows' && event.nativeEvent.button === 2) setActionId(m.id)
                     },
                     onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
                         if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
@@ -1171,7 +1181,6 @@ export default function Chat({
                         setActionId(m.id)
                     },
                 } : {})}
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { message: 'row' } } : {})}
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
                     maxWidth: bubble ? '85%' : measure ?? '100%',
@@ -1293,7 +1302,7 @@ export default function Chat({
                 {rule && (
                     <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
                 )}
-            </View>
+            </MessageRow>
         )
     }
     const reconnecting = !!run && !!activity?.reconnecting
@@ -1652,7 +1661,7 @@ export default function Chat({
                             if (dragging.current || !follow.current)
                                 offset.current = Math.max(0, contentOffset.y)
                             if (dragging.current) {
-                                if (Platform.OS === 'web') webScroll()
+                                if (Platform.OS === 'web' || Platform.OS === 'windows') webScroll()
                                 if (run) pastStart.current = run
                                 const near =
                                     !older &&
