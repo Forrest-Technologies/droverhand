@@ -31,6 +31,7 @@ foreach ($mode in 'light', 'dark') {
 }
 
 & (Join-Path $PSScriptRoot 'features.ps1') -Stage $folder -Pictures $Pictures
+& (Join-Path $PSScriptRoot 'voice.ps1') -Stage $folder -Pictures $Pictures
 # As it is when a person removes the app while its notifications are on.
 $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 Set-ItemProperty $startup DroverHand "`"$folder\DroverHand.exe`" --background"

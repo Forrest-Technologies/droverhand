@@ -38,7 +38,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, notifications, notices |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
@@ -46,6 +46,12 @@ Each module follows the contract of the Apple host module of the same name, so s
 | `DroverDesktop` | Starts and ends desktop control |
 
 Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is off by default, because an error can hold conversation content.
+
+## Notifications
+
+**Settings → Notifications** turns them on for this computer. The app then starts with Windows and keeps running when its window closes, with an icon beside the clock. A notification opens its conversation. **Quit DroverHand** in the icon's menu ends the app, and notifications stop until it starts again. Turning them off, or removing the app, also removes it from the programs that start with Windows. Without them, closing the window ends the app.
+
+Screen and folder sharing never continue without a window. Closing it stops the session.
 
 ## Desktop control
 
@@ -65,7 +71,9 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 [windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
-`tools/journey.ps1` and `tools/install-check.ps1` use the Windows account they run in, so they refuse to run unless `CI` is set.
+`tools/features.ps1` checks what needs a real mouse, keyboard or second window: zoom, announcements, questions, the message menu, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
+
+These scripts use the Windows account they run in, so they refuse to run unless `CI` is set.
 
 ## Releases
 
@@ -76,8 +84,9 @@ The installer needs no administrator rights. It refuses the wrong processor fami
 ## Known limits
 
 - The installers are not signed, so SmartScreen warns before the first start.
-- Notifications arrive only while the app is open. No push channel for Windows exists yet.
-- The live avatar in a call shows the bot's picture, because the WebRTC component of the other apps has no Windows version.
+- Notifications need the app to run, with or without its window. No push channel for Windows exists yet.
+- An animated GIF or WebP picture shows its first frame.
+- The app sends to the Windows share panel but is not a target in it, because only a signed package can be one. Files arrive through **Send to** in Explorer, by dropping or by pasting.
 
 ## Workarounds for React Native for Windows 0.85
 
@@ -94,3 +103,9 @@ Check each one when the package is updated, and remove it when the release no lo
 | `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. Without a title bar, its window is taller than its content. |
 | `client/src/Pressable.windows.tsx` | Assistive software can press only controls that handle its events. |
 | `Icon` in `client/src/ui.tsx` | An image keeps its first tint. |
+| `Face`, `LiveAvatar.windows.tsx` and `LiveSandboxScreen.tsx` in `client/src` | An image keeps the size of its first picture. |
+| `LiveRegion.js` | A change in a live region is never announced. |
+| `client/src/TextField.windows.tsx` | Esc has another name than on the other platforms. |
+| `client/src/confirm.windows.ts` | In an alert, Enter confirms the action and Esc does nothing. |
+| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript. |
+| `droverState` and `droverMotion` in `client/index.windows.js` | The app always counts as active, and a change of the animation setting is never reported. |

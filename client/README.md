@@ -48,6 +48,6 @@ The opt-in static web build for the shared App is also separate: see [browser/RE
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
 | #1849 | Shared chat attachments on the v1 file API | [attachments.md](attachments.md); uses `session.authorize` from #1839 |
 
-The [Windows host proposal](windows/README.md) compares the options and lists the decisions it needs. No Windows host exists yet. Windows uses the browser client.
+The [Windows app](windows/README.md) draws the same screens on Windows with its own React Native version and includes desktop control.
 
 Keep server-side policy intact. See [ADR 0053](../docs/adr/0053-shared-react-client.md) and [ADR 0058](../docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md).

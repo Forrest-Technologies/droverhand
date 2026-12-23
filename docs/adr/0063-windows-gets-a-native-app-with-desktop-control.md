@@ -27,6 +27,6 @@ A web view would avoid that gap, but the owner rejected web views for device app
 - Windows stays on an older React Native until a compatible release exists. A shared screen cannot use an API that 0.85 lacks.
 - The app ships its own Python for desktop control, which adds to its size.
 - The Windows App SDK comes under Microsoft's own terms. [05-dependencies](../architecture/05-dependencies.md#windows-app-clientwindows) records that review.
-- A closed app gets no notifications, because no push channel for Windows exists yet. Notifications arrive while the app runs.
+- No push channel for Windows exists yet, so notifications arrive only while the app runs. A person who turns them on keeps the app running beside the clock after its window closes, and it starts with Windows. Quitting it there ends both.
 - The standalone Windows companion is removed. An existing pairing carries over.
 - Linux has no app. That decision stays open.

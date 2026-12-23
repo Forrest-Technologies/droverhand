@@ -1,6 +1,8 @@
 // A loopback sample server for the Windows app's checks. It holds made-up data and one account.
 // Usage: node sample.mjs PORT. It prints one line for each request and event that matters.
 import http from 'node:http'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { deflateSync, crc32 } from 'node:zlib'
 
@@ -28,6 +30,9 @@ messages.push(row('assistant', 'The **northern trail is closed** through Sunday 
 
 const skill = { id: randomUUID(), name: 'trail-check', description: 'Read the latest trail reports' }
 
+const voice = { sources: [], selected: {
+    connectionId: null, connectionName: 'Sample', model: 'sample-voice', automatic: true, isServer: true, isPrivateAddress: false,
+} }
 const files = new Map()
 let style = ''
 let jobs = []
@@ -208,7 +213,21 @@ const server = http.createServer(async (request, response) => {
         return reply({ message, run: { id: runId, threadId: threads[0].id } })
     }
     if (pathname.endsWith('/models')) return reply({ botModel: 'sample', botModelName: 'Sample model', models: [] })
-    if (pathname.endsWith('/voice/options')) return reply({ listen: { sources: [] }, speak: { sources: [] }, live: { sources: [] }, limits: {} })
+    if (pathname.endsWith('/voice/options')) return reply({ listen: voice, speak: voice, live: voice, limits: {} })
+    if (pathname.endsWith('/voice/transcribe')) {
+        const parts = []
+        for await (const part of request) parts.push(part)
+        // 48 bytes hold one millisecond.
+        console.log(`transcribed ${Math.floor(Buffer.concat(parts).length / 48)} ms`)
+        return reply({ text: 'Is the southern loop open?' })
+    }
+    if (pathname.endsWith('/voice/speak')) {
+        console.log('spoken')
+        response.writeHead(200, { 'Content-Type': 'audio/wav' })
+        return response.end(wav(3))
+    }
+    if (pathname === `${chat}/call/capabilities`) return reply({ videoAvailable: true })
+    if (pathname === `${chat}/call`) return reply({ title: 'Open a call over a socket.' }, 426)
     if (pathname.endsWith('/stream')) {
         events(response)
         signals.add(response)
@@ -302,11 +321,79 @@ function sandboxScreen(socket) {
     show(800, 600)
 }
 
+const tone = (seconds) => Buffer.from(Int16Array.from({ length: seconds * 24000 }, (_, at) => Math.sin(at / 12) * 3000).buffer)
+
+function wav(seconds) {
+    const sound = tone(seconds)
+    const head = Buffer.alloc(44)
+    head.write('RIFF')
+    head.writeUInt32LE(sound.length + 36, 4)
+    head.write('WAVEfmt ', 8)
+    head.writeUInt32LE(16, 16)
+    head.writeUInt16LE(1, 20)
+    head.writeUInt16LE(1, 22)
+    head.writeUInt32LE(24000, 24)
+    head.writeUInt32LE(48000, 28)
+    head.writeUInt16LE(2, 32)
+    head.writeUInt16LE(16, 34)
+    head.write('data', 36)
+    head.writeUInt32LE(sound.length, 40)
+    return Buffer.concat([head, sound])
+}
+
+function call(socket, video) {
+    let heard = false
+    let faces
+    const said = new Set()
+    const show = () => {
+        let count = 0
+        faces ??= setInterval(() => {
+            // Ten pictures a second. The color changes every half second, and the shape after twelve.
+            const shape = count < 120 ? 'wide' : 'tall'
+            if (count === 120) console.log('call faces are tall now')
+            const picture = readFileSync(join(process.env.SAMPLE_FACES, `${shape}-${['Red', 'Green', 'Blue'][Math.floor(count / 5) % 3]}.jpg`))
+            const head = Buffer.from('4452564600 01face00 00000000'.replaceAll(' ', ''), 'hex')
+            head.writeInt32LE(picture.length, 9)
+            socket.write(frame(Buffer.concat([head, picture])))
+            count++
+        }, 100)
+    }
+    socket.on('close', () => {
+        clearInterval(faces)
+        console.log('call closed')
+    })
+    listen(socket, (message) => {
+        if (Buffer.isBuffer(message)) {
+            if (heard) return
+            heard = true
+            console.log('call heard the microphone')
+            socket.write(frame({ type: 'person_started' }))
+            socket.write(frame({ type: 'person_said', text: 'Is the southern loop open?' }))
+            socket.write(frame({ type: 'bot_saying', text: 'The southern loop is open.' }))
+            socket.write(frame(tone(1)))
+            socket.write(frame({ type: 'bot_said', text: 'The southern loop is open.' }))
+            return
+        }
+        if (!said.has(message.type)) console.log(`call ${message.type}`)
+        said.add(message.type)
+        if (message.type === 'video_on') show()
+        if (message.type === 'video_off') {
+            clearInterval(faces)
+            faces = undefined
+        }
+        if (message.type === 'hangup') socket.end(Buffer.from([0x88, 0]))
+    })
+    socket.write(frame({ type: 'ready' }))
+    if (video) show()
+}
+
 server.on('upgrade', (request, socket) => {
-    const { pathname } = new URL(request.url, 'http://127.0.0.1')
-    if (request.headers.authorization !== `Bearer ${token}` || !pathname.endsWith('/sandbox/screen/stream')) return socket.destroy()
+    const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
+    const screen = pathname.endsWith('/sandbox/screen/stream')
+    if (request.headers.authorization !== `Bearer ${token}` || !screen && pathname !== `${chat}/call`) return socket.destroy()
     const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
-    sandboxScreen(socket)
+    if (screen) sandboxScreen(socket)
+    else call(socket, searchParams.has('avatar'))
 })
 server.listen(Number(process.argv[2]), '127.0.0.1', () => console.log('ready'))
