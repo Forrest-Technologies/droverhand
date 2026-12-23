@@ -112,15 +112,25 @@ async def test_a_conversation_that_is_not_due_is_counted_and_not_read(
         )
 
     summarizer = ConversationSummarizer(app_pool, Vault([b"x" * 32]), ask=ask)
-    await database.execute(
-        """UPDATE bots SET memory_settings='{"compact_at_tokens":1700}' WHERE id=$1""", claim.bot
-    )
+
+    async def compact(**settings: object) -> None:
+        await database.execute(
+            "UPDATE bots SET memory_settings=$2::jsonb WHERE id=$1", claim.bot, json.dumps(settings)
+        )
+
+    await compact(compact_at_tokens=1700)
     for position in range(1, 9):
         await say(position, {"type": "text", "text": 'é"\\\n' * 50})
     await summarizer.summarize(claim)
     assert not read and not asked
     # A picture makes the same few messages large enough.
     await say(9, {"type": "image", "file_id": str(uuid4()), "name": "pie.png"})
+    # A bot that shortens its conversations another way never reads a summary, so none is paid for.
+    await compact(compact_at_tokens=1700, compaction="sliding_window")
+    await summarizer.summarize(claim)
+    assert not read and not asked
+    assert not await database.fetchval("SELECT count(*) FROM usage_records")
+    await compact(compact_at_tokens=1700)
     await summarizer.summarize(claim)
     assert len(read) >= 10 and len(asked) == 1
 
