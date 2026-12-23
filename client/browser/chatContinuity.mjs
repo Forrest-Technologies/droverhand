@@ -227,7 +227,17 @@ async function exercise(page, width, mode) {
     }
     const delta = (seq, text) => frame(seq, 'message.delta', { messageId: reply, kind: 'text', text })
     frame(1, 'run.started', { status: 'running' })
-    delta(2, 'The directions mention the station.')
+    const directions = '## Directions\n\nThe directions mention **the *station***.'
+    async function checkDirections(container) {
+        await container.getByRole('heading', { name: 'Directions', exact: true }).waitFor()
+        const station = container.getByText('station', { exact: true })
+        assert.deepEqual(await station.evaluate(node => {
+            const style = getComputedStyle(node)
+            return [style.fontWeight, style.fontStyle]
+        }), ['700', 'italic'])
+    }
+    delta(2, directions)
+    await checkDirections(page.getByTestId('live-reply'))
     await page.getByTestId('live-reply').waitFor()
     await bottom()
     await history.press('PageUp')
@@ -276,7 +286,7 @@ async function exercise(page, width, mode) {
     await visibility('visible')
     stream = await connected.promise
     frame(1, 'run.started', { status: 'running' })
-    delta(2, 'The directions mention the station.')
+    delta(2, directions)
     await page.getByRole('button', { name: 'Queue', disabled: false }).waitFor()
     await capture('foreground')
     assert.equal(await page.getByTestId('live-reply').innerText(), priorText)
@@ -287,7 +297,8 @@ async function exercise(page, width, mode) {
     await bottom()
     assert.equal(await history.evaluate(node => node === document.activeElement), true)
     await jump.waitFor({ state: 'hidden' })
-    delta(5, ' The event starts at noon.'.repeat(15))
+    const time = ' The event starts at noon.'.repeat(15)
+    delta(5, time)
     await page.getByText(/starts at noon/).waitFor()
     await bottom()
     await history.press('Home')
@@ -303,7 +314,7 @@ async function exercise(page, width, mode) {
     await jump.waitFor()
     await page.waitForFunction(() => document.querySelector('[data-testid=chat-history]').scrollTop === 0)
     const final = await page.getByTestId('live-reply').innerText()
-    messages = [...rows, { ...row(35, final), id: reply }]
+    messages = [...rows, { ...row(35, directions + more + ' Use the south entrance.' + time), id: reply }]
     delete thread.activeRunId
     read = Promise.withResolvers()
     frame(6, 'run.completed', { status: 'completed' })
@@ -319,6 +330,7 @@ async function exercise(page, width, mode) {
     await act('Try again')
     await button('Try again').waitFor({ state: 'hidden' })
     await page.getByTestId('live-reply').waitFor({ state: 'hidden' })
+    await checkDirections(history)
     assert.equal(cursor, rows[0].id)
     assert.equal(await offset(), 0)
     assert.equal(await input.inputValue(), draft + ' Check the time too.')
