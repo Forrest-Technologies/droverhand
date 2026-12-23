@@ -132,9 +132,12 @@ class Journey:
             item.get_component_iface().grab_focus()
             time.sleep(0.5)
             left, top, width, height = bounds(item)
-        place = xdotool("getwindowgeometry", "--shell", self.window)
-        x, y = (int(re.search(rf"^{axis}=(-?\d+)$", place, re.M)[1]) for axis in "XY")
-        xdotool("mousemove", "--sync", str(x + left + width // 2), str(y + top + height // 2))
+        self.click_at(left + width // 2, top + height // 2)
+
+    def click_at(self, x: int, y: int) -> None:
+        # In the window. xdotool counts the title bar twice when it says where the window is.
+        xdotool("mousemove", "--window", self.window, str(x), str(y))
+        time.sleep(0.1)
         xdotool("click", "1")
 
     def type(self, name: str, text: str, *, shows: str = "") -> None:
@@ -155,6 +158,11 @@ class Journey:
         self.hear()
         if set("".join(self.announced)) != {"•"}:
             raise SystemExit(f"'{name}' announced {self.announced}.")
+        field = self.find(name, "text")
+        for size in (Atspi.TextGranularity.CHAR, Atspi.TextGranularity.WORD, Atspi.TextGranularity.LINE):
+            read = Atspi.Text.get_string_at_offset(field, len(text) - 1, size).content
+            if set(read) != {"•"}:
+                raise SystemExit(f"'{name}' gave {read!r} for {size}.")
 
     def hear(self) -> None:
         time.sleep(0.5)
@@ -196,6 +204,10 @@ class Journey:
         self.picture("01-connect")
         self.press("Connect", "button")
         self.type("Email address", "sample@example.test")
+        # Also between the edge of a field and its text.
+        left, top, _, _ = bounds(self.find("Password", "text"))
+        self.click_at(left, top - 5)
+        self.wait("the focus in 'Password'", lambda: self.has_focus("Password"))
         self.type_secret("Password", "sample-password")
         self.picture("02-sign-in")
         self.press("Sign in", "button")

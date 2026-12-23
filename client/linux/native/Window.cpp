@@ -143,6 +143,7 @@ struct Window::Parts {
             static_cast<Parts *>(self)->down.clear();
         }), this);
         gtk_widget_add_controller(GTK_WIDGET(window), keys);
+        focusFields(window);
     }
 
     bool pressed(guint key, guint code, GdkModifierType state) {

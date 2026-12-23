@@ -8,6 +8,7 @@ screen of the signed-in session through the pinned driver.
 
 import argparse
 import asyncio
+import contextlib
 import ctypes
 import json
 import os
@@ -164,7 +165,12 @@ class Server:
     async def ask(self, kind: str, **request: object) -> dict:
         """Does one job on the screen for a bot."""
         key = secrets.token_hex(4)
-        self.jobs[key] = kind, {"run": "1", "conversation": "1", "bot": "Sample bot", **request}
+        self.jobs[key] = kind, {
+            "run": "1" * 32,
+            "conversation": "2" * 32,
+            "bot": "Sample bot",
+            **request,
+        }
         async with asyncio.timeout(60):
             while key not in self.results:
                 await asyncio.sleep(0.02)
@@ -419,7 +425,9 @@ async def check_control(app: Program, server: Server) -> None:
                 listed = (await server.ask("screen_windows"))["windows"]
                 window = next((item["id"] for item in listed if item["title"] == "Sample"), None)
             while field is None:
-                tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+                # A window that has just opened can have no tree yet.
+                with contextlib.suppress(AssertionError):
+                    tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
                 field = re.search(r"\[(\d+)\] (?:text|entry)\b", tree or "", re.I)
         subprocess.run(front, check=True, timeout=20)
         picture = await server.ask("screen_look", window=window)
@@ -591,31 +599,38 @@ async def check_old_system(home: Path) -> None:
 
 
 async def check_accessibility(home: Path) -> None:
-    """The first start only says that the service is off. The second turns it on."""
+    """The first start only says that the service is off. The next one turns it on."""
     desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
-    desktop.person = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Name", "A", "S")
+    person = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Name", "A", "S")
+    desktop.tokens.load = AsyncMock(return_value=person)  # type: ignore[method-assign]
+    await desktop.load()
     fixes: list[ScreenFix] = []
 
-    async def share(finding: ScreenFinding) -> str:
+    async def start(finding: ScreenFinding = ScreenFinding.ACCESSIBILITY_NOT_RUNNING) -> str:
         host = FakeHost()
         host.checks = (ScreenCheck(ScreenCheckKind.LINUX_ACCESSIBILITY, finding),)
         host.fix = AsyncMock(side_effect=fixes.append)
         host.open = host.set_allowed = host.close = AsyncMock()
         host.add_changed, host.dispose, host.jobs = Mock(), Mock(), None
         with patch.object(helper, "create_host", return_value=host):
-            try:
-                await desktop._share([], True, False)
-            except helper.ConnectorRefusedError as error:
-                return str(error)
-        raise AssertionError("A screen without its accessibility service was shared")
+            desktop.do({"do": "start", "screen": True})
+            assert desktop.task
+            await desktop.task
+        return desktop.notice
 
-    off = ScreenFinding.ACCESSIBILITY_NOT_RUNNING
-    assert await share(off) == helper.ACCESSIBILITY_OFF and not fixes
-    assert await share(off) == helper.ACCESSIBILITY_STAYS_OFF
+    assert await start() == helper.ACCESSIBILITY_OFF and not fixes
+    assert await start() == helper.ACCESSIBILITY_STAYS_OFF
     assert fixes == [ScreenFix.TURN_ON_ACCESSIBILITY]
-    # Each time needs its own notice.
-    assert await share(off) == helper.ACCESSIBILITY_OFF and len(fixes) == 1
-    missing = await share(ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
+    # Each time needs its own notice, and the person must have read it last.
+    assert await start() == helper.ACCESSIBILITY_OFF
+    desktop.do({"do": "start"})
+    assert await start() == helper.ACCESSIBILITY_OFF
+    desktop._remove = AsyncMock()  # type: ignore[method-assign]
+    desktop.do({"do": "unpair"})
+    assert desktop.task
+    await desktop.task
+    assert await start() == helper.ACCESSIBILITY_OFF and len(fixes) == 1
+    missing = await start(ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
     assert "at-spi2-core" in missing
     for notice in (helper.ACCESSIBILITY_OFF, helper.ACCESSIBILITY_STAYS_OFF, missing):
         assert len(notice) <= 240

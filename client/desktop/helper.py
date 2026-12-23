@@ -398,7 +398,9 @@ class Desktop:
             self.notice = f"Share at most {MAX_FOLDERS} folders."
             return
         control = screen and command.get("control") is True
-        self._launch("starting", lambda: self._share(chosen, screen, control))
+        # The person read that this start turns it on. Any other notice takes that back.
+        turn_on = screen and self.notice == ACCESSIBILITY_OFF
+        self._launch("starting", lambda: self._share(chosen, screen, control, turn_on))
 
     def _launch(self, phase: str, action: Callable[[], Awaitable[None]]) -> None:
         self.phase = phase
@@ -429,7 +431,9 @@ class Desktop:
         self.task = None
         await self.load(notice)
 
-    async def _share(self, paths: list[str], screen: bool, control: bool) -> None:
+    async def _share(
+        self, paths: list[str], screen: bool, control: bool, turn_on: bool = False
+    ) -> None:
         assert self.person
         person = self.person
         guard = FolderGuard(named(paths), str(self.home))
@@ -443,14 +447,11 @@ class Desktop:
                 # The screen host also reports from the driver's own threads.
                 self.host.add_changed(lambda: loop.call_soon_threadsafe(self.show))
                 await self.host.open(person.connector_id)
-                # The notice said that this start turns it on.
-                turned_on = ScreenFix.TURN_ON_ACCESSIBILITY in self.asked
-                if turned_on:
-                    self.asked.remove(ScreenFix.TURN_ON_ACCESSIBILITY)
+                if turn_on:
                     await self.host.fix(ScreenFix.TURN_ON_ACCESSIBILITY)
                 await self.host.set_allowed(True)
                 if self.host.jobs is None:
-                    raise ConnectorRefusedError(await self._unavailable(self.host, turned_on))
+                    raise ConnectorRefusedError(await self._unavailable(self.host, turn_on))
                 await self.host.set_take_over(control)
                 bridge = DesktopConnector(self.host, person.connector_id)
             async with ConnectorApi(person.origin, self.tokens) as api:
@@ -499,10 +500,7 @@ class Desktop:
         if ScreenFinding.ACCESSIBILITY_NOT_INSTALLED in findings:
             return ACCESSIBILITY_NOT_INSTALLED
         if ScreenFinding.ACCESSIBILITY_NOT_RUNNING in findings:
-            if turned_on:
-                return ACCESSIBILITY_STAYS_OFF
-            self.asked.add(ScreenFix.TURN_ON_ACCESSIBILITY)
-            return ACCESSIBILITY_OFF
+            return ACCESSIBILITY_STAYS_OFF if turned_on else ACCESSIBILITY_OFF
         missing = [
             PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
         ]

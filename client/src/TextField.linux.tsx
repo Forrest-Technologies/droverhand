@@ -16,9 +16,10 @@ const events = new NativeEventEmitter()
  */
 export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps & { ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
     const [field, setField] = React.useState(0)
-    const [typed, setTyped] = React.useState(props.defaultValue ?? '')
+    // Only whether there is text. Some callers keep a secret out of the state.
+    const [filled, setFilled] = React.useState(!!props.defaultValue)
     // GTK gives the placeholder of a single line the color of the text.
-    const hint = !props.multiline && !(props.value ?? typed) && props.placeholderTextColor
+    const hint = !props.multiline && !(props.value ?? filled) && props.placeholderTextColor
     const receive = React.useRef(onKeyDown)
     React.useLayoutEffect(() => { receive.current = onKeyDown })
     const held = (keyDownEvents ?? []).map((key) =>
@@ -44,7 +45,7 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
             {...props}
             style={hint ? [props.style, { color: hint }] : props.style}
             onChangeText={(text) => {
-                if (props.value === undefined) setTyped(text)
+                if (props.value === undefined) setFilled(!!text)
                 props.onChangeText?.(text)
             }}
             onFocus={(event) => {
