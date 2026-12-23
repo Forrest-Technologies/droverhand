@@ -929,6 +929,23 @@ async def test_a_container_the_engine_no_longer_has_is_reported_as_gone() -> Non
         await provider.input(handle, {"kind": "up", "button": "left"})
 
 
+async def test_a_pruned_container_whose_home_folder_survives_is_paused_and_not_gone() -> None:
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    handle = await provider.create(
+        Spec(uuid4(), uuid4(), uuid4(), "off", (), None, True, 2, 512, 300)
+    )
+    gate.container, before = None, len(gate.requests)
+    await provider.pause(handle)
+    assert {method for method, _, _ in gate.requests[before:]} == {"GET"}
+    with pytest.raises(DockerAdapterError) as another:
+        await provider.pause(replace(handle, access_token="another"))  # noqa: S106
+    assert not isinstance(another.value, SandboxGoneError)
+    gate.volume = None
+    with pytest.raises(SandboxGoneError):
+        await provider.pause(handle)
+
+
 def test_a_deadline_lifts_only_a_button_the_sandbox_still_records(tmp_path: Path) -> None:
     run, log, environment = _guest(tmp_path)
     let_go = {"kind": "up", "button": "left", "recorded": True}

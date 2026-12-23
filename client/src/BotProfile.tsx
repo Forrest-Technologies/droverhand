@@ -19,6 +19,7 @@ const marks = {
     runs: 'Controls',
     approvals: 'Settings',
     tools: 'Projects',
+    skills: 'File',
     rules: 'File',
     routines: 'Refresh',
     sandbox: 'Controls',

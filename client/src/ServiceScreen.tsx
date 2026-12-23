@@ -12,24 +12,27 @@ export type ServiceProps = {
     tabs: React.ReactNode
 }
 
-export function ServiceScreen({ space, tabs, title, back, refresh, children }: {
+export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, busy, children }: {
     space: string
     tabs?: React.ReactNode
     title?: string
     back?: () => void
+    backTitle?: string
     refresh?: () => void
+    /** Holds back a reload while a request is under way. */
+    busy?: boolean
     children: React.ReactNode
 }) {
     const c = useTheme()
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                {back && <Button title="Back to connections" icon="‹" press={back} />}
+                {back && <Button title={backTitle} icon="‹" press={back} />}
                 <View style={s.fill}>
                     <T kind={title ? 'name' : 'title'} one>{title ?? 'Connections'}</T>
                     <T kind="sub" one>{space}</T>
                 </View>
-                {refresh && <Button title="Reload saved connections" icon="↻" press={refresh} />}
+                {refresh && <Button title="Reload saved connections" icon="↻" disabled={busy} press={refresh} />}
             </View>
             <SectionPane tabs={tabs}>
                 <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
@@ -51,7 +54,8 @@ export function useServiceAction() {
         return () => { active.current = false }
     }, [])
 
-    async function run<T>(progress: string, send: () => Promise<T>, accept: (value: T) => void, error: string) {
+    async function run<T>(progress: string, send: () => Promise<T>, accept: (value: T) => void,
+        error: string | ((reason: unknown) => string)) {
         if (pending.current) return
         pending.current = true
         report('')
@@ -59,8 +63,8 @@ export function useServiceAction() {
         try {
             const result = await send()
             if (active.current) accept(result)
-        } catch {
-            if (active.current) report(error)
+        } catch (reason) {
+            if (active.current) report(typeof error === 'string' ? error : error(reason))
         } finally {
             pending.current = false
             if (active.current) work('')

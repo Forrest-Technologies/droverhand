@@ -556,6 +556,63 @@ async def test_a_lease_that_cannot_be_read_is_kept_until_it_would_have_lapsed(
     assert "synthetic-secret" not in caplog.text
 
 
+async def test_a_run_that_ends_while_its_lease_waits_to_be_read_was_not_lost(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claim = await claim_next(app_pool)
+    assert claim
+    timers, options = Timers(), RunOptions()
+    working, finish, reading = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    read = LeaseWatch.read
+
+    async def watched(watch: LeaseWatch) -> LeaseState:
+        reading.set()
+        return await read(watch)
+
+    monkeypatch.setattr(LeaseWatch, "read", watched)
+
+    async def execute(_: Claim) -> AsyncIterator[AgentEvent]:
+        working.set()
+        await finish.wait()
+        yield RunFinished("completed")
+
+    followed: list[UUID] = []
+
+    async def follow(done: Claim) -> None:
+        followed.append(done.run)
+
+    async def ending() -> bool:
+        return bool(
+            await database.fetchval(
+                """SELECT count(*) FROM pg_locks
+                    WHERE NOT granted AND transactionid=pg_current_xact_id()::xid"""
+            )
+        )
+
+    runner = Runner(
+        app_pool,
+        stores_replies(execute),
+        options=options,
+        sleep=timers.sleep,
+        after_complete=follow,
+    )
+    task = asyncio.create_task(runner.run_claimed(claim))
+    async with asyncio.timeout(DEADLINE):
+        await working.wait()
+        await timers.asked(options.watch_interval)
+        async with database.transaction():
+            # The run's last write waits here, holding the turn the lease is read in.
+            await database.execute("SELECT 1 FROM threads FOR UPDATE")
+            finish.set()
+            await settled(ending)
+            timers.fire(options.watch_interval)
+            await reading.wait()
+        await task
+    assert await statuses(database) == ["completed"]
+    assert followed == [claim.run]
+
+
 async def test_worker_loops_survive_any_failure_and_stop_when_cancelled(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

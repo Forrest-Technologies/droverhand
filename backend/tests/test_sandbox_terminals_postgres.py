@@ -39,7 +39,13 @@ from drover.sandboxes.protocol import (
     TerminalSize,
 )
 from drover.sandboxes.runtime import SandboxRefusal
-from drover.sandboxes.terminals import SandboxTerminals, TokenScrubber, reset_terminals
+from drover.sandboxes.terminals import (
+    _LIVE,
+    _QUEUE,
+    SandboxTerminals,
+    TokenScrubber,
+    reset_terminals,
+)
 from drover.vault import Vault
 
 _STATUS_TERMINAL = "terminal"
@@ -831,3 +837,72 @@ async def _until(changed: asyncio.Event, predicate: Any) -> None:
             if predicate():
                 return
             await changed.wait()
+
+
+async def _reading(events: AsyncIterator[TerminalEvent], listening: asyncio.Event) -> bytes:
+    read = b""
+    async for event in events:
+        if event.kind == "ready":
+            listening.set()
+        read += event.data if event.kind == "data" else b""
+        if event.kind == "exit" or read.endswith(b"mark"):
+            break
+    return read
+
+
+async def test_a_reader_that_falls_behind_is_let_go_and_the_terminal_carries_on(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    provider = TerminalProvider()
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        opened = await client.post(path, json={"columns": 80, "rows": 24})
+        assert opened.status_code == 201, opened.text
+        [live] = _LIVE.values()
+        [shell] = provider.shells.values()
+        terminals = SandboxTerminals(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+        slow = terminals.subscribe(live)
+        while (await anext(slow)).kind != "ready":
+            pass
+        listening = asyncio.Event()
+        quick = asyncio.create_task(_reading(terminals.subscribe(live), listening))
+        await asyncio.wait_for(listening.wait(), 10)
+        # All at once, as output arrives that piled up while the terminal waited for the database.
+        lines = [f"line {number}\n".encode() for number in range(_QUEUE + 1)]
+        for piece in (*lines, b"mark"):
+            shell.output.put_nowait(piece)
+        async with asyncio.timeout(10):
+            assert (await quick).endswith(b"".join(lines) + b"mark")
+            behind = [event async for event in slow]
+        assert [event.data for event in behind] == lines[1:_QUEUE]
+        assert len((await client.get(path)).json()) == 1
+
+
+async def test_output_that_arrives_all_at_once_reaches_a_reader_whole_when_the_shell_exits(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    provider = TerminalProvider()
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        opened = await client.post(path, json={"columns": 80, "rows": 24})
+        assert opened.status_code == 201, opened.text
+        [live] = _LIVE.values()
+        [shell] = provider.shells.values()
+        terminals = SandboxTerminals(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+        listening = asyncio.Event()
+        reader = asyncio.create_task(_reading(terminals.subscribe(live), listening))
+        await asyncio.wait_for(listening.wait(), 10)
+        # With the exit, exactly as many events as a reader's queue holds.
+        lines = [f"line {number}\n".encode() for number in range(_QUEUE - 1)]
+        for piece in (*lines, None):
+            shell.output.put_nowait(piece)
+        async with asyncio.timeout(10):
+            assert (await reader).endswith(b"".join(lines))

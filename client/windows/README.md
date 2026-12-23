@@ -1,6 +1,6 @@
 # DroverHand for Windows
 
-A native React Native for Windows app for x64 and ARM64. It draws the shared screens in `client/src` and includes desktop control. [ADR 0062](../../docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md) records why it has its own packages.
+A native React Native for Windows app for x64 and ARM64. It draws the shared screens in `client/src` and includes desktop control. [ADR 0063](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md) records why it has its own packages.
 
 ## Layout
 

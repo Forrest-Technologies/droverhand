@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,15 +13,15 @@ import httpx
 import pytest
 from anyio import CancelScope
 from fastapi import FastAPI, Request
+from fixed_authentication import FixedAuthentication
 from starlette.responses import JSONResponse
 
 from drover.accounts.credentials import Identity
-from drover.accounts.routes import Authentication
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.runs import UserSignal, feed, publish_run_changed, publish_user_signal, run_routes
 from drover.runs.repository import Runs
-from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, Notifications
+from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, Notifications, signal_users
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,15 +32,6 @@ class Seed:
     thread_id: UUID
     run_id: UUID
     event_type: str
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 async def _seed(database: asyncpg.Connection[Any], *, status: str = "completed") -> Seed:
@@ -199,7 +190,7 @@ async def _problem_handler(_: Request, problem: Problem) -> JSONResponse:
 def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
     app = FastAPI()
     app.add_exception_handler(Problem, _problem_handler)  # type: ignore[arg-type]
-    app.include_router(run_routes(FixedAuthentication(identity), pool))
+    app.include_router(run_routes(FixedAuthentication(identity, pool), pool))
     return app
 
 
@@ -457,6 +448,197 @@ async def test_disconnected_stream_releases_listener(
     async with notifications.run(uuid4()) as wake:
         assert not wake.is_set()
     assert pool.get_size() == pool.get_idle_size()
+
+
+async def test_a_signal_goes_to_each_person_only_if_the_work_commits(
+    app_pool: DatabasePool,
+) -> None:
+    space, first, second = uuid4(), uuid4(), uuid4()
+    undone, kept = (UserSignal(kind="thread.changed", threadId=uuid4()) for _ in range(2))
+    scope = TenantScope(app_pool.raw_pool, TenantContext(space, first))
+    listeners = Notifications(app_pool)
+    async with (
+        listeners.user(space, first) as to_first,
+        listeners.user(space, second) as to_second,
+        asyncio.timeout(5),
+    ):
+        async with scope.begin() as work:
+            await signal_users(work, space, [first, second], undone)
+        async with scope.begin() as work:
+            await signal_users(work, space, [first, second], kept)
+            await work.commit()
+        assert await to_first.get() == await to_second.get() == kept
+        assert to_first.empty() and to_second.empty()
+
+
+async def _drop_listener(database: asyncpg.Connection[Any]) -> None:
+    """End the server session that listens for run events, as a database restart would."""
+    ended = await database.fetch(
+        """SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname=current_database() AND query LIKE 'LISTEN %'"""
+    )
+    assert len(ended) == 1
+
+
+async def test_a_dropped_listener_is_replaced_and_its_readers_look_again(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    pool = app_pool.raw_pool
+    listeners = Notifications(app_pool)
+    root, space, user = uuid4(), uuid4(), uuid4()
+    checked = asyncio.Event()
+    async with (
+        listeners.run(root) as wake,
+        listeners.sessions_ended(user, checked.set),
+        listeners.user(space, user) as signals,
+    ):
+        await _drop_listener(database)
+        # What was announced in between is lost, so readers with a table read it again, and a
+        # person's signals, which are not kept, end.
+        async with asyncio.timeout(5):
+            await wake.wait()
+            await checked.wait()
+            with pytest.raises(asyncio.QueueShutDown):
+                await signals.get()
+
+        wake.clear()
+        async with listeners.user(space, user) as fresh, asyncio.timeout(5):
+            signal = UserSignal(kind="thread.changed", threadId=uuid4())
+            await publish_user_signal(app_pool, space, user, signal)
+            assert await fresh.get() == signal
+            await publish_run_changed(app_pool, root)
+            await wake.wait()
+    assert pool.get_size() == pool.get_idle_size()
+
+
+class _Outage:
+    """The pool refuses the first connections asked of it, as it does while a database restarts."""
+
+    def __init__(self, pool: DatabasePool, refusals: int) -> None:
+        self._acquire = pool.acquire
+        self._refusals = refusals
+        self.refused = asyncio.Event()
+
+    def acquire(
+        self,
+    ) -> AbstractAsyncContextManager[asyncpg.pool.PoolConnectionProxy[asyncpg.Record]]:
+        if self._refusals:
+            self._refusals -= 1
+            if not self._refusals:
+                self.refused.set()
+            raise OSError("the database is away")
+        return self._acquire()
+
+
+async def test_the_listener_keeps_trying_until_the_database_is_back(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = app_pool.raw_pool
+    listeners = Notifications(app_pool)
+    root = uuid4()
+    async with listeners.run(root) as wake:
+        outage = _Outage(app_pool, refusals=3)
+        monkeypatch.setattr(app_pool, "acquire", outage.acquire)
+        monkeypatch.setattr("drover.runs.signals.RECONNECT_SECONDS", 0.01)
+        await _drop_listener(database)
+        async with asyncio.timeout(5):
+            await wake.wait()
+            assert outage.refused.is_set()
+            wake.clear()
+            await publish_run_changed(app_pool, root)
+            await wake.wait()
+    assert pool.get_size() == pool.get_idle_size()
+
+
+async def test_readers_leave_cleanly_while_the_listener_is_down(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = app_pool.raw_pool
+    listeners = Notifications(app_pool)
+    async with listeners.run(uuid4()):
+        with monkeypatch.context() as away:
+            outage = _Outage(app_pool, refusals=1)
+            away.setattr(app_pool, "acquire", outage.acquire)
+            await _drop_listener(database)
+            async with asyncio.timeout(5):
+                await outage.refused.wait()
+            trying = listeners._listening_again
+    assert trying is not None and trying.cancelling()
+    assert pool.get_size() == pool.get_idle_size()
+    async with listeners.user(uuid4(), uuid4()) as signals:
+        assert signals.empty()
+    assert pool.get_size() == pool.get_idle_size()
+
+
+async def test_readers_leave_while_a_reconnect_hangs(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = asyncio.Event()
+
+    @asynccontextmanager
+    async def hang() -> AsyncIterator[None]:
+        asked.set()
+        await asyncio.Event().wait()
+        yield
+
+    monkeypatch.setattr("drover.runs.signals._ATTEMPT_SECONDS", 0.01, raising=False)
+    async with asyncio.timeout(5):
+        async with Notifications(app_pool).run(uuid4()):
+            monkeypatch.setattr(app_pool, "acquire", hang)
+            await _drop_listener(database)
+            await asked.wait()
+    assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
+
+
+async def test_a_connection_lost_as_it_starts_to_listen_is_reported_as_that(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listen = asyncpg.Connection.add_listener
+
+    async def lose(
+        connection: asyncpg.Connection[asyncpg.Record], channel: str, callback: Any
+    ) -> None:
+        await database.execute("SELECT pg_terminate_backend($1)", connection.get_server_pid())
+        await listen(connection, channel, callback)
+
+    with monkeypatch.context() as losing:
+        losing.setattr(asyncpg.Connection, "add_listener", lose)
+        with pytest.raises((asyncpg.PostgresError, OSError)):
+            async with Notifications(app_pool).run(uuid4()):
+                raise AssertionError("Nothing listens")
+    assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
+    async with Notifications(app_pool).run(uuid4()):
+        pass
+
+
+async def test_a_signal_stream_ends_when_signals_were_missed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listening = asyncio.Event()
+    user = Notifications.user
+
+    @asynccontextmanager
+    async def announced(
+        self: Notifications, space: UUID, person: UUID
+    ) -> AsyncIterator[asyncio.Queue[UserSignal]]:
+        async with user(self, space, person) as queue:
+            listening.set()
+            yield queue
+
+    monkeypatch.setattr(Notifications, "user", announced)
+    seed = await _seed(database)
+    app = _app(app_pool, Identity(seed.user_id, uuid4(), "stamp"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://test"
+    ) as client:
+        # The transport answers once the stream has ended.
+        reading = asyncio.create_task(client.get(f"/api/spaces/{seed.space_id}/stream"))
+        async with asyncio.timeout(5):
+            await listening.wait()
+            await _drop_listener(database)
+            reply = await reading
+    assert reply.status_code == 200
+    assert reply.text == ""
 
 
 async def test_signal_listener_routes_wire_uuids_only_to_intended_audience(

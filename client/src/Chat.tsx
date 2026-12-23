@@ -70,6 +70,20 @@ import {
 } from './conversationDecisions'
 import { composerKeys } from './composerKeys'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
+import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
+import {
+    choices,
+    choose,
+    closeList,
+    emptyDraft,
+    moveCaret,
+    putBack,
+    replaceText,
+    standing,
+    typeText,
+    type Draft,
+} from './composerReferences'
+import type { BotSkill, BotSkills } from './skills'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
@@ -115,6 +129,7 @@ type Props = {
     back: () => void
     details: () => void
     updated: (t: Thread) => void
+    openSkill: (id: string) => void
 }
 export default function Chat({
     previewText,
@@ -133,6 +148,7 @@ export default function Chat({
     back,
     details,
     updated,
+    openSkill,
 }: Props) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions()
@@ -152,8 +168,12 @@ export default function Chat({
         [percent, progress] = useState<number>()
     const [parts, setParts] = useState<Parts>(empty),
         [fileBusy, setFileBusy] = useState(false)
-    const [draft, setDraft] = useState(''),
-        [sending, setSending] = useState(false),
+    const [written, setWritten] = useState<Draft>(emptyDraft),
+        draft = written.text,
+        [skills, setSkills] = useState<BotSkill[]>([]),
+        [skillsFailed, setSkillsFailed] = useState(false),
+        [pointed, point] = useState(0)
+    const [sending, setSending] = useState(false),
         [ready, setReady] = useState(false)
     const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSend>()
     const [outgoing, setOutgoing] = useState<string>()
@@ -267,7 +287,8 @@ export default function Chat({
               }
             : {}
     useEffect(() => () => clearTimeout(gesture.current), [])
-    const input = useRef(''),
+    const input = useRef<Draft>(emptyDraft),
+        caret = useRef<number | undefined>(undefined),
         submitting = useRef(false)
     const id = thread.id,
         key = scope + id,
@@ -651,12 +672,13 @@ export default function Chat({
         )
             .then(([v, raw]) => {
                 if (!live.current) return
-                if (v.status === 'fulfilled') {
-                    input.current = v.value || ''
-                    setDraft(input.current)
-                } else setSavingFailed(true)
-                if (raw.status === 'fulfilled') setParts(decode(raw.value))
-                else setPartsFailed(true)
+                if (v.status === 'fulfilled') show({ text: v.value || '', marks: [] })
+                else setSavingFailed(true)
+                if (raw.status === 'fulfilled') {
+                    const { skills: marks, ...saved } = decode(raw.value)
+                    setParts(saved)
+                    if (marks) show({ ...input.current, marks: standing(input.current.text, marks) })
+                } else setPartsFailed(true)
             })
             .catch(() => setPartsFailed(true))
             .finally(() => {
@@ -761,17 +783,60 @@ export default function Chat({
             request('unwatch', { run, subscription }).catch(() => {})
         }
     }, [run, reconnect, paused])
-    function edit(text: string) {
-        input.current = text
-        setDraft(text)
+    function show(next: Draft) {
+        input.current = next
+        setWritten(next)
+    }
+    function edit(next: Draft) {
+        const { text, marks } = input.current
+        show(next)
         if (submitting.current) return
-        ordered(key, () => request('saveDraft', { thread: id, text }))
+        if (next.marks !== marks) keepParts(parts)
+        if (next.text === text) return
+        ordered(key, () => request('saveDraft', { thread: id, text: next.text }))
             .then(() => setSavingFailed(false))
             .catch(() => setSavingFailed(true))
     }
+    function typed(text: string, composing: boolean) {
+        const next = typeText(input.current, text, skills, composing)
+        if (next.word && next.word.at !== input.current.word?.at) loadSkills()
+        caret.current = next.caret
+        point(0)
+        edit(next)
+    }
+    function pick(skill: BotSkill) {
+        const next = choose(input.current, skill)
+        caret.current = next.caret
+        edit(next)
+        composer.current?.focus()
+    }
+    // Asked for only when a person types @, so a chat without skills costs nothing.
+    function loadSkills() {
+        setSkillsFailed(false)
+        request<BotSkills>('botSkills', { bot: thread.botId }).then(
+            result => { if (live.current) setSkills(result.skills) },
+            () => { if (live.current) setSkillsFailed(true) },
+        )
+    }
+    // The field moves its caret to the end when the text is not what the person typed.
+    React.useLayoutEffect(() => {
+        const at = caret.current
+        if (at === undefined) return
+        caret.current = undefined
+        const field = composer.current as unknown as {
+            setSelection?: (start: number, end: number) => void
+            setSelectionRange?: (start: number, end: number) => void
+        } | null
+        if (field?.setSelectionRange) field.setSelectionRange(at, at)
+        else field?.setSelection?.(at, at)
+    }, [written])
     function saveParts(next: Parts) {
         setParts(next)
-        ordered(key, () => request('saveParts', { thread: id, text: encode(next) }))
+        keepParts(next)
+    }
+    function keepParts(next: Parts) {
+        const text = encode({ ...next, skills: input.current.marks })
+        ordered(key, () => request('saveParts', { thread: id, text }))
             .then(() => setPartsFailed(false))
             .catch(() => setPartsFailed(true))
     }
@@ -787,7 +852,7 @@ export default function Chat({
             setOptions(false)
             setActionId(undefined)
             expandCall(false)
-            if (text) edit(recover(input.current, text))
+            if (text) edit(replaceText(input.current, recover(input.current.text, text)))
             if (files.length) saveParts({ ...parts, files: [...parts.files, ...files] })
         })
     }, [delivery, id, draftReady, fileBusy, sending])
@@ -837,7 +902,8 @@ export default function Chat({
         }
     }
     async function send(busy?: 'queue' | 'steer') {
-        if (!enable || pending.current || attaching.current || input.current !== draft)
+        const sent = closeList(input.current)
+        if (!enable || pending.current || attaching.current || sent.text !== draft)
             return
         pending.current = true
         setSending(true)
@@ -846,8 +912,7 @@ export default function Chat({
         setNotice('')
         setOutgoing(draft)
         submitting.current = true
-        input.current = ''
-        setDraft('')
+        show(emptyDraft)
         // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
         if (Platform.OS === 'windows') composer.current?.focus()
         try {
@@ -857,6 +922,7 @@ export default function Chat({
                     const result = await request<{ message: Message; run: string }>('send', {
                         thread: id,
                         text: draft,
+                        skills: sent.marks,
                         run,
                         busy,
                         files: parts.files.map((f) => f.id),
@@ -866,19 +932,21 @@ export default function Chat({
                     return result
                 } finally {
                     submitting.current = false
-                    if (!accepted) input.current = recover(draft, input.current)
+                    if (!accepted) input.current = putBack(sent, input.current)
                     if (live.current) {
                         setOutgoing(undefined)
-                        setDraft(input.current)
+                        setWritten(input.current)
                         if (accepted) setParts(empty)
                     }
                     // Preserve the original draft on disk until the server acknowledges the turn.
-                    const writes = [request('saveDraft', { thread: id, text: input.current })]
-                    if (accepted) writes.push(request('saveParts', { thread: id, text: '' }))
-                    const saves = await Promise.allSettled(writes)
+                    const { text, marks } = input.current
+                    const saves = await Promise.allSettled([
+                        request('saveDraft', { thread: id, text }),
+                        request('saveParts', { thread: id, text: encode({ ...(accepted ? empty : parts), skills: marks }) }),
+                    ])
                     if (live.current) {
                         setSavingFailed(saves[0].status === 'rejected')
-                        if (accepted) setPartsFailed(saves[1].status === 'rejected')
+                        setPartsFailed(saves[1].status === 'rejected')
                     }
                 }
             })
@@ -1168,7 +1236,8 @@ export default function Chat({
                             </View>
                         </Button>
                     )}
-                    {!!m.text && <Reply format={!user} copy={canCopy(m)} text={m.text} blocks={m.blocks} />}
+                    {!!m.text && <Reply format={!user} copy={canCopy(m)} text={m.text} blocks={m.blocks}
+                        skills={m.skills} openSkill={m.skills && openSkill} />}
                     {m.files.map((f) => (
                         <Button
                             title={'Open ' + f.name}
@@ -1185,7 +1254,7 @@ export default function Chat({
                         </Button>
                     ))}
                     {m.tools.map((t, i) => (
-                        <T kind="mono" key={i} one>
+                        <T kind={t.includes(' ') ? 'sub' : 'mono'} key={i} one>
                             {t}
                         </T>
                     ))}
@@ -1228,11 +1297,23 @@ export default function Chat({
         )
     }
     const reconnecting = !!run && !!activity?.reconnecting
+    const offered = choices(written, skills)
+    const highlighted = Math.min(pointed, offered.length - 1)
+    /** Moves through the skills an @ word could mean, picks one or closes the list. */
+    function steer(key: string) {
+        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+        if (step) point((highlighted + step + offered.length) % offered.length)
+        else if (key === 'Enter' || key === 'Tab') pick(offered[highlighted])
+        else if (key === 'Escape') show(closeList(input.current))
+        else return false
+        return true
+    }
     const onHardwareReturn = React.useEffectEvent((text: string) => {
+        if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
         if (
             composer.current?.isFocused() &&
             prefs.shortcut !== 'Button' &&
-            text === input.current &&
+            text === input.current.text &&
             text === draft &&
             enable &&
             !paused &&
@@ -1684,9 +1765,9 @@ export default function Chat({
                             }} />
                             {draft === unconfirmed.text && parts === unconfirmed.parts && (
                                 <Button title="Clear draft" destructive disabled={fileBusy} press={() => {
-                                    if (input.current !== unconfirmed.text || attaching.current) return
+                                    if (input.current.text !== unconfirmed.text || attaching.current) return
                                     setUnconfirmed(undefined)
-                                    edit('')
+                                    edit(emptyDraft)
                                     saveParts(empty)
                                     composer.current?.focus()
                                 }} />
@@ -1830,6 +1911,10 @@ export default function Chat({
                             }}
                         />
                     )}
+                    {!!offered.length && <ComposerSkills skills={offered} active={highlighted} choose={pick} />}
+                    {skillsFailed && written.word && !skills.length && (
+                        <T kind="sub">Couldn’t load this bot’s skills. Type @ to try again.</T>
+                    )}
                     <View
                         style={
                             inline ? { flexDirection: 'row', alignItems: 'center', gap: 3 } : { gap: 3 }
@@ -1848,7 +1933,7 @@ export default function Chat({
                                 if (enable) send(run ? preferred : undefined)
                             }, () => {
                                 if (parts.quote && !sending && !fileBusy) saveParts({ ...parts, quote: undefined })
-                            })}
+                            }, offered.length ? steer : undefined)}
                             onKeyPress={(event) => {
                                 if (Platform.OS !== 'web') return
                                 const press = event.nativeEvent as {
@@ -1856,7 +1941,15 @@ export default function Chat({
                                     metaKey?: boolean
                                     ctrlKey?: boolean
                                     isComposing?: boolean
+                                    keyCode?: number
+                                    shiftKey?: boolean
+                                    altKey?: boolean
                                     repeat?: boolean
+                                }
+                                if (offered.length && !press.isComposing && press.keyCode !== 229 &&
+                                    !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey && steer(press.key)) {
+                                    event.preventDefault()
+                                    return
                                 }
                                 if (
                                     press.key === 'Escape' &&
@@ -1882,7 +1975,17 @@ export default function Chat({
                             ]}
                             editable={draftReady}
                             value={draft}
-                            onChangeText={edit}
+                            onChange={({ nativeEvent }) => typed(nativeEvent.text,
+                                !!(nativeEvent as { isComposing?: boolean }).isComposing)}
+                            onSelectionChange={({ nativeEvent: { selection } }) => {
+                                const next = moveCaret(input.current, selection.start, selection.end)
+                                if (next !== input.current) show(next)
+                            }}
+                            {...(Platform.OS === 'web' ? {
+                                'aria-autocomplete': 'list' as const,
+                                'aria-controls': offered.length ? skillListId : undefined,
+                                'aria-activedescendant': offered[highlighted] && skillOptionId(offered[highlighted]),
+                            } : {})}
                         />
                         <View style={[s.row, { gap: 4 }]}>
                             {speech.dictating ? <RecordingBar {...speech} /> : run ? (
@@ -1943,7 +2046,7 @@ export default function Chat({
                                             title="Record a message"
                                             disabled={!ready || !draftReady || sending || fileBusy || paused || audio.phase === 'call'}
                                             press={() => controls?.dictate(request, voices.limits, (text, timedOut) => {
-                                                edit(appendTranscript(input.current, text))
+                                                edit(replaceText(input.current, appendTranscript(input.current.text, text)))
                                                 if (timedOut) setNotice('Recording reached the time limit. Review the draft before sending.')
                                                 composer.current?.focus()
                                             })}

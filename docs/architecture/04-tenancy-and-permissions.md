@@ -213,6 +213,8 @@ API endpoints get this from an endpoint filter that opens the scope before the h
 
 The same results held with Npgsql's `No Reset On Close=true`, which disables the pool's own state reset. Isolation does not rely on the pool cleaning up.
 
+In the Python server a scope still leaves its connection reset, without a round trip for it: `ScopedConnection` (`backend/drover/data/connections.py`) sends the pool's reset in the same message as the scope's `COMMIT` or `ROLLBACK`. The pool resets on release unless that reset was the last thing the session did, so a failed ending, a cancel, or any later statement gets the ordinary reset. Only a `TenantScope` asks for this. A connection taken for session state (an advisory lock, a listener) keeps it across transactions.
+
 Settings that interact, and the decision for each:
 
 | Setting | Decision | Reason |
@@ -346,7 +348,9 @@ A `needs_review` grant counts as `ask` until an admin accepts the change or the 
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 
-`tools_find` and `tools_use`, the lookup tools a run with many tools is given ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)), are the one exception to "every tool is a catalog row". They take no grant of their own because they widen nothing: they reach only the tools in the run's own list, which was built from effective grants, and a call made through `tools_use` is the real tool's call by the time the gate sees it.
+`tools_find` and `tools_use`, the lookup tools a run with many tools is given ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)), are an exception to "every tool is a catalog row". They take no grant of their own because they widen nothing: they reach only the tools in the run's own list, which was built from effective grants, and a call made through `tools_use` is the real tool's call by the time the gate sees it.
+
+`skill_load` passes the gate the same way ([03-run-lifecycle.md](03-run-lifecycle.md#skills)). It reads only the skills a person switched on for the run's own bot, checked against `bot_skills` at each call inside a `TenantScope`, and it calls nothing. Switching the skill on is the permission. `tools_find`, `tools_use`, `tool_result_read` and `skill_load` are recognized by identity, not by name, so a tool server's tool called `skill_load` still needs its grant.
 
 ### Approval levels
 

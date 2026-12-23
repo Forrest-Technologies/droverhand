@@ -4,7 +4,7 @@ import { windowsModule } from './windowsNative'
 
 type Field = React.ComponentRef<typeof TextInput>
 type Commands = {
-    setTextAndSelection: (field: Field, eventCount: number, text: string, start: number, end: number) => void
+    setTextAndSelection: (field: Field, eventCount: number, text: string | null, start: number, end: number) => void
 }
 
 const commands = codegenNativeCommands<Commands>({ supportedCommands: ['setTextAndSelection'] })
@@ -36,7 +36,10 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
     }, [])
     const attach = React.useCallback((instance: Field | null) => {
         field.current = instance
-        if (instance) instance.clear = () => write('', 0, 0)
+        if (instance) {
+            instance.clear = () => write('', 0, 0)
+            instance.setSelection = (start, end) => commands.setTextAndSelection(instance, events.current, null, start, end)
+        }
         if (typeof ref === 'function') ref(instance)
         else if (ref) ref.current = instance
     }, [ref, write])
@@ -68,7 +71,7 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
                 count(event)
                 text.current = event.nativeEvent.text
                 setTyped(events.current)
-                props.onChange?.(event)
+                props.onChange?.({ ...event, nativeEvent: { ...event.nativeEvent, text: lines(event.nativeEvent.text) } })
             }}
             onChangeText={(next) => props.onChangeText?.(lines(next))}
             onSubmitEditing={(event) => {

@@ -25,6 +25,8 @@ const messages = []
 messages.push(row('user', 'Can you check the trail reports for the weekend?'))
 messages.push(row('assistant', 'The **northern trail is closed** through Sunday after the recent storm.\n\n- The southern loop is open\n- The ranger log confirms it\n\n`trail status --all`'))
 
+const skill = { id: randomUUID(), name: 'trail-check', description: 'Read the latest trail reports' }
+
 let computer
 let code = ''
 const runs = new Map()
@@ -141,15 +143,17 @@ const server = http.createServer(async (request, response) => {
         return reply({ connectorId: computer.id, code, expiresAt: new Date(Date.now() + 600_000).toISOString() })
     }
     if (pathname === `${root}/bots`) return reply(bots)
+    if (pathname.endsWith('/skills')) return reply({ skills: [skill], maxSkills: null })
     if (pathname === `${root}/threads`) return reply(threads)
     if (pathname.endsWith('/messages/page')) return reply({ messages: pathname.startsWith(chat) ? messages : [], hasEarlier: false })
     if (pathname === `${chat}/messages` && request.method === 'POST') {
-        const { text } = await read(request)
+        const { text, references } = await read(request)
         const runId = randomUUID()
         runs.set(runId, 'running')
         const message = row('user', text, runId)
         messages.push(message)
         console.log(`message ${JSON.stringify(text)}`)
+        if (references?.some((item) => item.id === skill.id)) console.log('message names a skill')
         return reply({ message, run: { id: runId, threadId: threads[0].id } })
     }
     if (pathname.endsWith('/models')) return reply({ botModel: 'sample', botModelName: 'Sample model', models: [] })

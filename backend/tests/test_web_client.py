@@ -130,6 +130,7 @@ async def test_a_missing_file_hidden_file_or_address_outside_the_folder_is_a_404
             "/missing.js",
             "/.hidden",
             "/assets/../../outside.txt",
+            "/assets/%00.js",
             "/%2e%2e/outside.txt",
         ):
             response = await client.get(address)

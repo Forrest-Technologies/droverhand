@@ -239,6 +239,11 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
     )
 
 
+# What `_summary` reads. The settings and descriptions of every bot stay out of a list.
+_SUMMARY_COLUMNS = """
+    b.id, b.name, b.handle, b.instructions, b.model_connection_id, b.model, b.status,
+    b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text
+"""
 _BOT_COLUMNS = """
     b.*, b.avatar::text AS avatar_text, b.model_settings::text AS model_settings_text,
     b.memory_settings::text AS memory_settings_text,
@@ -267,7 +272,7 @@ class Bots:
     async def list_bots(self, access: Access) -> list[BotSummary]:
         async with self._scope(access).begin() as work:
             rows = await work.connection.fetch(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
             )
             await work.commit()
         return [_summary(row) for row in rows]
@@ -275,7 +280,7 @@ class Bots:
     async def get(self, access: Access, bot_id: UUID) -> BotSummary | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
                 bot_id,
             )
             await work.commit()
@@ -518,6 +523,12 @@ class Bots:
                 identifier,
                 access.user_id,
             )
+            await work.connection.execute(
+                """INSERT INTO bot_skills(space_id, bot_id, skill_id)
+                   SELECT space_id, $2, skill_id FROM bot_skills WHERE bot_id=$1""",
+                bot_id,
+                identifier,
+            )
             await self._audit(work.connection, access, "bot.duplicated", identifier)
             await work.commit()
         return await self.detail(access, identifier)
@@ -525,6 +536,12 @@ class Bots:
     async def move(
         self, access: Access, bot_id: UUID, new_parent_id: UUID | None
     ) -> BotDetail | None:
+        if not await self._move(access, bot_id, new_parent_id):
+            return None
+        return await self.detail(access, bot_id)
+
+    async def _move(self, access: Access, bot_id: UUID, new_parent_id: UUID | None) -> bool:
+        """Whether the space has the bot, which is then beneath the asked parent."""
         async with self._scope(access).begin() as work:
             settings = _json(
                 await work.connection.fetchval(
@@ -537,10 +554,10 @@ class Bots:
             )
             if bot is None:
                 await work.commit()
-                return None
+                return False
             if bot["parent_bot_id"] == new_parent_id:
                 await work.commit()
-                return await self.detail(access, bot_id)
+                return True
             parent = None
             if new_parent_id is not None:
                 if new_parent_id == bot_id or await work.connection.fetchval(
@@ -614,7 +631,7 @@ class Bots:
             await self._constrain_grants(work.connection, bot_id, effective_before)
             await self._audit(work.connection, access, "bot.moved", bot_id)
             await work.commit()
-        return await self.detail(access, bot_id)
+        return True
 
     async def remove(
         self, access: Access, bot_id: UUID, beneath: Literal["remove", "keep"] | None

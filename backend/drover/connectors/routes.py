@@ -33,7 +33,7 @@ from drover.runs.screen import HANDOVERS, release_screen
 from drover.runs.signals import notify_decision
 from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.runtime import SandboxRefusal
-from drover.spaces import lock_membership, require_space
+from drover.spaces import lock_membership
 from drover.throttle import Limit, RateLimits
 
 
@@ -57,22 +57,19 @@ def connector_routes(
 
     @router.get("/spaces/{space_id:uuid}/connectors")
     async def list_connectors(request: Request, space_id: UUID) -> list[object]:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         return list(await service.list_paired(space_id, identity.user_id))
 
     @router.post("/spaces/{space_id:uuid}/connectors/pairing", status_code=201)
     async def create_pairing(request: Request, response: Response, space_id: UUID) -> object:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         pairing = await service.create_pairing(space_id, identity.user_id)
         response.headers["location"] = f"/api/spaces/{space_id}/connectors/{pairing.connectorId}"
         return pairing
 
     @router.delete("/spaces/{space_id:uuid}/connectors/{connector_id:uuid}", status_code=204)
     async def remove_connector(request: Request, space_id: UUID, connector_id: UUID) -> None:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         if not await service.remove(space_id, identity.user_id, connector_id):
             raise Problem(404)
 
@@ -83,14 +80,12 @@ def connector_routes(
         connector_id: UUID,
         body: ConnectorBotsRequest,
     ) -> object:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         return await service.set_bots(space_id, identity.user_id, connector_id, body)
 
     @router.get("/spaces/{space_id:uuid}/connectors/screens/{call_id:uuid}")
     async def screen_preview(request: Request, space_id: UUID, call_id: UUID) -> Response:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         content = pictures.read(space_id, identity.user_id, call_id)
         if content is None:
             raise Problem(404)
@@ -172,8 +167,7 @@ def connector_routes(
     async def fast_computer_use(
         request: Request, space_id: UUID, body: FastComputerUseSetting
     ) -> FastComputerUseSetting:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if role not in {"admin", "owner"}:
             raise Problem(403)
         if body.enabled and not policy.enabled("AllowScreenPilot"):
@@ -327,8 +321,8 @@ def connector_routes(
                     "done" if body.done else "could_not",
                 )
                 await notify_decision(work, root)
+            summary = await Runs.read(work, user_id, root["id"])
             await work.commit()
-        summary = await Runs(pool).get(space_id, user_id, root["id"])
         if summary is None:
             raise Problem(404)
         return summary

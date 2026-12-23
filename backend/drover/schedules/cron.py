@@ -9,6 +9,10 @@ class CronProblem(ValueError):
     pass
 
 
+class UnknownTimeZone(CronProblem):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class _Field:
     values: frozenset[int]
@@ -86,7 +90,7 @@ def zone(value: str) -> ZoneInfo:
     try:
         return ZoneInfo(value.strip())
     except (ValueError, ZoneInfoNotFoundError) as error:
-        raise CronProblem(
+        raise UnknownTimeZone(
             "Choose a time zone by its IANA name, such as America/New_York."
         ) from error
 

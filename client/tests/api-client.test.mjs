@@ -15,6 +15,7 @@ import { speechActions } from '../src/speechHandlers.ts'
 import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
 import { connectorActions } from '../src/connectorHandlers.ts'
 import { botNotifyActions } from '../src/botNotifyHandlers.ts'
+import { skillActions } from '../src/skillHandlers.ts'
 import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
 import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
@@ -507,6 +508,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...phoneConnectionActions,
         ...connectorActions,
         ...botNotifyActions,
+        ...skillActions,
         ...botInitiativeActions,
         ...extensionActions,
         ...catalogSettingsActions,

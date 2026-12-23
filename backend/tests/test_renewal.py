@@ -20,7 +20,11 @@ from drover.worker.renewal import SignInRenewal
 
 
 async def _seed(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool, vault: Vault
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    vault: Vault,
+    *,
+    shared: bool = False,
 ) -> tuple[UUID, UUID, UUID, McpConnections]:
     owner = await Accounts(app_pool).create_first(
         f"{uuid4()}@renewal.test", "Renewal Owner", "correct horse battery staple"
@@ -46,7 +50,7 @@ async def _seed(
         space,
         owner.user_id,
         connection,
-        owner.user_id,
+        UUID(int=0) if shared else owner.user_id,
         {
             "access_token": "old-access",
             "refresh_token": "old-refresh",
@@ -116,6 +120,104 @@ async def test_due_tool_sign_in_rotates_and_marks_invalid_grant(
         )
         == "needs_reconnect"
     )
+
+
+async def test_a_sign_in_the_whole_space_shares_is_renewed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = Vault([b"s" * 32])
+    _, space, connection, _ = await _seed(database, app_pool, vault, shared=True)
+    await database.execute(
+        "UPDATE tool_connection_credentials SET renewed_at=now()-interval '1 hour'"
+    )
+
+    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
+        del allow_private_network
+        return OAuthMetadata(issuer, f"{issuer}/authorize", f"{issuer}/token")
+
+    async def refresh(*_: object, **__: object) -> dict[str, object]:
+        return {
+            "access_token": "new-access",
+            "refresh_token": "new-refresh",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
+
+    monkeypatch.setattr("drover.worker.renewal.discover_oauth", discover)
+    monkeypatch.setattr("drover.worker.renewal.refresh_tokens", refresh)
+    assert await SignInRenewal(app_pool, vault, DEFAULT).renew_tools() == 1
+    row = await database.fetchrow(
+        """SELECT c.secret_id,c.status,s.audience_user_id,s.ciphertext
+             FROM tool_connection_credentials c JOIN secrets s ON s.id=c.secret_id
+            WHERE c.tool_connection_id=$1""",
+        connection,
+    )
+    assert row is not None and row["status"] == "active"
+    assert row["audience_user_id"] == UUID(int=0)
+    tokens = json.loads(
+        vault.open(space, row["secret_id"], UUID(int=0), "oauth_tokens", row["ciphertext"])
+    )
+    assert tokens["access_token"] == "new-access"  # noqa: S105
+
+
+async def test_two_servers_that_list_the_same_sign_in_renew_it_once(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = Vault([b"o" * 32])
+    _, _, connection, _ = await _seed(database, app_pool, vault, shared=True)
+    row = await database.fetchrow(
+        """UPDATE tool_connection_credentials SET renewed_at=now()-interval '1 hour'
+            WHERE tool_connection_id=$1
+        RETURNING space_id,audience_user_id,tool_connection_id,id AS credential_id""",
+        connection,
+    )
+    assert row is not None
+    listed, since = dict(row), datetime.now(UTC) - timedelta(minutes=1)
+
+    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
+        del allow_private_network
+        return OAuthMetadata(issuer, f"{issuer}/authorize", f"{issuer}/token")
+
+    async def refresh(*_: object, **__: object) -> dict[str, object]:
+        return {
+            "access_token": "new-access",
+            "refresh_token": "new-refresh",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
+
+    monkeypatch.setattr("drover.worker.renewal.discover_oauth", discover)
+    monkeypatch.setattr("drover.worker.renewal.refresh_tokens", refresh)
+    first, second = (SignInRenewal(app_pool, vault, DEFAULT) for _ in range(2))
+    taken = await first._prepare_tool(listed, since, since)
+    assert taken is not None
+    assert await second._prepare_tool(listed, since, since) is None
+    assert await first._refresh_tool(taken)
+    assert await second._prepare_tool(listed, since, since) is None
+
+
+async def test_a_sign_in_of_someone_who_left_does_not_end_the_pass(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = Vault([b"l" * 32])
+    user, space, _, _ = await _seed(database, app_pool, vault)
+    await database.execute(
+        "UPDATE tool_connection_credentials SET renewed_at=now()-interval '1 hour'"
+    )
+    await database.execute(
+        "UPDATE memberships SET user_id=$3 WHERE space_id=$1 AND user_id=$2",
+        space,
+        user,
+        (
+            await Accounts(app_pool).register(
+                f"{uuid4()}@renewal.test", "Renewal Heir", "correct horse battery staple", None
+            )
+        ).user_id,
+    )
+
+    async def unasked(*_: object, **__: object) -> None:
+        raise AssertionError("Nobody is asked about a sign-in whose person left.")
+
+    monkeypatch.setattr("drover.worker.renewal.discover_oauth", unasked)
+    assert await SignInRenewal(app_pool, vault, DEFAULT).renew_tools() == 0
 
 
 async def test_stale_tool_rotation_cannot_overwrite_newer_secret(

@@ -154,7 +154,10 @@ class ClientFiles:
         parts = relative.split("/")
         if any(part in {"", ".", ".."} or part.startswith(".") or "\\" in part for part in parts):
             return None
-        candidate = (root / relative).resolve()
-        if not candidate.is_relative_to(root) or not candidate.is_file():
+        try:
+            candidate = (root / relative).resolve()
+            found = candidate.is_relative_to(root) and candidate.is_file()
+        except (OSError, ValueError):
+            # An address can hold a NUL or a name longer than the file system takes.
             return None
-        return candidate
+        return candidate if found else None

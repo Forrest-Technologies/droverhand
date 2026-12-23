@@ -85,6 +85,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Choose how a bot sounds](capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Grant tools, set approvals and review changed tools](capabilities.md#botstools) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Write, test and switch rules for a bot](capabilities.md#botsrules) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
+| [Write skills and give them to bots](capabilities.md#botsskills) | Missing | Missing | Missing | Sample in an app | No | [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | [bot-extras](work-packages.md#bot-extras) |
 | [Memory, compaction and note limits](capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Read, change, forget and restore memory notes](capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |

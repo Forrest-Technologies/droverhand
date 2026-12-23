@@ -21,6 +21,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.git.command import GitCommandAccess, GitCommands, scrub
+from drover.ids import uuid7
 from drover.policy import Policy
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS
 from drover.sandboxes.contracts import SandboxInput
@@ -301,7 +302,9 @@ class SandboxRuntime:
             bot, owner = await _bot_and_owner(work, bot_id)
             live = await _live(work, owner["id"])
             newest = await work.connection.fetchrow(
-                "SELECT * FROM sandboxes WHERE owner_bot_id=$1 ORDER BY id DESC LIMIT 1",
+                # Only a version 7 id tells its age, and older rows can have another version.
+                """SELECT * FROM sandboxes WHERE owner_bot_id=$1
+                ORDER BY substr(id::text,15,1)='7' DESC,id DESC LIMIT 1""",
                 owner["id"],
             )
             replacing = await work.connection.fetchval(
@@ -1304,7 +1307,8 @@ class SandboxRuntime:
                 ready = (live, await self._handle(work, live), _settings(owner))
             else:
                 settings = _settings(owner)
-                identifier = uuid4()
+                # The sweep reads a creation's age from its id (sys.sandboxes_to_sweep).
+                identifier = uuid7()
                 await work.connection.execute(
                     """INSERT INTO sandboxes
                     (id,space_id,owner_bot_id,policy,provider,provider_sandbox_id,state)

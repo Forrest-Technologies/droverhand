@@ -36,6 +36,7 @@ import { checkWebNotifications } from './webNotifications.mjs'
 import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
+import { checkSkills } from './skills.mjs'
 
 const frontOffice = process.argv.includes('--front-office')
 const speechProof = process.argv.includes('--speech')
@@ -175,6 +176,7 @@ async function main() {
     await checkNotificationPreference(page)
     await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
     await checkWaitingRuns(page)
+    await checkSkills(owned.browser, built.out)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)

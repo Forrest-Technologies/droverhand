@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
+import { composerKeys } from '../src/composerKeys.windows.ts'
 import { fillStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 
@@ -57,6 +58,34 @@ test('a transform on Windows turns around the same point as on the other platfor
     ])
     const plain = { padding: 4 }
     assert.equal(turnStyle(plain), plain)
+})
+
+test('an open list of skills takes the plain keys in the Windows message field', () => {
+    const calls = []
+    const steer = (key) => ['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'Escape'].includes(key) && !!calls.push(key)
+    const field = (list, shortcut = 'Enter') =>
+        composerKeys(shortcut, () => calls.push('send'), () => calls.push('escape'), list)
+    const press = (keys, key, more) => keys.onKeyDown({ nativeEvent: { key, ...more } })
+    const held = (keys, code) => keys.keyDownEvents.some((key) => key.code === code && !key.ctrlKey)
+
+    const open = field(steer)
+    for (const key of ['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape']) {
+        assert.ok(held(open, key), key)
+        press(open, key)
+    }
+    assert.deepEqual(calls.splice(0), ['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'])
+    press(open, 'Enter', { ctrlKey: true })
+    press(open, 'Enter', { shiftKey: true })
+    press(open, 'a')
+    assert.deepEqual(calls.splice(0), ['send'])
+    assert.ok(held(field(steer, 'Button'), 'Enter'))
+
+    const shut = field()
+    assert.ok(!held(shut, 'ArrowDown') && !held(shut, 'Tab') && held(shut, 'Enter'))
+    press(shut, 'Enter')
+    press(shut, 'Escape')
+    assert.deepEqual(calls, ['send', 'escape'])
+    assert.ok(!held(field(undefined, 'Button'), 'Enter'))
 })
 
 test('each native module the entry point asks for exists in the Windows host', () => {

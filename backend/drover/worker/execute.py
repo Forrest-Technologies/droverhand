@@ -405,6 +405,10 @@ class Runner:
                 if task.done():
                     break
                 lease = await watch.read()
+                if task.done():
+                    # The run ended while this waited for its turn to read, and an ended run
+                    # is held by nobody.
+                    break
                 if not lease.held:
                     raise LeaseLost()
                 if lease.cancel_requested:

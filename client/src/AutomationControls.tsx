@@ -29,7 +29,7 @@ export type EditorProps = {
     review: (value: Review) => void
 }
 
-export function useDraftExit({ guard, busy, cancel }: EditorProps, dirty: boolean) {
+export function useDraftExit({ guard, busy, cancel }: Pick<EditorProps, 'guard' | 'busy' | 'cancel'>, dirty: boolean) {
     const [asking, ask] = useState(false)
     const { leave, discard } = useEditorExit(guard, dirty, busy, cancel, () => ask(true))
     return {

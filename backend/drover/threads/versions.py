@@ -18,8 +18,8 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import publish_user_signal
-from drover.spaces import require_space
+from drover.runs.signals import signal_users
+from drover.threads.parts import rewritten, written_text
 from drover.threads.service import HANDOFF_READ_ONLY, Threads, message_view
 
 _INVALID = "Write a message of up to 100000 characters."
@@ -202,11 +202,9 @@ class Branch:
         )
         if edit:
             text = edit.text or ""
-            parts = [p for p in json.loads(msg["parts"]) if p["type"] != "text"]
-            if len(text.encode("utf-16-le")) > 200000 or (not text.strip() and not parts):
+            parts = rewritten(json.loads(msg["parts"]), text)
+            if len(text.encode("utf-16-le")) > 200000 or not parts:
                 raise Problem(400, _INVALID)
-            if text.strip():
-                parts.insert(0, {"type": "text", "text": text})
             created = await db.fetchrow(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                 author_user_id,parts,steers,parent_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,false,$8) RETURNING *""",
@@ -257,20 +255,19 @@ class Branch:
         group = await self.reply_group()
         for target in reversed(group):
             parts = json.loads(target["parts"])
-            texts = [p["text"] for p in parts if p["type"] == "text"]
-            if target["role"] == "user" or (target["role"] == "assistant" and texts):
+            words = written_text(parts)
+            if target["role"] == "user" or (
+                target["role"] == "assistant" and any(p["type"] == "text" for p in parts)
+            ):
                 break
         else:
             raise Problem(400, "This reply has no text to change.")
-        if body.was is not None and "".join(texts) != body.was:
+        if body.was is not None and words != body.was:
             raise Problem(409, "The text changed in the meantime.")
-        index = next((i for i, p in enumerate(parts) if p["type"] == "text"), 0)
-        parts = [p for p in parts if p["type"] != "text"]
-        parts.insert(index, {"type": "text", "text": text})
         updated = await self.work.connection.fetchrow(
             "UPDATE messages SET parts=$2,edited_at=$3 WHERE id=$1 RETURNING *",
             target["id"],
-            json.dumps(parts),
+            json.dumps(rewritten(parts, text)),
             self.now,
         )
         if not updated:
@@ -396,10 +393,9 @@ def version_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @asynccontextmanager
     async def branch(request: Request) -> AsyncIterator[Branch]:
-        identity = await auth.require(request)
         space = request.path_params["space_id"]
         thread = request.path_params["thread_id"]
-        await require_space(pool, identity, space)
+        identity, _ = await auth.require_member(request, space)
         service = Threads(pool, space, identity.user_id)
         async with service.scope.begin() as work:
             row = await work.connection.fetchrow(
@@ -417,25 +413,28 @@ def version_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 raise Problem(409, HANDOFF_READ_ONLY)
             current = Branch(service, work, row, msg, msg["moment"])
             yield current
+            await signal_users(
+                work,
+                space,
+                [identity.user_id],
+                UserSignal(
+                    kind="thread.changed",
+                    threadId=current.changed_thread or thread,
+                    runId=current.run,
+                ),
+            )
             await work.commit()
-        await publish_user_signal(
-            pool,
-            space,
-            identity.user_id,
-            UserSignal(
-                kind="thread.changed", threadId=current.changed_thread or thread, runId=current.run
-            ),
-        )
 
     async def start(request: Request, response: Response, body: Edit | None) -> dict[str, object]:
         async with branch(request) as b:
             message = await b.start(body)
-        if b.run is None:
-            raise RuntimeError("Missing queued run")
+            if b.run is None:
+                raise RuntimeError("Missing queued run")
+            run = await Runs.read(b.work, b.service.user, b.run)
         response.headers["location"] = f"/api/spaces/{b.service.space}/runs/{b.run}"
         return {
             "message": message_view(message),
-            "run": await Runs(pool).get(b.service.space, b.service.user, b.run),
+            "run": run,
         }
 
     @router.post("/fork", status_code=201)

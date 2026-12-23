@@ -15,15 +15,17 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import JSONResponse
 
 from drover.accounts.credentials import Identity, Tickets
-from drover.accounts.routes import Authentication
+from drover.agents import ToolOutcome
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
 from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
     ConnectorFolder,
+    ConnectorJobAssignment,
     ConnectorJobOutputRequest,
     ConnectorJobResultRequest,
     ConnectorRefreshRequest,
@@ -36,7 +38,7 @@ from drover.connectors.pictures import receive_picture, serve_pictures
 from drover.connectors.service import Connectors, PairedConnector
 from drover.data import DatabasePool
 from drover.http import Problem
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,15 +51,6 @@ class Seed:
     thread: UUID
     run: UUID
     call: UUID
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> Seed:
@@ -186,7 +179,7 @@ def _app(
 
     app.include_router(
         connector_routes(
-            FixedAuthentication(identity),
+            FixedAuthentication(identity, pool),
             pool,
             tickets,
             previews=previews,
@@ -856,8 +849,6 @@ async def test_connector_capability_changes_cancel_jobs_before_claim_and_renewal
     )
     await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
 
-    from drover.policy import Policy
-
     restricted = ConnectorBroker(
         app_pool, ScreenPreviews(), Policy.resolve(overrides={"AllowLocalScreen": "false"})
     )
@@ -1130,3 +1121,217 @@ async def test_screen_look_delivers_pixels_only_for_picture_requests(
     assert outcome.picture == (None if tree_only else (png, "image/png"))
     assert isinstance(outcome.result, dict) and outcome.result["tree"] == "Mail"
     assert "picture" not in outcome.result
+
+
+async def _claimable(
+    database: asyncpg.Connection[Any],
+    pool: DatabasePool,
+    seed: Seed,
+    *,
+    tool: str = "local.run",
+) -> PairedConnector:
+    """A paired computer whose jobs for the seeded call may be claimed."""
+    paired, _ = await _paired(pool, Tickets([Fernet.generate_key()]), seed)
+    await Connectors(pool, DEFAULT).update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[ConnectorFolder(name="Work", path="/work")],
+            agents=["codex"],
+            version="1.1",
+            allowRoutines=True,
+            allowShared=True,
+            screen=ConnectorScreen(width=1280, height=720, platform="macos"),
+        ),
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tools SET name=$2 WHERE id=$1", seed.tool, tool)
+    await database.execute(
+        "UPDATE tool_calls SET status='running',tool_name=$2 WHERE id=$1", seed.call, tool
+    )
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+           audience_user_id,approved_by,scope) VALUES($1,$2,$3,$4,$5,$5,'folder')""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+    )
+    return paired
+
+
+async def _lapse(database: asyncpg.Connection[Any], job: UUID) -> None:
+    await database.execute(
+        "UPDATE connector_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", job
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "tool", "again"),
+    [
+        ("run", "local.run", False),
+        ("agent", "local.agent", False),
+        ("write_file", "local.write_file", False),
+        ("read_file", "local.read_file", True),
+        ("list_files", "local.list_files", True),
+    ],
+)
+async def test_only_a_job_that_reads_is_handed_out_again_when_its_claim_runs_out(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, kind: str, tool: str, again: bool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed, tool=tool)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    job = await broker.queue(
+        seed.space, seed.owner, paired.identity.connector_id, seed.call, kind, {}, bot_id=seed.bot
+    )
+    first = await broker.claim(paired.identity, wait_seconds=0)
+    assert first is not None and first.id == job
+    await _lapse(database, job)
+    second = await broker.claim(paired.identity, wait_seconds=0)
+    assert (second is not None) is again
+    # The caller is told at once that nothing came back, rather than waiting its time out.
+    left = await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", job)
+    assert left == int(again)
+
+
+async def test_a_command_is_waited_for_as_long_as_it_may_run(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+
+    def start(seconds: int, policy: Policy = DEFAULT) -> asyncio.Task[ToolOutcome]:
+        call = ConnectorCall(
+            seed.space,
+            seed.owner,
+            seed.owner,
+            seed.run,
+            seed.thread,
+            seed.bot,
+            seed.call,
+            "local.run",
+            {"command": "make", "timeout_seconds": seconds},
+            wait_seconds=0.2,
+        )
+        return asyncio.create_task(ConnectorExecution(app_pool, broker, policy).execute(call))
+
+    running = start(300)
+    job = await broker.claim(paired.identity, wait_seconds=5)
+    assert job is not None and isinstance(job.request, dict)
+    assert job.request["timeoutSeconds"] == 300
+    await asyncio.sleep(0.5)
+    assert not running.done()
+    await broker.result(
+        paired.identity,
+        job.id,
+        ConnectorJobResultRequest(claimId=job.claimId, result={"exitCode": 0}),
+    )
+    assert not (await asyncio.wait_for(running, 5)).is_error
+
+    # A computer that never took the job, or stopped renewing it, is not waited for that long.
+    for taken in (False, True):
+        lost = start(300)
+        if taken:
+            held = await broker.claim(paired.identity, wait_seconds=5)
+            assert held is not None
+            await _lapse(database, held.id)
+        outcome = await asyncio.wait_for(lost, 15)
+        assert outcome.is_error and "in time" in str(outcome.result)
+
+    capped = start(300, Policy.resolve(overrides={"MaxSandboxCommandSeconds": "90"}))
+    job = await broker.claim(paired.identity, wait_seconds=5)
+    assert job is not None and isinstance(job.request, dict)
+    assert job.request["timeoutSeconds"] == 90
+    capped.cancel()
+    await asyncio.gather(capped, return_exceptions=True)
+
+
+async def test_a_command_taken_late_has_its_whole_time(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now, asked = 1000.0, 0
+
+    def clock() -> float:
+        nonlocal asked
+        asked += 1
+        return now
+
+    monkeypatch.setattr("drover.connectors.broker.monotonic", clock)
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    job = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "make", "timeoutSeconds": 300},
+        bot_id=seed.bot,
+    )
+    waiting = asyncio.create_task(
+        broker.wait_result(seed.space, seed.owner, job, timeout_seconds=120, running_seconds=360)
+    )
+
+    async def look() -> None:
+        """Return once the waiting call has looked at its job, and gone on waiting."""
+        before = asked
+        while asked == before:
+            app_pool.job_wakes.wake(job)
+            await asyncio.sleep(0.01)
+
+    async with asyncio.timeout(10):
+        await look()
+        now = 1100.0
+        assert await broker.claim(paired.identity, wait_seconds=0) is not None
+        await look()
+        now = 1459.0
+        await look()
+        await look()
+        now = 1461.0
+        assert await waiting is None
+
+
+async def test_output_of_a_computer_that_vanished_makes_room_for_others(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("drover.connectors.broker.monotonic", lambda: clock[0])
+    monkeypatch.setattr("drover.connectors.broker._MAX_OUTPUT_ENTRIES_TOTAL", 2)
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+
+    async def claim() -> ConnectorJobAssignment:
+        await broker.queue(
+            seed.space,
+            seed.owner,
+            paired.identity.connector_id,
+            seed.call,
+            "run",
+            {"command": "true", "timeoutSeconds": 1},
+            bot_id=seed.bot,
+        )
+        job = await broker.claim(paired.identity, wait_seconds=0)
+        assert job is not None
+        return job
+
+    async def say(job: ConnectorJobAssignment, text: str) -> None:
+        request = ConnectorJobOutputRequest(claimId=job.claimId, stream="stdout", text=text)
+        await broker.output(paired.identity, job.id, request)
+
+    vanished, alive = await claim(), await claim()
+    await say(vanished, "lost")
+    await say(alive, "one")
+    clock[0] += 44
+    assert not await broker.heartbeat(paired.identity, alive.id, alive.claimId)
+    clock[0] += 2
+    await say(alive, "two")
+    assert broker.take_output(vanished.id) == ([], False)
+    assert broker.take_output(alive.id) == ([("stdout", "one"), ("stdout", "two")], False)

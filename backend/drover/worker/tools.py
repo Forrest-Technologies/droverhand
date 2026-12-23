@@ -21,7 +21,7 @@ from drover.agents import (
 from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue, RunEnded
 from drover.agents.history import _tool_call_id
-from drover.agents.lookup import LOOKUP_NAMES, VIA
+from drover.agents.lookup import LOOKUP_NAMES, VIA, lookup_title
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
@@ -29,7 +29,7 @@ from drover.connectors.browser import valid_command
 from drover.connectors.execution import without_screen
 from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
-from drover.data import DatabasePool, TenantWork
+from drover.data import DatabasePool, TenantWork, storable
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
@@ -622,13 +622,14 @@ class Governor:
         if row in self.claim.calls.before:
             return
         tool = grant or self.offered.get(model_name)
+        redacted = redact_json(arguments, self.secrets)
         self.claim.calls.asked.append(
             {
                 "toolCallId": row,
                 "toolName": tool.tool.name if tool else model_name,
-                "title": tool.tool.title if tool else model_name,
+                "title": tool.tool.title if tool else lookup_title(model_name, redacted),
                 # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
-                "arguments": dotnet_json(redact_json(arguments, self.secrets)),
+                "arguments": dotnet_json(redacted),
                 # RunSession.Effect: a lookup tool is in no catalog and needs no grant; any
                 # other name no run tool has is denied.
                 "effect": tool.effect
@@ -1553,6 +1554,11 @@ class Governor:
         # RunGovernor.Run and CallServer: a result is redacted, by shape and of the run's key,
         # before it is stored, shown or handed back (session.Redactor.Redact).
         result = replace(result, result=cast("JsonValue", redact_json(result.result, self.secrets)))
+        encoded = json.dumps(result.result)
+        if (kept := storable(encoded)) != encoded:
+            # What a file, a page or another server said can hold a NUL. The model is handed
+            # what is stored.
+            encoded, result = kept, replace(result, result=json.loads(kept))
         if request.call_id in self.again:
             # A call run outside the model's turn (run again, or a delegation resumed) has its
             # result stored by itself (PostgresChatHistoryProvider.RunAgain). The framework hands
@@ -1570,7 +1576,6 @@ class Governor:
             )
         if request.tool_name in _SANDBOX_MODEL_NAMES and call not in self.streamed:
             await _output(work, c, call, result.result)
-        encoded = json.dumps(result.result)
         # RunSession.CompleteTool: "failed" for an error, and the time since the call started.
         # The row says the same (ToolGate.Finish: Failed for an error, Completed otherwise).
         duration = await db.fetchval(

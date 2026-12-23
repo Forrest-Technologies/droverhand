@@ -85,7 +85,7 @@ For Android native release classpath license decisions, see [android-license-dec
 
 ## Windows app (`client/windows`)
 
-The Windows app has its own lockfile under [ADR 0062](../adr/0062-windows-gets-a-native-app-with-desktop-control.md). `client/windows/bundle.cjs` checks every package that enters the bundle against `licenses/allowed.json`, and `client/windows/tools/notices.py` writes the notices of everything the app ships.
+The Windows app has its own lockfile under [ADR 0063](../adr/0063-windows-gets-a-native-app-with-desktop-control.md). `client/windows/bundle.cjs` checks every package that enters the bundle against `licenses/allowed.json`, and `client/windows/tools/notices.py` writes the notices of everything the app ships.
 
 | Dependency | License | Use |
 | --- | --- | --- |

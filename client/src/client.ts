@@ -65,6 +65,8 @@ export type Message = {
     links?: import('./ReplyLinks').ReplyLink[]
     excerpt?: string
     quote?: { id: string; author?: string; text?: string }
+    /** Where the text names a skill the person chose with @. */
+    skills?: import('./composerReferences').SkillMark[]
     runId?: string
     text: string
     files: StoredFile[]

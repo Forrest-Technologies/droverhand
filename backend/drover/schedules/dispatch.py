@@ -21,7 +21,7 @@ from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue, Wake
 from drover.schedules import initiative as words
 from drover.schedules import outreach
-from drover.schedules.cron import CronProblem, next_occurrences
+from drover.schedules.cron import CronProblem, UnknownTimeZone, next_occurrences
 from drover.schedules.service import Schedules, _queue
 from drover.threads.handoff import dotnet_json, dotnet_json_string
 from drover.vault import Vault
@@ -48,13 +48,17 @@ NEWEST_MESSAGE = """(SELECT max(x.created_at) FROM threads t CROSS JOIN LATERAL
 class ScheduleDispatcher:
     """Claims globally, then executes each schedule only inside its tenant scope."""
 
+    CLAIM_FOR = timedelta(minutes=5)
+    LOOK_AGAIN = timedelta(hours=1)
+    MAX_ATTEMPTS = 3
+
     def __init__(self, pool: DatabasePool, policy: Policy = DEFAULT) -> None:
         self.pool = pool
         self.policy = policy
 
     async def run_due(self, *, limit: int = 50) -> int:
         now = datetime.now(UTC)
-        claim_until = now + timedelta(minutes=5)
+        claim_until = now + self.CLAIM_FOR
         async with TenantScope(self.pool.raw_pool, TenantContext()).begin() as work:
             claims = await work.connection.fetch(
                 "SELECT * FROM sys.claim_due_schedules($1,$2,$3)", now, claim_until, limit
@@ -62,15 +66,57 @@ class ScheduleDispatcher:
             await work.commit()
         completed = 0
         for claim in claims:
-            if await self._dispatch(
-                claim["space_id"],
-                claim["schedule_id"],
-                claim["owner_user_id"],
-                now,
-                claim_until,
-            ):
-                completed += 1
+            space, schedule, owner = claim["space_id"], claim["schedule_id"], claim["owner_user_id"]
+            try:
+                completed += await self._dispatch(space, schedule, owner, now, claim_until)
+            except Exception as failure:  # noqa: BLE001 - one schedule never ends the pass.
+                # Only the type: the text of a failure can hold the prompt.
+                _LOG.warning("Schedule %s was not sent (%s)", schedule, type(failure).__name__)
+                try:
+                    await self._record_failure(space, schedule, owner, now, claim_until)
+                except Exception as unrecorded:  # noqa: BLE001 - nor does recording that.
+                    # The claim still runs out, and the schedule is then due again.
+                    _LOG.warning(
+                        "That schedule %s failed was not recorded (%s)",
+                        schedule,
+                        type(unrecorded).__name__,
+                    )
         return completed
+
+    async def _record_failure(
+        self,
+        space_id: UUID,
+        schedule_id: UUID,
+        owner_id: UUID,
+        now: datetime,
+        claim_until: datetime,
+    ) -> None:
+        """Count a failed try. It is tried again when its claim runs out; the last try of a due
+        time moves on to the next one."""
+        async with TenantScope(
+            self.pool.raw_pool, TenantContext(space_id, owner_id)
+        ).begin() as work:
+            schedule = await work.connection.fetchrow(
+                """SELECT cron,time_zone,failed_attempts FROM bot_schedules
+                    WHERE id=$1 AND next_run_at=$2 FOR UPDATE""",
+                schedule_id,
+                claim_until,
+            )
+            if schedule is None:
+                return
+            attempts, next_run = schedule["failed_attempts"] + 1, claim_until
+            if attempts >= self.MAX_ATTEMPTS:
+                attempts = 0
+                [next_run] = next_occurrences(schedule["cron"], schedule["time_zone"], now, count=1)
+            await work.connection.execute(
+                """UPDATE bot_schedules SET last_outcome='send_failed',last_run_at=$2,
+                   last_run_id=NULL,failed_attempts=$3,next_run_at=$4 WHERE id=$1""",
+                schedule_id,
+                now,
+                attempts,
+                next_run,
+            )
+            await work.commit()
 
     async def _dispatch(
         self,
@@ -98,6 +144,16 @@ class ScheduleDispatcher:
                 next_run = next_occurrences(schedule["cron"], schedule["time_zone"], now, count=1)[
                     0
                 ]
+            except UnknownTimeZone:
+                # This host may learn the name; the schedule stays on and is looked at again.
+                await db.execute(
+                    """UPDATE bot_schedules SET next_run_at=$2,last_outcome='time_zone_unknown'
+                       WHERE id=$1""",
+                    schedule_id,
+                    now + self.LOOK_AGAIN,
+                )
+                await work.commit()
+                return False
             except CronProblem:
                 await db.execute(
                     """UPDATE bot_schedules SET enabled=false,next_run_at=NULL,last_outcome='no_future_time',

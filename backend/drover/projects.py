@@ -13,7 +13,6 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, cleanup_pending_project_files
 from drover.http import Problem
 from drover.ids import uuid7
-from drover.spaces import require_space
 from drover.threads.service import Threads
 from drover.timestamps import format_offset
 
@@ -74,25 +73,59 @@ async def audit(
     )
 
 
+async def require_admin(work: TenantWork, space: UUID, user: UUID) -> None:
+    # Hold membership through the project mutation and its audit entry.
+    role = await work.connection.fetchval(
+        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+        space,
+        user,
+    )
+    if not role:
+        raise Problem(404)
+    if role not in {"owner", "admin"}:
+        raise Problem(403)
+
+
+async def remove_project(pool: DatabasePool, space: UUID, user: UUID, project: UUID) -> bool:
+    """Whether the space had the project. Its stored bytes are left staged for deletion."""
+    async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
+        await require_admin(work, space, user)
+        db = work.connection
+        old = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project)
+        if not old:
+            return False
+        # PostgreSQL stages storage cleanup via trg_files_project_delete in this transaction.
+        await db.execute("DELETE FROM files WHERE project_id=$1", project)
+        await db.execute("SELECT sys.clear_project_threads($1)", project)
+        for row in await db.fetch(
+            "DELETE FROM sandbox_secrets WHERE project_id=$1 RETURNING id,secret_id,name",
+            project,
+        ):
+            await db.execute(
+                "DELETE FROM secrets WHERE id=$1 AND kind='sandbox_environment'",
+                row["secret_id"],
+            )
+            await db.execute(
+                """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                VALUES($1,$2,'user',$3,'sandbox_secret.deleted','sandbox_secret',$4,$5)""",
+                uuid4(),
+                space,
+                user,
+                row["id"],
+                json.dumps({"name": row["name"]}),
+            )
+        await db.execute("DELETE FROM projects WHERE id=$1", project)
+        await audit(work, space, user, project, old, None)
+        await work.commit()
+    return True
+
+
 def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space)
+        identity, _ = await auth.require_member(request, space)
         return identity.user_id
-
-    async def require_admin(work: TenantWork, space: UUID, user: UUID) -> None:
-        # Hold membership through the project mutation and its audit entry.
-        role = await work.connection.fetchval(
-            "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
-            space,
-            user,
-        )
-        if not role:
-            raise Problem(404)
-        if role not in {"owner", "admin"}:
-            raise Problem(403)
 
     @router.get("/projects")
     async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -226,35 +259,10 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
     @router.delete("/projects/{project_id:uuid}", status_code=204)
     async def remove(request: Request, space_id: UUID, project_id: UUID) -> None:
         user = (await auth.require(request)).user_id
-        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            await require_admin(work, space_id, user)
-            db = work.connection
-            old = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project_id)
-            if not old:
-                raise Problem(404)
-            # PostgreSQL stages storage cleanup via trg_files_project_delete in this transaction.
-            await db.execute("DELETE FROM files WHERE project_id=$1", project_id)
-            await db.execute("SELECT sys.clear_project_threads($1)", project_id)
-            for row in await db.fetch(
-                "DELETE FROM sandbox_secrets WHERE project_id=$1 RETURNING id,secret_id,name",
-                project_id,
-            ):
-                await db.execute(
-                    "DELETE FROM secrets WHERE id=$1 AND kind='sandbox_environment'",
-                    row["secret_id"],
-                )
-                await db.execute(
-                    """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
-                    VALUES($1,$2,'user',$3,'sandbox_secret.deleted','sandbox_secret',$4,$5)""",
-                    uuid4(),
-                    space_id,
-                    user,
-                    row["id"],
-                    json.dumps({"name": row["name"]}),
-                )
-            await db.execute("DELETE FROM projects WHERE id=$1", project_id)
-            await audit(work, space_id, user, project_id, old, None)
-            await work.commit()
+        removed = await remove_project(pool, space_id, user, project_id)
+        # Also for a project already gone: a repeated request deletes the bytes the first left.
         await cleanup_pending_project_files(pool, settings, space_id, user, project_id)
+        if not removed:
+            raise Problem(404)
 
     return router

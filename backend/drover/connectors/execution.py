@@ -15,6 +15,7 @@ from drover.connectors.browser import valid_command
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.model_images import fit_image
 from drover.http import Problem
+from drover.policy import DEFAULT, Policy
 
 _KINDS = {
     "local.browser": "browser",
@@ -34,6 +35,9 @@ _KINDS = {
     "local.clipboard_write": "screen_clipboard_write",
     "local.notifications": "screen_notifications",
 }
+# Tools that run for as long as their call asks, and how much longer their answer is waited for.
+_COMMANDS = frozenset({"local.run", "local.agent"})
+_MARGIN = 60
 _SCREEN_TOOLS = frozenset(name for name in _KINDS if name.startswith("local.")) - {
     "local.browser",
     "local.run",
@@ -131,9 +135,12 @@ class _Computer:
 class ConnectorExecution:
     """Hands an already-authorized local tool call to one currently eligible connector."""
 
-    def __init__(self, pool: DatabasePool, broker: ConnectorBroker) -> None:
+    def __init__(
+        self, pool: DatabasePool, broker: ConnectorBroker, policy: Policy = DEFAULT
+    ) -> None:
         self._pool = pool
         self._broker = broker
+        self._longest = policy.limit("MaxSandboxCommandSeconds")
         # True once a computer has answered: from then on the outcome holds that computer's text.
         self.answered = False
 
@@ -156,7 +163,13 @@ class ConnectorExecution:
             shown = await self._act(call, computer, step)
             if shown is not None:
                 return shown
-        result = await self._ask(call, computer, kind, request, call.wait_seconds)
+        running = 0.0
+        if call.tool_name in _COMMANDS:
+            # A command may run longer than any other call is waited for.
+            allowed = min(self._timeout(call.arguments), self._longest)
+            request["timeoutSeconds"] = allowed
+            running = allowed + _MARGIN
+        result = await self._ask(call, computer, kind, request, call.wait_seconds, running)
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
         self.answered = True
@@ -213,6 +226,7 @@ class ConnectorExecution:
         kind: str,
         request: Mapping[str, object],
         seconds: float,
+        running: float = 0,
     ) -> JobResult | None:
         job = await self._broker.queue(
             call.space_id,
@@ -226,7 +240,11 @@ class ConnectorExecution:
             shared=call.shared,
         )
         return await self._broker.wait_result(
-            call.space_id, call.user_id, job, timeout_seconds=seconds
+            call.space_id,
+            call.user_id,
+            job,
+            timeout_seconds=seconds,
+            running_seconds=running,
         )
 
     @staticmethod

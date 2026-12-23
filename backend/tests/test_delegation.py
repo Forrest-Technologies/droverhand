@@ -9,8 +9,8 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
+from fixed_authentication import FixedAuthentication
 from stored_replies import stores_replies
-from test_bots_postgres import FixedAuthentication
 from test_mcp_postgres import _seed_execution
 
 from drover.accounts.credentials import Identity
@@ -119,7 +119,9 @@ async def test_child_run(
         )
         app = FastAPI()
         app.include_router(
-            command_routes(FixedAuthentication(Identity(seed.user, uuid4(), "stamp")), app_pool)
+            command_routes(
+                FixedAuthentication(Identity(seed.user, uuid4(), "stamp"), app_pool), app_pool
+            )
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="https://test"
@@ -294,7 +296,9 @@ async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree
         )
     app = FastAPI()
     app.include_router(
-        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+        command_routes(
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner"), app_pool), app_pool
+        )
     )
     root = f"/api/spaces/{seed.space}/runs"
     async with httpx.AsyncClient(
@@ -356,7 +360,9 @@ async def test_declining_secret_never_records_reason_or_approves_typing(
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(
-        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+        command_routes(
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner"), app_pool), app_pool
+        )
     )
     path = f"/api/spaces/{seed.space}/tool-calls/{seed.call}/decision"
     async with (

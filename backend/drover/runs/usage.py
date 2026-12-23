@@ -15,7 +15,6 @@ from fastapi import APIRouter, Request
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
-from drover.spaces import require_space
 
 _CALLS = """WITH calls AS (
   SELECT u.* FROM usage_records u LEFT JOIN runs r ON r.id=u.run_id
@@ -153,8 +152,7 @@ def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> tuple[TenantScope, UUID | None]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         return TenantScope(pool.raw_pool, TenantContext(space, identity.user_id)), None if role in {
             "admin",
             "owner",

@@ -1,6 +1,7 @@
 """Composition root for the DroverHand API."""
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -61,8 +62,9 @@ from drover.sandboxes.terminal_routes import sandbox_terminal_routes
 from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
+from drover.skills.routes import skill_routes
 from drover.spaces import space_routes
-from drover.status import CHANNEL, SchedulerStatus, status_routes
+from drover.status import SchedulerStatus, status_routes
 from drover.threads.activity import activity_routes
 from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
@@ -95,6 +97,9 @@ class SchemaGate:
                 await Response(status_code=503)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def create_app(
@@ -150,15 +155,15 @@ def create_app(
     async def database_lifetime() -> AsyncIterator[None]:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
-            if policy.enabled("SpaceAdminsSeeServerStatus") and pool.raw_pool.get_max_size() > 1:
-                await connection.add_listener(CHANNEL, scheduler.receive)
-                try:
-                    yield
-                finally:
-                    if not connection.is_closed():
-                        await connection.remove_listener(CHANNEL, scheduler.receive)
-                return
-        yield
+        if not policy.enabled("SpaceAdminsSeeServerStatus") or pool.raw_pool.get_max_size() == 1:
+            yield
+            return
+        listening = asyncio.create_task(scheduler.listen(pool))
+        try:
+            yield
+        finally:
+            listening.cancel()
+            await asyncio.wait([listening])
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
     files = (file_settings or FileSettings.from_environment()).constrained(policy)
@@ -193,6 +198,18 @@ def create_app(
         return (
             first if isinstance(first, Response) else problem_reply(request, first or Problem(400))
         )
+
+    @app.exception_handler(asyncpg.CharacterNotInRepertoireError)
+    @app.exception_handler(asyncpg.UntranslatableCharacterError)
+    async def unstorable_text(request: Request, error: asyncpg.PostgresError) -> Response:
+        # PostgreSQL text holds no NUL, and JSON and addresses can carry one.
+        _LOG.warning(
+            "%s %s held text PostgreSQL cannot store (%s)",
+            request.method,
+            getattr(request.scope.get("route"), "path", ""),
+            type(error).__name__,
+        )
+        return problem_reply(request, Problem(400))
 
     @app.exception_handler(StarletteHTTPException)
     async def unmapped(request: Request, error: StarletteHTTPException) -> Response:
@@ -290,6 +307,7 @@ def create_app(
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider))
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
+    app.include_router(skill_routes(auth, pool, policy))
     app.include_router(activity_routes(auth, pool, policy))
     app.include_router(git_routes(auth, pool, vault, policy))
     if vault is not None and voice is not None and realtime is not None:

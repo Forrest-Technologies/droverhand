@@ -9,12 +9,12 @@
 | Implemented | 113 | 52 | 75 |
 | Partial | 5 | 18 | 27 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 55 | 23 |
+| Missing | 7 | 56 | 24 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
-132 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+133 capabilities. They differ in size, so do not read these counts as a percentage of the work.
 Wave 4 is the historical React preview. develop is the current baseline.
 
 ## What develop changes since Wave 4
@@ -81,6 +81,7 @@ These are new work, not regressions.
 
 - [Create an account where registration is open](capabilities.md#accessregistration)
 - [Change a password or use a reset code](capabilities.md#accesspassword)
+- [Write skills and give them to bots](capabilities.md#botsskills)
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries)
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets)
 
@@ -90,7 +91,7 @@ These are new work, not regressions.
 | --- | --- |
 | None | 14 |
 | Offline tests | 35 |
-| Sample in an app | 59 |
+| Sample in an app | 60 |
 | Running server | 24 |
 | Physical device | 0 |
 | Real service | 0 |
@@ -99,8 +100,8 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 296 | 296 |
-| [Client actions](../../client/src/actions.ts) | 283 | 283 |
+| [v1 operations](../../contracts/openapi/v1.json) | 305 | 305 |
+| [Client actions](../../client/src/actions.ts) | 291 | 291 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 74 | 74 |
 | Old routes | 35 | 35 |
 
@@ -112,7 +113,7 @@ These are new work, not regressions.
 
 ## Gaps with no tracking issue
 
-56 of 79 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
+56 of 80 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
 
 | Capability | Related issues | Work package |
 | --- | --- | --- |
@@ -180,6 +181,7 @@ Read from GitHub on 2026-12-20. GitHub has the current state.
 | Issue | Title | State | Role |
 | --- | --- | --- | --- |
 | [#52](https://github.com/Forrest-Technologies/droverhand/issues/52) | feat: change a model connection's address and remove a model connection | Open | Related |
+| [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | feat: skills, how-tos a person writes once and gives to any bot | Open | Tracks |
 | [#203](https://github.com/Forrest-Technologies/droverhand/issues/203) | feat: a model with no known price cannot run past a server's cost limits | Open | Related |
 | [#207](https://github.com/Forrest-Technologies/droverhand/issues/207) | feat: a bot asks for a credential on a card, Drover keeps it, and the bot gets only a handle | Open | Related |
 | [#241](https://github.com/Forrest-Technologies/droverhand/issues/241) | feat: extensions, one file that adds a bot, a tool connection, or both | Open | Related |

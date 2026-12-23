@@ -220,8 +220,9 @@ class ToolGate(FunctionMiddleware):
         self._definitions = {definition.name: definition for definition in definitions}
         self._governor = governor
         self._recorder = governor if isinstance(governor, CallRecorder) else None
-        # Lookup tools: they read only this run's own granted tools or its own stored results
-        # and call nothing, so they pass without a grant (ToolGate.cs, MetaFunction). Known by
+        # Lookup tools: they read only this run's own granted tools, its own stored results or the
+        # skills a person switched on for this bot, and call nothing, so they pass without a grant
+        # (ToolGate.cs, MetaFunction). Known by
         # the function object itself, never by name.
         self._meta = {id(found.tool): found.call for found in meta}
         self.outcomes = outcomes if outcomes is not None else ToolOutcomes()

@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-# PyYAML comes with agent-framework-core (uv.lock), which the server depends on; it has no stubs.
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_CAPABILITIES = {

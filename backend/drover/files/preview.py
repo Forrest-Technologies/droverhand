@@ -21,7 +21,7 @@ MAX_IMAGE_PIXELS = 4_000_000
 MAX_TEXT_BYTES = 16 * 1024
 _TOKEN = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
 _IMAGE_DATA = re.compile(r"^data:image/(?:gif|jpeg|png|webp);base64,", re.IGNORECASE)
-_DROP_CONTENT = {"script", "noscript", "iframe", "object", "embed", "svg", "math", "template"}
+_DROP_CONTENT = {"script", "noscript", "iframe", "object", "svg", "math", "template"}
 _TAGS = {
     "html",
     "head",
@@ -267,7 +267,9 @@ class _Sanitizer(HTMLParser):
         self.output.append(f"<{tag}{''.join(kept)}>")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs)
+        # Only these two may close themselves; a browser ignores the slash of any other tag.
+        if tag.lower() not in {"svg", "math"}:
+            self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()

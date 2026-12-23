@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import secrets
 import socket
 from datetime import UTC, datetime, timedelta
@@ -15,10 +16,10 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import Response
 
 from drover.accounts.credentials import Identity
-from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT, Policy
@@ -34,17 +35,15 @@ from drover.schedules.contracts import (
 )
 from drover.schedules.cron import CronProblem, next_occurrences
 from drover.schedules.dispatch import InitiativeDispatcher, ScheduleDispatcher
-from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
+from drover.schedules.service import (
+    Access,
+    DbConnection,
+    Initiative,
+    ScheduleProblem,
+    Schedules,
+    _queue,
+)
 from drover.vault import Vault
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
@@ -57,7 +56,7 @@ def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
         del error
         return problem_reply(request, Problem(400))
 
-    app.include_router(schedule_routes(FixedAuthentication(identity), pool))
+    app.include_router(schedule_routes(FixedAuthentication(identity, pool), pool))
     return app
 
 
@@ -208,6 +207,158 @@ async def test_dispatch_claim_is_durable_and_not_replayed(
     assert await dispatcher.run_due() == 1
     assert await dispatcher.run_due() == 0
     assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='schedule'") == 1
+
+
+async def test_a_schedule_that_cannot_be_sent_is_tried_three_times_beside_the_others(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    access, bot_id = await _seed(database)
+    service = Schedules(app_pool, DEFAULT)
+    # Twelve hours away, so its regular time is never taken for a retry.
+    hour = (datetime.now(UTC) + timedelta(hours=12)).hour
+    daily = _time_body().model_copy(update={"cron": f"30 {hour} * * *", "timeZone": "UTC"})
+    failing = await service.create(
+        access, bot_id, daily.model_copy(update={"prompt": "Fail with synthetic words."})
+    )
+    working = await service.create(access, bot_id, daily)
+    assert failing is not None and working is not None
+    queue = _queue
+
+    async def refuse(
+        db: DbConnection, space: UUID, user: UUID, schedule: asyncpg.Record, trigger: str
+    ) -> tuple[UUID, UUID | None]:
+        if schedule["id"] == failing.id:
+            raise ValueError(schedule["prompt"])
+        return await queue(db, space, user, schedule, trigger)
+
+    monkeypatch.setattr("drover.schedules.dispatch._queue", refuse)
+    dispatcher = ScheduleDispatcher(app_pool)
+
+    async def due(schedule: UUID) -> None:
+        await database.execute(
+            "UPDATE bot_schedules SET next_run_at=now()-interval '1 minute' WHERE id=$1", schedule
+        )
+
+    async def state() -> tuple[object, ...]:
+        row = await database.fetchrow(
+            """SELECT enabled,last_outcome,last_run_id,failed_attempts,
+                      next_run_at<now()+interval '6 minutes' AS soon
+                 FROM bot_schedules WHERE id=$1""",
+            failing.id,
+        )
+        assert row is not None
+        return tuple(row)
+
+    await due(failing.id)
+    await due(working.id)
+    assert await dispatcher.run_due() == 1
+    assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='schedule'") == 1
+    assert await state() == (True, "send_failed", None, 1, True)
+    await due(failing.id)
+    assert await dispatcher.run_due() == 0
+    assert await state() == (True, "send_failed", None, 2, True)
+    await due(failing.id)
+    assert await dispatcher.run_due() == 0
+    assert await state() == (True, "send_failed", None, 0, False)
+    assert str(failing.id) in caplog.text and "ValueError" in caplog.text
+    assert "synthetic words" not in caplog.text
+
+    # A saved change is a new schedule to try: it has all its tries again.
+    await due(failing.id)
+    assert await dispatcher.run_due() == 0
+    assert (await state())[3] == 1
+    changed = daily.model_copy(update={"prompt": "Fail again."})
+    assert await service.update(access, bot_id, failing.id, changed) is not None
+    assert (await state())[3] == 0
+
+
+async def test_a_failure_that_cannot_be_recorded_does_not_end_the_pass(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access, bot_id = await _seed(database)
+    service = Schedules(app_pool, DEFAULT)
+    failing = await service.create(access, bot_id, _time_body())
+    working = await service.create(access, bot_id, _time_body())
+    assert failing is not None and working is not None
+    # The last of its tries, and then no next time can be found.
+    await database.execute(
+        """UPDATE bot_schedules SET failed_attempts=2,time_zone='Synthetic/Nowhere',
+           next_run_at=now()-interval '2 minutes' WHERE id=$1""",
+        failing.id,
+    )
+    await database.execute(
+        "UPDATE bot_schedules SET next_run_at=now()-interval '1 minute' WHERE id=$1", working.id
+    )
+    dispatch = ScheduleDispatcher._dispatch
+
+    async def refuse(
+        self: ScheduleDispatcher, space: UUID, schedule: UUID, *rest: Any, **more: Any
+    ) -> bool:
+        if schedule == failing.id:
+            raise TimeoutError
+        return await dispatch(self, space, schedule, *rest, **more)
+
+    monkeypatch.setattr(ScheduleDispatcher, "_dispatch", refuse)
+    assert await ScheduleDispatcher(app_pool).run_due() == 1
+
+
+async def test_a_schedule_in_a_time_zone_this_server_does_not_know_is_looked_at_again(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    schedule = await Schedules(app_pool, DEFAULT).create(access, bot_id, _time_body())
+    assert schedule is not None
+    await database.execute(
+        """UPDATE bot_schedules SET time_zone='Synthetic/Nowhere',
+           next_run_at=now()-interval '1 minute' WHERE id=$1""",
+        schedule.id,
+    )
+    assert await ScheduleDispatcher(app_pool).run_due() == 0
+    row = await database.fetchrow(
+        """SELECT enabled,last_outcome,
+                  next_run_at BETWEEN now()+interval '55 minutes' AND now()+interval '65 minutes'
+             FROM bot_schedules WHERE id=$1""",
+        schedule.id,
+    )
+    assert row is not None and tuple(row) == (True, "time_zone_unknown", True)
+
+
+async def test_a_call_whose_body_holds_a_nul_starts_its_run(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    service = Schedules(app_pool, DEFAULT, Vault([secrets.token_bytes(32)]))
+    call = await service.create(
+        access,
+        bot_id,
+        BotScheduleBody(
+            cron=None,
+            timeZone=None,
+            prompt="Process the signed event.",
+            threadMode="new_thread",
+            enabled=True,
+            trigger="call",
+            callAuth=RoutineCallAuthRequest(
+                preset="custom",
+                signatureHeader="x-signature",
+                signedContent="body",
+                encoding="hex",
+                keyEncoding="utf8",
+            ),
+            maxCallsPerDay=1,
+        ),
+    )
+    assert call is not None and call.callSecret and call.callPath
+    body = b"one\0two"
+    signature = hmac.digest(call.callSecret.encode(), body, "sha256").hex()
+    assert await service.receive_call(
+        call.callPath.rsplit("/", 1)[-1], None, body, {"x-signature": signature}
+    )
+    parts = await database.fetchval("SELECT parts FROM messages WHERE role='user'")
+    assert json.loads(parts)[-1] == {"type": "call_body", "text": "one\ufffdtwo"}
 
 
 async def test_initiative_defaults_settings_pause_and_dispatch(

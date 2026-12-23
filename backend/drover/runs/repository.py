@@ -10,7 +10,7 @@ from uuid import UUID
 
 import asyncpg
 
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.runs.contracts import (
     RunEvent,
     RunPage,
@@ -208,19 +208,27 @@ class Runs:
         self, space_id: UUID, user_id: UUID, run_id: UUID, *, admin: bool = False
     ) -> RunSummary | None:
         async with self._scope(space_id, user_id).begin() as work:
-            record = await work.connection.fetchrow(
-                """
-                SELECT r.*, r.error::text AS error_text, r.usage::text AS usage_text
-                  FROM runs r WHERE r.id=$1 AND (EXISTS(SELECT 1 FROM threads WHERE id=r.thread_id)
-                    OR ($2 AND EXISTS(SELECT 1 FROM memberships WHERE user_id=$3 AND space_id=r.space_id
-                    AND role IN ('owner','admin'))))
-                """,
-                run_id,
-                admin,
-                user_id,
-            )
+            found = await self.read(work, user_id, run_id, admin=admin)
             await work.commit()
-        return self._summary(record) if record is not None else None
+        return found
+
+    @classmethod
+    async def read(
+        cls, work: TenantWork, user_id: UUID, run_id: UUID, *, admin: bool = False
+    ) -> RunSummary | None:
+        """The run as ``get`` shows it, read in a transaction the caller already has."""
+        record = await work.connection.fetchrow(
+            """
+            SELECT r.*, r.error::text AS error_text, r.usage::text AS usage_text
+              FROM runs r WHERE r.id=$1 AND (EXISTS(SELECT 1 FROM threads WHERE id=r.thread_id)
+                OR ($2 AND EXISTS(SELECT 1 FROM memberships WHERE user_id=$3 AND space_id=r.space_id
+                AND role IN ('owner','admin'))))
+            """,
+            run_id,
+            admin,
+            user_id,
+        )
+        return cls._summary(record) if record is not None else None
 
     async def can_watch(self, space_id: UUID, user_id: UUID, root_run_id: UUID) -> bool:
         async with self._scope(space_id, user_id).begin() as work:
@@ -251,6 +259,10 @@ class Runs:
         every event numbered up to the returned last sequence was committed when it was
         taken. Once terminal, a short page exhausts the visible stream even when its final
         sequence numbers are private.
+
+        The thread behind each event is looked up one event at a time (OFFSET 0 keeps it a
+        subquery), so the read follows the event index in order and stops at the page. Joined
+        plainly, the planner read and sorted every later event of the tree for every page.
         """
         async with self._scope(space_id, user_id).begin() as work:
             records = await work.connection.fetch(
@@ -262,7 +274,9 @@ class Runs:
                         SELECT e.seq, e.run_id, e.type, e.data::text AS data, e.created_at,
                                COALESCE(NULLIF(e.audience_user_id, sys.everyone()),
                                         NULLIF(et.audience_user_id, sys.everyone())) AS audience
-                          FROM run_events e JOIN threads et ON et.id = e.thread_id
+                          FROM run_events e CROSS JOIN LATERAL (
+                               SELECT audience_user_id FROM threads
+                                WHERE id = e.thread_id OFFSET 0) et
                          WHERE e.root_run_id = r.id AND e.seq > $2
                          ORDER BY e.seq LIMIT $3) e ON true
                  WHERE r.id = $1

@@ -97,6 +97,10 @@ class TenantWork:
     async def __aenter__(self) -> Self:
         try:
             self._connection = await self._pool.acquire()
+            # A pool opened by DatabasePool hands out ScopedConnection; any other has no such step.
+            reset_at_end = getattr(self._connection, "reset_at_transaction_end", None)
+            if reset_at_end is not None:
+                reset_at_end()
             self._transaction = self._connection.transaction()
             await self._transaction.start()
             await self._connection.execute(

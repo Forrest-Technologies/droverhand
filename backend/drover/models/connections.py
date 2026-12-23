@@ -14,7 +14,6 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.policy import Policy
 from drover.providers.transport import outbound_host, private_literal
-from drover.spaces import require_space
 from drover.vault import Vault
 
 _KINDS: list[dict[str, object]] = json.loads(
@@ -157,8 +156,7 @@ def model_routes(
     path = "/spaces/{space_id:uuid}/model-connections"
 
     async def access(request: Request, space: UUID, *, write: bool = False) -> UUID:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if write and role not in {"owner", "admin"}:
             raise Problem(403)
         return identity.user_id
