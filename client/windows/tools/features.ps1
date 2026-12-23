@@ -58,11 +58,13 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 # GitHub's ARM64 computers show the privacy questions of a new Windows account over the whole
 # desktop, where they would take every click and key.
 # They also open the setup of Linux over the app, more than once. Windows then runs a command that
-# ends at once in its place. Both settings are for the whole computer, so only GitHub's get them.
+# ends at once in its place. These settings are for the whole computer, so only GitHub's get them.
 if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
     New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
     New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force |
         New-ItemProperty -Name Debugger -Value "$env:SystemRoot\System32\cmd.exe /c rem" -Force | Out-Null
+    # They run in UTC, which is also what an app shows when it can't find the time zone.
+    Set-TimeZone 'Pacific Standard Time'
 }
 Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
@@ -92,6 +94,19 @@ try {
     Find 'Chats' 'Button' | Out-Null
     # Announcements are heard only from a window that already exists.
     Start-Listening
+
+    if ((Get-TimeZone).Id -eq 'Pacific Standard Time') {
+        Check 'times and schedules follow the time zone of Windows' {
+            Open-Chat
+            # The sample message was sent at noon in UTC.
+            Find '4:00?AM' | Out-Null
+            Press 'Settings' 'Button'
+            Press 'Usage*' 'Button'
+            Find 'Period in America/Los_Angeles' | Out-Null
+            Press 'Back to settings' 'Button'
+            Wait-Gone 'Period in *'
+        }
+    }
 
     Check 'zoom keys change the size and say it' {
         Open-Chat
