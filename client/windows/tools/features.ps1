@@ -227,7 +227,14 @@ try {
             Wait-Gone 'Discard'
             Find 'Use space defaults' 'Button' | Out-Null
         }
-        Click (Find 'Close' 'Button')
+        # A hand moves a little during a click, which once ended every click in a dialog.
+        $area = (Find 'Close' 'Button').Current.BoundingRectangle
+        Move-Mouse ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2)
+        [Drover.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        # The button is measured first.
+        Start-Sleep -Milliseconds 100
+        Move-Mouse ($area.X + $area.Width / 2 + 3) ($area.Y + $area.Height / 2)
+        [Drover.Native]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         Click (Find 'Discard')
         Wait-Gone 'Use space defaults'
     }
