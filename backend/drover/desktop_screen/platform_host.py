@@ -33,7 +33,7 @@ from drover.desktop_screen.macos_spawn import (
     start_checked,
 )
 from drover.desktop_screen.programs import create_opening
-from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
+from drover.desktop_screen.sentences import DRIVER_NOT_CONFIRMED_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
 if TYPE_CHECKING:
     from drover.desktop_screen.posix_host import MacScreenProbes
@@ -200,7 +200,7 @@ class _MacSource(DriverScreenSource):
         try:
             process, reader, writer = await start_checked(program, arguments, environment, hashes)
         except NotPinnedError:
-            raise ScreenStartError(DRIVER_WRONG_FILE_SENTENCE) from None
+            raise ScreenStartError(DRIVER_NOT_CONFIRMED_SENTENCE) from None
         except TooOldError:
             raise ScreenStartError(MACOS_TOO_OLD_SENTENCE) from None
         return DriverProcess(reader, writer, process, self.logger)

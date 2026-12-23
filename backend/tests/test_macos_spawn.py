@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import errno
+import itertools
 import os
 import re
 import signal
@@ -15,15 +16,17 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from drover.connector_cli.local_process import POSIX_SHELL, run_command, screen_shell
-from drover.desktop_screen import macos_spawn
+from drover.desktop_screen import macos_spawn, platform_host, posix_host
 from drover.desktop_screen.checks import ScreenCheck, ScreenCheckKind, ScreenFinding
 from drover.desktop_screen.driver_pin import DriverPin
+from drover.desktop_screen.driver_source import DriverScreenSource, NoStopKey
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.macos_spawn import (
@@ -32,10 +35,20 @@ from drover.desktop_screen.macos_spawn import (
     launch_requirement,
     start_checked,
 )
-from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE, MACOS_TOO_OLD_SENTENCE
+from drover.desktop_screen.sentences import DRIVER_NOT_CONFIRMED_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
 only_macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS starts these programs")
 OTHER = "0" * 40
+
+
+@pytest.fixture
+def mac_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DriverScreenSource]:
+    """The screen of a Mac, which listens to no key of the computer that runs the tests."""
+    monkeypatch.setattr(posix_host, "stop_key", lambda **_arguments: NoStopKey())
+    pin = DriverPin.read()
+    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
+    yield source
+    source.dispose()
 
 
 def _macos_can_skip_the_first_check() -> bool:
@@ -142,12 +155,8 @@ def test_the_launch_requirement_is_what_apples_framework_writes() -> None:
 
 @only_macos
 async def test_an_old_macos_is_named_and_starts_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mac_source: DriverScreenSource, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from drover.desktop_screen import platform_host
-
-    pin = DriverPin.read()
-    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
     send = macos_spawn._Foundation.send
 
     def old(self: Any, target: Any, message: str, *arguments: Any, result: Any = None) -> Any:
@@ -162,11 +171,11 @@ async def test_an_old_macos_is_named_and_starts_nothing(
     monkeypatch.setattr(DriverStore, "ready", ready)
     monkeypatch.setattr(macos_spawn._Foundation, "send", old)
 
-    assert (await source.check()).checks == (
+    assert (await mac_source.check()).checks == (
         ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.SYSTEM_TOO_OLD),
     )
     with pytest.raises(ScreenStartError, match=re.escape(MACOS_TOO_OLD_SENTENCE)):
-        await source.start(lambda: None)
+        await mac_source.start(lambda: None)
 
 
 @only_macos
@@ -243,6 +252,33 @@ async def test_a_start_that_fails_leaves_no_program_and_no_open_file(
 def _open_files() -> set[str]:
     # The look itself opens the folder.
     return {name for name in os.listdir("/dev/fd") if os.path.exists(f"/dev/fd/{name}")}
+
+
+@only_macos
+@pytest.mark.parametrize("silent", [range(1), range(1, 9), range(9)])
+async def test_a_program_that_macos_says_nothing_about_is_ended(
+    monkeypatch: pytest.MonkeyPatch, silent: range
+) -> None:
+    """The first look, every later one, or none of them gets an answer."""
+    origin = macos_spawn._origin
+    looks = itertools.count()
+    started: list[int] = []
+
+    def noted(pid: int) -> Any:
+        started.append(pid)
+        return None if next(looks) in silent else origin(pid)
+
+    monkeypatch.setattr(macos_spawn, "_origin", noted)
+    monkeypatch.setattr(macos_spawn, "_has_code_hash", lambda *_arguments: False)
+
+    with pytest.raises(NotPinnedError):
+        await asyncio.wait_for(
+            start_checked("/bin/sleep", ["600"], {}, _code_hashes("/bin/sleep")), 5
+        )
+
+    async with asyncio.timeout(5):
+        while _is_known(started[0]):  # noqa: ASYNC110 - another process
+            await asyncio.sleep(0.01)
 
 
 @only_macos
@@ -334,22 +370,17 @@ async def test_a_start_that_is_canceled_ends_its_program_and_leaves_the_next_one
 
 
 @only_macos
-async def test_a_driver_that_was_replaced_after_its_check_is_not_started(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_driver_that_was_replaced_after_its_check_is_not_used(
+    mac_source: DriverScreenSource, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from drover.desktop_screen import platform_host
-
-    pin = DriverPin.read()
-    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path))
-
     async def checked(_store: DriverStore) -> str:
         # Stands for a file that another program put there after the store looked at it.
         return "/bin/cat"
 
     monkeypatch.setattr(DriverStore, "ready", checked)
 
-    with pytest.raises(ScreenStartError, match=re.escape(DRIVER_WRONG_FILE_SENTENCE)):
-        await source.start(lambda: None)
+    with pytest.raises(ScreenStartError, match=re.escape(DRIVER_NOT_CONFIRMED_SENTENCE)):
+        await mac_source.start(lambda: None)
 
 
 @only_macos
@@ -360,9 +391,8 @@ async def test_a_command_beside_a_shared_screen_answers_for_itself(tmp_path: Pat
         said.append(text)
 
     responsible = ctypes.CDLL(None).responsibility_get_pid_responsible_for_pid
-    mark = tmp_path / "pid"
-    command = f"echo $$ > {mark}; echo said; read line < {tmp_path / 'wait'}; exit 7"
-    os.mkfifo(tmp_path / "wait")
+    mark, go = tmp_path / "pid", tmp_path / "go"
+    command = f"echo $$ > {mark}; echo said; until test -e {go}; do sleep 0.05; done; exit 7"
     running = asyncio.create_task(
         run_command(command, str(tmp_path), 20, output, shell=screen_shell())
     )
@@ -374,7 +404,7 @@ async def test_a_command_beside_a_shared_screen_answers_for_itself(tmp_path: Pat
         assert responsible(pid) == pid
         assert responsible(os.getpid()) != pid
     finally:
-        await asyncio.to_thread((tmp_path / "wait").write_text, "go\n")
+        go.touch()
     result = await asyncio.wait_for(running, 10)
     assert (result.exit_code, "".join(said)) == (7, "said\n")
 

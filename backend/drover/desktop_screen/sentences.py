@@ -111,6 +111,10 @@ DRIVER_WRONG_FILE_SENTENCE: Final = (
     "The screen driver on this computer is not the file Drover expects, so it was not started "
     "and the file was removed. Try again to fetch it."
 )
+DRIVER_NOT_CONFIRMED_SENTENCE: Final = (
+    "macOS did not confirm that the screen driver it started is the one Drover expects, so the "
+    "driver was ended. Try again."
+)
 ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
 NO_TREE_AVAILABLE_SENTENCE: Final = (
     "No accessibility tree was available. Use local_look with a picture."

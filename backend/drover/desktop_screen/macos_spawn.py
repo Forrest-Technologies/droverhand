@@ -19,6 +19,7 @@ import signal
 import struct
 import sys
 import threading
+import weakref
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from io import FileIO
 from typing import Any, Final
@@ -50,7 +51,10 @@ _END_SECONDS: Final = 5
 
 
 class NotPinnedError(Exception):
-    """The program that macOS loaded is not the pinned one. It never ran."""
+    """macOS did not start the pinned program, or did not say so. Whatever started was ended.
+
+    With System Integrity Protection it never ran. See ``start_checked``.
+    """
 
 
 class TooOldError(Exception):
@@ -66,11 +70,21 @@ class CheckedProcess:
     """A started program, with the parts of an asyncio process that the driver's client uses."""
 
     def __init__(self, foundation: _Foundation, task: ctypes.c_void_p) -> None:
+        self._foundation = foundation
+        self._task = task
+        # The thread below holds this object, so the task outlives everything that asks about it.
+        release: Any = weakref.finalize(self, foundation.send, task, "release", result=None)
+        # At the exit of Python the thread can still be waiting for the task.
+        release.atexit = False
         self.pid = int(foundation.send(task, "processIdentifier", result=ctypes.c_int))
         # Foundation can have collected a program that ended at once, and its id can then belong to
         # any other program. So only a child of this process counts.
-        parent, started = _origin(self.pid) or (0, None)
+        origin = _origin(self.pid)
+        parent, started = origin or (0, None)
         self._started = started if parent == os.getpid() else None
+        if origin is None and self._is_held():
+            # Nothing would tell this program apart later, so it must not go on.
+            self._send_kill()
         self.returncode: int | None = None
         loop = asyncio.get_running_loop()
         self._ended: asyncio.Future[int] = loop.create_future()
@@ -80,7 +94,6 @@ class CheckedProcess:
                 foundation.send(task, "waitUntilExit", result=None)
                 code = int(foundation.send(task, "terminationStatus", result=ctypes.c_int))
                 reason = foundation.send(task, "terminationReason", result=ctypes.c_long)
-                foundation.send(task, "release", result=None)
             # Without a loop nobody waits any more.
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(self._end, -code if reason == _ENDED_BY_SIGNAL else code)
@@ -89,18 +102,27 @@ class CheckedProcess:
             threading.Thread(target=wait, name="screen-driver", daemon=True).start()
         except BaseException:
             self.kill()
-            foundation.send(task, "release", result=None)
             raise
 
     def kill(self) -> None:
         if self._runs():
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(self.pid, signal.SIGKILL)
+            self._send_kill()
 
     def identity(self) -> Any | None:
-        """What macOS calls this process with its current program. None if it ended."""
+        """What macOS calls this process with its current program.
+
+        None if it ended, or if nothing showed at the start that this is the started program.
+        """
         identity = _audit_token(self.pid)
-        return identity if self._runs() else None
+        return identity if self._started and self._runs() else None
+
+    def _send_kill(self) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(self.pid, signal.SIGKILL)
+
+    def _is_held(self) -> bool:
+        """Whether Foundation has not collected the process yet, so nothing else has its id."""
+        return bool(self._foundation.send(self._task, "isRunning", result=ctypes.c_bool))
 
     def _runs(self) -> bool:
         """Whether the process id still belongs to this process.
@@ -110,7 +132,7 @@ class CheckedProcess:
         It stays the same when the process replaces its program.
         """
         now = _origin(self.pid)
-        return now is not None and now[1] == self._started
+        return self._is_held() if now is None else now[1] == self._started
 
     async def wait(self) -> int:
         return await asyncio.shield(self._ended)
