@@ -1,3 +1,4 @@
+import { dayHeading } from './timestamp'
 import { TimestampLabel } from './TimestampLabel'
 import { ApprovalDetails } from './ApprovalDetails'
 import { focusControl, Pending, Recovery } from './Feedback'
@@ -29,7 +30,7 @@ import {
     type ReadingPosition,
 } from './reading'
 import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 import { ordered, recover } from './outbox'
 import ShareFile from './ShareFile'
 import FilePreview from './FilePreview'
@@ -41,7 +42,7 @@ import { answerState } from './richHistory'
 import { workOutcome } from './delegatedProgress'
 import Reply from './Reply'
 import Copy from './Copy'
-import { toolGroups } from './messageReading'
+import { messagePreview, toolGroups } from './messageReading'
 import ReplyLinks from './ReplyLinks'
 import MessagePanel from './MessagePanel'
 import {
@@ -72,6 +73,14 @@ import { composerReturn, composerTransfers, revealComposerCaret, useBackAction }
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+type MessageContextEvent = {
+    target?: {
+        closest(query: string): unknown
+        ownerDocument?: { getSelection?(): unknown }
+    }
+    preventDefault(): void
+}
+
 type UnconfirmedSend = {
     text: string
     parts: Parts
@@ -90,6 +99,7 @@ function appearedInHistory(sent: UnconfirmedSend, rows: Message[]) {
 }
 
 type Props = {
+    previewText: (preview: { id: string; text: string } | undefined) => void
     delivery?: import('./ShareReview').DraftDelivery
     reloadBots: () => void
     prefs: ChatPreferences
@@ -107,6 +117,7 @@ type Props = {
     updated: (t: Thread) => void
 }
 export default function Chat({
+    previewText,
     delivery,
     reloadBots,
     prefs,
@@ -127,8 +138,10 @@ export default function Chat({
         { width, fontScale } = useWindowDimensions()
     const { busy: preferred, scrolling: reading } = prefs
     const desktop = c.desktop
+    const [editing, editFocus] = useState(false)
+    const quiet = c.quiet && prefs.layout === 'Theme'
     const { document, maxWidth } = readingStyle(prefs, c.document, desktop)
-    const measure = desktop && c.type && prefs.width === 'Standard'
+    const measure = !c.quiet && desktop && c.type && prefs.width === 'Standard'
         ? Math.round(c.type.measure * c.type.reading.fontSize * 0.62) : undefined
     const [viewport, setViewport] = useState({ width: 0, height: 0 })
     const [messages, setMessages] = useState<Message[]>([]),
@@ -171,12 +184,21 @@ export default function Chat({
         if (work && outcome && outcome !== 'unknown' && outcome !== work.outcome)
             openWork({ ...work, outcome })
     }, [work, outcome])
+    const returnWork = useRef<WorkSelection['trigger'] | undefined>(undefined)
     function closeWork() {
+        returnWork.current = work?.trigger
         openWork(undefined)
-        requestAnimationFrame(() => {
-            focusControl(work?.trigger.current ?? list.current?.getNativeScrollRef() ?? null)
-        })
     }
+    React.useLayoutEffect(() => {
+        const trigger = returnWork.current
+        if (work || !trigger) return
+        returnWork.current = undefined
+        const restore = () => focusControl(trigger.current ?? list.current?.getNativeScrollRef() ?? null)
+        // Restore browser focus before the next key press. Native waits for the sheet to leave.
+        if (Platform.OS === 'web') return restore()
+        const frame = requestAnimationFrame(restore)
+        return () => cancelAnimationFrame(frame)
+    }, [work])
     const [refusals, setRefusals] = useState(new Map<string, string>())
     const [response, setResponse] = useState<{ call: string; busy?: boolean; error?: string; locked?: string }>()
     const [expandedTools, expandTools] = useState<string>()
@@ -826,6 +848,8 @@ export default function Chat({
         submitting.current = true
         input.current = ''
         setDraft('')
+        // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
+        if (Platform.OS === 'windows') composer.current?.focus()
         try {
             const result = await ordered(key, async () => {
                 let accepted = false
@@ -977,6 +1001,12 @@ export default function Chat({
         )
     }
     const visible = messages.filter(shown)
+    const excerpt = c.quiet && width >= layout.phone && !older && !match && !error
+        ? messagePreview(visible.at(-1)) : undefined
+    useEffect(() => {
+        previewText(excerpt ? { id, text: excerpt } : undefined)
+        return () => previewText(undefined)
+    }, [id, excerpt, previewText])
     // Search and quote destinations use their ungrouped message indices.
     const history = match ? undefined : toolGroups(visible, run)
     const content = (m: Message, index: number) => {
@@ -991,23 +1021,26 @@ export default function Chat({
         const previewQuote = quoteDraft(m)
         const user = m.role === 'user'
         const mine = user && m.owned
-        const bubble = mine && !document
+        const bubble = mine && (!document || quiet)
+        const showAuthor = (!bubble && (!quiet || m.role !== 'assistant' || !!outreach)) || thread.isShared
         const readingAloud = audio.phase === 'playing' && audio.id === m.id
+        const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
         const buttons = (
             <View
+                {...(contextual && Platform.OS === 'web' ? { dataSet: { actions: 'message' } } : {})}
                 style={[
                     s.row,
                     {
                         justifyContent: bubble ? 'flex-end' : 'flex-start',
                         gap: 0,
-                        marginVertical: bubble ? -5 : -3,
+                        marginVertical: quiet ? -layout.small : bubble ? -5 : -3,
                         flexWrap: 'wrap',
                     },
                 ]}
             >
                 {m.pending ? (
                     <T kind="sub">{m.steers ? 'Steering requested' : 'Queued'}</T>
-                ) : <TimestampLabel at={m.createdAt} />}
+                ) : <TimestampLabel at={m.createdAt} format={prefs.time} />}
                 {m.edited && <T kind="sub">  Edited</T>}
                 {(m.versions?.length ?? 0) > 1 && <T kind="sub">  {m.versions!.length} versions</T>}
                 {desktop && canCopy(m) && <Copy text={m.text} label="Copy" disabled={sending || fileBusy} />}
@@ -1034,17 +1067,7 @@ export default function Chat({
                         <Icon name={readingAloud ? 'Stop' : 'Speaker'} color={readingAloud ? c.live : c.sub} />
                     </SpeechButton>
                 )}
-                <View {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
-                    onContextMenu: (event: { preventDefault(): void }) => {
-                        event.preventDefault()
-                        setActionId(m.id)
-                    },
-                    onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
-                        if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
-                        event.preventDefault()
-                        setActionId(m.id)
-                    },
-                } : {})}>
+                <View>
                     <Button
                         ref={node => {
                             if (node && returnAction.current === m.id) {
@@ -1068,11 +1091,24 @@ export default function Chat({
         )
         return (
             <View
+                {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
+                    onContextMenu: (event: MessageContextEvent) => {
+                        if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                    onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
+                        if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
+                        event.preventDefault()
+                        setActionId(m.id)
+                    },
+                } : {})}
+                {...(contextual && Platform.OS === 'web' ? { dataSet: { message: 'row' } } : {})}
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
                     maxWidth: bubble ? '85%' : measure ?? '100%',
                     gap: bubble ? 4 : 1,
-                    paddingVertical: 7,
+                    paddingVertical: quiet ? 0 : layout.gap,
                 }}
             >
                 {match === m.id && cursor.current.length === 1 && (
@@ -1080,10 +1116,10 @@ export default function Chat({
                         {replyId ? 'Quoted message' : 'Selected message'}
                     </T>
                 )}
-                {!bubble && (
-                    <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
-                        {!user && <Face bot={bot} size={desktop?.portrait ?? 36} />}
-                        <View style={s.fill}>
+                {showAuthor && (
+                    <View style={[s.row, { gap: layout.gap, flexWrap: 'wrap' }, bubble && { alignSelf: 'flex-end' }]}>
+                        {!user && <Face bot={bot} size={desktop?.portrait ?? layout.portrait} />}
+                        <View style={!bubble && s.fill}>
                             <T kind="name">
                                 {mine ? 'You' : user ? 'Member' : m.role === 'assistant' ? name : m.role}
                             </T>
@@ -1097,14 +1133,14 @@ export default function Chat({
                             ? {
                                   maxWidth: measure,
                                   backgroundColor: c.mine,
-                                  borderRadius: 21,
-                                  borderBottomRightRadius: 5,
-                                  paddingHorizontal: 16,
-                                  paddingTop: 12,
-                                  paddingBottom: 6,
+                                  alignSelf: 'flex-end',
+                                  borderRadius: layout.bubble,
+                                  paddingHorizontal: layout.space,
+                                  paddingTop: layout.inset,
+                                  paddingBottom: quiet ? layout.inset : layout.gap,
                                   gap: 3,
                               }
-                            : { paddingLeft: width > 440 && !document ? (desktop?.portrait ?? 36) + 8 : 2, gap: desktop?.gap ?? 6 }
+                            : { paddingLeft: width > 440 && !document ? (desktop?.portrait ?? layout.portrait) + layout.gap : layout.tiny, gap: desktop?.gap ?? 6 }
                     }
                 >
                     {m.quote && (
@@ -1181,9 +1217,10 @@ export default function Chat({
                                 .join('  ')}
                         </T>
                     )}
-                    {buttons}
+                    {!quiet && buttons}
                     {outreach && <Outreach card={outreach} {...cardControls} />}
                 </View>
+                {quiet && buttons}
                 {rule && (
                     <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
                 )}
@@ -1256,7 +1293,8 @@ export default function Chat({
             ) : run ? (
                 <View style={s.group}>
                     <View style={s.row}>
-                        <Face bot={bot} size={44} pose={pose} working={!approval && !reconnecting} />
+                        <Face bot={bot} size={layout.identity} pose={pose}
+                            working={!approval && !reconnecting && !work && !expandedCall} />
                         <View style={s.fill} accessibilityLiveRegion="polite">
                             <T kind="name">
                                 {reconnecting
@@ -1334,10 +1372,7 @@ export default function Chat({
     )
     const showModel = prefs.statusBar && !!model && !short && !speech.dictating && !run
     const selected = messages.find((v) => v.id === actionId)
-    useBackAction(!!preview || !!selected, () => {
-        if (preview) setPreview(undefined)
-        else if (selected) closeActions()
-    })
+    useBackAction(!!preview, () => setPreview(undefined))
     if (preview) return (
         <FilePreview
             file={preview}
@@ -1346,56 +1381,33 @@ export default function Chat({
             actions={<ShareFile key={preview.id} file={preview} />}
         />
     )
-    if (selected)
-        return (
-            <MessagePanel
-                message={selected}
-                {...{ removed, forked, messages, run, request }}
-                thread={id}
-                close={closeActions}
-                replace={(item) => {
-                    setMessages((rows) => rows.map((v) => (v.id === item.id ? item : v)))
-                    setActionId(undefined)
-                }}
-                changed={(next) => {
-                    setActionId(undefined)
-                    setUndo(undefined)
-                    setNotice('')
-                    setActivity(undefined)
-                    setRun(next)
-                    follow.current = true
-                    load(undefined, 'latest')
-                }}
-            />
-        )
     const narrow = (viewport.width || width) < 420
     const header = (dial?: React.ReactNode) => (
         <View
             style={[
                 s.bar,
                 { borderColor: c.line },
-                narrow && { gap: 2, paddingHorizontal: 4 },
+                narrow && { gap: layout.tiny, paddingHorizontal: layout.small, minHeight: layout.phoneHeader },
                 short && { minHeight: 48, paddingVertical: 0 },
             ]}
         >
-            {width < 800 && <Button title="Back to chats" icon="‹" press={back} />}
+            {width < layout.phone && <Button title="Back to chats" icon="‹" press={back} />}
             <Face
                 bot={bot}
-                working={!!run && !approval && !reconnecting}
-                pose={pose}
-                size={narrow ? 32 : desktop?.header ?? 45}
+                pose={run ? 'Rest' : pose}
+                size={desktop?.header ?? layout.identity}
             />
             <View style={s.fill}>
                 <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
                     {name}
                 </T>
-                <T kind="sub" one>
+                {(!quiet || !thread.isMain || thread.isShared || thread.contextFromPosition != null) && <T kind="sub" one>
                     {thread.contextFromPosition != null
                         ? 'Earlier context off'
                         : thread.isShared
                           ? 'Shared chat'
                           : label(thread)}
-                </T>
+                </T>}
             </View>
             {dial}
             {bot && <Button title="All chats" icon="☰" press={details} />}
@@ -1427,6 +1439,27 @@ export default function Chat({
                 )
             }}
         >
+            {selected && (
+                <MessagePanel
+                    message={selected}
+                    {...{ removed, forked, messages, run, request }}
+                    thread={id}
+                    close={closeActions}
+                    replace={(item) => {
+                        setMessages((rows) => rows.map((v) => (v.id === item.id ? item : v)))
+                        closeActions()
+                    }}
+                    changed={(next) => {
+                        setActionId(undefined)
+                        setUndo(undefined)
+                        setNotice('')
+                        setActivity(undefined)
+                        setRun(next)
+                        follow.current = true
+                        load(undefined, 'latest')
+                    }}
+                />
+            )}
             {work && <DelegatedWork key={work.target.thread} target={work.target} request={request}
                 bot={bots.find(item => item.id === work.target.bot)} close={closeWork}
                 outcome={outcome ?? work.outcome} reconnecting={reconnecting} />}
@@ -1464,19 +1497,33 @@ export default function Chat({
                         renderItem={({ item, index }) => {
                             const group = history?.groups.get(item.id)
                             const position = history?.positions[index] ?? index
-                            if (!group) return content(item, position)
+                            const day = dayHeading(item.createdAt, visible[position - 1]?.createdAt)
+                            const divider = day && <View style={{ paddingVertical: layout.space }}>
+                                <T kind="sub" color={c.caption} center>{day}</T>
+                            </View>
+                            if (!group) return <>{divider}{content(item, position)}</>
                             const calls = group.reduce((sum, m) => sum + m.tools.length, 0)
                             const open = expandedTools === item.id
                             const title = calls + ' tool calls'
                             return (
                                 <View>
-                                    <Button title={title} expanded={open} style={[s.row, { backgroundColor: c.panel }]}
+                                    {divider}
+                                    <Button title={title} expanded={open} style={[s.row, {
+                                        alignSelf: 'flex-start', paddingHorizontal: layout.small,
+                                    }]}
                                         press={() => {
+                                            // Following the latest reply doesn't record a manual scroll position.
+                                            // Keep its current offset while the disclosure changes height.
+                                            if (follow.current && !dragging.current)
+                                                offset.current = Math.max(0, bodyHeight.current - listHeight.current)
                                             resizingTools.current = true
                                             expandTools(open ? undefined : item.id)
                                         }}>
-                                        <View style={s.fill}><T kind="sub">{title}</T></View>
-                                        <T kind="sub" color={c.intent}>{open ? 'Hide' : 'Show'}</T>
+                                        <Icon name="Controls" size={layout.smallIcon} color={c.sub} />
+                                        <T kind="sub">{title}</T>
+                                        <View style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}>
+                                            <Icon name="Next" size={layout.smallIcon} color={c.sub} />
+                                        </View>
                                     </Button>
                                     {open && group.map((m, i) => <View key={m.id}>{content(m, position + i)}</View>)}
                                 </View>
@@ -1717,14 +1764,13 @@ export default function Chat({
                 )}
                 <View
                     style={{
-                        borderRadius: 22,
+                        borderRadius: layout.composer,
                         backgroundColor: c.card,
-                        borderWidth: 1,
-                        borderColor: c.edge,
-                        marginHorizontal: desktop?.inset ?? (width >= 800 ? 28 : 10),
-                        marginBottom: short ? 12 : width >= 800 ? 16 : 9,
-                        padding: short ? 4 : 6,
-                        gap: 3,
+                        borderWidth: layout.line,
+                        borderColor: editing ? c.edge : c.line,
+                        marginHorizontal: desktop?.inset ?? (width >= layout.phone ? layout.gutter : layout.inset),
+                        marginBottom: !short && width >= layout.phone ? layout.section : layout.inset,
+                        padding: short ? layout.small : layout.gap,
                     }}
                 >
                     {parts.quote && (
@@ -1793,6 +1839,9 @@ export default function Chat({
                             ref={composer}
                             testID="chat-composer"
                             onLayout={revealComposerCaret}
+                            {...(Platform.OS === 'web' && { numberOfLines: 1 })}
+                            onFocus={() => editFocus(true)}
+                            onBlur={() => editFocus(false)}
                             label={'Message ' + name}
                             multiline
                             {...composerKeys(prefs.shortcut, () => {
@@ -1825,7 +1874,8 @@ export default function Chat({
                                 if (!press.repeat && enable) send(run ? preferred : undefined)
                             }}
                             style={[
-                                { borderWidth: 0, maxHeight, minHeight: 46, paddingHorizontal: 11 },
+                                { borderWidth: 0, maxHeight, minHeight: layout.target, paddingHorizontal: layout.gap,
+                                    paddingVertical: layout.small, fontSize: layout.chat, textAlignVertical: 'top' },
                                 desktop && { fontSize: desktop.reading, lineHeight: desktop.leading },
                                 short && { paddingVertical: 5 },
                                 inline && { flex: 1 },
@@ -1870,10 +1920,19 @@ export default function Chat({
                                         {fileBusy ? (
                                             <ActivityIndicator color={c.live} />
                                         ) : (
-                                            <Icon name="Attach" color={c.ink} />
+                                            <Icon name="Plus" color={c.sub} />
                                         )}
                                     </Button>
-                                    {!showModel && (
+                                    {showModel ? (
+                                        <Button title={'Chat settings, model ' + model}
+                                            press={() => setOptions(true)}
+                                            style={[s.row, { flexShrink: 1, paddingHorizontal: layout.small }]}>
+                                            <View style={{ flexShrink: 1 }}><T one kind="sub">{model}</T></View>
+                                            <View style={{ transform: [{ rotate: '90deg' }] }}>
+                                                <Icon name="Next" size={layout.smallIcon} color={c.sub} />
+                                            </View>
+                                        </Button>
+                                    ) : (
                                         <Button title="Chat settings" press={() => setOptions(true)}>
                                             <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                                         </Button>
@@ -1895,29 +1954,17 @@ export default function Chat({
                                     <Button
                                         title="Send"
                                         icon="↑"
+                                        monochrome
                                         primary
                                         disabled={!enable}
                                         press={() => send()}
-                                        style={{ borderRadius: 24 }}
+                                        style={{ borderRadius: layout.target, paddingHorizontal: layout.gap }}
                                     />
                                 </>
                             )}
                         </View>
                     </View>
                 </View>
-                {showModel && (
-                    <Button
-                        title={'Chat settings, model ' + model}
-                        press={() => setOptions(true)}
-                        style={[s.row, { alignSelf: 'flex-start', maxWidth: '100%' },
-                            desktop && { paddingHorizontal: desktop.inset }]}
-                    >
-                        <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
-                        <View style={{ flexShrink: 1 }}>
-                            <T one kind="sub">{model}</T>
-                        </View>
-                    </Button>
-                )}
             </View>
         </View>
     )

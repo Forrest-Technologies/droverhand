@@ -536,9 +536,9 @@
     },
     "screenNavigation": {
       "level": "sample",
-      "shows": "Chromium exercised browser history, signed-out return, legacy bookmarks and inaccessible conversations at phone and desktop widths.",
+      "shows": "Chromium exercised browser history, signed-out return, legacy bookmarks, inaccessible conversations and section tabs in Projects and Connections at 360, 820 and 1280 px in light and dark. An unsaved memory note survived resizing from 1280 to 820 px.",
       "source": "client/browser/screenNavigation.mjs",
-      "date": "2026-12-20"
+      "date": "2026-12-22"
     },
     "chatAddress": {
       "level": "server",
@@ -598,7 +598,7 @@
       "title": "Windows gets a native app",
       "detail": "ADR 0061 adds a React Native for Windows app for x64 and ARM64 with its own package versions. It draws the shared screens and includes desktop control.",
       "sources": [
-        "docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md",
+        "docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md",
         "client/windows/README.md"
       ]
     },
@@ -621,7 +621,7 @@
       "sources": [
         "docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md",
         "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md",
-        "docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md"
+        "docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md"
       ],
       "options": [
         "Give each desktop app the job, as on Windows",
@@ -5011,17 +5011,21 @@
       "sources": [
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
+        "client/src/Modal.tsx",
+        "client/src/Modal.windows.tsx",
         "client/src/Pressable.tsx",
         "client/src/Pressable.windows.tsx",
         "client/src/TextField.tsx",
         "client/src/TextField.windows.tsx",
+        "client/src/SectionPane.tsx",
         "client/src/ui.tsx"
       ],
       "tests": [
         "client/tests/androidBackStack.test.mjs"
       ],
       "evidence": [
-        "pr1858-apps"
+        "pr1858-apps",
+        "screenNavigation"
       ],
       "issues": [
         {

@@ -1,6 +1,5 @@
 import React from 'react'
 import {
-    Modal,
     SafeAreaView,
     Text,
     View,
@@ -12,10 +11,11 @@ import {
 import { useTheme, type TypeFace } from './theme'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
-import { strongText } from './messageReading'
+import { Modal } from './Modal'
+import { replyBlocks } from './replyBlocks'
 import { s, T, Button, Icon } from './ui'
 
-type Span = {
+export type Span = {
     text: string
     style: { strong: boolean; emphasis: boolean; struck: boolean; machine: boolean }
 }
@@ -166,7 +166,7 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                 {block.code?.preview ?? source}
             </Text>
             {open && (
-                <Modal onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
+                <Modal presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>
                             <Button title="Close full screen" icon="‹" press={close} />
@@ -261,7 +261,7 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
 }
 export default React.memo(function Reply({
     text,
-    blocks,
+    blocks: supplied,
     copy = false,
     format = true,
 }: {
@@ -273,15 +273,11 @@ export default React.memo(function Reply({
     const [source, show] = React.useState(false)
     const c = useTheme()
     const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>{text}</Text>
-    if (!blocks?.length) {
-        if (!format || !text.includes('**')) return plain
-        return (
-            <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>
-                {strongText(text).map((run, index) => run.strong
-                    ? <Text key={index} style={{ fontWeight: '700' }}>{run.text}</Text> : run.text)}
-            </Text>
-        )
-    }
+    const blocks = React.useMemo(
+        () => supplied?.length ? supplied : format ? replyBlocks(text) : [],
+        [supplied, format, text],
+    )
+    if (!blocks.length) return plain
     const table = blocks.some((b) => b.rows?.length)
     const raw = table && source
     return (

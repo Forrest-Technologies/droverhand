@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
+import { fillStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
@@ -34,6 +35,16 @@ test('a live face that is not a JPEG is refused and leaves the picture alone', (
     media.showStill()
     media.showStalled()
     assert.deepEqual(shown, [null, null])
+})
+
+test('a view with content gets its background as a layer inside its border', () => {
+    assert.equal(fillStyle({ padding: 4 }, 'text'), undefined)
+    assert.equal(fillStyle({ backgroundColor: 'red' }, null), undefined)
+    const fill = fillStyle({ backgroundColor: 'red', borderWidth: 2, borderRadius: 12, borderTopLeftRadius: 1, padding: 9 }, 'text')
+    assert.deepEqual(fill, {
+        position: 'absolute', left: 0, top: 0, right: 0, bottom: 0,
+        backgroundColor: 'red', borderRadius: 10, borderTopLeftRadius: 0,
+    })
 })
 
 test('each native module the entry point asks for exists in the Windows host', () => {

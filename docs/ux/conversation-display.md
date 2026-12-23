@@ -4,6 +4,18 @@ Issues: #862 (the status line), #863 (how much of a bot's work shows), #594 (whi
 
 Wording follows the [copy guide](copy-guide.md).
 
+## Shared client
+
+[Front Office](../adr/0061-quiet-workspace.md) opens with the bot in the header. In the default layout a direct reply reads on the page. The sender’s own message has a neutral background. In shared chats the transcript identifies the bot by name and distinguishes **You** from **Member**. The current message contract provides no other member display name. The inbox uses the selected chat’s visible, settled text when available. Opening the inbox never reads other histories for previews.
+
+Open **Chat settings** inside the composer. When the status preference allows it and space permits, this control names the current model. The **Chat on this device** settings retain layout, width, scroll, time and sending choices. Time and actions stay visible on touch. On a fine pointer, hover the message or tab to an action. A context click, Shift+F10 or **Message actions** opens the inspector. It gives the precise time and the actions available on this message. Closing it returns to the conversation.
+
+Expand a tool count to revisit the individual messages and repeated calls. Grouping stops at a new local day, a different run or a message containing other work. Search and quoted-message destinations open on the original row. See the [workspace checks](quiet-workspace.md) for paths and proofs.
+
+## Earlier status line proposal
+
+The sections below describe the original proposal, including capabilities tracked separately in the issues above. For current placement and behavior use the shared client section.
+
 **The principle:** the conversation holds what was said and what a person must act on. Facts about a reply (which model, how long, how many tokens, what it cost) are extras. They never appear as cards or rows between messages. By default the newest figures sit under the composer. In Settings → Appearance → Chat on this device, **Show tokens, speed and cost on replies** moves them into each visible finished reply. Its caption keeps input and output totals together with the average output rate and the full cost when known. The time and controls move below as a group when space runs out. The rate uses this bot's output tokens divided by the combined duration of its timed model steps, from request through usage reporting. It includes prompt processing and network time, excludes gaps between calls and delegated runs, and disappears when timing is unavailable. Counts and cost include delegated work as in the detailed view. Partial prices stay in the details. Older replies load figures only when visible and eligible. The detail button shares that request. The status bar has a separate switch so the model and live state can stay in view.
 
 ## What moves out of the conversation

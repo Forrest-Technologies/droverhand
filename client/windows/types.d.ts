@@ -9,6 +9,12 @@ type HostKeyEvent = {
 }
 
 declare module 'react-native' {
+    namespace Modal {
+        const Context: import('react').ComponentType<import('react').PropsWithChildren>
+    }
+    namespace ScrollView {
+        const Context: import('react').Context<unknown>
+    }
     interface ViewProps {
         onKeyDown?: ((event: HostKeyEvent) => void) | undefined
         onKeyDownCapture?: ((event: HostKeyEvent) => void) | undefined

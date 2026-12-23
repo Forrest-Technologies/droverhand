@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useImperativeHandle } from 'react'
-import { Modal } from 'react-native'
+import { Platform, View, useWindowDimensions } from 'react-native'
+import { Modal } from './Modal'
+import { layout, useTheme } from './theme'
 import type { Setting } from './screenRoutes'
 
 type Navigation = {
@@ -18,5 +20,26 @@ export function useSettings() {
 export function ScreenModal(props: Omit<React.ComponentProps<typeof Modal>, 'onRequestClose'> & { onRequestClose: () => void }) {
     const navigation = useContext(ScreenNavigation)
     useImperativeHandle(navigation?.dismiss, () => props.onRequestClose)
-    return <Modal {...props} />
+    return <Inspector {...props} />
+}
+
+// Native Modal owns focus and Back. Resizing changes only the width of the
+// sheet, keeping the same editor, scroll position and pending confirmation.
+export function Inspector({ children, ...props }: React.ComponentProps<typeof Modal>) {
+    const c = useTheme()
+    const { width, fontScale } = useWindowDimensions()
+    // A Windows dialog is already a window of this width.
+    const side = Platform.OS !== 'windows' && width / fontScale >= layout.phone
+    return (
+        <Modal {...props} transparent={side} presentationStyle={side ? 'overFullScreen' : props.presentationStyle}>
+            <View style={{ flex: 1, backgroundColor: c.surfaces?.scrim ?? c.panel }}>
+                <View style={{
+                    flex: 1, width: side ? layout.inspector : '100%', alignSelf: 'flex-end',
+                    backgroundColor: c.base, borderLeftWidth: side ? layout.line : 0, borderColor: c.line,
+                }}>
+                    {children}
+                </View>
+            </View>
+        </Modal>
+    )
 }

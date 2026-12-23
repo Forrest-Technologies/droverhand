@@ -133,7 +133,7 @@ const server = http.createServer(async (request, response) => {
         console.log('signed out')
         return reply(undefined, 204)
     }
-    if (pathname.endsWith('/appearance')) return reply({ themeId: 'daybreak', mode: process.env.SAMPLE_MODE ?? 'light', accent: 'theme', liveness: 'trail-ticker' })
+    if (pathname.endsWith('/appearance')) return reply({ themeId: 'front-office', mode: process.env.SAMPLE_MODE ?? 'light', accent: 'theme', liveness: 'trail-ticker' })
     if (pathname === `${root}/connectors`) return reply(computer?.pairedAt ? [computer] : [])
     if (pathname === `${root}/connectors/pairing`) {
         computer = { id: randomUUID() }

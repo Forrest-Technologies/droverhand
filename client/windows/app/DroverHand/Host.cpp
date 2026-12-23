@@ -25,6 +25,8 @@ constexpr ULONG_PTR kArguments = 0x44485231;
 constexpr UINT kNotice = WM_APP + 1;
 constexpr UINT kNoticeId = 1;
 constexpr UINT_PTR kRunTimer = 1;
+constexpr UINT_PTR kSizeTimer = 2;
+constexpr UINT kSizeDelayMs = 50;
 constexpr UINT kRunLifetimeMs = 120000;
 constexpr size_t kMaxArguments = 64 * 1024;
 constexpr size_t kMaxFiles = 20;
@@ -186,7 +188,18 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
     case kNotice:
         if (LOWORD(data) == NIN_BALLOONUSERCLICK || LOWORD(data) == NIN_SELECT || LOWORD(data) == NIN_KEYSELECT) host->Raise();
         return 0;
+    case WM_SIZE:
+        // React Native never hears of a new size. Dragging an edge reports many, so they are gathered.
+        if (word != SIZE_MINIMIZED && !std::exchange(host->measuring_, true)) SetTimer(window, kSizeTimer, kSizeDelayMs, nullptr);
+        break;
     case WM_TIMER:
+        if (word == kSizeTimer) {
+            KillTimer(window, kSizeTimer);
+            host->measuring_ = false;
+            const std::lock_guard lock(host->gate_);
+            if (host->events_.resize) host->events_.resize();
+            return 0;
+        }
         if (word != kRunTimer) break;
         host->ShowRun(false, false);
         return 0;

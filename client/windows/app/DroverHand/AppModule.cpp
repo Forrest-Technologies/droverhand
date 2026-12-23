@@ -25,6 +25,20 @@ struct SecureStatus {
     bool sessionOnly = false;
 };
 
+REACT_STRUCT(WindowMetrics)
+struct WindowMetrics {
+    REACT_FIELD(width)
+    double width = 0;
+    REACT_FIELD(height)
+    double height = 0;
+    REACT_FIELD(scale)
+    double scale = 1;
+    REACT_FIELD(fontScale)
+    double fontScale = 1;
+    REACT_FIELD(densityDpi)
+    double densityDpi = USER_DEFAULT_SCREEN_DPI;
+};
+
 REACT_STRUCT(TransferEvent)
 struct TransferEvent {
     REACT_FIELD(ticket)
@@ -69,6 +83,20 @@ bool CopyText(HWND owner, const std::wstring &text) {
     return copied;
 }
 
+/** The size of the app's content in pixels, with the scale React Native divides it by. */
+WindowMetrics Measure() {
+    const HWND window = Host::Shared().Window();
+    RECT content{};
+    GetClientRect(window, &content);
+    WindowMetrics metrics;
+    metrics.width = content.right;
+    metrics.height = content.bottom;
+    metrics.densityDpi = GetDpiForWindow(window);
+    metrics.scale = metrics.densityDpi / USER_DEFAULT_SCREEN_DPI;
+    metrics.fontScale = winrt::Windows::UI::ViewManagement::UISettings().TextScaleFactor();
+    return metrics;
+}
+
 std::string Notices() {
     std::ifstream file(ProgramFolder() / L"THIRD-PARTY-NOTICES.txt", std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -85,6 +113,7 @@ struct AppModule {
         context_ = context;
         Host::Shared().Listen(this, {
             .zoom = [this](int step) { zoomed(step); },
+            .resize = [this] { resized(Measure()); },
             .transfer =
                 [this](int ticket, std::string problem) {
                     TransferEvent event;
@@ -124,6 +153,12 @@ struct AppModule {
     REACT_SYNC_METHOD(ZoomStep, L"zoomStep")
     int ZoomStep() noexcept { return Host::Shared().Zoom(); }
 
+    REACT_SYNC_METHOD(WindowSize, L"windowSize")
+    WindowMetrics WindowSize() noexcept { return Measure(); }
+
+    REACT_SYNC_METHOD(Architecture, L"architecture")
+    std::string Architecture() noexcept { return DROVER_ARCHITECTURE; }
+
     REACT_SYNC_METHOD(TakeLink, L"takeLink")
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
@@ -159,6 +194,8 @@ struct AppModule {
 
     REACT_EVENT(zoomed, L"droverZoom")
     std::function<void(int)> zoomed;
+    REACT_EVENT(resized, L"droverWindow")
+    std::function<void(WindowMetrics)> resized;
     REACT_EVENT(transferred, L"droverTransfer")
     std::function<void(TransferEvent)> transferred;
     REACT_EVENT(linked, L"droverLink")

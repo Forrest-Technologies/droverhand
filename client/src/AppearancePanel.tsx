@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Platform, View } from 'react-native'
 import { Options, ThemeChoices } from './AppearanceChoices'
 import { previewTheme, sameTheme } from './appearanceSettings'
@@ -75,6 +75,7 @@ export default function AppearancePanel(settings: Settings) {
     const opener = useRef<React.ComponentRef<typeof View>>(null)
     const advancedButton = useRef<React.ComponentRef<typeof View>>(null)
     const wasSaving = useRef(false)
+    const returnToChooser = useRef(false)
     const busy = saving || !saved
     const dirty = themeChanged || readingChanged
     const extension = current?.source !== undefined
@@ -86,16 +87,20 @@ export default function AppearancePanel(settings: Settings) {
     const wrap = [s.row, { flexWrap: 'wrap' as const, gap: editor.gap }]
     const title = expanded ? 'Hide themes' : 'Choose theme'
 
-    useEffect(() => {
+    useLayoutEffect(() => {
+        if (returnToChooser.current && !expanded) {
+            returnToChooser.current = false
+            focusControl(opener.current)
+        }
         if (wasSaving.current && !saving && !dirty) {
             focusControl(advanced ? advancedButton.current : opener.current)
         }
         wasSaving.current = saving
-    }, [saving, dirty, advanced])
+    }, [saving, dirty, advanced, expanded, appearance])
 
     function closeThemes() {
+        returnToChooser.current = true
         expand(false)
-        requestAnimationFrame(() => focusControl(opener.current))
     }
     function restore() {
         discard()

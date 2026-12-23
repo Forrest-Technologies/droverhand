@@ -34,15 +34,18 @@ $serverLog = Join-Path $Pictures "server-$Mode.log"
 $server = Start-Process node -ArgumentList (Join-Path $PSScriptRoot 'sample.mjs'), $Port -PassThru -NoNewWindow -RedirectStandardOutput $serverLog
 $app = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
 
-function Get-Window {
+function Get-Windows {
     $match = [Windows.Automation.PropertyCondition]::new($automation::ProcessIdProperty, $app.Id)
-    $automation::RootElement.FindFirst('Children', $match)
+    $automation::RootElement.FindAll('Children', $match)
 }
 
-function Get-Elements {
-    $window = Get-Window
-    if ($window) { $window.FindAll('Descendants', $everything) }
+function Get-Window {
+    $app.Refresh()
+    if ($app.MainWindowHandle -ne [IntPtr]::Zero) { $automation::FromHandle($app.MainWindowHandle) }
 }
+
+# A dialog is a window of its own, so this looks through all of them.
+function Get-Elements { Get-Windows | ForEach-Object { $_.FindAll('Descendants', $everything) } }
 
 function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 20) {
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -98,6 +101,18 @@ function Save-Picture([string]$Name) {
     $bitmap.Dispose()
 }
 
+# A dialog and the window behind it, as a person sees them.
+function Save-Screen([string]$Name) {
+    Start-Sleep -Seconds 1
+    $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $bitmap.Save((Join-Path $Pictures "$Mode-$Name.png"))
+    $graphics.Dispose()
+    $bitmap.Dispose()
+}
+
 function Set-Width([int]$Width) {
     [Drover.Native]::MoveWindow([IntPtr](Get-Window).Current.NativeWindowHandle, 0, 0, $Width, 740, $true) | Out-Null
     Start-Sleep -Seconds 1
@@ -120,6 +135,7 @@ try {
     Press '*Sample Planner*' 'Button'
     Find '*northern trail is closed*' | Out-Null
     Enter 'Message*' "A message from`nthe Windows app"
+    Start-Sleep -Seconds 1
     Save-Picture '04-composer'
     # A mouse click moves focus out of the message first.
     (Find 'Message*' 'Edit').SetFocus()
@@ -138,6 +154,21 @@ try {
         Start-Sleep -Seconds 2
         Save-Picture "06-$($tab.ToLower())"
     }
+
+    Set-Width 420
+    Find 'Refresh*' 'Button' | Out-Null
+    Save-Picture '06-narrow'
+    Set-Width 1180
+    Press 'Settings' 'Button'
+    foreach ($dialog in ('Change password*', 'Keep password', 'password'), ('About*', 'Close About', 'about')) {
+        $open, $close, $name = $dialog
+        Press $open 'Button'
+        Find $close 'Button' | Out-Null
+        Save-Screen "06-dialog-$name"
+        Press $close 'Button'
+        Wait-For "the $name dialog to close" { !(Get-Elements | Where-Object { $_.Current.Name -eq $close }) } | Out-Null
+    }
+    Press 'Computers' 'Button'
 
     if ($Paired) {
         Press 'Remove pairing' 'Button'

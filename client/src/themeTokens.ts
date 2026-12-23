@@ -165,12 +165,14 @@ function characterColors(source: Record<string, string>, step: number) {
 
 function paintMode(theme: ThemeFile, light: boolean, black: boolean, options: LookOptions): Colors {
     const source = colorsOf(theme, light, black)
+    const quiet = theme.id === 'front-office'
     const document = theme.surfaces.conversation === 'document'
     const panel = source['bg-1']!
     const card = source['bg-2']!
     const intent = source.ember!
     const characters = Array.from({ length: 12 }, (_, step) => characterColors(source, step))
     return {
+        quiet,
         document,
         characters,
         light,
@@ -189,7 +191,7 @@ function paintMode(theme: ThemeFile, light: boolean, black: boolean, options: Lo
         warning: source.warn!,
         success: source.ok!,
         error: source.danger!,
-        mine: document ? card : mix(intent, panel, 0.3),
+        mine: quiet ? mix(source['bg-3']!, card, 0.7) : document ? card : mix(intent, panel, 0.3),
         edge: edgeOf(source),
         type: resolveType(theme, options.readingScale),
         motion: resolveMotion(theme, options),

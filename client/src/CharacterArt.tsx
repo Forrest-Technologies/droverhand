@@ -19,6 +19,7 @@ export default React.memo(function CharacterArt({
     const c = useTheme()
     const { family, color, expression, tilt } = look
     const { mid, light, deep } = shell[color]
+    const flat = c.quiet && !full
     const { visor, bevel, shine, leaf, vein } = enamel
     const u = size / 100
     const angle = tilt === 'left' ? '-8deg' : tilt === 'right' ? '8deg' : '0deg'
@@ -64,7 +65,7 @@ export default React.memo(function CharacterArt({
                 </>)
         }
     }
-    const ink = pose === 'Failed' ? c.error : pose === 'Rest' ? light : c.live
+    const ink = pose === 'Failed' ? c.error : pose === 'Rest' ? (flat ? mid : light) : c.live
     function eye(left: boolean) {
         const x = left ? 34 : 66
         const mood = pose === 'Rest' ? expression :
@@ -82,11 +83,11 @@ export default React.memo(function CharacterArt({
     const radius = round ? 32 : family === 'fox' ? 24 : 19
     const display = (
         <>
-            {part(16, 31, 68, 40, bevel, radius - 7)}
+            {!flat && part(16, 31, 68, 40, bevel, radius - 7)}
             {part(16, 34, 68, 37, visor, radius - 7)}
-            {part(27, 35, 23, 3, bevel)}
+            {!flat && part(27, 35, 23, 3, bevel)}
             {pair(eye)}
-            {pose === 'Talking' ? part(45, 55, 10, 12, ink) : pose === 'Failed' || pose === 'Listening'
+            {flat && pose === 'Rest' ? null : pose === 'Talking' ? part(45, 55, 10, 12, ink) : pose === 'Failed' || pose === 'Listening'
                 ? part(45, 60, 10, 3, ink)
                 : <>
                     {part(43, 59, 9, 3, ink, 1.5, 40)}
@@ -132,17 +133,22 @@ export default React.memo(function CharacterArt({
             </>}
             <View style={{ width: size, height: size * 0.86, transform: [{ rotate: angle }] }}>
                 {crown()}
-                {pair(left => <>
-                    {part(left ? 1 : 83, 40, 16, 28, deep)}
-                    {part(left ? 1 : 83, 39, 16, 23, mid)}
-                    {part(left ? 3 : 89, 41, 8, 8, light)}
-                </>)}
-                {part(8, 20, 84, 62, deep, radius)}
-                {part(8, 18, 84, 59, mid, radius)}
-                {part(10, 18, 80, 50, light, radius)}
-                {part(10, 22, 80, 52, mid, radius)}
-                {part(29, 22, 29, 3, shine)}
-                {part(14, 29, 72, 44, light, radius - 5)}
+                {flat ? <>
+                    {part(0, 40, 100, 26, mid)}
+                    {part(7, 19, 86, 66, mid, radius)}
+                </> : <>
+                    {pair(left => <>
+                        {part(left ? 1 : 83, 40, 16, 28, deep)}
+                        {part(left ? 1 : 83, 39, 16, 23, mid)}
+                        {part(left ? 3 : 89, 41, 8, 8, light)}
+                    </>)}
+                    {part(8, 20, 84, 62, deep, radius)}
+                    {part(8, 18, 84, 59, mid, radius)}
+                    {part(10, 18, 80, 50, light, radius)}
+                    {part(10, 22, 80, 52, mid, radius)}
+                    {part(29, 22, 29, 3, shine)}
+                    {part(14, 29, 72, 44, light, radius - 5)}
+                </>}
                 {display}
             </View>
         </View>

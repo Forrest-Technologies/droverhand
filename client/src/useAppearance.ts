@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo } from 'react-native'
 import type { Request } from './client'
 import { defaultReading, sameTheme, type Reading } from './appearanceSettings'
+import { builtinTheme } from './palette'
 import { extensionChoices } from './spaceThemes'
 import { initial, type Appearance, type Choice } from './theme'
 import type { SpaceThemeFile } from './view'
@@ -66,7 +67,7 @@ export function useAppearance(request: Request, builtins: Choice[]) {
         report('')
         const remoteChoice = request<Appearance | null>('appearance')
         const device = request<Appearance | null>('deviceTheme')
-        const text = request<Reading>('deviceTheme', { part: 'reading' })
+        const text = request<Reading | null>('deviceTheme', { part: 'reading' })
         void refresh()
         Promise.allSettled([remoteChoice, device, text]).then(([remote, here, prefs]) => {
             if (!active) return
@@ -74,9 +75,9 @@ export function useAppearance(request: Request, builtins: Choice[]) {
             // A server preference must never activate an extension with a matching id in another space.
             const value = remote.status === 'fulfilled' ? remote.value ?? initial : initial
             const preference = builtins.some(item => item.id === value.themeId)
-                ? value : { ...value, themeId: initial.themeId, accent: initial.accent }
+                ? value : { ...value, themeId: builtinTheme().id, accent: initial.accent }
             const selected = override ?? preference
-            const options = prefs.status === 'fulfilled' ? prefs.value : defaultReading
+            const options = prefs.status === 'fulfilled' ? prefs.value ?? defaultReading : defaultReading
             readFailed(prefs.status === 'rejected' || here.status === 'rejected')
             if (remote.status === 'fulfilled') setAccount(preference)
             remember(!!override || here.status === 'rejected')
@@ -91,7 +92,11 @@ export function useAppearance(request: Request, builtins: Choice[]) {
         }
     }, [request, refresh, attempt, builtins])
 
-    const catalog = [...builtins, ...extensions.filter(item => !builtins.some(b => b.id === item.id))]
+    const catalog = [
+        ...builtins.filter(item => item.id === initial.themeId),
+        ...builtins.filter(item => item.id !== initial.themeId),
+        ...extensions.filter(item => !builtins.some(b => b.id === item.id)),
+    ]
     const current = catalog.find(item => item.id === appearance.themeId)
     const themeChanged = !!saved && !sameTheme(appearance, saved)
     const readingChanged = reading.readingScale !== savedReading.readingScale ||

@@ -7,8 +7,8 @@ import { useBackAction } from './bridge'
 import { failure, type Bot, type Connection, type Request, type Thread } from './client'
 import Connections from './Connections'
 import ModelPicker from './ModelPicker'
-import { useTheme } from './theme'
-import { Button, Input, Problem, T, s } from './ui'
+import { layout, useTheme } from './theme'
+import { Button, Face, Input, Problem, T, s } from './ui'
 
 type Props = {
     request: Request
@@ -128,8 +128,9 @@ export default function FirstBot({ request, space, later, started }: Props) {
     return (
         <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[s.page, { maxWidth: s.dialog.maxWidth, flexGrow: 1, justifyContent: 'center' }]}
+            contentContainerStyle={[s.page, s.entry]}
         >
+            <Face size={layout.crewPortrait} />
             <T kind="title">{bot ? 'Open your first chat' : 'Create your first bot'}</T>
             {bot ? (
                 <T one>{name.trim()}</T>

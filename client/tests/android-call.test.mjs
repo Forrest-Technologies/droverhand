@@ -617,3 +617,80 @@ test('native call routes work when URL only accepts HTTP and HTTPS', async () =>
         globalThis.URL = OriginalURL
     }
 })
+
+test('audio flows both ways when the clock ticks during slow native opens', async () => {
+    const server = await serveCall()
+    const native = fakeAndroidVoice()
+    const sockets = fakeSocketNative()
+    const clock = fakeClock()
+    const control = serialExecutor(native.module)
+    try {
+        const request = await signedTransport(server.origin, androidHost(native, sockets, { clock }))
+        const starting = request('startCall', scope)
+        await waitFor(() => control.opening === 'openSpeaker')
+        clock.advance()
+        control.finishOpen()
+        await starting
+        await control.idle()
+        assert.equal(native.state.speakerOpen, true)
+
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'live-m', voice: 'alloy' }) })
+        await waitFor(() => control.opening === 'openMicrophone')
+        clock.advance()
+        control.finishOpen()
+        await control.idle()
+        assert.equal(native.state.microphoneOpen, true)
+
+        sockets.push({ done: false, data: bytesToBase64(Uint8Array.from([10, 0, 20, 0])) })
+        await waitFor(() => native.state.queued.length === 1)
+        native.emitCapture([1, 0, 2, 0])
+        await waitFor(() => sockets.state.sent.some((item) => item.data))
+
+        await request('endCall', scope)
+        await control.idle()
+        assert.equal(native.state.speakerOpen, false)
+        assert.equal(native.state.microphoneOpen, false)
+    } finally {
+        await server.close()
+    }
+})
+
+/** Runs opens and closes in order, as DroverVoiceModule's control thread does, and holds each open. */
+function serialExecutor(module) {
+    let tail = Promise.resolve()
+    let finish = () => {}
+    const control = {
+        opening: null,
+        finishOpen() {
+            control.opening = null
+            finish()
+        },
+        idle: () => tail,
+    }
+    const post = (work) => {
+        const done = tail.then(work)
+        tail = done.then(
+            () => {},
+            () => {},
+        )
+        return done
+    }
+    for (const name of ['openSpeaker', 'openMicrophone']) {
+        const open = module[name]
+        module[name] = () =>
+            post(async () => {
+                control.opening = name
+                await new Promise((resolve) => {
+                    finish = resolve
+                })
+                return open()
+            })
+    }
+    for (const name of ['closeSpeaker', 'closeMicrophone']) {
+        const close = module[name]
+        module[name] = () => {
+            void post(close)
+        }
+    }
+    return control
+}

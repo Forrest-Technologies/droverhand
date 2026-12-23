@@ -13,6 +13,7 @@ namespace drover {
 /** What the window tells the app. Handlers may be called on any thread. */
 struct HostEvents {
     std::function<void(int)> zoom;
+    std::function<void()> resize;
     std::function<void(int ticket, std::string problem)> transfer;
     /** A link or shared files are ready to take. */
     std::function<void()> link;
@@ -63,6 +64,7 @@ private:
     int zoom_ = 0;
     UINT taskbarCreated_ = 0;
     bool notice_ = false;
+    bool measuring_ = false;
     bool sharing_ = false;
     std::mutex gate_;
     const void *owner_ = nullptr;

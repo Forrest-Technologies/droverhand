@@ -112,6 +112,7 @@ export default function BotProfile({
                                     flexGrow: 0,
                                     flexShrink: 0,
                                     width: Math.min(width * e.railRatio, e.navigation),
+                                    backgroundColor: c.panel,
                                     borderRightWidth: e.hairline,
                                     borderColor: c.line,
                                 }

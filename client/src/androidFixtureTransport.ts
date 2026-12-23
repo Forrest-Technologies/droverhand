@@ -1,4 +1,7 @@
+import { readApprovals } from './botEditor.ts'
+import type { Definition } from './crewTree.ts'
 import { readServerAddress } from './serverAddress.ts'
+import { builtinThemes, defaultThemeId } from './palette.ts'
 import day from '../assets/daybreak.json' with { type: 'json' }
 import type {
     Activity,
@@ -68,7 +71,7 @@ type SpaceFixture = {
     toolGrants: Map<string, { toolId: string; title: string; name: string; grant: string; description: string; ceiling: string; source: string; sensitivity: string; state: string; needsReview: boolean; alwaysAsks: boolean }[]>
     notes: Map<string, { id: string; text: string; origin: string; updatedAt: string }[]>
     instructions: { text: string; blocks: { id: string; name: string; text: string; enabled: boolean }[] }
-    approvals: { level: string; locked: boolean; serverMax: string; allowed: string[] }
+    approvals: { level: string; locked: boolean; available: string[] }
     files: Map<string, StoredPreview>
 }
 
@@ -262,7 +265,7 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
             model: 'sample/reasoning-v1',
             tools: ['sample.inspect_layout'],
             edited: false,
-            reactions: [{ key: 'thumbs_up', count: 1, mine: false }],
+            reactions: [{ key: 'good', count: 1, mine: false }],
             links: [
                 {
                     title: 'Sample HTTPS reference',
@@ -405,10 +408,9 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
             ],
         },
         approvals: {
-            level: 'ask',
+            level: 'writes',
             locked: false,
-            serverMax: 'allow',
-            allowed: ['deny', 'ask', 'allow'],
+            available: ['writes', 'risky', 'never'],
         },
         files,
     }
@@ -417,7 +419,7 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
 export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request {
     const now = host.now ?? (() => Date.now())
     const stepDelayMs = host.stepDelayMs ?? 120
-    const themes = buildThemes()
+    const themes = [...buildThemes(), ...builtinThemes().filter(t => t.id === defaultThemeId)]
 
     let activeOrigin = DEFAULT_ORIGIN
     let currentPerson: Person | undefined
@@ -1249,7 +1251,7 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
 
             case 'approvals': {
                 const { store } = requireSpace(args)
-                return { ...store.approvals } as T
+                return readApprovals({ ...store.approvals, inForce: store.approvals.level }) as T
             }
 
             case 'setApprovals': {
@@ -1259,7 +1261,7 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                     level: String(args.level ?? store.approvals.level),
                     locked: Boolean(args.locked ?? store.approvals.locked),
                 }
-                return { ...store.approvals } as T
+                return readApprovals({ ...store.approvals, inForce: store.approvals.level }) as T
             }
 
             case 'replyStyle':
@@ -1321,18 +1323,20 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 const bot = store.bots.find((b) => b.id === args.bot)
                 if (!bot) throw new Error('Bot not found.')
                 return {
-                    name: bot.name,
-                    handle: bot.handle,
+                    ...bot,
                     handleChosen: true,
-                    purpose: bot.purpose ?? '',
+                    followsName: false,
+                    descriptionForBots: bot.purpose ?? '',
                     instructions: 'Sample bot instructions.',
-                    connectionId: 'sample-conn-primary',
-                    model: bot.model,
-                    defaultModel: bot.model,
-                    parentBotId: bot.parentBotId ?? '',
-                    approvalLevel: 'ask',
-                    status: bot.status,
-                } as T
+                    modelConnectionId: 'sample-conn-primary',
+                    approvalLevel: 'space',
+                    sandboxPolicy: 'none',
+                    memoryEnabled: false,
+                    acceptsBotRequests: false,
+                    initiativeAllowed: false,
+                    ignoresSpaceInstructions: false,
+                    suggestRules: false,
+                } satisfies Definition as T
             }
 
             case 'newBot':

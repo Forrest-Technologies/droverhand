@@ -75,4 +75,5 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0058](0058-droverhand-is-react-clients-and-a-python-server.md) | DroverHand is React clients and a Python server | Accepted; supersedes 0001, 0011, 0013, 0015, 0024, and coexistence clauses of 0053 and 0055 |
 | [0059](0059-every-live-model-hands-its-work-to-a-run.md) | Every live model hands its work to a run | Accepted; supersedes in part 0025 |
 | [0060](0060-the-fast-lane-may-try-its-best-guess.md) | The fast lane may try its best guess before it goes back to the bot | Proposed in its pull request; amends 0050 |
-| [0061](0061-windows-gets-a-native-app-with-desktop-control.md) | Windows gets a native app with desktop control inside it | Accepted; amends 0058, extends 0038, 0042 and 0053 |
+| [0061](0061-quiet-workspace.md) | Front Office opens on conversations | Proposed for review. Supersedes the presentation choices in parts of 0021 and 0036 |
+| [0062](0062-windows-gets-a-native-app-with-desktop-control.md) | Windows gets a native app with desktop control inside it | Accepted; amends 0058, extends 0038, 0042 and 0053 |

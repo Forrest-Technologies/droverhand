@@ -1,6 +1,6 @@
 # DroverHand for Windows
 
-A native React Native for Windows app for x64 and ARM64. It draws the shared screens in `client/src` and includes desktop control. [ADR 0061](../../docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md) records why it has its own packages.
+A native React Native for Windows app for x64 and ARM64. It draws the shared screens in `client/src` and includes desktop control. [ADR 0062](../../docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md) records why it has its own packages.
 
 ## Layout
 
@@ -78,3 +78,16 @@ The installer needs no administrator rights. It refuses the wrong processor fami
 - The installers are not signed, so SmartScreen warns before the first start.
 - Notifications arrive only while the app is open. No push channel for Windows exists yet.
 - The live avatar in a call shows the bot's picture, because the WebRTC component of the other apps has no Windows version.
+
+## Workarounds for React Native for Windows 0.85
+
+Check each one when the package is updated, and remove it when the release no longer needs it.
+
+| Where | Problem in 0.85.4 |
+| --- | --- |
+| `View.js`, put in place by `bundle.cjs` | A first child that arrives after its parent's background is drawn behind it. Fixed upstream, not yet released. |
+| `droverWindow` in `client/index.windows.js` | The size of the window is read once and never again. |
+| `client/src/TextField.windows.tsx` | A text change from the app is ignored after the field loses focus. On ARM64 a single line starts at the middle of its field. |
+| `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. |
+| `client/src/Pressable.windows.tsx` | Assistive software can press only controls that handle its events. |
+| `Icon` in `client/src/ui.tsx` | An image keeps its first tint. |

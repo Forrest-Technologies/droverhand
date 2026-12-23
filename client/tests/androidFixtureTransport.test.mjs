@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { reactions } from '../src/messageActions.ts'
+import { botLevels } from '../src/approvals.ts'
 import { createAndroidFixtureTransport } from '../src/androidFixtureTransport.ts'
 
 function createMemoryStorage(sessionOnly = false) {
@@ -57,6 +59,15 @@ test('sign-in enforces HTTPS, persists session per origin, and logout clears cre
 
     const scopeA = { account: person.account, space: person.spaces[0].id }
     const scopeB = { account: person.account, space: person.spaces[1].id }
+    const history = await request('history', { ...scopeA, thread: 'sample-thread-main' })
+    const sample = history.messages.flatMap(message => message.reactions ?? [])
+    assert.ok(sample.length && sample.every(item => reactions.some(([key]) => key === item.key)))
+    const policy = await request('approvals', scopeA)
+    assert.ok(botLevels(policy).some(choice => choice.value === policy.inForce))
+    const [bot] = await request('bots', scopeA)
+    const definition = await request('definition', { ...scopeA, bot: bot.id })
+    assert.equal(definition.descriptionForBots, bot.purpose)
+    assert.ok((await request('connections', scopeA)).some(item => item.id === definition.modelConnectionId))
     for (const service of ['simliSettings', 'talkingAvatarSettings']) {
         assert.deepEqual(await request(service, scopeA), { available: false, connected: false })
     }

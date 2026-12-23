@@ -1,5 +1,6 @@
 import React from 'react'
-import { TextInput, codegenNativeCommands, type TextInputProps } from 'react-native'
+import { StyleSheet, TextInput, codegenNativeCommands, useWindowDimensions, type TextInputProps } from 'react-native'
+import { windowsModule } from './windowsNative'
 
 type Field = React.ComponentRef<typeof TextInput>
 type Commands = {
@@ -7,6 +8,10 @@ type Commands = {
 }
 
 const commands = codegenNativeCommands<Commands>({ supportedCommands: ['setTextAndSelection'] })
+// On ARM64 the native field measures its text as zero high, so a single line starts at the middle.
+const unmeasured = windowsModule<{ architecture(): string }>('Drover').architecture() === 'ARM64'
+// The height of a line of the Windows typeface, as a share of its size.
+const lineShare = 1.33
 // Windows ends each typed line with a carriage return.
 const lines = (text: string) => text.replace(/\r\n?/g, '\n')
 
@@ -18,6 +23,8 @@ const lines = (text: string) => text.replace(/\r\n?/g, '\n')
  */
 export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<Field> }) {
     const { value, selection } = props
+    const { fontScale } = useWindowDimensions()
+    const { borderWidth, fontSize = 14 } = StyleSheet.flatten(props.style) ?? {}
     const field = React.useRef<Field>(null)
     const events = React.useRef(0)
     // What the field should hold: the last text typed, as Windows wrote it, or the last text from the app.
@@ -50,6 +57,11 @@ export function TextField({ ref, ...props }: TextInputProps & { ref?: React.Ref<
             // Other line endings would look like a change, and rewriting the field moves the cursor.
             value={value !== undefined && lines(value) === lines(text.current) ? text.current : value}
             ref={attach}
+            // A field without a border sits in a container that shows the focus.
+            {...{ enableFocusRing: borderWidth !== 0 }}
+            // Space for one line below the text brings it back to the middle.
+            style={[props.style, unmeasured && !props.multiline
+                && { paddingVertical: 0, paddingTop: 0, paddingBottom: Math.round(fontSize * fontScale * lineShare) }]}
             onChange={(event) => {
                 count(event)
                 text.current = event.nativeEvent.text

@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { AppState, SafeAreaView, ScrollView, View } from 'react-native'
 import type { Request } from './client'
 import { useOptions } from './EditorChoices'
-import { SpeechButton, useSpeech } from './SpeechBar'
+import { SpeechButton, useSpeech, VoiceSampleButton } from './SpeechBar'
 import { useTheme } from './theme'
 import { Button, Icon, Input, Problem, T, s } from './ui'
 import { SlotEditor } from './VoiceEditor'
@@ -49,7 +49,8 @@ export default function SpaceVoice({ request, manage, space, close, connections 
     const pending = useRef(false)
     const previous = options && voiceSettingsOf(options)
     const dirty = !!slot && !!previous && !sameChoice(previous[slot], choice)
-    const { controls, state } = useSpeech(request, 'settings')
+    const speech = useSpeech(request, 'settings')
+    const { controls, state } = speech
     const limits = options?.limits
 
     function select(name?: VoiceSlotName) {
@@ -148,7 +149,6 @@ export default function SpaceVoice({ request, manage, space, close, connections 
                             const { sources, selected } = options[name]
                             const canChoose =
                                 manage && sources.some((item) => !!item.connectionId && !item.isServer)
-                            const playing = state.phase === 'playing' && state.id === name
                             const sample = slot ? choice : null
                             const canPreview = sample || (selected && (!slot || selected.automatic))
                             const body = (
@@ -218,27 +218,16 @@ export default function SpaceVoice({ request, manage, space, close, connections 
                                     ) : (
                                         body
                                     )}
-                                    {controls && name !== 'listen' && canPreview && (
-                                        <SpeechButton
-                                            title={playing ? 'Stop sample' : 'Play a sample'}
-                                            style={s.row}
-                                            disabled={saving || state.phase === 'call'}
-                                            press={() =>
-                                                playing
-                                                    ? controls.stop()
-                                                    : controls.play(
-                                                          request,
-                                                          { sample: name, choice: sample },
-                                                          options.limits,
-                                                      )
-                                            }
-                                        >
-                                            <Icon
-                                                name={playing ? 'Stop' : 'Play'}
-                                                color={playing ? c.live : c.intent}
-                                            />
-                                            {!!slot && <T>{playing ? 'Stop sample' : 'Play a sample'}</T>}
-                                        </SpeechButton>
+                                    {name !== 'listen' && canPreview && (
+                                        <VoiceSampleButton
+                                            request={request}
+                                            speech={speech}
+                                            name={name}
+                                            choice={sample}
+                                            limits={options.limits}
+                                            disabled={saving}
+                                            compact={!slot}
+                                        />
                                     )}
                                 </View>
                             )

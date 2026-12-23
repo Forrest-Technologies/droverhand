@@ -1,3 +1,4 @@
+import SectionPane from './SectionPane'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import type { Request } from './client'
@@ -30,12 +31,11 @@ export function ServiceScreen({ space, tabs, title, back, refresh, children }: {
                 </View>
                 {refresh && <Button title="Reload saved connections" icon="↻" press={refresh} />}
             </View>
-            <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
-                {tabs}
+            <SectionPane tabs={tabs}>
                 <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                     {children}
                 </ScrollView>
-            </View>
+            </SectionPane>
         </View>
     )
 }

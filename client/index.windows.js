@@ -1,5 +1,5 @@
 import { installAbort, installTextDecoder } from './src/windowsRuntime'
-import { AppRegistry, NativeEventEmitter } from 'react-native'
+import { AppRegistry, Dimensions, NativeEventEmitter } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
@@ -23,6 +23,10 @@ import { windowsModule } from './src/windowsNative'
 installAbort()
 installTextDecoder()
 const events = new NativeEventEmitter()
+// React Native for Windows reads the size of the window once, in pixels, and with its borders.
+const resize = (size) => Dimensions.set({ windowPhysicalPixels: size, screenPhysicalPixels: size })
+events.addListener('droverWindow', resize)
+resize(windowsModule('Drover').windowSize())
 const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))

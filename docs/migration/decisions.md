@@ -22,7 +22,7 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 - Option: Give each desktop app the job, as on Windows
 - Option: Keep the command-line connector on macOS and Linux
 - Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
-- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md)
+- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md)
 
 ### decide-push-channels
 
@@ -105,4 +105,4 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 **Windows gets a native app** ADR 0061 adds a React Native for Windows app for x64 and ARM64 with its own package versions. It draws the shared screens and includes desktop control.
 
 - Affects: [Windows app](capabilities.md#hostwindows), [Windows installer](capabilities.md#releasewindows-installer)
-- Record: [docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0061-windows-gets-a-native-app-with-desktop-control.md), [client/windows/README.md](../../client/windows/README.md)
+- Record: [docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0062-windows-gets-a-native-app-with-desktop-control.md), [client/windows/README.md](../../client/windows/README.md)

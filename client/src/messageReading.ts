@@ -35,6 +35,15 @@ export function strongText(text: string) {
     return runs
 }
 
+// Only summarize text already visible in the active conversation. Bound the
+// work even when the final message is a long document.
+export function messagePreview(last?: Message) {
+    if (!last || last.pending || last.withheld || (last.role !== 'user' && last.role !== 'assistant')) return
+    const text = last.text.slice(0, 240)
+    const plain = last.role === 'user' ? text : strongText(text).map(part => part.text).join('')
+    return plain.trim().replace(/\s+/g, ' ').slice(0, 80)
+}
+
 function toolsOnly(m: Message, active?: string) {
     return m.role === 'assistant' && m.runId && m.runId !== active && m.tools.length &&
         !m.pending && !m.withheld && !m.text && !m.files.length && !m.quote && !m.links?.length &&
@@ -53,7 +62,8 @@ export function toolGroups(visible: Message[], active?: string) {
         positions.push(i)
         if (!toolsOnly(first, active)) continue
         let end = i + 1
-        while (end < visible.length && visible[end].runId === first.runId && toolsOnly(visible[end], active)) end++
+        while (end < visible.length && visible[end].runId === first.runId && toolsOnly(visible[end], active) &&
+            new Date(first.createdAt).toDateString() === new Date(visible[end].createdAt).toDateString()) end++
         if (end > i + 1 || first.tools.length > 1) groups.set(first.id, visible.slice(i, end))
         i = end - 1
     }

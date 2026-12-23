@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AccessibilityInfo, Modal, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { AccessibilityInfo, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { Modal } from './Modal'
 import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
 import { Pending, movesFocus } from './Feedback'
 import type { Request } from './client'

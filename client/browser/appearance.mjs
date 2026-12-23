@@ -147,7 +147,8 @@ async function check(page, origin, width, colorScheme) {
     await text('Expressive').waitFor()
     await fit('groups')
     const minis = panel.getByTestId('theme-miniature')
-    assert.equal(await minis.count(), 3)
+    await button('Front Office').waitFor()
+    assert.equal(await minis.count(), 4)
     assert.ok(await minis.evaluateAll(items => items.every(item => item.getAttribute('aria-hidden') === 'true' &&
         !item.querySelector('[tabindex="0"]') && !item.getAnimations({ subtree: true }).length)))
     const colors = () => minis.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))

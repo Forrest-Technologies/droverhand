@@ -16,6 +16,7 @@
 
 // WinRT Header Files
 #include <winrt/base.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 #include <CppWinRTIncludes.h>
 #include <winrt/Microsoft.ReactNative.Composition.h>

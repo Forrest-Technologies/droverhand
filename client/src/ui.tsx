@@ -14,69 +14,83 @@ import {
 } from 'react-native'
 import { Pressable } from './Pressable'
 import { TextField } from './TextField'
+import markSource from '../assets/mark.json'
+import { officeLooks } from './character'
 import CharacterArt from './CharacterArt'
 import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'
 import glyphs from '../assets/icons.json'
 import artwork from '../assets/characters.json'
-import { cardLayout, useTheme } from './theme'
+import { cardLayout, layout, useTheme } from './theme'
 import type { Bot, Request } from './client'
 
+export function BrandMark({ size = layout.mark }: { size?: number }) {
+    const { light } = useTheme()
+    // Inline the compact and large brandkit PNGs so every host can load them offline.
+    const source = size > layout.mark ? markSource.app : light ? markSource.light : markSource.dark
+    return <Image accessible={false} source={source} style={{ width: size, height: size }} />
+}
+
 export const s = StyleSheet.create({
-    fill: { flex: 1 },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    group: { gap: 10 },
+    fill: { flex: 1, minWidth: 0 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: layout.gap },
+    group: { gap: layout.gap },
+    listAction: { alignSelf: 'flex-start' },
     center: { justifyContent: 'center', alignItems: 'center' },
-    inset: { padding: 18, gap: 14 },
-    page: { width: '100%', maxWidth: 790, alignSelf: 'center', padding: 18, gap: 14 },
+    workspace: { width: '100%', maxWidth: layout.workspace, alignSelf: 'center' },
+    columns: { flexDirection: 'row', flexWrap: 'wrap', gap: layout.section },
+    column: { flexBasis: layout.split / 2, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: layout.inset },
+    inset: { padding: layout.space, gap: layout.inset },
+    entry: { maxWidth: layout.entry, flexGrow: 1, justifyContent: 'center' },
+    page: { width: '100%', maxWidth: layout.page, alignSelf: 'center', padding: layout.space, gap: layout.inset },
     bar: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingHorizontal: layout.inset,
+        paddingVertical: layout.small,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        minHeight: 62,
+        minHeight: layout.header,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: layout.gap,
     },
     dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', borderWidth: StyleSheet.hairlineWidth },
-    panel: { padding: 16, gap: 8, borderRadius: 18 },
+    panel: { padding: layout.space, gap: layout.gap, borderRadius: layout.card },
     button: {
-        minHeight: 48,
-        minWidth: 48,
+        minHeight: layout.target,
+        minWidth: layout.target,
         justifyContent: 'center',
         alignItems: 'center',
-        paddingHorizontal: 12,
-        borderRadius: 14,
+        paddingHorizontal: layout.inset,
+        borderRadius: layout.control,
     },
     input: {
         minWidth: 0,
-        minHeight: 49,
-        fontSize: 17,
+        minHeight: layout.target,
+        fontSize: layout.chat,
         borderWidth: 1,
         paddingHorizontal: 14,
-        paddingVertical: 11,
-        borderRadius: 14,
+        paddingVertical: layout.gap,
+        borderRadius: layout.control,
     },
     item: {
         minHeight: 60,
         padding: 10,
         gap: 12,
-        borderRadius: 14,
+        borderRadius: layout.control,
         flexDirection: 'row',
         alignItems: 'center',
     },
     rail: {
-        width: 282,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        gap: 6,
+        width: layout.tabletRail,
+        paddingHorizontal: layout.inset,
+        paddingVertical: layout.gap,
+        gap: layout.small,
         borderRightWidth: StyleSheet.hairlineWidth,
     },
-    title: { fontSize: 26, fontWeight: '700', letterSpacing: -0.6 },
-    chatName: { fontSize: 19, fontWeight: '700', letterSpacing: -0.4 },
-    name: { fontWeight: '600', fontSize: 17 },
-    body: { fontSize: 16, lineHeight: 23 },
-    sub: { fontSize: 14, lineHeight: 20 },
+    title: { fontSize: layout.title, fontWeight: '600', letterSpacing: -0.4 },
+    chatName: { fontSize: layout.heading, fontWeight: '600', letterSpacing: -0.4 },
+    name: { fontWeight: '500', fontSize: layout.body, lineHeight: 21 },
+    body: { fontSize: layout.body, lineHeight: 22 },
+    sub: { fontSize: layout.caption, lineHeight: 19 },
     mono: { fontFamily: Platform.select({ ios: 'Menlo', windows: 'Consolas', default: 'monospace' }), fontSize: 14, lineHeight: 20 },
     muted: { opacity: 0.54 },
 })
@@ -135,7 +149,7 @@ export function Icon({
 }) {
     const disabled = React.useContext(Disabled)
     const c = useTheme()
-    size ??= c.desktop?.icon ?? 23
+    size ??= c.desktop?.icon ?? layout.icon
     const tint = disabled ? c.sub : color
     return (
         <Image
@@ -157,6 +171,7 @@ export function Button({
     expanded,
     disabled,
     primary,
+    monochrome,
     destructive,
     mark,
     label,
@@ -172,6 +187,7 @@ export function Button({
     expanded?: boolean
     disabled?: boolean
     primary?: boolean
+    monochrome?: boolean
     destructive?: boolean
     mark?: keyof typeof glyphs
     label?: string
@@ -180,7 +196,7 @@ export function Button({
 }) {
     const c = useTheme()
     const ink = disabled ? c.sub : destructive ? (primary ? c.base : c.error)
-        : primary ? c.on : active ? c.live : c.ink
+        : primary ? monochrome ? c.base : c.on : active ? c.ink : icon ? c.sub : c.ink
     return (
         <Pressable
             ref={ref}
@@ -192,10 +208,15 @@ export function Button({
                 : { accessibilityState: { disabled, selected: active, expanded } })}
             onLongPress={hold}
             onPress={press}
-            style={({ pressed }) => [
+            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
                 s.button,
                 c.desktop && { minHeight: c.desktop.target, minWidth: c.desktop.target },
-                { backgroundColor: primary && !disabled ? (destructive ? c.error : c.intent) : pressed || active || primary ? c.over : 'transparent' },
+                {
+                    backgroundColor: primary && !disabled ? (destructive ? c.error : monochrome ? c.ink : c.intent)
+                        : pressed || active || primary ? c.over : hovered && !disabled ? c.card : 'transparent',
+                    maxWidth: '100%',
+                    outlineColor: c.sub,
+                },
                 style,
                 pressed && { transform: [{ scale: cardLayout.pressedScale }] },
             ]}
@@ -211,8 +232,8 @@ export function Button({
                                 flexShrink: 1,
                                 textAlign: 'center',
                                 color: ink,
-                                fontSize: icon ? c.desktop?.icon ?? 23 : c.desktop?.text.body.fontSize ?? 16,
-                                fontWeight: '600',
+                                fontSize: icon ? c.desktop?.icon ?? layout.icon : c.desktop?.text.body.fontSize ?? layout.label,
+                                fontWeight: '500',
                             }}
                         >
                             {icon ?? label ?? title}
@@ -227,6 +248,7 @@ export function Input({
     ...props
 }: TextInputProps & { label: string; ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
     const c = useTheme()
+    const [focused, focus] = React.useState(false)
     return (
         <TextField
             accessibilityLabel={label}
@@ -234,9 +256,11 @@ export function Input({
             placeholderTextColor={c.sub}
             keyboardAppearance={c.light ? 'light' : 'dark'}
             {...props}
+            onFocus={event => { focus(true); props.onFocus?.(event) }}
+            onBlur={event => { focus(false); props.onBlur?.(event) }}
             style={[
                 s.input,
-                { backgroundColor: c.card, borderColor: c.edge, color: c.ink },
+                { backgroundColor: c.card, borderColor: focused ? c.sub : c.edge, color: c.ink, outlineColor: c.sub },
                 props.style,
             ]}
         />
@@ -310,6 +334,7 @@ export function Face({
     }, [working, shift, useSheet, cycle, fade])
     const choices = React.useContext(Characters)
     const key = index ?? choices.get(bot?.id ?? '') ?? characterIndex(bot?.id)
+    const automatic = officeLooks[key] ?? officeLooks[0]
     const fallback =
         photo && photo.id === bot?.fileId ? (
             <Image
@@ -333,10 +358,12 @@ export function Face({
             </Text>
         ) : bot?.character ? (
             <CharacterArt look={bot.character} size={size} full={full} pose={state} />
+        ) : c.quiet ? (
+            <CharacterArt decorative look={automatic} size={size} full={full} pose={state} />
         ) : (
             <Image
                 accessible={false}
-                source={{ uri: artwork[key][full ? 'Full' : state] }}
+                source={{ uri: artwork[key % artwork.length][full ? 'Full' : state] }}
                 style={{ width: size, height: full ? size * 1.22 : size * 0.84 }}
                 resizeMode="contain"
             />
@@ -405,7 +432,7 @@ export function Row({
             {face}
             {icon &&
                 (symbols[icon] ? (
-                    <Icon name={symbols[icon]} color={c.live} />
+                    <Icon name={symbols[icon]} color={c.sub} />
                 ) : (
                     <Text style={{ width: 28, textAlign: 'center', color: c.live, fontSize: 22 }}>
                         {icon}
@@ -421,6 +448,7 @@ export function Row({
                     </T>
                 )}
             </View>
+            {press && !tag && !active && <Icon name="Next" color={c.sub} size={layout.smallIcon} />}
             {tag && (
                 <T kind="sub" color={c.live}>
                     {tag}
@@ -496,7 +524,7 @@ export function SettingSwitch(props: React.ComponentProps<typeof Switch>) {
         )
     }
     return (
-        <View style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ minWidth: layout.target, minHeight: layout.target, alignItems: 'center', justifyContent: 'center' }}>
             <Switch
                 {...props}
                 hitSlop={{ top: 9, bottom: 9, left: 0, right: 0 }}

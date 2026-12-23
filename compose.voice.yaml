@@ -23,6 +23,10 @@ services:
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    environment:
+      # The phonemizer loads a temporary shared library. Docker mounts /tmp with noexec.
+      TMPDIR: /home/appuser
+      TEMP_FILE_DIR: /tmp/audio
     mem_limit: ${DROVER_SPEECH_MEMORY:-2g}
     memswap_limit: ${DROVER_SPEECH_MEMORY:-2g}
     pids_limit: 512
