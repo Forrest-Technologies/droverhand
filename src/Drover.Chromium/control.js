@@ -44,6 +44,7 @@ const AllowedButtons = new Set(["left", "middle", "right"]);
 const SensitiveLabel = /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i;
 const SensitiveFill = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i;
 const HoldsText = new Set(["input", "textarea", "iframe", "frame", "object", "embed"]);
+const TextRoles = new Set(["textbox", "searchbox"]);
 const EditableRoles = new Set(["combobox", "searchbox", "spinbutton", "textbox"]);
 const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }],
@@ -1442,7 +1443,8 @@ async function showsSecret(tabId) {
         const { shadowRootType: kinds, nodeName: names, attributes, backendNodeId: ids } = top.nodes;
         const inside = kinds.index.filter((node, at) => strings[kinds.value[at]] !== "user-agent"
             && (HoldsText.has(strings[names[node]].toLowerCase())
-                || attributes[node].some(text => ["contenteditable", "role"].includes(strings[text]))));
+                || attributes[node].some((text, at, all) => at % 2 === 0 && (strings[text] === "contenteditable"
+                    || strings[text] === "role" && TextRoles.has(strings[all[at + 1]])))));
         const found = await Promise.all(inside.map(node =>
             command(tabId, "DOM.resolveNode", { backendNodeId: ids[node], executionContextId: contextId, objectGroup })));
         const { result } = await command(tabId, "Runtime.callFunctionOn", {

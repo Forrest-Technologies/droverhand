@@ -52,9 +52,10 @@ export async function mobileAction(tab, request, owner, signal) {
     const stop = () => void releaseMobile(tab.id);
     signal?.addEventListener("abort", stop, { once: true });
     const privateEntry = action === "handoff";
+    let closedBefore = true;
     try {
         if (privateEntry) {
-            await inject(tab.id, pageConsole, [origin, "pause"], "MAIN");
+            closedBefore = (await inject(tab.id, pageConsole, [origin, "pause"], "MAIN")).closedBefore;
         }
         signal?.throwIfAborted();
         let result = await inject(tab.id, webPage, [origin, owner.bot, input]);
@@ -77,7 +78,9 @@ export async function mobileAction(tab, request, owner, signal) {
         return { ...result, tab: tab.id };
     } catch (error) {
         if (privateEntry) {
-            await inject(tab.id, pageConsole, [origin, error.unasked ? "resume" : "stop"], "MAIN").catch(() => undefined);
+            // An entry nobody was asked for opens again only what it closed itself.
+            const reopen = error.unasked && !closedBefore && !signal?.aborted;
+            await inject(tab.id, pageConsole, [origin, reopen ? "resume" : "stop"], "MAIN").catch(() => undefined);
         }
         throw error;
     } finally {
@@ -124,9 +127,10 @@ function pageConsole(origin, action) {
         window[key] = { entries, paused: false, remove() { restore.forEach(fn => fn()); delete window[key]; } };
     }
     if (action === "pause") {
+        const closedBefore = window[key].paused;
         window[key].entries.length = 0;
         window[key].paused = true;
-        return { done: true };
+        return { done: true, closedBefore };
     }
     if (action === "resume") {
         window[key].entries.length = 0;

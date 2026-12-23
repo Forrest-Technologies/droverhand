@@ -229,6 +229,10 @@ try {
     await run({ action: "read" });
     await page.locator('[type="password"]').pressSequentially("still-typing");
     assert.deepEqual((await run({ action: "console" })).entries, []);
+    // Asking for another field that is not there does not open it.
+    await assert.rejects(run({ action: "handoff", find: "No such field" }), /No matching sensitive field/u);
+    await page.locator('[type="password"]').pressSequentially("-on");
+    assert.deepEqual((await run({ action: "console" })).entries, []);
     const again = run({ action: "handoff", find: "Protected value" });
     await page.waitForFunction(() => document.activeElement?.type === "password");
     await page.locator("#drover-browser-control").waitFor({ state: "attached" });

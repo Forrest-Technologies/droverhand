@@ -880,8 +880,8 @@ test("a picture nobody asked for never shows a filled protected field", async ()
 
     // A script cannot open a closed root, so what may hold text in one is handed to the check.
     const rooted = await openingPage("rooted", "https://example.test/", {
-        stays: true, nodes, strings: ["open", "closed", "user-agent", "INPUT", "#text", "DIV", "IFRAME", "role", "class"],
-        shadow: [[0, 3, 30], [1, 6, 31], [1, 4, 32], [1, 5, 33, 7, 8], [1, 5, 34, 8, 8], [2, 3, 35]],
+        stays: true, nodes, strings: ["open", "closed", "user-agent", "INPUT", "#text", "DIV", "IFRAME", "role", "class", "textbox", "button"],
+        shadow: [[0, 3, 30], [1, 6, 31], [1, 4, 32], [1, 5, 33, 8, 10, 7, 9], [1, 5, 34, 8, 7], [2, 3, 35], [1, 5, 36, 7, 10]],
     });
     assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
     const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
