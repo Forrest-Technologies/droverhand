@@ -119,11 +119,15 @@ async def test_facts_are_looked_up_with_what_the_person_last_said(
             2,
             {"type": "bot_mention", "bot_id": str(c.bot), "bot_name": "Painter"},
             {"type": "text", "text": "What should I bake?"},
+            # A skill is named as the person named it. Its steps are not theirs to be remembered by.
+            {"type": "skill_reference", "name": "baking", "document": "Sift the flour."},
         )
         # A picture on its own says nothing to look up, so the words before it are used.
         await _say(database, c, 3, {"type": "image", "file_id": str(uuid4()), "name": "pie.png"})
         await _facts(feed, c)
-        assert provider.requests[-1][1]["search_query"] == "@Painter\nWhat should I bake?"
+        assert provider.requests[-1][1]["search_query"] == (
+            "@Painter\nWhat should I bake?\n@baking"
+        )
     assert spoken('[{"type":"text","text":null},{"type":"tool_call"}]') == ""
 
 

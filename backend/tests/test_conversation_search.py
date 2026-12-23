@@ -105,3 +105,41 @@ async def test_searching_tool_results_survives_one_without_text(
     # A result came from outside, so a run that reads one is treated as having read it.
     assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", c.run)
     assert (await _search(app_pool, c, source, query="rain"))["results"] == []
+
+
+async def test_a_bot_reads_and_finds_the_names_a_person_mentioned(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    c, _, source, _ = await _seed(database)
+    await database.execute("UPDATE messages SET position=100 WHERE id=$1", source)
+    skill = {
+        "type": "skill_reference",
+        "skill_id": str(uuid4()),
+        "name": "weekly-report",
+        "document": "Add up the invoices.",
+    }
+    painter = {"type": "bot_mention", "bot_id": str(c.bot), "bot_name": "Painter"}
+    await _keep(database, c, 1, "user", _text("Use"), skill, _text("for March"))
+    await _keep(database, c, 2, "user", painter)
+    await _keep(database, c, 3, "user", skill)
+
+    async def found(query: str) -> list[int]:
+        return [
+            hit["position"] for hit in (await _search(app_pool, c, source, query=query))["results"]
+        ]
+
+    assert await found("@weekly-report") == [3, 1]
+    assert await found("weekly-report march") == [1]
+    assert await found("painter") == [2]
+    # A skill's steps are not words the person said.
+    assert await found("invoices") == []
+
+    request = ToolCallRequest(str(c.run), "call", str(uuid4()), "conversation_read", {}, True)
+    async with c.begin(app_pool) as work:
+        outcome = await conversations.conversation(work, c, request, source)
+    messages = cast("dict[str, Any]", outcome.result)["messages"]
+    assert {m["position"]: m["text"] for m in messages if m["position"] < 4} == {
+        1: "Use\n@weekly-report\nfor March",
+        2: "@Painter",
+        3: "@weekly-report",
+    }

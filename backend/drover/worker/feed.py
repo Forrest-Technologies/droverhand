@@ -70,12 +70,17 @@ class Facts:
 
 
 def spoken(parts: str) -> str:
-    """The words a message says, a bot mention as a person would say it (MemoryFeed.SpokenText)."""
-    said = [
-        p.get("text") if p.get("type") == "text" else f"@{p.get('bot_name')}"
-        for p in json.loads(parts)
-        if isinstance(p, dict) and p.get("type") in {"text", "bot_mention"}
-    ]
+    """The words a message says, with each bot and skill it names as a person would say it."""
+    said: list[object] = []
+    for part in json.loads(parts):
+        kind = part.get("type") if isinstance(part, dict) else None
+        if kind == "text":
+            said.append(part.get("text"))
+        elif kind == "bot_mention":
+            said.append(f"@{part.get('bot_name')}")
+        elif kind == "skill_reference":
+            # Never its steps, which the person did not say.
+            said.append(f"@{part.get('name')}")
     return "\n".join(text for text in said if isinstance(text, str) and text).strip()
 
 

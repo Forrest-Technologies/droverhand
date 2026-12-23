@@ -37,12 +37,16 @@ said AS NOT MATERIALIZED (
                CASE
                    WHEN m.parts->0->>'type' = 'text' THEN m.parts->0->>'text'
                    WHEN $3 AND m.parts->0->>'type' = 'tool_result' THEN m.parts->0->>'result'
+                   WHEN m.parts->0->>'type' = 'bot_mention' THEN '@' || (m.parts->0->>'bot_name')
+                   WHEN m.parts->0->>'type' = 'skill_reference' THEN '@' || (m.parts->0->>'name')
                END
            ELSE (
                SELECT string_agg(
                    CASE
                        WHEN part->>'type' = 'text' THEN part->>'text'
                        WHEN $3 AND part->>'type' = 'tool_result' THEN part->>'result'
+                       WHEN part->>'type' = 'bot_mention' THEN '@' || (part->>'bot_name')
+                       WHEN part->>'type' = 'skill_reference' THEN '@' || (part->>'name')
                    END,
                    E'\n' ORDER BY part_index)
                FROM jsonb_array_elements(m.parts) WITH ORDINALITY AS item(part, part_index))
@@ -100,6 +104,11 @@ def _render(
         kind = part.get("type")
         if kind == "text":
             text.append(part["text"])
+        elif kind == "bot_mention":
+            text.append(f"@{part.get('bot_name')}")
+        elif kind == "skill_reference":
+            # Only the name: its steps are read with skill_load.
+            text.append(f"@{part.get('name')}")
         elif kind == "tool_call":
             text.append(
                 "[called "
