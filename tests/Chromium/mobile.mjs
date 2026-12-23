@@ -191,6 +191,9 @@ try {
     await page.touchscreen.tap(235, 29);
     assert.equal((await handoff).userEntered, true);
     assert.equal(JSON.stringify(await run({ action: "console" })).includes("person-only-secret"), false);
+    await assert.rejects(run({ action: "handoff", find: "No such field" }), /No matching sensitive field/u);
+    await page.evaluate(() => console.log("nobody was asked"));
+    assert.match(JSON.stringify(await run({ action: "console" })), /nobody was asked/u);
     await page.evaluate(() => {
         const region = document.createElement("section");
         region.append("x".repeat(9_000));
@@ -221,8 +224,18 @@ try {
         && document.activeElement?.type === "password");
     await page.touchscreen.tap(330, 29);
     await stopped;
-    assert.equal(await page.evaluate(() => window[Symbol.for("droverhand.console")] === undefined), true);
     await page.locator("#drover-browser-control").waitFor({ state: "detached" });
+    // Without Continue the person may still be typing.
+    await run({ action: "read" });
+    await page.locator('[type="password"]').pressSequentially("still-typing");
+    assert.deepEqual((await run({ action: "console" })).entries, []);
+    const again = run({ action: "handoff", find: "Protected value" });
+    await page.waitForFunction(() => document.activeElement?.type === "password");
+    await page.locator("#drover-browser-control").waitFor({ state: "attached" });
+    await page.touchscreen.tap(235, 29);
+    assert.equal((await again).userEntered, true);
+    await page.evaluate(() => console.log("open again"));
+    assert.deepEqual((await run({ action: "console" })).entries.map(entry => entry.text), ["open again"]);
     await page.evaluate(() => {
         document.body.replaceChildren();
         setTimeout(() => { document.body.innerHTML = "<button>Late content</button>"; }, 250);

@@ -7,7 +7,9 @@ export function supportsDebugger() {
 async function inject(tabId, func, args, world = "ISOLATED") {
     const [frame] = await chrome.scripting.executeScript({ target: { tabId }, world, func, args });
     if (!frame || frame.frameId !== 0 || !frame.result || frame.result.error) {
-        throw new Error(frame?.result?.error || "This browser could not access the shared page. Check site access.");
+        const error = new Error(frame?.result?.error || "This browser could not access the shared page. Check site access.");
+        error.unasked = frame?.result?.unasked === true;
+        throw error;
     }
     return frame.result;
 }
@@ -75,7 +77,7 @@ export async function mobileAction(tab, request, owner, signal) {
         return { ...result, tab: tab.id };
     } catch (error) {
         if (privateEntry) {
-            await inject(tab.id, pageConsole, ["", "stop"], "MAIN").catch(() => undefined);
+            await inject(tab.id, pageConsole, [origin, error.unasked ? "resume" : "stop"], "MAIN").catch(() => undefined);
         }
         throw error;
     } finally {
@@ -94,12 +96,15 @@ export async function releaseMobile(tabId) {
 function pageConsole(origin, action) {
     const key = Symbol.for("droverhand.console");
     if (action === "stop") {
+        const paused = window[key]?.paused === true;
         window[key]?.remove?.();
+        // After a private entry without Continue the person may still be typing, so this page stays closed.
+        if (paused) window[key] = { entries: [], paused };
         return { done: true };
     }
     if (location.origin !== origin) return { error: "The page changed. Read it again." };
     if (action === "resume" && !window[key]) return { done: true };
-    if (!window[key]) {
+    if (!window[key] || action === "resume" && !window[key].remove) {
         const entries = [];
         const restore = [];
         for (const level of ["error", "warn", "info", "debug", "log"]) {
@@ -368,11 +373,13 @@ async function webPage(origin, bot, input) {
         const candidates = composedElements(document.body).filter(item => item.matches("input,textarea") && visible(item) && sensitive(item));
         const field = candidates.find(item => [item.getAttribute("aria-label"), item.labels?.[0]?.innerText,
             item.placeholder, item.name, item.id].join(" ").toLowerCase().includes(find));
-        if (!find || !field) return fail("No matching sensitive field is visible. Give part of its label in find.");
+        // The person has not been asked for anything yet.
+        const unasked = error => ({ error, unasked: true });
+        if (!find || !field) return unasked("No matching sensitive field is visible. Give part of its label in find.");
         field.scrollIntoView({ block: "center", inline: "nearest" });
         field.focus();
         if (field.getRootNode().activeElement !== field || !field.isConnected || location.origin !== origin) {
-            return fail("The sensitive field could not be focused.");
+            return unasked("The sensitive field could not be focused.");
         }
         const box = field.getBoundingClientRect();
         state.cursor.style.display = "block";

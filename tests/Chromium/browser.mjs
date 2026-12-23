@@ -206,7 +206,7 @@ try {
     const canvas = { tab: planned.tab, x: 200, y: 200, read: true, picture: true };
     for (const [kind, shown] of [["plain", true], ["label", false], ["labelledby", false], ["shadow", false],
         ["frame", false], ["foreign", false], ["object", false], ["closed", false], ["covered", false], ["modal", false],
-        ["behind", false], ["inert", false], ["clear", true], ["tiny", true]]) {
+        ["behind", false], ["nested", false], ["component", false], ["inert", false], ["raised", false], ["clear", true], ["tiny", true], ["deep", true], ["words", true]]) {
         await fixture.run(browserJob("navigate", { tab: planned.tab, url: `${site.origin}/fields?kind=${kind}` }));
         const point = await fixture.run(browserJob("click", canvas));
         assert.equal(point.result.done, true, kind);
@@ -385,16 +385,35 @@ try {
     const replayed = await fixture.run(browserJob("console", { tab: tabId }));
     assert.doesNotMatch(JSON.stringify(replayed.result), /kept-between-us/u);
 
+    progress("keeping the console closed after a private entry without Continue, until another page is there");
+    const pauseAndResume = async (between = async () => {}) => {
+        assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
+        await between();
+        assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
+        await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+    };
+    const written = async () => JSON.stringify((await fixture.run(browserJob("console", { tab: tabId }))).result);
+    const unfinished = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" })).catch(error => error);
+    await controlPoint("Continue browser control after sensitive input");
+    await controlledPage.keyboard.type("not-yet-");
+    await pauseAndResume(() => unfinished);
+    await fixture.run(browserJob("read", { tab: tabId }));
+    await controlledPage.getByLabel("Password").pressSequentially("done");
+    assert.doesNotMatch(await written(), /typed/u);
+    await pauseAndResume(() => controlledPage.reload());
+    await fixture.run(browserJob("read", { tab: tabId }));
+    await controlledPage.evaluate(() => console.log("the page after it"));
+    assert.match(await written(), /the page after it/u);
+
     progress("taking the mark off a page that showed a dialog when the person paused");
     let dialog;
     const noticed = new Promise(resolve => controlledPage.once("dialog", value => { dialog = value; resolve(); }));
     await controlledPage.evaluate(() => { setTimeout(() => alert("Sample notice"), 0); });
     await noticed;
-    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "pause" }))).ok, true);
-    await dialog.accept();
-    await controlledPage.waitForFunction(() => !document.getElementById("drover-browser-control"), null, { timeout: 3500 });
-    assert.equal((await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }))).ok, true);
-    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+    await pauseAndResume(async () => {
+        await dialog.accept();
+        await controlledPage.waitForFunction(() => !document.getElementById("drover-browser-control"), null, { timeout: 3500 });
+    });
 
     progress("showing a tooltip that comes late after pointing at something out of view");
     const pointed = (await fixture.run(browserJob("open", { url: `${site.origin}/pointing`, read: true }))).result;
@@ -865,9 +884,22 @@ function testSite() {
                     field.modal = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>
                         <dialog><p>Order form</p>${field.closed}</dialog><script>document.querySelector("dialog").showModal();</script>`;
                     field.behind = `${fields.shadow}<dialog><p>Order form</p></dialog><script>document.querySelector("dialog").showModal();</script>`;
+                    // An open root in a closed one, and one of a component that only shows words.
+                    const nested = inside => `<div id="host"></div><script>{ const outer = document.querySelector("#host")
+                        .attachShadow({ mode: "closed" }); outer.innerHTML = "<b></b><div></div>"; outer.querySelector("div")
+                        .attachShadow({ mode: "open" }).innerHTML = '${inside}'; }</script>`;
+                    field.nested = nested(fields.label);
+                    field.words = nested("<p>Nothing to fill in</p>");
+                    field.component = `<div id="host"></div><script>document.querySelector("#host").attachShadow({ mode: "open" })
+                        .innerHTML = '${fields.label}';</script>`;
                     field.inert = `<div aria-hidden="true">${field.closed}</div>`;
+                    // A dialog is drawn apart from what it is in, so it shows here.
+                    field.raised = `<div style="opacity: 0"><dialog><p>Order form</p>${fields.frame}</dialog></div>
+                        <script>document.querySelector("dialog").showModal();</script>`;
+                    // The browser cannot send a page as deep as this as a tree.
+                    field.deep = `${"<div>".repeat(300)}${fields.plain}${"</div>".repeat(300)}`;
                     // Frames that show nothing keep nothing back.
-                    field.clear = `<div style="opacity: 0"><iframe srcdoc="Nothing"></iframe></div>`;
+                    field.clear = `<iframe style="opacity: 0" srcdoc="Nothing"></iframe>`;
                     field.tiny = `<iframe style="width: 1px; height: 1px" srcdoc="Nothing"></iframe>`;
                     field.covered = `<iframe hidden srcdoc="Nothing"></iframe>${field.closed}`;
                     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(

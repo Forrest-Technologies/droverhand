@@ -6,6 +6,7 @@ function fakeChrome(options = {}) {
     const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1, windowId: 1 }]]);
     const calls = [];
     let nextGroupId = 7;
+    let loaderId = "document-1";
     let localStored = {};
     let sessionStored = {};
     return {
@@ -96,14 +97,21 @@ function fakeChrome(options = {}) {
                     return { result: { value: options.secret === true } };
                 }
                 if (method === "Runtime.callFunctionOn") return { result: { value: true } };
-                if (method === "Runtime.evaluate" && parameters.expression === "document") return { result: { objectId: "document" } };
-                if (method === "DOM.describeNode" && parameters.objectId === "document") return { node: options.document ?? {} };
+                if (method === "DOMSnapshot.captureSnapshot") {
+                    const inside = options.shadow ?? [];
+                    const shadowRootType = { index: inside.map((_, index) => index), value: inside.map(([kind]) => kind) };
+                    const nodes = {
+                        shadowRootType, nodeName: inside.map(([, name]) => name),
+                        backendNodeId: inside.map(([, , id]) => id), attributes: inside.map(([, , , ...attributes]) => attributes),
+                    };
+                    return { documents: [{ nodes }], strings: options.strings ?? [] };
+                }
                 if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
                 if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
                 if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
                 if (method === "Accessibility.getPartialAXTree") return { nodes: [{ role: { value: "textbox" } }] };
                 if (method === "DOM.describeNode" && parameters.backendNodeId === 22) return { node: { attributes: ["type", "password"] } };
-                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId } } };
                 if (method === "Page.createIsolatedWorld") return { executionContextId: 99 };
                 if (method === "Runtime.evaluate" && parameters.expression?.startsWith("globalThis.__droverHandoff(")) {
                     return { result: { value: true } };
@@ -134,6 +142,7 @@ function fakeChrome(options = {}) {
             const args = [{ type: "string", value: text }];
             for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args, timestamp });
         },
+        replacePage() { loaderId = "document-2"; },
         emitNavigated(tabId, url) {
             for (const listener of listeners.event) listener({ tabId }, "Page.frameNavigated", { frame: { id: "frame-1", url } });
         },
@@ -684,10 +693,45 @@ test("a private entry that ended without Continue keeps the console closed until
         await driver.release();
         log("and typing");
         assert.deepEqual(await seen(driver), []);
+        // The add-on is reloaded while the person types.
+        browser.reloadExtension();
+        const second = await load();
+        await second.share(1, identity.origin);
+        await later();
+        log("and on");
+        assert.deepEqual(await seen(second), []);
         browser.emitNavigated(1, "https://example.test/next");
         await later();
         log("next page");
-        assert.deepEqual(await seen(driver), ["next page"]);
+        assert.deepEqual(await seen(second), ["next page"]);
+
+        await assert.rejects(enter(second), /handoff was stopped/u);
+        await second.release();
+        // No one tells of a page that is replaced while access is paused.
+        browser.replacePage();
+        await second.execute({ ...identity, action: "read", tab: 1 });
+        await later();
+        log("page of its own");
+        assert.deepEqual(await seen(second), ["page of its own"]);
+        await second.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a private entry the person was never asked for leaves the console open", async () => {
+    try {
+        const { browser, load, log, enter, seen } = await privatePage("unasked");
+        const driver = await load();
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "DOM.focus") throw new Error("Element is not focusable");
+            return await send(...args);
+        };
+        await assert.rejects(enter(driver), /not focusable/u);
+        log("still here");
+        assert.deepEqual(await seen(driver), ["still here"]);
         await driver.release();
     } finally {
         globalThis.chrome = chrome;
@@ -834,14 +878,16 @@ test("a picture nobody asked for never shows a filled protected field", async ()
     assert.equal("picture" in result || "picture" in result.page, false);
     await page.close();
 
-    // A script cannot open a closed root, so each one is handed to the check.
-    const closed = { shadowRootType: "closed", backendNodeId: 31 };
-    const document = { children: [{ shadowRoots: [{ shadowRootType: "open", children: [{ shadowRoots: [closed] }] }] }] };
-    const rooted = await openingPage("rooted", "https://example.test/", { stays: true, nodes, document });
+    // A script cannot open a closed root, so what may hold text in one is handed to the check.
+    const rooted = await openingPage("rooted", "https://example.test/", {
+        stays: true, nodes, strings: ["open", "closed", "user-agent", "INPUT", "#text", "DIV", "IFRAME", "role", "class"],
+        shadow: [[0, 3, 30], [1, 6, 31], [1, 4, 32], [1, 5, 33, 7, 8], [1, 5, 34, 8, 8], [2, 3, 35]],
+    });
     assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
     const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
-    assert.deepEqual(check[2].arguments.slice(2), [{ objectId: "field" }]);
-    assert(rooted.chrome.calls.some(call => call[0] === "DOM.resolveNode" && call[2].backendNodeId === 31));
+    assert.deepEqual(check[2].arguments.slice(2), Array(3).fill({ objectId: "field" }));
+    const handed = rooted.chrome.calls.filter(call => call[0] === "DOM.resolveNode" && call[2].objectGroup?.startsWith("drover-picture-"));
+    assert.deepEqual(handed.map(call => call[2].backendNodeId), [30, 31, 33]);
     await rooted.close();
 
     // The page cannot always tell. What `read` keeps back counts by itself.

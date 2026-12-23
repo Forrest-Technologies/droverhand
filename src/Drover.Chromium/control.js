@@ -43,6 +43,7 @@ const PageActions = new Set(["activate", "type", "key", "click", "doubleClick", 
 const AllowedButtons = new Set(["left", "middle", "right"]);
 const SensitiveLabel = /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i;
 const SensitiveFill = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i;
+const HoldsText = new Set(["input", "textarea", "iframe", "frame", "object", "embed"]);
 const EditableRoles = new Set(["combobox", "searchbox", "spinbutton", "textbox"]);
 const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }],
@@ -71,9 +72,9 @@ const owners = new Map();
 const shared = new Map();
 const attached = new Set();
 const consoleEntries = new Map();
-// Per tab, up to when its console may hold what a person typed in private. The browser repeats old output with its own
-// time when the add-on attaches again and when the person goes back to the page.
-const privateUntil = new Map();
+// Per tab, up to when its console may hold what a person typed in private, and on which page. The browser repeats old
+// output with its own time when the add-on attaches again and when the person goes back to the page.
+const privateMarks = new Map();
 const StillPrivate = Number.MAX_SAFE_INTEGER;
 const controlContexts = new Map();
 // The newest world of the add-on in each tab, also before the page has said that the overlay is in it.
@@ -128,18 +129,18 @@ async function load() {
 // Kept where a reload of the add-on leaves it. The page and its console outlive that.
 async function loadPrivate() {
     const stored = (await chromeApi().storage.local.get(PrivateStateKey))?.[PrivateStateKey] ?? {};
-    for (const [tab, until] of Object.entries(stored)) {
-        if (await chromeApi().tabs.get(Number(tab)).catch(() => null)) privateUntil.set(Number(tab), until);
+    for (const [tab, mark] of Object.entries(stored)) {
+        if (await chromeApi().tabs.get(Number(tab)).catch(() => null)) privateMarks.set(Number(tab), mark);
     }
 }
 
 async function savePrivate() {
-    await chromeApi().storage.local.set({ [PrivateStateKey]: Object.fromEntries(privateUntil) });
+    await chromeApi().storage.local.set({ [PrivateStateKey]: Object.fromEntries(privateMarks) });
 }
 
 // Page times have parts of a millisecond, so what was written in this one counts as before.
 function privateToNow(tabId) {
-    privateUntil.set(tabId, Date.now() + 1);
+    privateMarks.set(tabId, { until: Date.now() + 1 });
 }
 
 async function save() {
@@ -179,7 +180,7 @@ function registerListeners() {
         overlayWorlds.delete(tabId);
         stopTokens.delete(tabId);
         consoleEntries.delete(tabId);
-        if (privateUntil.delete(tabId)) void savePrivate().catch(() => {});
+        if (privateMarks.delete(tabId)) void savePrivate().catch(() => {});
         void save();
     });
     chromeApi().tabs.onUpdated.addListener((tabId, change) => {
@@ -222,7 +223,7 @@ function registerListeners() {
         if (method === "Page.javascriptDialogClosed") dialogs.delete(source.tabId);
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
             consoleEntries.delete(source.tabId);
-            if (privateUntil.get(source.tabId) === StillPrivate) {
+            if (privateMarks.get(source.tabId)?.until === StillPrivate) {
                 privateToNow(source.tabId);
                 void savePrivate().catch(() => {});
             }
@@ -265,7 +266,7 @@ function registerListeners() {
 }
 
 function recordsConsole(tabId, at) {
-    return !privateUntil.has(tabId) || at > privateUntil.get(tabId);
+    return !privateMarks.has(tabId) || at > privateMarks.get(tabId).until;
 }
 
 // Older Chromium builds can report several same-named worlds for the main frame on reload.
@@ -576,11 +577,17 @@ async function attach(tabId, bot) {
     }
 }
 
+// Names the document in the tab. A change of address within it keeps the name.
+async function documentId(tabId) {
+    return (await command(tabId, "Page.getFrameTree")).frameTree.frame.loaderId;
+}
+
 async function prepare(tabId, bot, stopToken) {
     await command(tabId, "Page.enable");
     // The browser repeats what the page has logged so far. After a private entry that may hold what was typed since.
-    if (!privateUntil.has(tabId)) consoleEntries.delete(tabId);
-    else if (privateUntil.get(tabId) !== StillPrivate) privateToNow(tabId);
+    const mark = privateMarks.get(tabId);
+    if (!mark) consoleEntries.delete(tabId);
+    else if (mark.until !== StillPrivate || mark.page !== await documentId(tabId)) privateToNow(tabId);
     await command(tabId, "Runtime.enable");
     await command(tabId, "Log.enable");
     await command(tabId, "Accessibility.enable");
@@ -1423,29 +1430,25 @@ async function pagePicture(tab, owner, page) {
 }
 
 // Asks the document itself, because what `read` goes by leaves out all that is behind a dialog. A script cannot look
-// into a closed shadow root, so the browser hands each one over.
+// into a closed shadow root, so the browser hands over what is in one.
 async function showsSecret(tabId) {
     const contextId = controlContexts.get(tabId);
     if (!contextId) return true;
     const objectGroup = `drover-picture-${crypto.randomUUID()}`;
     try {
-        const { result: page } = await command(tabId, "Runtime.evaluate", { contextId, objectGroup, expression: "document" });
-        const { node } = await command(tabId, "DOM.describeNode", { objectId: page.objectId, depth: -1, pierce: true });
-        const closed = [];
-        const visit = item => {
-            item.children?.forEach(visit);
-            for (const root of item.shadowRoots ?? []) {
-                if (root.shadowRootType === "closed") closed.push(root.backendNodeId);
-                visit(root);
-            }
-        };
-        visit(node);
-        const roots = await Promise.all(closed.map(backendNodeId =>
-            command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId: contextId, objectGroup })));
+        // The snapshot is a flat list. The browser cannot send a deep page as a tree.
+        const { documents: [top], strings } = await command(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] });
+        // Names the kind of shadow root that each node is in.
+        const { shadowRootType: kinds, nodeName: names, attributes, backendNodeId: ids } = top.nodes;
+        const inside = kinds.index.filter((node, at) => strings[kinds.value[at]] !== "user-agent"
+            && (HoldsText.has(strings[names[node]].toLowerCase())
+                || attributes[node].some(text => ["contenteditable", "role"].includes(strings[text]))));
+        const found = await Promise.all(inside.map(node =>
+            command(tabId, "DOM.resolveNode", { backendNodeId: ids[node], executionContextId: contextId, objectGroup })));
         const { result } = await command(tabId, "Runtime.callFunctionOn", {
             executionContextId: contextId, functionDeclaration: String(holdsSecret), returnByValue: true,
             arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source },
-                ...roots.map(({ object }) => ({ objectId: object.objectId }))],
+                ...found.map(({ object }) => ({ objectId: object.objectId }))],
         });
         return result?.value !== false;
     } finally {
@@ -1454,7 +1457,7 @@ async function showsSecret(tabId) {
 }
 
 // Whether the page shows a filled protected field, or a frame that may hold one.
-function holdsSecret(labels, fills, ...closedRoots) {
+function holdsSecret(labels, fills, ...inShadow) {
     const label = new RegExp(labels, "iu");
     const fill = new RegExp(fills, "iu");
     const names = field => [
@@ -1467,19 +1470,18 @@ function holdsSecret(labels, fills, ...closedRoots) {
         && (field.type === "password" || fill.test(field.getAttribute("autocomplete") ?? "")
             || names(field).some(name => label.test(name ?? "")));
     // Smaller than a letter, or out of view, a frame shows nothing. What is inside one is not looked into: it can
-    // keep a field where nothing here finds it.
+    // keep a field where nothing here finds it. Only its own opacity counts: a dialog is drawn apart from what it is in.
     const shows = frame => {
         const box = frame.getBoundingClientRect();
+        const style = getComputedStyle(frame);
         return box.width > 8 && box.height > 8 && box.right > 0 && box.bottom > 0
             && box.left < innerWidth && box.top < innerHeight
-            && frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+            && style.visibility === "visible" && style.opacity !== "0";
     };
-    const holds = root => [...root.querySelectorAll("*")].some(node => {
-        if (node.shadowRoot && holds(node.shadowRoot)) return true;
-        if (node.matches("iframe, frame, object, embed")) return shows(node);
-        return node.matches("input, textarea, [contenteditable], [role=textbox], [role=searchbox]") && secret(node);
-    });
-    return [document, ...closedRoots].some(holds);
+    const frames = "iframe, frame, object, embed";
+    const fields = "input, textarea, [contenteditable], [role=textbox], [role=searchbox]";
+    return [...document.querySelectorAll(`${frames}, ${fields}`), ...inShadow]
+        .some(node => node.matches(frames) ? shows(node) : node.matches(fields) && secret(node));
 }
 
 // A page already at its end never answers a scroll.
@@ -1939,12 +1941,13 @@ async function handoff(tabId, request, owner, generation) {
     if (!Number.isInteger(contextId)) {
         throw new Error("The page control is not ready. Try the handoff again.");
     }
+    const page = await documentId(tabId);
+    await command(tabId, "DOM.focus", { backendNodeId: chosen.backendDOMNodeId });
     // Without Continue the person may still be typing, so this then lasts until another page is there.
-    privateUntil.set(tabId, StillPrivate);
+    privateMarks.set(tabId, { until: StillPrivate, page });
     consoleEntries.delete(tabId);
     // This browser may put the add-on to sleep before the person is done.
     await savePrivate();
-    await command(tabId, "DOM.focus", { backendNodeId: chosen.backendDOMNodeId });
     const result = await command(tabId, "Runtime.evaluate", {
         expression: `globalThis.__droverHandoff(${JSON.stringify(position.x)},${JSON.stringify(position.y)})`,
         contextId,
