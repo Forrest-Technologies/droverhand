@@ -4,12 +4,14 @@
 #include "resource.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wincodec.h>
+#include <wtsapi32.h>
 #include <winrt/base.h>
 
 namespace drover {
@@ -20,10 +22,19 @@ constexpr wchar_t kMutex[] = L"Local\\DroverHandWindowsApp";
 constexpr wchar_t kMarker[] = L"DroverHandMainWindow";
 constexpr wchar_t kSettings[] = L"Software\\Forrest Technologies\\DroverHand";
 constexpr wchar_t kZoom[] = L"WorkspaceZoom";
+constexpr wchar_t kStays[] = L"RunsInBackground";
+constexpr wchar_t kPlace[] = L"WindowPlace";
+constexpr wchar_t kStartup[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kProduct[] = L"DroverHand";
+// Starts the app without its window. The installer removes the entry that holds it.
+constexpr wchar_t kBackground[] = L"--background";
 constexpr char kLinkScheme[] = "com.forresttechnologies.drover.client://";
 constexpr ULONG_PTR kArguments = 0x44485231;
 constexpr UINT kNotice = WM_APP + 1;
+constexpr UINT kFirstShow = WM_APP + 2;
 constexpr UINT kNoticeId = 1;
+constexpr UINT kMenuOpen = 1;
+constexpr UINT kMenuQuit = 2;
 constexpr UINT_PTR kRunTimer = 1;
 constexpr UINT_PTR kSizeTimer = 2;
 constexpr UINT kSizeDelayMs = 50;
@@ -43,6 +54,18 @@ std::vector<std::wstring> Arguments() {
         LocalFree(list);
     }
     return out;
+}
+
+bool InBackground(const std::vector<std::wstring> &arguments) {
+    return std::find(arguments.begin(), arguments.end(), kBackground) != arguments.end();
+}
+
+/** A DWORD from the app's settings, or zero. */
+DWORD ReadSetting(const wchar_t *name) {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    RegGetValueW(HKEY_CURRENT_USER, kSettings, name, RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return value;
 }
 
 BOOL CALLBACK FindOpen(HWND window, LPARAM found) {
@@ -132,11 +155,15 @@ void Host::Attach(HWND window) {
     // Keys go to the content island, so the window procedure never sees them.
     SetWindowsHookExW(WH_GETMESSAGE, OnQueue, nullptr, GetCurrentThreadId());
     DragAcceptFiles(window, TRUE);
-    DWORD step = 0;
-    DWORD size = sizeof(step);
-    if (RegGetValueW(HKEY_CURRENT_USER, kSettings, kZoom, RRF_RT_REG_DWORD, nullptr, &step, &size) == ERROR_SUCCESS) {
-        zoom_ = std::clamp(static_cast<int>(step), kMinZoom, kMaxZoom);
-    }
+    zoom_ = std::clamp(static_cast<int>(ReadSetting(kZoom)), kMinZoom, kMaxZoom);
+    stays_ = ReadSetting(kStays) != 0;
+    hidden_ = stays_ && InBackground(Arguments());
+    reported_ = State();
+    WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+    RestorePlace();
+    ClearNotice();
+    // React Native shows the window when it starts, at its normal size.
+    PostMessageW(window, kFirstShow, 0, 0);
     Receive(Arguments());
 }
 
@@ -174,7 +201,7 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
             rest = end == std::wstring_view::npos ? std::wstring_view{} : rest.substr(end + 1);
         }
         host->Receive(arguments);
-        host->Raise();
+        if (!InBackground(arguments)) host->Raise();
         return TRUE;
     }
     case WM_DROPFILES: {
@@ -186,9 +213,48 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         return 0;
     }
     case kNotice:
+        if (LOWORD(data) == WM_CONTEXTMENU) host->ShowMenu();
+        if (LOWORD(data) == NIN_BALLOONUSERCLICK) {
+            const std::lock_guard lock(host->gate_);
+            if (!host->noticeChat_.empty() && host->events_.notice) host->events_.notice(host->noticeChat_);
+        }
         if (LOWORD(data) == NIN_BALLOONUSERCLICK || LOWORD(data) == NIN_SELECT || LOWORD(data) == NIN_KEYSELECT) host->Raise();
         return 0;
+    case kFirstShow:
+        if (!host->hidden_ && std::exchange(host->maximize_, false)) ShowWindow(window, SW_MAXIMIZE);
+        return 0;
+    case WM_WINDOWPOSCHANGING:
+        if (host->hidden_) {
+            const auto place = reinterpret_cast<WINDOWPOS *>(data);
+            place->flags = (place->flags & ~SWP_SHOWWINDOW) | SWP_NOACTIVATE;
+        }
+        break;
+    case WM_CLOSE:
+        host->SavePlace();
+        if (!host->stays_ || host->quitting_) break;
+        host->Hide();
+        return 0;
+    case WM_ENDSESSION:
+        // An installer or a sign-out ends the app, so a close that follows is final.
+        if (word) {
+            host->SavePlace();
+            host->quitting_ = true;
+        }
+        break;
+    case WM_WTSSESSION_CHANGE:
+        if (word != WTS_SESSION_LOCK && word != WTS_SESSION_UNLOCK) break;
+        host->locked_ = word == WTS_SESSION_LOCK;
+        host->ReportState();
+        break;
+    case WM_SETTINGCHANGE:
+        if (word == SPI_SETCLIENTAREAANIMATION) {
+            const std::lock_guard lock(host->gate_);
+            if (host->events_.motion) host->events_.motion();
+        }
+        break;
     case WM_SIZE:
+        host->minimized_ = word == SIZE_MINIMIZED;
+        host->ReportState();
         // React Native never hears of a new size. Dragging an edge reports many, so they are gathered.
         if (word != SIZE_MINIMIZED && !std::exchange(host->measuring_, true)) SetTimer(window, kSizeTimer, kSizeDelayMs, nullptr);
         break;
@@ -205,7 +271,9 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         return 0;
     case WM_NCDESTROY:
         host->sharing_ = false;
+        host->stays_ = false;
         host->ClearNotice();
+        WTSUnRegisterSessionNotification(window);
         RemovePropW(window, kMarker);
         RemoveWindowSubclass(window, OnMessage, 1);
         break;
@@ -221,7 +289,21 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
         GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {
         message->message = WM_NULL;
     }
+    if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnWheel(*message)) message->message = WM_NULL;
     return CallNextHookEx(nullptr, code, removed, data);
+}
+
+/** Returns true for a turn that only the app may handle. */
+bool Host::OnWheel(MSG &message) {
+    const bool pointer = message.message == WM_POINTERWHEEL || message.message == WM_POINTERHWHEEL;
+    const bool sideways = message.message == WM_MOUSEHWHEEL || message.message == WM_POINTERHWHEEL;
+    if (!pointer && !sideways && message.message != WM_MOUSEWHEEL) return false;
+    // Shift turns the wheel sideways, as in other Windows apps.
+    const bool shifted = !sideways && GetKeyState(VK_SHIFT) < 0;
+    if (shifted) message.message = pointer ? WM_POINTERHWHEEL : WM_MOUSEHWHEEL;
+    const std::lock_guard lock(gate_);
+    if (events_.wheel) events_.wheel(GET_WHEEL_DELTA_WPARAM(message.wParam), sideways || shifted);
+    return wheelHeld_;
 }
 
 bool Host::OnKey(WPARAM key, bool main) {
@@ -324,8 +406,80 @@ std::vector<std::filesystem::path> Host::TakeShared() {
 }
 
 void Host::Raise() {
+    if (std::exchange(hidden_, false)) ShowWindow(window_, std::exchange(maximize_, false) ? SW_MAXIMIZE : SW_SHOW);
     if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
     SetForegroundWindow(window_);
+    ReportState();
+}
+
+void Host::Hide() {
+    ShowWindow(window_, SW_HIDE);
+    hidden_ = true;
+    ReportState();
+}
+
+void Host::ShowMenu() {
+    const HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, kMenuOpen, L"Open DroverHand");
+    AppendMenuW(menu, MF_STRING, kMenuQuit, L"Quit DroverHand");
+    SetMenuDefaultItem(menu, kMenuOpen, FALSE);
+    POINT at{};
+    GetCursorPos(&at);
+    // Without this, the menu stays open when the person clicks elsewhere.
+    SetForegroundWindow(window_);
+    const UINT chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, window_, nullptr);
+    DestroyMenu(menu);
+    if (chosen == kMenuOpen) Raise();
+    if (chosen == kMenuQuit) {
+        quitting_ = true;
+        PostMessageW(window_, WM_CLOSE, 0, 0);
+    }
+}
+
+const char *Host::State() const { return hidden_ ? "background" : minimized_ || locked_ ? "inactive" : "active"; }
+
+void Host::ReportState() {
+    if (std::exchange(reported_, State()) == State()) return;
+    const std::lock_guard lock(gate_);
+    if (events_.state) events_.state();
+}
+
+void Host::RestorePlace() {
+    WINDOWPLACEMENT place{};
+    DWORD size = sizeof(place);
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettings, kPlace, RRF_RT_REG_BINARY, nullptr, &place, &size) != ERROR_SUCCESS ||
+        size != sizeof(place) || place.length != sizeof(place)) {
+        return;
+    }
+    maximize_ = place.showCmd == SW_SHOWMAXIMIZED || (place.showCmd == SW_SHOWMINIMIZED && place.flags & WPF_RESTORETOMAXIMIZED);
+    place.showCmd = SW_HIDE;
+    place.flags = 0;
+    // Windows moves a place that is on no display any more back into view.
+    SetWindowPlacement(window_, &place);
+}
+
+void Host::SavePlace() const {
+    WINDOWPLACEMENT place{sizeof(place)};
+    if (hidden_ || !GetWindowPlacement(window_, &place)) return;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, kPlace, REG_BINARY, &place, sizeof(place));
+}
+
+void Host::SetStays(bool stays) {
+    const DWORD value = stays;
+    LSTATUS saved = RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, kStays, REG_DWORD, &value, sizeof(value));
+    if (saved == ERROR_SUCCESS && stays) {
+        std::wstring program(32768, L'\0');
+        program.resize(GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size())));
+        const std::wstring command = L"\"" + program + L"\" " + kBackground;
+        saved = RegSetKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct, REG_SZ, command.c_str(), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+    } else if (saved == ERROR_SUCCESS) {
+        saved = RegDeleteKeyValueW(HKEY_CURRENT_USER, kStartup, kProduct);
+        if (saved == ERROR_FILE_NOT_FOUND) saved = ERROR_SUCCESS;
+    }
+    if (saved != ERROR_SUCCESS) throw std::runtime_error("Windows could not save this setting.");
+    stays_ = stays;
+    ClearNotice();
 }
 
 void Host::SetLightTheme(bool light) {
@@ -333,11 +487,13 @@ void Host::SetLightTheme(bool light) {
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent) {
+void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat) {
     const HWND front = GetForegroundWindow();
     DWORD process = 0;
     GetWindowThreadProcessId(front, &process);
-    if (urgent ? front != window_ : process != GetCurrentProcessId()) ShowIcon(NIF_INFO, title, body);
+    if (urgent ? front == window_ : process == GetCurrentProcessId()) return;
+    noticeChat_ = std::move(chat);
+    ShowIcon(NIF_INFO, title, body);
 }
 
 void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {
@@ -363,7 +519,7 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
 }
 
 void Host::ClearNotice() {
-    if (sharing_ && IsWindow(window_)) return ShowIcon(0, {}, {});
+    if ((sharing_ || stays_) && IsWindow(window_)) return ShowIcon(0, {}, {});
     if (!std::exchange(notice_, false)) return;
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);

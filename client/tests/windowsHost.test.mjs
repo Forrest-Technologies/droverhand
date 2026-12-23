@@ -1,10 +1,13 @@
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createWindowsFileOperations } from '../src/windowsFiles.ts'
 import { composerKeys } from '../src/composerKeys.windows.ts'
 import { fillStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
+import { announcer, textOf } from '../src/windowsLive.ts'
+import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
+import { screenKeys } from '../src/screenKeys.windows.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
     const calls = []
@@ -91,7 +94,8 @@ test('an open list of skills takes the plain keys in the Windows message field',
 test('each native module the entry point asks for exists in the Windows host', () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
     const wanted = new Set(
-        ['../index.windows.js', '../src/bridge.windows.ts', '../src/deviceSettings.windows.ts', '../src/toolReturn.windows.ts']
+        ['../index.windows.js', '../src/bridge.windows.ts', '../src/deviceSettings.windows.ts', '../src/toolReturn.windows.ts',
+            '../src/confirm.windows.ts', '../src/wheel.windows.ts', '../src/TextField.windows.tsx']
             .flatMap((path) => [...read(path).matchAll(/windowsModule(?:<[\s\S]*?>)?\('(\w+)'\)/g)].map((match) => match[1])),
     )
     const project = read('../windows/app/DroverHand/DroverHand.vcxproj')
@@ -110,4 +114,53 @@ test('each Windows source replaces a shared file with the same extension', () =>
         const other = extension === '.ts' ? '.tsx' : '.ts'
         assert.ok(!existsSync(new URL(stem + other, folder)), name)
     }
+})
+
+test('text that changes in a live region is said once, after it settles', () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+        const said = []
+        const { changed, gone } = announcer((text) => said.push(text))
+        const [first, second, third] = [{}, {}, {}]
+        changed(first, 'Saving')
+        changed(first, ' Saved ')
+        changed(second, 'Saved')
+        changed(third, 'Removed before it was said')
+        gone(third)
+        mock.timers.tick(299)
+        assert.deepEqual(said, [])
+        mock.timers.tick(1)
+        assert.deepEqual(said.splice(0), ['Saved'])
+        for (let words = 1; words <= 40; words++) {
+            changed(first, 'word '.repeat(words))
+            mock.timers.tick(100)
+        }
+        assert.equal(said.length, 1)
+        changed(first, '')
+        mock.timers.tick(5000)
+        assert.equal(said.length, 1)
+    } finally {
+        mock.timers.reset()
+    }
+    assert.equal(textOf(['Zoom ', 120, null, false, { props: { children: [' percent'] } }]), 'Zoom 120 percent')
+})
+
+test('the Windows sandbox keyboard sends keys that type nothing, and only its own chord leaves', () => {
+    const calls = []
+    const keys = screenKeys((key) => calls.push(key), () => calls.push('leave'))
+    const press = (code, held) => keys.onKeyDown({ nativeEvent: { code, key: '?', ...held } })
+    press('KeyC', { ctrlKey: true })
+    press('Tab', { shiftKey: true })
+    press('ArrowUp')
+    assert.deepEqual(calls.map(terminalKey), ['\x03', '\x1b[Z', '\x1b[A'])
+    assert.deepEqual(screenKey(calls[0]), { kind: 'key', keys: ['ctrl', 'c'] })
+    calls.length = 0
+    // Plain letters, AltGr characters and pasting stay with the field.
+    press('KeyC')
+    press('KeyQ', { ctrlKey: true, altKey: true })
+    press('KeyV', { ctrlKey: true })
+    assert.ok(!keys.keyDownEvents.some((key) => key.code === 'KeyV' && key.ctrlKey && !key.shiftKey))
+    assert.deepEqual(calls, [])
+    press('F12', { ctrlKey: true, shiftKey: true })
+    assert.deepEqual(calls, ['leave'])
 })

@@ -1,0 +1,301 @@
+# Checks what a picture cannot show: keys, the mouse, announcements, files, notifications, the
+# window's place, a shared folder and a sandbox screen. Each part reports on its own, so one run
+# names everything that is wrong.
+param(
+    [Parameter(Mandatory)][string]$Stage,
+    [Parameter(Mandatory)][string]$Pictures,
+    [int]$Port = 18081
+)
+$Mode = 'light'
+. (Join-Path $PSScriptRoot 'app.ps1')
+. (Join-Path $PSScriptRoot 'narrator.ps1')
+$settings = 'HKCU:\Software\Forrest Technologies\DroverHand'
+$startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$problems = [Collections.Generic.List[string]]::new()
+
+function Read-Value([string]$Path, [string]$Name) { (Get-ItemProperty $Path -Name $Name -ErrorAction SilentlyContinue).$Name }
+
+function Check([string]$Name, [scriptblock]$Steps) {
+    try {
+        if ($app.HasExited) { Start-App }
+        & $Steps
+        Write-Output "passed: $Name"
+    } catch {
+        Write-Output "FAILED: $Name. $_ $($_.InvocationInfo.PositionMessage)"
+        $problems.Add("$Name. $_")
+        Save-Screen "failed-$($problems.Count)"
+        # The next part starts from the first screen.
+        if (!$app.HasExited) { Stop-Process $app -Force; $app.WaitForExit() }
+        Start-App
+        Find 'Chats' 'Button' | Out-Null
+    }
+}
+
+function Open-Chat {
+    Press 'Chats' 'Button'
+    Press '*Sample Planner*' 'Button'
+    Find 'Message*' 'Edit' | Out-Null
+    Find '*northern trail is closed*' | Out-Null
+}
+
+# A Windows file dialog: the field takes a path, and button 1 accepts it.
+function Answer-Dialog([string]$Field, [string]$Path) {
+    $edit = Wait-For 'the file dialog' {
+        Get-Elements | Where-Object { $_.Current.AutomationId -eq $Field -and $_.Current.ClassName -eq 'Edit' } | Select-Object -First 1
+    }
+    $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
+    $accept = Wait-For 'its button' {
+        Get-Elements | Where-Object { $_.Current.AutomationId -eq '1' -and $_.Current.ClassName -eq 'Button' } | Select-Object -First 1
+    }
+    $accept.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+try {
+    # A runner has Windows animations off, which is also how a person asks for less motion.
+    [Drover.Native]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3) | Out-Null
+    Start-Sample 'features'
+    Start-App
+    Start-Listening
+    Enter 'Server address' "http://127.0.0.1:$Port"
+    Press 'Connect' 'Button'
+    Enter 'Email address' 'sample@example.test'
+    Enter 'Password' 'sample-password'
+    Press 'Sign in' 'Button'
+    Find 'Chats' 'Button' | Out-Null
+
+    Check 'zoom keys change the size and say it' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0xBB
+        Wait-Announced 'Zoom 110 percent'
+        if ((Read-Value $settings 'WorkspaceZoom') -ne 1) { throw 'The zoom was not kept.' }
+        Push-Keys 0x11, 0x30
+        Wait-Announced 'Zoom 100 percent'
+    }
+
+    Check 'Escape closes the chat search' {
+        Open-Chat
+        Click (Find 'Find chats' 'Button')
+        Find 'Close search' 'Button' | Out-Null
+        Push-Keys 0x1B
+        Wait-Gone 'Close search'
+    }
+
+    Check 'the offered skill is announced' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Enter 'Message*' '@'
+        Wait-Announced '@trail-check, Read the latest trail reports, 1 of 1'
+        Enter 'Message*' ''
+    }
+
+    Check 'the right mouse button opens the message menu' {
+        Open-Chat
+        Click (Find '*northern trail is closed*') 'right'
+        Find 'Close message' 'Button' | Out-Null
+        Save-Screen 'message-menu'
+        Push-Keys 0x1B
+        Wait-Gone 'Close message'
+    }
+
+    Check 'reading back holds its place while a reply arrives' {
+        Open-Chat
+        Enter 'Message*' 'long'
+        Click (Find 'Send' 'Button')
+        Find '*Line 25 of a long*' | Out-Null
+        $area = (Get-Window).Current.BoundingRectangle
+        Move-Mouse ($area.X + $area.Width * 0.6) ($area.Y + $area.Height * 0.45)
+        1..4 | ForEach-Object { Turn-Wheel 1 }
+        Find 'Jump to latest' 'Button' | Out-Null
+        Start-Sleep -Seconds 2
+        Find 'Jump to latest' 'Button' | Out-Null
+        Wait-Server 'reply streamed'
+        Save-Picture 'reading-back'
+        Find 'Jump to latest' 'Button' | Out-Null
+        1..80 | ForEach-Object { Turn-Wheel -3 }
+        Wait-Gone 'Jump to latest'
+    }
+
+    Check 'a question keeps the work for Enter and Esc' {
+        Press 'Settings' 'Button'
+        Press 'My reply style*' 'Button'
+        Press 'Brief*' 'Button'
+        foreach ($key in 0x0D, 0x1B) {
+            Click (Find 'Close' 'Button')
+            Find 'Discard' 'Button' | Out-Null
+            if ($key -eq 0x0D) { Save-Screen 'question' }
+            Push-Keys $key
+            Wait-Gone 'Discard'
+            Find 'Use space defaults' 'Button' | Out-Null
+        }
+        Click (Find 'Close' 'Button')
+        Press 'Discard' 'Button'
+        Wait-Gone 'Use space defaults'
+    }
+
+    Check 'files are chosen, saved, pasted and dropped' {
+        $folder = New-Item (Join-Path $env:TEMP 'drover-files') -ItemType Directory -Force
+        foreach ($name in 'chosen', 'pasted', 'dropped') { [IO.File]::WriteAllText("$folder\$name.txt", "$name words") }
+        Open-Chat
+        Press 'Attach file' 'Button'
+        Answer-Dialog '1148' "$folder\chosen.txt"
+        Wait-Server 'uploaded chosen.txt "chosen words"'
+        Press 'Preview chosen.txt' 'Button'
+        Press 'Save file' 'Button'
+        Answer-Dialog '1001' "$folder\saved.txt"
+        Wait-For 'the saved file' { Test-Path "$folder\saved.txt" } | Out-Null
+        if ([IO.File]::ReadAllText("$folder\saved.txt") -ne 'chosen words') { throw 'The saved file differs.' }
+        Press 'Close file' 'Button'
+        Press 'Remove chosen.txt' 'Button'
+        Wait-Gone 'Remove chosen.txt'
+
+        $paste = [Collections.Specialized.StringCollection]::new()
+        $paste.Add("$folder\pasted.txt") | Out-Null
+        [Windows.Forms.Clipboard]::SetFileDropList($paste)
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0x56
+        Wait-Server 'uploaded pasted.txt "pasted words"'
+        Press 'Remove pasted.txt' 'Button'
+        Wait-Gone 'Remove pasted.txt'
+
+        # What Explorer sends to a window that accepts files.
+        $bytes = [byte[]](20, 0, 0, 0) + [byte[]]::new(12) + [byte[]](1, 0, 0, 0) + [Text.Encoding]::Unicode.GetBytes("$folder\dropped.txt`0`0")
+        $memory = [Drover.Native]::GlobalAlloc(0x42, [UIntPtr]::new($bytes.Length))
+        $target = [Drover.Native]::GlobalLock($memory)
+        [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $target, $bytes.Length)
+        [Drover.Native]::GlobalUnlock($memory) | Out-Null
+        [Drover.Native]::PostMessageW([IntPtr](Get-Window).Current.NativeWindowHandle, 0x233, $memory, [IntPtr]::Zero) | Out-Null
+        Wait-Server 'uploaded dropped.txt "dropped words"'
+        Press 'Remove dropped.txt' 'Button'
+    }
+
+    Check 'the window comes back where it was' {
+        $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
+        [Drover.Native]::MoveWindow($handle, 40, 30, 900, 640, $true) | Out-Null
+        Close-Window $handle
+        if (!$app.WaitForExit(15000)) { throw 'The app did not close.' }
+        Start-App
+        Find 'Chats' 'Button' | Out-Null
+        $place = [Drover.Native+Rect]::new()
+        [Drover.Native]::GetWindowRect([IntPtr](Get-Window).Current.NativeWindowHandle, [ref]$place) | Out-Null
+        $found = $place.Left, $place.Top, ($place.Right - $place.Left), ($place.Bottom - $place.Top) -join ' '
+        if ($found -ne '40 30 900 640') { throw "The window opened at $found." }
+        Set-Width 1180
+    }
+
+    Check 'notifications arrive with the window closed and open their chat' {
+        Press 'Settings' 'Button'
+        Press 'Notifications*' 'Button'
+        Press 'Turn on notifications' 'Button'
+        Find 'Turn off notifications' 'Button' | Out-Null
+        Wait-Announced '*On for this computer*'
+        Save-Screen 'notifications'
+        if ((Read-Value $startup 'DroverHand') -notlike '*DroverHand.exe" --background') { throw 'The app does not start with Windows.' }
+        Press 'Close notifications' 'Button'
+        Press 'Projects' 'Button'
+        $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
+        Close-Window $handle
+        Wait-For 'the window to close' { ![Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        Start-Sleep -Seconds 2
+        if ($app.HasExited) { throw 'The app ended with its window.' }
+        Invoke-RestMethod "http://127.0.0.1:$Port/sample/finish" | Out-Host
+        Wait-Server 'notify read'
+        Start-Sleep -Seconds 2
+        Save-Screen 'notification'
+        # What Windows sends when the person clicks the notification.
+        [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
+        Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        Find 'Message*' 'Edit' | Out-Null
+        Find '*northern trail is closed*' | Out-Null
+    }
+
+    Check 'the app starts and ends beside the clock' {
+        $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
+        Close-Window $handle
+        Wait-For 'the window to close' { ![Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        # Starting the app again shows the window that is already there.
+        $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
+        if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
+        Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
+        # The icon's menu.
+        [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B) | Out-Null
+        $quit = Wait-For 'the menu' {
+            $automation::RootElement.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($automation::NameProperty, 'Quit DroverHand'))
+        }
+        $quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if (!$app.WaitForExit(15000)) { throw 'Quit left the app open.' }
+        Start-App '--background'
+        foreach ($second in 1..8) {
+            Start-Sleep -Seconds 1
+            if ($app.HasExited) { throw 'The app did not stay in the background.' }
+            if (Get-Window) { throw 'The app opened its window in the background.' }
+        }
+        $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
+        if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
+        Find 'Chats' 'Button' | Out-Null
+        Save-Picture 'from-background'
+        Press 'Settings' 'Button'
+        Press 'Notifications*' 'Button'
+        Press 'Turn off notifications' 'Button'
+        Find 'Turn on notifications' 'Button' | Out-Null
+        if (Read-Value $startup 'DroverHand') { throw 'The app still starts with Windows.' }
+        Press 'Close notifications' 'Button'
+    }
+
+    Check 'a sandbox screen takes the mouse and the keyboard' {
+        Press 'Crew' 'Button'
+        Press 'Sandbox for Sample Planner' 'Button'
+        Press 'View screen' 'Button'
+        Click (Find 'Take control' 'Button')
+        Wait-Server 'screen control true'
+        $picture = Find '*screen, exclusive control'
+        Start-Sleep -Seconds 1
+        Save-Picture 'sandbox-screen'
+        Click $picture
+        Wait-Server 'screen .*"click".*"left"'
+        Click $picture 'right'
+        Wait-Server 'screen .*"click".*"right"'
+        Turn-Wheel 1
+        Wait-Server 'screen .*"scroll".*"up"'
+        Push-Keys 0x41
+        Wait-Server 'screen .*"type".*"a"'
+        Push-Keys 0x11, 0x43
+        Wait-Server 'screen .*"key".*"ctrl","c"'
+        Push-Keys 0x25
+        Wait-Server 'screen .*"key".*"left"'
+        Push-Keys 0x11, 0x10, 0x7B
+        Wait-Server 'screen control false'
+    }
+
+    Check 'a shared folder is read and an app needs permission' {
+        $folder = New-Item (Join-Path $env:TEMP 'drover-shared') -ItemType Directory -Force
+        [IO.File]::WriteAllText("$folder\shared.txt", 'words from this computer')
+        Press 'Computers' 'Button'
+        Press 'Pair this computer' 'Button'
+        Press 'Add a folder' 'Button'
+        Answer-Dialog '1152' "$folder"
+        Find "Do not share $folder" 'Button' | Out-Null
+        Press 'Screen' 'Button'
+        Press 'Start sharing' 'Button'
+        Wait-Server 'result read_file .*words from this computer' 120
+        Press 'Allow in this chat' 'Button'
+        Wait-Server 'result screen_open' 60
+        Save-Screen 'folder-and-app'
+        Press 'Stop sharing' 'Button'
+        Find 'Stopped. No access is active.' | Out-Null
+        Press 'Remove pairing' 'Button'
+        Find 'Remove this pairing?*' | Out-Null
+        Press 'Remove pairing' 'Button'
+        Wait-Server 'unpaired'
+    }
+
+    Press 'Settings' 'Button'
+    Press 'Sign out' 'Button'
+    Find 'Server address' | Out-Null
+    if ($problems.Count) { throw "$($problems.Count) checks failed:`n$($problems -join "`n")" }
+}
+finally {
+    Write-Output 'Announcements:'
+    [Drover.Listener]::Heard | Select-Object -Last 40 | Out-Host
+    Stop-Everything
+}

@@ -1,8 +1,9 @@
 import { Pending } from './Feedback'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { Alert, Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
+import { Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request } from './client'
+import { confirm } from './confirm'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
 import SpaceVoice from './SpaceVoice'
@@ -113,10 +114,7 @@ function SettingsEditor({
             close()
             return
         }
-        Alert.alert('Discard changes?', undefined, [
-            { text: 'Keep editing', style: 'cancel' },
-            { text: 'Discard', style: 'destructive', onPress: close },
-        ])
+        confirm({ title: 'Discard changes?', keep: 'Keep editing', action: 'Discard' }, close)
     }
     function patch(i: number, change: Partial<Block>) {
         setBlocks(blocks.map((v, j) => (j === i ? { ...v, ...change } : v)))
@@ -130,10 +128,12 @@ function SettingsEditor({
             setBlocks(blocks.filter((_, j) => i !== j))
             expand(undefined)
         }
-        Alert.alert('Remove this instruction?', 'Saving will remove it for everyone in this space.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Remove', style: 'destructive', onPress: drop },
-        ])
+        confirm({
+            title: 'Remove this instruction?',
+            detail: 'Saving will remove it for everyone in this space.',
+            keep: 'Cancel',
+            action: 'Remove',
+        }, drop)
     }
     async function save() {
         if (!dirty || invalid || saving) return

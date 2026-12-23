@@ -58,6 +58,8 @@ Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueData: 
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\DefaultIcon"; ValueType: string; ValueData: "{app}\DroverHand.exe,0"
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\shell\open\command"; ValueType: string; ValueData: """{app}\DroverHand.exe"" ""%1"""
+; The app adds this entry when a person turns on its notifications.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "DroverHand"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\Forrest Technologies\DroverHand"; Flags: dontcreatekey uninsdeletekey
 
 [UninstallDelete]

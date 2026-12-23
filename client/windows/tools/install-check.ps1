@@ -30,6 +30,12 @@ foreach ($mode in 'light', 'dark') {
     & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light') -Paired:($mode -eq 'dark')
 }
 
+& (Join-Path $PSScriptRoot 'features.ps1') -Stage $folder -Pictures $Pictures
+# As it is when a person removes the app while its notifications are on.
+$startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Set-ItemProperty $startup DroverHand "`"$folder\DroverHand.exe`" --background"
+
 Start-Quiet (Get-ChildItem $folder 'unins*.exe' | Select-Object -First 1).FullName 'Removing'
 foreach ($path in "$folder\DroverHand.exe", $scheme, "$env:LOCALAPPDATA\DroverHand", 'HKCU:\Software\Forrest Technologies\DroverHand') { if (Test-Path $path) { throw "Removing left $path behind." } }
+if ((Get-ItemProperty $startup).DroverHand) { throw 'Removing left the app in the startup list.' }
 Write-Output 'Install, update, use and removal passed.'

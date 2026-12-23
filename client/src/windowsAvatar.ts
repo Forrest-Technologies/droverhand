@@ -1,10 +1,12 @@
-type Listener = (picture: string | null) => void
+/** `size` changes only when the picture has other dimensions than the one before. */
+export type AvatarPicture = { uri: string; size: string }
+type Listener = (picture: AvatarPicture | null) => void
 
 const listeners = new Set<Listener>()
-let current: string | null = null
+let current: AvatarPicture | null = null
 
-export function showWindowsAvatar(jpegBase64: string | null) {
-    current = jpegBase64 && 'data:image/jpeg;base64,' + jpegBase64
+export function showWindowsAvatar(jpegBase64: string | null, size = '') {
+    current = jpegBase64 ? { uri: 'data:image/jpeg;base64,' + jpegBase64, size } : null
     for (const listener of listeners) listener(current)
 }
 

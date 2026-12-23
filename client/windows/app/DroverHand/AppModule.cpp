@@ -5,7 +5,10 @@
 #include "Version.h"
 #include "Work.h"
 
+#include <array>
 #include <fstream>
+
+#include <commctrl.h>
 
 namespace drover {
 
@@ -37,6 +40,14 @@ struct WindowMetrics {
     double fontScale = 1;
     REACT_FIELD(densityDpi)
     double densityDpi = USER_DEFAULT_SCREEN_DPI;
+};
+
+REACT_STRUCT(WheelEvent)
+struct WheelEvent {
+    REACT_FIELD(turn)
+    int turn = 0;
+    REACT_FIELD(sideways)
+    bool sideways = false;
 };
 
 REACT_STRUCT(TransferEvent)
@@ -97,6 +108,28 @@ WindowMetrics Measure() {
     return metrics;
 }
 
+/** Asks before an action. Enter and Esc both choose the button that changes nothing. */
+bool Confirm(const std::wstring &title, const std::wstring &detail, const std::wstring &keep, const std::wstring &action) {
+    const std::array<TASKDIALOG_BUTTON, 2> buttons{{{IDOK, action.c_str()}, {IDCANCEL, keep.c_str()}}};
+    // The question can come from a dialog, which has a window of its own.
+    HWND owner = GetForegroundWindow();
+    DWORD process = 0;
+    GetWindowThreadProcessId(owner, &process);
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = process == GetCurrentProcessId() ? owner : Host::Shared().Window();
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    config.pszWindowTitle = L"DroverHand";
+    config.pszMainInstruction = title.c_str();
+    config.pszContent = detail.c_str();
+    config.cButtons = static_cast<UINT>(buttons.size());
+    config.pButtons = buttons.data();
+    config.nDefaultButton = IDCANCEL;
+    int chosen = IDCANCEL;
+    winrt::check_hresult(TaskDialogIndirect(&config, &chosen, nullptr, nullptr));
+    return chosen == IDOK;
+}
+
 std::string Notices() {
     std::ifstream file(ProgramFolder() / L"THIRD-PARTY-NOTICES.txt", std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -123,6 +156,10 @@ struct AppModule {
                 },
             .link = [this] { linked(true); },
             .share = [this] { shared(true); },
+            .state = [this] { stateChanged(Host::Shared().State()); },
+            .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
+            .wheel = [this](int turn, bool sideways) { wheeled({turn, sideways}); },
+            .notice = [this](std::string chat) { noticeOpened(std::move(chat)); },
         });
     }
 
@@ -163,8 +200,33 @@ struct AppModule {
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
     REACT_METHOD(Notify, L"notify")
-    void Notify(std::string title, std::string body, bool urgent) noexcept {
-        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent] { Host::Shared().Notify(title, body, urgent); });
+    void Notify(std::string title, std::string body, bool urgent, std::string chat) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent, chat = std::move(chat)] {
+            Host::Shared().Notify(title, body, urgent, chat);
+        });
+    }
+
+    REACT_SYNC_METHOD(State, L"windowState")
+    std::string State() noexcept { return Host::Shared().State(); }
+
+    REACT_SYNC_METHOD(Stays, L"runsInBackground")
+    bool Stays() noexcept { return Host::Shared().Stays(); }
+
+    REACT_METHOD(SetStays, L"runInBackground")
+    void SetStays(bool stays, rn::ReactPromise<void> promise) noexcept {
+        context_.UIDispatcher().Post([stays, promise] {
+            Settle(promise, "notifications", "Windows could not save this setting.", [&] { Host::Shared().SetStays(stays); });
+        });
+    }
+
+    REACT_METHOD(HoldWheel, L"holdWheel")
+    void HoldWheel(bool hold) noexcept { Host::Shared().HoldWheel(hold); }
+
+    REACT_METHOD(Ask, L"confirm")
+    void Ask(std::string title, std::string detail, std::string keep, std::string action, rn::ReactPromise<bool> promise) noexcept {
+        Dialog([title = Wide(title), detail = Wide(detail), keep = Wide(keep), action = Wide(action), promise] {
+            Settle(promise, "confirm", "Windows could not ask this question.", [&] { return Confirm(title, detail, keep, action); });
+        });
     }
 
     REACT_METHOD(Status, L"secureStatus")
@@ -202,6 +264,14 @@ struct AppModule {
     std::function<void(bool)> linked;
     REACT_EVENT(shared, L"droverShare")
     std::function<void(bool)> shared;
+    REACT_EVENT(stateChanged, L"droverState")
+    std::function<void(std::string)> stateChanged;
+    REACT_EVENT(motionChanged, L"droverMotion")
+    std::function<void(bool)> motionChanged;
+    REACT_EVENT(wheeled, L"droverWheel")
+    std::function<void(WheelEvent)> wheeled;
+    REACT_EVENT(noticeOpened, L"droverNotice")
+    std::function<void(std::string)> noticeOpened;
 
 private:
     rn::ReactContext context_;

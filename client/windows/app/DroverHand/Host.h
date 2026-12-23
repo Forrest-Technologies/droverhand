@@ -2,6 +2,7 @@
 
 #include "Text.h"
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -18,6 +19,14 @@ struct HostEvents {
     /** A link or shared files are ready to take. */
     std::function<void()> link;
     std::function<void()> share;
+    /** The window's state, as Host::State names it. */
+    std::function<void()> state;
+    /** Windows turned its animations on or off. */
+    std::function<void()> motion;
+    /** The person turned the mouse wheel. A positive turn is up or right. */
+    std::function<void(int turn, bool sideways)> wheel;
+    /** The person opened the notification about this chat. */
+    std::function<void(std::string chat)> notice;
 };
 
 /** The app's one top-level window and the Windows services attached to it. */
@@ -35,8 +44,15 @@ public:
 
     int Zoom() const { return zoom_; }
     void SetLightTheme(bool light);
+    /** active, inactive while minimized or locked, or background while the window is closed. */
+    const char *State() const;
+    /** Whether closing the window leaves the app running for its notifications. It then also starts with Windows. */
+    bool Stays() const { return stays_; }
+    void SetStays(bool stays);
+    /** Keeps wheel turns from scrolling the app while a remote screen takes them. */
+    void HoldWheel(bool hold) { wheelHeld_ = hold; }
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
-    void Notify(const std::wstring &title, const std::wstring &body, bool urgent);
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);
@@ -58,6 +74,12 @@ private:
     bool PasteFiles();
     void SetZoom(int step);
     void Raise();
+    void Hide();
+    void ShowMenu();
+    void RestorePlace();
+    void SavePlace() const;
+    void ReportState();
+    bool OnWheel(MSG &message);
     void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
 
     HWND window_ = nullptr;
@@ -66,6 +88,15 @@ private:
     bool notice_ = false;
     bool measuring_ = false;
     bool sharing_ = false;
+    bool stays_ = false;
+    bool hidden_ = false;
+    bool locked_ = false;
+    bool minimized_ = false;
+    bool maximize_ = false;
+    bool quitting_ = false;
+    std::atomic<bool> wheelHeld_ = false;
+    std::string reported_ = "active";
+    std::string noticeChat_;
     std::mutex gate_;
     const void *owner_ = nullptr;
     HostEvents events_;

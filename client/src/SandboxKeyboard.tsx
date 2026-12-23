@@ -5,6 +5,7 @@ import { cardLayout, editor, useTheme } from './theme'
 import { Button, s, T } from './ui'
 import { TextField } from './TextField'
 import type { Key } from './sandboxKeys'
+import { screenKeys } from './screenKeys'
 
 export type KeyboardRef = React.ComponentRef<typeof TextInput>
 
@@ -60,6 +61,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
             releasing.current = false
         },
     } : {}
+    const keys = screenKeys(key, leave)
     const clipboard = (globalThis as { navigator?: { clipboard?: { readText?(): Promise<string> } } }).navigator?.clipboard
     async function paste() {
         report('')
@@ -83,7 +85,8 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
                         style={[s.input, { borderColor: c.edge, color: c.ink, width: editor.profile * 2 }]}
                         onBlur={() => { releasing.current = false }}
                         onSubmitEditing={() => key({ key: 'Enter' })}
-                        onKeyPress={Platform.OS === 'web' ? undefined : e => {
+                        {...keys}
+                        onKeyPress={Platform.OS === 'web' || keys ? undefined : e => {
                             if (e.nativeEvent.key === 'Backspace') key({ key: 'Backspace' })
                         }}
                         onChangeText={value => {

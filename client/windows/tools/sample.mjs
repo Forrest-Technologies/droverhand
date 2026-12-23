@@ -1,7 +1,8 @@
 // A loopback sample server for the Windows app's checks. It holds made-up data and one account.
 // Usage: node sample.mjs PORT. It prints one line for each request and event that matters.
 import http from 'node:http'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { deflateSync, crc32 } from 'node:zlib'
 
 const password = 'sample-password'
 const createdAt = '2026-12-18T12:00:00Z'
@@ -27,6 +28,9 @@ messages.push(row('assistant', 'The **northern trail is closed** through Sunday 
 
 const skill = { id: randomUUID(), name: 'trail-check', description: 'Read the latest trail reports' }
 
+const files = new Map()
+let style = ''
+let jobs = []
 let computer
 let code = ''
 const runs = new Map()
@@ -53,10 +57,12 @@ async function answer(runId, response) {
     const event = (type, data) => send({ seq: ++seq, runId, type, data: JSON.stringify(data), createdAt })
     event('run.started', { status: 'running', attempt: 0 })
     event('step.started', { step: 1, messageId })
-    const words = 'The sample reply arrives in small parts over one open connection.'
-    for (const text of words.split(/(?<= )/)) {
+    const long = messages.at(-1)?.parts[0].text === 'long'
+    const words = long ? Array.from({ length: 90 }, (_, line) => `Line ${line + 1} of a long sample reply.\n\n`).join('')
+        : 'The sample reply arrives in small parts over one open connection.'
+    for (const text of words.split(long ? /(?<=\n\n)/ : /(?<= )/)) {
         event('message.delta', { kind: 'text', text, messageId, partIndex: 0 })
-        await pause(40)
+        await pause(long ? 100 : 40)
     }
     const message = row('assistant', words, runId, messageId)
     if (!messages.some((item) => item.runId === runId && item.role === 'assistant')) messages.push(message)
@@ -87,11 +93,23 @@ async function connector(request, response, path, reply) {
         const { folders, screen, version } = await read(request)
         Object.assign(computer, { folders, screen, version, connected: true, lastSeenAt: new Date().toISOString() })
         console.log(`shared screen ${screen ? `${screen.width}x${screen.height}` : 'none'} folders ${folders.length}`)
+        jobs = folders.length ? [['read_file', { path: 'shared.txt' }]] : []
+        if (screen && folders.length) {
+            jobs.push(['screen_open', { app: 'Notepad', run: 'sample', conversation: threads[0].id, bot: bots[0].name }])
+        }
         return reply(undefined, 204)
     }
     if (request.method === 'DELETE') {
         computer = undefined
         console.log('unpaired')
+        return reply(undefined, 204)
+    }
+    if (path === '/claim' && jobs.length) {
+        const [kind, body] = jobs.shift()
+        return reply({ id: kind, claimId: randomUUID(), kind, request: body, unattended: false, shared: false })
+    }
+    if (path.endsWith('/result')) {
+        console.log(`result ${path.split('/').at(-2)} ${JSON.stringify((await read(request)).result)}`)
         return reply(undefined, 204)
     }
     // A claim waits for work that never comes, and says when the computer goes away.
@@ -103,7 +121,7 @@ async function connector(request, response, path, reply) {
 }
 
 const server = http.createServer(async (request, response) => {
-    const { pathname } = new URL(request.url, 'http://127.0.0.1')
+    const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
     const reply = (value, status = 200) => {
         if (value === undefined) {
             response.writeHead(status)
@@ -113,6 +131,12 @@ const server = http.createServer(async (request, response) => {
         return response.end(JSON.stringify(value))
     }
     if (pathname.startsWith('/api/connector')) return connector(request, response, pathname.slice('/api/connector'.length), reply)
+    // The check asks for a finished run in the first chat, as if a routine had run.
+    if (pathname === '/sample/finish') {
+        threads[0].attention = { waitingForYou: false, hasNew: true, failed: false }
+        for (const open of signals) open.write(`data: ${JSON.stringify({ kind: 'run.finished', threadId: threads[0].id })}\n\n`)
+        return reply({ listening: signals.size })
+    }
     if (pathname === '/api/setup' || pathname === '/api/register') return reply({}, 404)
     if (pathname === '/api/antiforgery') {
         response.setHeader('Set-Cookie', `XSRF-TOKEN=${randomUUID()}; Path=/; SameSite=Strict`)
@@ -142,6 +166,33 @@ const server = http.createServer(async (request, response) => {
         code = 'ABCD-EFGH-JKLM'
         return reply({ connectorId: computer.id, code, expiresAt: new Date(Date.now() + 600_000).toISOString() })
     }
+    if (pathname === '/api/account/style') return reply({ text: style })
+    if (pathname.endsWith('/notify')) {
+        console.log('notify read')
+        return reply({ notifies: true })
+    }
+    if (pathname.endsWith('/sandbox')) return reply({
+        available: true, hasSandbox: true, state: 'running', screenStream: true, lastUsedAt: null, desktop: true,
+        botWorking: false, desktopOffered: true, pausedByPersonAt: null, terminal: true,
+    })
+    if (pathname.endsWith('/files/rules')) return reply({ maxFileBytes: 1_000_000, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: false })
+    if (pathname === `${chat}/files` && request.method === 'POST') {
+        const parts = []
+        for await (const part of request) parts.push(part)
+        const bytes = Buffer.concat(parts)
+        const file = { id: randomUUID(), name: searchParams.get('name'), contentType: 'text/plain', kind: 'text', size: bytes.length }
+        files.set(file.id, bytes)
+        console.log(`uploaded ${file.name} ${JSON.stringify(bytes.toString())}`)
+        return reply(file, 201)
+    }
+    const file = pathname.match(/\/files\/([^/]+)(\/native-preview)?$/)
+    if (file && files.has(file[1])) {
+        const bytes = files.get(file[1])
+        if (request.method === 'DELETE') return reply(undefined, 204)
+        if (file[2]) return reply({ markdown: bytes.toString() })
+        response.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': bytes.length, 'Content-Disposition': 'attachment' })
+        return response.end(bytes)
+    }
     if (pathname === `${root}/bots`) return reply(bots)
     if (pathname.endsWith('/skills')) return reply({ skills: [skill], maxSkills: null })
     if (pathname === `${root}/threads`) return reply(threads)
@@ -161,6 +212,7 @@ const server = http.createServer(async (request, response) => {
     if (pathname.endsWith('/stream')) {
         events(response)
         signals.add(response)
+        request.on('close', () => signals.delete(response))
         return
     }
     const run = pathname.match(/\/runs\/([^/]+)(\/events)?$/)
@@ -169,5 +221,92 @@ const server = http.createServer(async (request, response) => {
         if (pathname.endsWith(thread.id) || pathname.endsWith(`${thread.botId}/main-thread`)) return reply(thread)
     }
     return reply([])
+})
+
+// A flat picture with a grid, so a stretched or stale one is easy to see.
+function png(width, height) {
+    const rows = Buffer.alloc((width * 3 + 1) * height)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        rows.set(x % 80 < 2 || y % 80 < 2 ? [240, 240, 240] : [30, 60 + (y * 120) / height, 110], y * (width * 3 + 1) + 1 + x * 3)
+    }
+    const chunk = (type, data) => {
+        const body = Buffer.concat([Buffer.from(type), data])
+        const out = Buffer.alloc(body.length + 8)
+        out.writeUInt32BE(data.length)
+        body.copy(out, 4)
+        out.writeUInt32BE(crc32(body), body.length + 4)
+        return out
+    }
+    const header = Buffer.alloc(13)
+    header.writeUInt32BE(width)
+    header.writeUInt32BE(height, 4)
+    header.set([8, 2, 0, 0, 0], 8)
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+
+function frame(data) {
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data))
+    const head = Buffer.alloc(body.length < 126 ? 2 : body.length < 65536 ? 4 : 10)
+    head[0] = Buffer.isBuffer(data) ? 0x82 : 0x81
+    if (head.length === 2) head[1] = body.length
+    else if (head.length === 4) {
+        head[1] = 126
+        head.writeUInt16BE(body.length, 2)
+    } else {
+        head[1] = 127
+        head.writeBigUInt64BE(BigInt(body.length), 2)
+    }
+    return Buffer.concat([head, body])
+}
+
+/** Calls `receive` with each whole text message or binary body a client sends. */
+function listen(socket, receive) {
+    let rest = Buffer.alloc(0)
+    socket.on('error', () => {})
+    socket.on('data', (part) => {
+        rest = Buffer.concat([rest, part])
+        while (rest.length >= 6) {
+            const short = rest[1] & 127
+            const start = short === 126 ? 4 : short === 127 ? 10 : 2
+            if (rest.length < start + 4) return
+            const length = short === 126 ? rest.readUInt16BE(2) : short === 127 ? Number(rest.readBigUInt64BE(2)) : short
+            if (rest.length < start + 4 + length) return
+            const mask = rest.subarray(start, start + 4)
+            const body = Buffer.from(rest.subarray(start + 4, start + 4 + length)).map((byte, index) => byte ^ mask[index % 4])
+            const kind = rest[0] & 15
+            rest = rest.subarray(start + 4 + length)
+            if (kind === 8) return socket.end(Buffer.from([0x88, 0]))
+            if (kind === 1) receive(JSON.parse(body.toString()))
+            if (kind === 2) receive(body)
+        }
+    })
+}
+
+function sandboxScreen(socket) {
+    const show = (width, height) => {
+        const size = Buffer.from([2, width >> 8, width & 255, height >> 8, height & 255])
+        socket.write(frame(Buffer.concat([size, png(width, height)])))
+    }
+    listen(socket, (message) => {
+        if (message.type === 'control') {
+            console.log(`screen control ${message.on}`)
+            socket.write(frame({ type: 'control', on: message.on }))
+            // The screen changes its size while the person has it.
+            if (message.on) show(1024, 768)
+            return
+        }
+        console.log(`screen ${JSON.stringify(message)}`)
+        socket.write(frame({ type: 'ok' }))
+    })
+    socket.write(frame({ type: 'ready' }))
+    show(800, 600)
+}
+
+server.on('upgrade', (request, socket) => {
+    const { pathname } = new URL(request.url, 'http://127.0.0.1')
+    if (request.headers.authorization !== `Bearer ${token}` || !pathname.endsWith('/sandbox/screen/stream')) return socket.destroy()
+    const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    sandboxScreen(socket)
 })
 server.listen(Number(process.argv[2]), '127.0.0.1', () => console.log('ready'))

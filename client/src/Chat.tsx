@@ -83,10 +83,12 @@ import {
     typeText,
     type Draft,
 } from './composerReferences'
+import { watchWheel } from './wheel'
 import type { BotSkill, BotSkills } from './skills'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+const scrollKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ']
 type MessageContextEvent = {
     target?: {
         closest(query: string): unknown
@@ -277,15 +279,20 @@ export default function Chat({
                       if (e.nativeEvent.buttons === 1) webScroll()
                   },
                   onKeyDown: (e: { nativeEvent: { key: string } }) => {
-                      if (
-                          ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(
-                              e.nativeEvent.key,
-                          )
-                      )
-                          webScroll()
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
                   },
               }
-            : {}
+            : Platform.OS === 'windows' ? {
+                  // Dragging the scroll bar moves the mouse with its button down.
+                  onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
+                      if (e.nativeEvent.buttons === 1) webScroll()
+                  },
+                  onKeyDown: (e: { nativeEvent: { key: string } }) => {
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
+                  },
+              } : {}
+    const wheeled = React.useEffectEvent(webScroll)
+    useEffect(() => watchWheel(() => wheeled()), [])
     useEffect(() => () => clearTimeout(gesture.current), [])
     const input = useRef<Draft>(emptyDraft),
         caret = useRef<number | undefined>(undefined),
@@ -1165,6 +1172,10 @@ export default function Chat({
                         event.preventDefault()
                         setActionId(m.id)
                     },
+                    // Windows has no context menu event. It reports the right button on its own.
+                    onAuxClick: (event: { nativeEvent: { button: number } }) => {
+                        if (Platform.OS === 'windows' && event.nativeEvent.button === 2) setActionId(m.id)
+                    },
                     onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
                         if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
                         event.preventDefault()
@@ -1652,7 +1663,7 @@ export default function Chat({
                             if (dragging.current || !follow.current)
                                 offset.current = Math.max(0, contentOffset.y)
                             if (dragging.current) {
-                                if (Platform.OS === 'web') webScroll()
+                                if (Platform.OS === 'web' || Platform.OS === 'windows') webScroll()
                                 if (run) pastStart.current = run
                                 const near =
                                     !older &&

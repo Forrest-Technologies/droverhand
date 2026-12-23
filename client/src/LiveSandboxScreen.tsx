@@ -1,14 +1,16 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Image, Platform, View, type GestureResponderEvent, type ViewStyle } from 'react-native'
 import type { Request } from './client'
 import { focusControl } from './Feedback'
 import { SandboxKeyboard, type KeyboardRef } from './SandboxKeyboard'
 import { screenKey } from './sandboxKeys'
+import { leaveChord } from './screenKeys'
 import { openScreen, screenQueue } from './sandboxSessions'
 import { screenPoint, type ScreenFrame, type ScreenInput, type ScreenPoint } from './screenAccess'
 import { cardLayout, useTheme } from './theme'
 import { Button, T, s } from './ui'
 import { useSandboxSession } from './useSandboxSession'
+import { holdWheel, watchWheel, type WheelTurn } from './wheel'
 
 type Props = {
     request: Request
@@ -92,7 +94,7 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
         unavailable: 'Live screen unavailable.',
         failed: 'Connection ended. Input or handback may not have reached the sandbox. Check before trying again.',
         open: mode === 'taking' ? 'Requesting exclusive control…' : mode === 'releasing' ? 'Handing back control…'
-            : input ? 'You have exclusive control. Ctrl+Shift+Escape hands back.'
+            : input ? 'You have exclusive control. ' + leaveChord + ' hands back.'
             : ready ? 'View only. Take control to type or click.' : 'Waiting for the first picture…',
     }[phase]
     return (
@@ -125,8 +127,13 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
 }
 
 type Pointer = { setPointerCapture(id: number): void }
+// React Native for Windows puts these on the native event only.
+type WindowsPointer = { isPrimary: boolean; button: number; pointerType: string }
 type Gesture = { point: ScreenPoint; button: string; time: number }
 const longPress = 500
+// Windows counts 120 for one notch of a wheel, which scrolls three lines.
+const wheelNotch = 120
+const wheelLines = 3
 
 function Picture({ frame, input, send, ready, failed, name, field }: {
     frame: ScreenFrame; input: boolean; send: (event: ScreenInput) => void
@@ -136,6 +143,25 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     const size = useRef({ width: 0, height: 0 })
     const gesture = useRef<Gesture | undefined>(undefined)
     useLayoutEffect(() => { gesture.current = undefined }, [input])
+    // Windows reports a wheel turn without its place, so the picture keeps where the mouse is.
+    const over = useRef<ScreenPoint | undefined>(undefined)
+    const turned = React.useEffectEvent(({ turn, sideways }: WheelTurn) => {
+        if (!over.current || !turn) return
+        send({ kind: 'scroll', ...over.current, amount: Math.min(20, Math.ceil(Math.abs(turn) / wheelNotch * wheelLines)),
+            direction: sideways ? turn < 0 ? 'left' : 'right' : turn < 0 ? 'down' : 'up' })
+    })
+    function hover(at?: ScreenPoint) {
+        if (!over.current !== !at) holdWheel(!!at)
+        over.current = at
+    }
+    useEffect(() => {
+        if (!input) return
+        const stop = watchWheel((wheel) => turned(wheel))
+        return () => {
+            stop()
+            hover()
+        }
+    }, [input])
     const point = (x: number, y: number) => screenPoint(x, y, size.current.width, size.current.height)
     function start(at?: ScreenPoint, button = 'left') {
         if (!at) return
@@ -178,6 +204,18 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
             send({ kind: 'scroll', ...at, amount: Math.min(20, Math.ceil(Math.abs(delta) / (e.deltaMode ? 1 : s.body.lineHeight))),
                 direction: horizontal ? delta < 0 ? 'left' : 'right' : delta < 0 ? 'up' : 'down' })
         },
+    } : Platform.OS === 'windows' ? {
+        onPointerDown(e: React.PointerEvent<Pointer>) {
+            const { isPrimary, button } = e.nativeEvent as unknown as WindowsPointer
+            if (isPrimary) start(webPoint(e), ['left', 'middle', 'right'][button])
+        },
+        onPointerUp(e: React.PointerEvent<Pointer>) {
+            const { isPrimary, pointerType } = e.nativeEvent as unknown as WindowsPointer
+            if (isPrimary) finish(webPoint(e), pointerType === 'touch')
+        },
+        onPointerCancel() { gesture.current = undefined },
+        onPointerMove(e: React.PointerEvent<Pointer>) { hover(webPoint(e)) },
+        onPointerLeave() { hover() },
     } : {
         onStartShouldSetResponder: () => true,
         onResponderGrant: (e: GestureResponderEvent) => start(nativePoint(e)),
@@ -190,7 +228,9 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
             style={{ width: '100%', aspectRatio: frame.width / frame.height,
                 ...(Platform.OS === 'web' && input ? { touchAction: 'none', cursor: 'crosshair' } : {}) } as ViewStyle}>
             <View pointerEvents="none" style={s.fill}>
-                <Image accessibilityLabel={name + (input ? ' screen, exclusive control' : ' screen, view only')}
+                {/* Windows keeps the size of the first picture, so another size needs a new view. */}
+                <Image key={Platform.OS === 'windows' ? frame.width + 'x' + frame.height : undefined}
+                    accessibilityLabel={name + (input ? ' screen, exclusive control' : ' screen, view only')}
                     source={{ uri: frame.screenshot }} style={s.fill} resizeMode="stretch" onLoad={ready} onError={failed} />
             </View>
         </View>

@@ -429,6 +429,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
+    // Closing the window can leave the app running, and nothing says what is shared then.
+    useEffect(() => {
+        const observer = AppState.addEventListener('change', (next) => {
+            if (next === 'background') void thisComputer?.stop()
+        })
+        return () => observer.remove()
+    }, [thisComputer])
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
@@ -649,6 +656,11 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             ++serial.current
         }
     }, [])
+    const openAlert = React.useEffectEvent((id: string) => {
+        const chat = recent.find((item) => item.id === id)
+        if (chat) guard(() => show(chat))
+    })
+    useEffect(() => alerts?.listen((id) => openAlert(id)), [alerts])
     const receive = React.useEffectEvent((batch: Signal[]) => {
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
@@ -705,16 +717,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             })
             if (resuming) receive([{ kind: 'reconnected' }])
         }
-        if (AppState.currentState !== 'background') start()
+        // An app that shows its own notifications has to hear of them with its window closed.
+        if (alerts || AppState.currentState !== 'background') start()
         const observer = AppState.addEventListener('change', (next) => {
-            if (next === 'background') stop()
+            if (next === 'background' && !alerts) stop()
             else if (next === 'active') start(true)
         })
         return () => {
             observer.remove()
             stop()
         }
-    }, [request, watching])
+    }, [request, watching, alerts])
     const bot = bots.find((b) => b.id === thread?.botId)
     function show(t: Thread, focus?: string, replace = false) {
         ++serial.current
