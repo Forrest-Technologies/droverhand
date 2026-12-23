@@ -39,6 +39,14 @@ This decision supersedes the proposed Android Bolts exception process for this s
 
 A bundled third-party component under different permissive terms requires review and explicit notice verification before adoption (see `client/audit/run.sh` for reviewed npm inputs).
 
+### Windows preview
+
+Approval and merge of this section by a maintainer other than the author records the following decisions for the DroverHand Windows app and its public GitHub preview release, for x64 and ARM64. Steven Forrest accepted the terms in the first item on 2026-12-23.
+
+- Accept the Microsoft Software License Terms of the Windows App SDK 1.8, the Visual Studio redistributable terms of the Visual C++ runtime, and the Inno Setup License of Inno Setup 6. The Microsoft components ship unmodified.
+- Accept the Boost headers (BSL-1.0) compiled into the app. The app's notices include the license text.
+- Accept `caniuse-lite` 1.0.30001835 (CC-BY-4.0) and `unicode-match-property-value-ecmascript` 2.2.1 (MIT with generated Unicode data) in `client/windows/package-lock.json`. Both are the artifacts already reviewed for the main client, and both are used only to build. `client/audit/pins.json` pins the complete lockfile, so any change to it needs review.
+
 ## Development-only tools
 
 Tools that never enter a serving image or shipping client bundle (such as `ruff`, `mypy`, `pytest`, `certifi`, and `pathspec` in Python dev environments, or `typescript` and `metro` in `client/devDependencies`) are separated from runtime exports. `backend/checks/licenses.py` refuses dev-only MPL packages in runtime CycloneDX SBOMs.
@@ -84,11 +92,11 @@ The Windows app has its own lockfile under [ADR 0062](../adr/0062-windows-gets-a
 | `react` 19.2.3, `react-native` 0.85.3 | MIT | The versions that React Native for Windows 0.85 accepts |
 | `react-native-windows` 0.85.4 | MIT | Native renderer and module host. Its source is compiled into the app with fmt (MIT), Folly (Apache-2.0), fast_float (MIT) and Boost headers (BSL-1.0) |
 | Hermes for Windows | MIT | JavaScript engine |
-| Windows App SDK 1.8 | Microsoft Software License Terms | Window, composition and input runtime, shipped unmodified beside the app. **Outside `licenses/allowed.json`. Needs approval from a maintainer other than the author before release.** |
-| Microsoft Visual C++ runtime | Visual Studio redistributable terms | C++ runtime, shipped unmodified beside the app. **Same review as the Windows App SDK.** |
+| Windows App SDK 1.8 | Microsoft Software License Terms | Window, composition and input runtime, shipped unmodified beside the app. Outside `licenses/allowed.json`. See [Windows preview](#windows-preview). |
+| Microsoft Visual C++ runtime | Visual Studio redistributable terms | C++ runtime, shipped unmodified beside the app. See [Windows preview](#windows-preview). |
 | CPython 3.13, `aiohttp` and its dependencies, `pillow` | PSF-2.0, Apache-2.0, MIT, BSD-3-Clause, MIT-CMU | Desktop control, at the versions in `backend/uv.lock` |
-| `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, and for `caniuse-lite` CC-BY-4.0 | Development-only. **`caniuse-lite` is the version reviewed for the main client, but its approval names that lockfile only, so the dependency check waits for a maintainer other than the author.** |
-| Inno Setup 6 | Inno Setup License | Builds the installer. Its setup program is part of the installer. **Same review.** |
+| `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, and for `caniuse-lite` CC-BY-4.0 | Development-only. `caniuse-lite` and `unicode-match-property-value-ecmascript` are the versions reviewed for the main client. See [Windows preview](#windows-preview). |
+| Inno Setup 6 | Inno Setup License | Builds the installer. Its setup program is part of the installer. See [Windows preview](#windows-preview). |
 
 ## Android companion (`companion/android`)
 
