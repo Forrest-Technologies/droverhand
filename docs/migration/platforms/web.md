@@ -6,7 +6,7 @@ Browser build served by the server. From source on develop.
 
 Shared features use one implementation. Host evidence is blank where nobody recorded a check on Web itself.
 
-27 of 91 capabilities have a gap here.
+28 of 92 capabilities have a gap here.
 
 ## Gaps
 
@@ -24,6 +24,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Send content into DroverHand from another app](../capabilities.md#filesshare-in) | Missing | Never existed in the browser (#608). | [sharing](../work-packages.md#sharing) |
 | [Share a file through the system sheet](../capabilities.md#filesshare-out) | Missing | Wave 44 adds Android sharing. Verify the chooser on a device. Other hosts retain file saving. | [sharing](../work-packages.md#sharing) |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Saving keeps the stored values. React shows only some of them. | [bot-extras](../work-packages.md#bot-extras) |
+| [Write skills and give them to bots](../capabilities.md#botsskills) | Missing | Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices. | [bot-extras](../work-packages.md#bot-extras) |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Missing at the Wave 38 baseline. Wave 58 adds delivery history, run details, pause, resume and limits. The space override is write-only. Stopped calls leave no log row, retention cleanup depends on verified traffic and repeats count against the original delivery. No device check. | [space-automation](../work-packages.md#space-automation) |
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Wave 39–41 branch adds provider-aware sizing. Changes apply at next creation. Verify on a real provider. | [sandbox](../work-packages.md#sandbox) |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Wave 41 adds manual status refresh and Git access details. Continuous updates remain open. | [sandbox](../work-packages.md#sandbox) |
