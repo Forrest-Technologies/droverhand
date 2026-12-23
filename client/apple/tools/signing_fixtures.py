@@ -56,6 +56,10 @@ elif name == "codesign":
             append(target, b"SIGNED")
         elif b"SIGNED" not in target.read_bytes():
             sys.exit(str(target) + ": code object is not signed at all")
+        elif "--extract-certificates" in args:
+            Path("codesign0").write_bytes(state["leaf"].encode())
+        elif "-dv" in args:
+            sys.stderr.write("Identifier=ai.droverhand.client.desktop\nTeamIdentifier=" + state["team"] + "\n")
     elif "--force" in args:
         entitlements = {}
         if "--entitlements" in args:
@@ -113,7 +117,8 @@ elif name == "xcrun":
 # Fixed answers stay in the shell: starting Python for each one is slow.
 SHELL_STAND_INS = {
     "lipo": 'printf "%s\\n" "$FAKE_ARCHES"',
-    "vtool": 'printf " platform %s\\n    minos 17.0\\n      sdk %s\\n" "$FAKE_PLATFORM" "$FAKE_BUILT_SDK"',
+    "vtool": 'case "$*" in */Resources/Desktop/*) FAKE_PLATFORM=MACOS;; esac; '
+             'printf " platform %s\\n    minos 17.0\\n      sdk %s\\n" "$FAKE_PLATFORM" "$FAKE_BUILT_SDK"',
     "xcodebuild": 'printf "Xcode %s\\nBuild version 18D50\\n" "$FAKE_XCODE"',
     "sw_vers": "echo 26D50",
     "node": "echo v26.0.0",
@@ -138,7 +143,7 @@ from catalyst_release import render_catalyst_notices
 packages = [{"name": "sample", "version": "1.0.0", "license": "MIT", "licenseText": "Sample"}]
 sdk = Path(sys.argv[2])
 Path(sys.argv[3]).write_text(render_notices(version="0.1.0", build="7", js_packages=packages, sdk=sdk))
-Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_packages=packages, sdk=sdk))
+Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_packages=packages, sdk=sdk, app=Path(sys.argv[5])))
 """
 
 
@@ -154,7 +159,7 @@ class SigningCase(unittest.TestCase):
         self.apple = self.repo / "client" / "apple"
         self.tools = self.apple / "tools"
         ignore = shutil.ignore_patterns("__pycache__", "review")
-        for relative in ("client/apple/tools", "client/apple/notices", "client/audit", "licenses"):
+        for relative in ("client/apple/tools", "client/apple/notices", "client/audit", "client/desktop", "licenses"):
             shutil.copytree(REPO / relative, self.repo / relative, ignore=ignore)
         for name in ("Info.production.plist", "PrivacyInfo.xcprivacy", "Release.entitlements"):
             shutil.copy(REPO / "client" / "apple" / name, self.apple / name)
@@ -209,7 +214,8 @@ class SigningCase(unittest.TestCase):
         self.output = self.root / "out"
         self.notices = {"ios": self.root / "ios.txt", "mac": self.root / "mac.txt"}
         subprocess.run(
-            [sys.executable, "-B", "-c", RENDER, self.tools, self.sdk, *self.notices.values()], check=True
+            [sys.executable, "-B", "-c", RENDER, self.tools, self.sdk, *self.notices.values(), self.write_desktop(self.root)],
+            check=True,
         )
         # A stand-in that cannot start would let a lookup on PATH reach the real tool.
         self.assert_passes(self.run_tool(fakes / "security", "probe"))
@@ -280,6 +286,20 @@ class SigningCase(unittest.TestCase):
             plistlib.dumps({"CFBundleIdentifier": f"sample.{name}", "CFBundleExecutable": name})
         )
         shutil.copy(self.apple / "PrivacyInfo.xcprivacy", framework)
+
+    def write_desktop(self, app: Path) -> Path:
+        """A desktop helper with one library and one Python package."""
+        folder = app / "Contents/Resources/Desktop"
+        info = folder / "packages/sample-1.0.0.dist-info"
+        (info / "licenses").mkdir(parents=True)
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.4\nName: sample\nVersion: 1.0.0\nLicense-Expression: MIT\nLicense-File: LICENSE\n"
+        )
+        (info / "licenses/LICENSE").write_text("Sample")
+        (folder / "python/lib").mkdir(parents=True)
+        for name in ("DroverHandDesktop", "python/lib/libpython3.13.dylib"):
+            (folder / name).write_bytes(MACHO)
+        return app
 
     def stub_packager(self, name: str, built: Path, arguments: str):
         """Stand in for the native build, which needs the pinned SDK."""

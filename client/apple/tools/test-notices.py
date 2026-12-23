@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apple_release
 import catalyst_release
+import desktop_notices
 import preview_approvals
 from apple_release import sha256_bytes
 
@@ -29,11 +30,30 @@ class NoticePackageTest(unittest.TestCase):
         self.sdk = self.root / "sdk"
         (self.sdk / "hermes").mkdir(parents=True)
         (self.sdk / "hermes" / "LICENSE").write_bytes((apple_release.NOTICES / "texts/mit-hermes.txt").read_bytes())
+        self.package = self.root / catalyst_release.DESKTOP / "packages/sample-1.0.0.dist-info"
+        (self.package / "licenses").mkdir(parents=True)
+        (self.package / "licenses/LICENSE").write_text("Sample package text")
+        self.write_package("MIT")
+
+    def write_package(self, terms):
+        lines = ("Name: sample", "Version: 1.0.0", f"License-Expression: {terms}", "License-File: LICENSE")
+        (self.package / "METADATA").write_text("\n".join(lines) + "\n")
+
+    def test_the_mac_package_carries_the_notices_of_the_desktop_helper(self):
+        texts = self.rendered()
+        for name in ("CPython 3.13", "OpenSSL 3.5", "Sample package text"):
+            self.assertIn(name, texts["mac"])
+            self.assertNotIn(name, texts["ios"])
+        self.write_package("MIT AND LGPL-2.1-or-later")
+        with self.assertRaisesRegex(SystemExit, "outside licenses/allowed.json: LGPL"):
+            self.rendered()
 
     def rendered(self):
         return {
             "ios": apple_release.render_notices(version="0.1.0", build="1", js_packages=PACKAGES, sdk=self.sdk),
-            "mac": catalyst_release.render_catalyst_notices(version="0.1.0", js_packages=PACKAGES, sdk=self.sdk),
+            "mac": catalyst_release.render_catalyst_notices(
+                version="0.1.0", js_packages=PACKAGES, sdk=self.sdk, app=self.root
+            ),
         }
 
     def verify(self, text, platform="ios"):
@@ -130,6 +150,12 @@ class PreviewApprovalTest(unittest.TestCase):
             changed = {**preview_approvals.PLATFORMS["ios"], key: "other"}
             with self.subTest(key), patch.dict(preview_approvals.PLATFORMS, ios=changed):
                 self.assertTrue(preview_approvals.missing("ios", self.notices))
+
+    def test_a_changed_desktop_runtime_needs_a_review_of_the_mac_channel_only(self):
+        changed = {**desktop_notices.scope(), "runtime": "other"}
+        with patch.object(desktop_notices, "scope", return_value=changed):
+            self.assertEqual(preview_approvals.missing("ios", self.notices), [])
+            self.assertTrue(preview_approvals.missing("mac", self.notices))
 
     def test_changed_terms_inventory_or_notice_hash_requires_review(self):
         for name in ("components.json", "pending-reviews.json", "texts.sha256"):

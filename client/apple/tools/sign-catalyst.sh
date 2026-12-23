@@ -30,8 +30,16 @@ ditto --norsrc --noextattr "$candidate/DroverHand.app" "$app"
 # macOS refuses to start an app that claims a Keychain group unless an embedded profile authorizes it.
 install -m 0644 "$profile" "$app/Contents/embedded.provisionprofile"
 
-# Inside out: prepare has refused any code outside the app and its frameworks.
+# Inside out: prepare has refused any other code than the frameworks and the desktop helper.
 sign=(codesign --force --timestamp --keychain "$keychain" --sign "$identity")
+# macOS checks each library of the helper when it loads. The shared name also keeps the program's
+# own privacy permissions across updates.
+helper=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from catalyst_release import DESKTOP_IDENTITY; print(DESKTOP_IDENTITY)' \
+  "$apple_root/tools")
+python3 "$tool" desktop "$app" > "$scratch/desktop.txt"
+while IFS= read -r code; do
+  "${sign[@]}" --options runtime --identifier "$helper" "$code"
+done < "$scratch/desktop.txt"
 for framework in "$app/Contents/Frameworks"/{React,ReactNativeDependencies,hermesvm}.framework; do
   "${sign[@]}" --options runtime "$framework"
 done

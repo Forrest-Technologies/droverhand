@@ -3,11 +3,12 @@
 python test_helper.py [--program PATH] [--driver]
 
 --program runs the packaged program instead of the source file. --driver also offers the real
-screen of the signed-in Windows session through the pinned driver.
+screen of the signed-in session through the pinned driver.
 """
 
 import argparse
 import asyncio
+import ctypes
 import json
 import os
 import secrets
@@ -26,17 +27,46 @@ from drover.desktop_screen.models import ScreenAppAnswer
 
 
 # A command that starts a program and does not wait for it.
+WINDOWS = sys.platform == "win32"
 LEFT_RUNNING = (
     "(Start-Process ping -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru).Id"
     " | Set-Content -Encoding ascii left.txt"
+    if WINDOWS
+    else "sleep 600 >/dev/null 2>&1 & echo $! > left.txt"
+)
+# A command that still runs when the person stops. Only its process id is needed from it.
+STILL_RUNNING = (
+    "Set-Content -Encoding ascii still.txt $PID; Start-Sleep 600"
+    if WINDOWS
+    else "echo $$ > still.txt; sleep 600"
 )
 
 
 def is_running(process: int) -> bool:
+    if not WINDOWS:
+        try:
+            os.kill(process, 0)
+        except ProcessLookupError:
+            return False
+        return True
     listed = subprocess.run(
         ["tasklist", "/FI", f"PID eq {process}", "/NH"], capture_output=True, text=True, check=True
     )
-    return "PING.EXE" in listed.stdout.upper()
+    return f" {process} " in listed.stdout
+
+
+def responsible(process: int) -> int:
+    """The process that macOS asks for permission when this one uses the screen or a private folder."""
+    library = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    return int(library.responsibility_get_pid_responsible_for_pid(process))
+
+
+async def number(path: Path) -> int:
+    """The process id that a command wrote."""
+    async with asyncio.timeout(20):
+        while not path.exists() or not path.read_text().strip():
+            await asyncio.sleep(0.02)
+    return int(path.read_text())
 
 
 class Server:
@@ -46,9 +76,12 @@ class Server:
         self.code = "ABCD-EFGH-JKLM"
         self.token = secrets.token_urlsafe()
         self.refresh = secrets.token_urlsafe()
-        self.jobs = {"shared": "sample.txt", "outside": "../outside.txt"}
-        if sys.platform == "win32":
-            self.jobs["left"] = LEFT_RUNNING
+        self.jobs = {
+            "shared": "sample.txt",
+            "outside": "../outside.txt",
+            "left": LEFT_RUNNING,
+            "still": STILL_RUNNING,
+        }
         self.states: list[dict] = []
         self.results: dict[str, dict] = {}
         self.removed = asyncio.Event()
@@ -84,13 +117,14 @@ class Server:
         elif request.path.endswith("/claim") and self.jobs:
             key = next(iter(self.jobs))
             name = self.jobs.pop(key)
+            command = key in ("left", "still")
             return web.json_response(
                 {
                     "id": key,
                     "claimId": secrets.token_hex(8),
-                    "kind": "run" if key == "left" else "read_file",
-                    "request": {"command": name, "timeoutSeconds": 60}
-                    if key == "left"
+                    "kind": "run" if command else "read_file",
+                    "request": {"command": name, "timeoutSeconds": 0}
+                    if command
                     else {"path": name},
                     "unattended": False,
                     "shared": False,
@@ -120,7 +154,7 @@ class Program:
             *self.command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            env={**os.environ, "LOCALAPPDATA": str(self.home)},
+            env={**os.environ, "LOCALAPPDATA": str(self.home), "HOME": str(self.home)},
         )
         return self
 
@@ -180,23 +214,25 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert state["screen"] is None and [Path(path).name for path in state["folders"]] == [
                 "My folder"
             ]
-            expected = 2 + (sys.platform == "win32")
             async with asyncio.timeout(45):
-                while len(server.results) < expected:
+                while len(server.results) < 3:
                     await asyncio.sleep(0.02)
             shared, outside = server.results["shared"], server.results["outside"]
             assert shared["result"].get("content") == "shared", shared
             assert outside["isError"] and "content" not in outside["result"]
             assert server.states[0]["version"] == "1.2.3"
             assert server.states[0]["screen"] is None and not server.states[0]["allowRoutines"]
-            left = folder / "left.txt"
-            if sys.platform == "win32":
-                assert not server.results["left"]["isError"], server.results["left"]
-                assert is_running(int(left.read_text())), "The command left nothing running"
+            assert not server.results["left"]["isError"], server.results["left"]
+            commands = [await number(folder / "left.txt"), await number(folder / "still.txt")]
+            assert all(map(is_running, commands)), "A command is not running"
+            if sys.platform == "darwin" and len(command) == 2:
+                # The packaged program shares the permissions of the app that started it, and a
+                # command must not.
+                assert responsible(app.process.pid) == responsible(os.getpid())
+                assert responsible(commands[1]) not in (app.process.pid, responsible(os.getpid()))
             app.send("stop")
             state = await app.phase("ready")
-            if sys.platform == "win32":
-                assert not is_running(int(left.read_text())), "A program outlived the session"
+            assert not any(map(is_running, commands)), "A command outlived the session"
             assert not state["folders"] and state["person"]
             if driver:
                 await check_screen(app, server)
@@ -207,6 +243,8 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
         # The pairing is kept, and closing the pipe while sharing ends the program.
         async with Program(command, home) as app:
             await app.phase("ready")
+            async with Program(command, home) as second:
+                assert await asyncio.wait_for(second.process.wait(), 20) == helper.BUSY
             app.send("start", folders=[str(folder)])
             await app.phase("sharing")
             await app.end()

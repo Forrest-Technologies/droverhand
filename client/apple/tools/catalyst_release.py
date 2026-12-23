@@ -21,7 +21,9 @@ from apple_release import (
     fail,
     load_js_packages,
     notice_sections,
+    section,
 )
+import desktop_notices
 
 
 APPLE_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +37,12 @@ MINIMUM_OS_VERSION = "17.0"
 CATALYST_SLICE = "ios-arm64_x86_64-maccatalyst"
 ENTITLEMENTS_NAME = "Catalyst.entitlements"
 ICON_NAME = "DroverHand.icns"
+DESKTOP = Path("Contents/Resources/Desktop")
+DESKTOP_PROGRAM = "DroverHandDesktop"
+DESKTOP_PYTHON = "python/lib/libpython3.13.dylib"
+DESKTOP_IDENTITY = f"{RELEASE_IDENTITY}.desktop"
+# Thin and universal files, in both byte orders.
+MACHO_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
 VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(-preview\.([0-9]+))?$")
 FORBIDDEN_ENTITLEMENTS = (
     "com.apple.security.cs.allow-jit",
@@ -276,23 +284,40 @@ def codesign_text(app: Path) -> str:
 
 
 def nested_macho_files(root: Path) -> list[Path]:
+    """Every Mach-O file, the most deeply nested first."""
     found = []
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
-        result = subprocess.run(
-            ["file", "-b", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if "Mach-O" in result.stdout:
-            found.append(path)
+        with path.open("rb") as file:
+            if file.read(4) in MACHO_MAGIC:
+                found.append(path)
     found.sort(key=lambda item: len(item.parts), reverse=True)
     return found
 
 
-def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
+def desktop_code(app: Path) -> list[Path]:
+    """The code of the desktop helper in signing order: its libraries, then its program."""
+    folder = app / DESKTOP
+    program = folder / DESKTOP_PROGRAM
+    code = nested_macho_files(folder)
+    if program not in code or folder / DESKTOP_PYTHON not in code:
+        fail("The Mac app has no complete desktop helper.")
+    libraries = [path for path in code if path != program]
+    for path in libraries:
+        if path.suffix not in (".so", ".dylib"):
+            fail(f"Unexpected program in the desktop helper: {path.relative_to(folder)}")
+    for path in code:
+        if "arm64" not in macho_arches(path) or macho_platform(path) != "MACOS":
+            fail(f"{path.relative_to(folder)} must be built for macOS on arm64.")
+    return [*libraries, program]
+
+
+def desktop_section(app: Path) -> str:
+    return section("Desktop control", desktop_notices.render(app / DESKTOP))
+
+
+def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], sdk: Path, app: Path) -> str:
     parsed = parse_macos_version(version)
     parts = [
         "DroverHand Mac Catalyst host — third-party notices",
@@ -314,6 +339,7 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
             js_packages,
             sdk,
         ),
+        desktop_section(app),
     ]
     return "\n".join(parts).rstrip() + "\n"
 
@@ -327,6 +353,7 @@ def package_notices(*, version: str, js_packages: Path, app: Path, sdk: Path) ->
         version=version,
         js_packages=load_js_packages(js_packages),
         sdk=sdk,
+        app=app,
     )
     if f"Application: {MAC_IDENTITY}" not in notices.splitlines() or "5. Maintainer reviews" not in notices:
         fail("Catalyst notices must name the current Mac identity and the maintainer reviews")

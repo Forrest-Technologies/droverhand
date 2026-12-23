@@ -8,7 +8,6 @@
 #ifdef DROVER_RUN_STATUS
 #import "DroverRun-Swift.h"
 #endif
-#import "RunStatus/DroverRunStatusNotice.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -110,8 +109,7 @@ BOOL DroverSendModifier(UIKeyModifierFlags flags);
   (void)scene;
   (void)session;
   UNNotificationResponse *response = options.notificationResponse;
-  if (response != nil &&
-      ![response.notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
+  if ([response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]]) {
     DroverPushDidReceive(response.notification.request.content.userInfo);
   }
   self.window = [[DroverWindow alloc] initWithWindowScene:(UIWindowScene *)scene];

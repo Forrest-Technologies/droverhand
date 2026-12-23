@@ -53,6 +53,15 @@
       "sha256": "572fe54bf9a556f5cc790349769ccda007fac61a4fa54211e767f5ce39c6c71b",
       "size": 42752523,
       "run": "cua_driver/bin/cua-driver",
+      "arguments": [
+        "--direct",
+        "--embedded"
+      ],
+      "environment": {
+        "CUA_DRIVER_EMBEDDED": "1",
+        "CUA_DRIVER_DISABLE_SCREENCAPTURE": "1",
+        "CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS": "200"
+      },
       "files": [
         {
           "path": "cua_driver/bin/cua-driver",

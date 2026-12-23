@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import logging
 import struct
+import subprocess
+import sys
 import threading
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import cast
 
 import pytest
@@ -954,8 +956,6 @@ def test_stop_key_refuses_wayland_no_session_and_selects_x11_only() -> None:
     finally:
         x11.dispose()
 
-    assert isinstance(posix_host.macos_stop_key(), NoStopKey)
-    assert isinstance(posix_host.stop_key(system="macos"), NoStopKey)
     assert isinstance(posix_host.stop_key(system="windows"), NoStopKey)
     assert isinstance(
         posix_host.stop_key(
@@ -975,3 +975,89 @@ def test_stop_key_types_are_protocol_compatible() -> None:
         key.hold(False)
     finally:
         key.dispose()
+
+
+class FakeMacKeys:
+    """An event tap that a test presses."""
+
+    def __init__(self, *, works: bool = True) -> None:
+        self.works = works
+        self.held: list[bool] = []
+        self.press: Callable[[], None] = lambda: None
+        self.stopped = threading.Event()
+
+    def listen(self, ready: Callable[[bool], None], pressed: Callable[[], None]) -> None:
+        self.press = pressed
+        ready(self.works)
+        if self.works:
+            self.stopped.wait(5)
+
+    def hold(self, held: bool) -> None:
+        self.held.append(held)
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+
+def test_macos_stop_key_stops_the_bot_without_holding_back_the_key() -> None:
+    api = FakeMacKeys()
+    key = posix_host.stop_key(system="macos", mac_api=api)
+    assert key.works
+    released, stopped = threading.Event(), threading.Event()
+
+    def stop() -> None:
+        released.wait(5)
+        stopped.set()
+
+    key.pressed = stop
+    key.hold(True)
+    api.press()  # Returns while the stop itself still waits.
+    assert not stopped.is_set()
+    released.set()
+    assert stopped.wait(5)
+    key.hold(False)
+    assert api.held == [True, False]
+    key.dispose()
+    assert not key.works
+
+
+def test_macos_stop_key_is_not_promised_without_permission() -> None:
+    api = FakeMacKeys(works=False)
+    key = posix_host.macos_stop_key(api=api)
+    assert not key.works
+    key.hold(True)
+    assert not api.held
+    key.dispose()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS event taps")
+def test_macos_key_calls_exist_and_only_a_plain_esc_counts() -> None:
+    api = posix_host._CtypesMacKeyApi()
+    values = {posix_host._KEYCODE_FIELD: 53, posix_host._SOURCE_PROCESS_FIELD: 0}
+    flags = 0
+
+    class Events:
+        @staticmethod
+        def CGEventGetIntegerValueField(_event: int, field: int) -> int:
+            return values[field]
+
+        @staticmethod
+        def CGEventGetFlags(_event: int) -> int:
+            return flags
+
+    api._cg = Events
+    assert api._is_stop(1)
+    flags = 0x100000 | 0x80000  # Option+Command+Esc opens Force Quit.
+    assert not api._is_stop(1)
+    flags = 0
+    values[posix_host._KEYCODE_FIELD] = 36
+    assert not api._is_stop(1)
+    values[posix_host._KEYCODE_FIELD] = 53
+    with subprocess.Popen(["/bin/sleep", "30"]) as child:
+        try:
+            values[posix_host._SOURCE_PROCESS_FIELD] = child.pid
+            assert not api._is_stop(1), "A key from the driver must not stop its own bot"
+        finally:
+            child.kill()
+    values[posix_host._SOURCE_PROCESS_FIELD] = 1
+    assert api._is_stop(1)

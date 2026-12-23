@@ -9,7 +9,7 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -17,6 +17,9 @@ OutputCallback = Callable[[str, str], Awaitable[None]]
 # Receives the process id of a command before it runs. On Windows the process is suspended, and
 # the callback lets it run. An OSError stops the command.
 StartedCallback = Callable[[int], None]
+
+# What runs a command outside Windows. The command is the last argument.
+POSIX_SHELL: Final = ("/bin/sh", "-c")
 
 _SECRET_NAME_PARTS: Final = (
     "TOKEN",
@@ -71,6 +74,7 @@ async def run_command(
     timeout_seconds: float | None,
     output: OutputCallback,
     started: StartedCallback | None = None,
+    shell: Sequence[str] = POSIX_SHELL,
 ) -> ProcessResult:
     if sys.platform == "win32":
         return await _run(
@@ -85,7 +89,8 @@ async def run_command(
             output,
             started,
         )
-    return await _run("/bin/sh", ["-c", command], folder, timeout_seconds, output, started)
+    program, *arguments = shell
+    return await _run(program, [*arguments, command], folder, timeout_seconds, output, started)
 
 
 async def run(

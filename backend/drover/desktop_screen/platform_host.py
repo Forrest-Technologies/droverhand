@@ -1,10 +1,14 @@
 """Build the local screen host on explicit interactive opt-in."""
 
+from __future__ import annotations
+
 import asyncio
 import sys
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from drover.connector_cli.store import default_config_folder
 from drover.desktop_screen.checks import (
@@ -22,17 +26,32 @@ from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.host import DesktopScreenHost, MemorySettingsStore
 from drover.desktop_screen.programs import create_opening
 
+if TYPE_CHECKING:
+    from drover.desktop_screen.posix_host import MacScreenProbes
 
-def create_host() -> DesktopScreenHost:
-    """Keep screen sharing and local app approvals scoped to this invocation."""
+
+ScreenRecordingProbe = Callable[[], Awaitable[bool]]
+
+
+def create_host(screen_recording: ScreenRecordingProbe | None = None) -> DesktopScreenHost:
+    """Keep screen sharing and local app approvals scoped to this invocation.
+
+    ``screen_recording`` asks macOS from a new process, because macOS keeps the first answer it
+    gave a process.
+    """
     pin = DriverPin.read()
     system = current_system()
     store = DriverStore(pin, pin.this_system(), default_config_folder() / "screen-driver")
-    source = _source(system, pin, store)
+    source = _source(system, pin, store, screen_recording)
     return DesktopScreenHost(source, MemorySettingsStore(), system=system)
 
 
-def _source(system: str, pin: DriverPin, store: DriverStore) -> DriverScreenSource:
+def _source(
+    system: str,
+    pin: DriverPin,
+    store: DriverStore,
+    screen_recording: ScreenRecordingProbe | None = None,
+) -> DriverScreenSource:
     if system == "windows":
         from drover.desktop_screen.windows_host import WindowsStopKey, screen_facts, screen_system
 
@@ -49,8 +68,7 @@ def _source(system: str, pin: DriverPin, store: DriverStore) -> DriverScreenSour
     if system in {"macos", "linux"}:
         from drover.desktop_screen import posix_host
 
-        source_type = _MacSource if system == "macos" else DriverScreenSource
-        return source_type(
+        source = DriverScreenSource(
             pin,
             store,
             replace(
@@ -68,6 +86,18 @@ def _source(system: str, pin: DriverPin, store: DriverStore) -> DriverScreenSour
                 system=system,
             ),
             probes=posix_host.screen_probes(system=system),
+        )
+        if system == "linux":
+            return source
+        return _MacSource(
+            source.pin,
+            source.store,
+            source.system,
+            source.stop_key,
+            source.client_version,
+            facts=source.facts,
+            open_url=_open_settings,
+            screen_recording=screen_recording,
         )
     from drover.connector_cli.errors import ConnectorRefusedError
 
@@ -98,35 +128,62 @@ async def _signed_runtime() -> bool:
             await process.wait()
 
 
+async def _open_settings(url: str) -> None:
+    process = await asyncio.create_subprocess_exec(
+        "/usr/bin/open",
+        url,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    await process.wait()
+
+
+@dataclass(frozen=True, slots=True)
 class _MacSource(DriverScreenSource):
+    screen_recording: ScreenRecordingProbe | None = None
+
     async def check(self) -> ScreenReport:
         from drover.desktop_screen.posix_host import macos_probes
 
         if self.store.artifact is None:
             return NOT_IN_THIS_BUILD
         if not await _signed_runtime():
-            return ScreenReport(
-                (ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.UNSIGNED_BUILD),)
-            )
+            return _mac_build(ScreenFinding.UNSIGNED_BUILD)
         probes = macos_probes()
         if not await probes.session_active():
-            return ScreenReport(
-                (ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.NO_DESKTOP_SESSION),)
-            )
+            return _mac_build(ScreenFinding.NO_DESKTOP_SESSION)
+        accessibility = await probes.accessibility()
+        recording = await self._records(probes)
         return ScreenReport(
             (
                 ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.PASSED),
                 ScreenCheck(
                     ScreenCheckKind.MAC_ACCESSIBILITY,
-                    ScreenFinding.PASSED
-                    if await probes.accessibility()
-                    else ScreenFinding.ACCESSIBILITY_MISSING,
+                    ScreenFinding.PASSED if accessibility else ScreenFinding.ACCESSIBILITY_MISSING,
                 ),
                 ScreenCheck(
                     ScreenCheckKind.MAC_SCREEN_RECORDING,
-                    ScreenFinding.PASSED
-                    if await probes.screen_recording()
-                    else ScreenFinding.SCREEN_RECORDING_MISSING,
+                    ScreenFinding.PASSED if recording else ScreenFinding.SCREEN_RECORDING_MISSING,
                 ),
             )
         )
+
+    async def request(self) -> None:
+        """Shows the system's own prompt for each missing permission. macOS shows each one once."""
+        from drover.desktop_screen.posix_host import macos_probes
+
+        probes = macos_probes()
+        if not await probes.accessibility():
+            await probes.request_accessibility()
+        if not await self._records(probes):
+            await probes.request_screen_recording()
+
+    async def _records(self, probes: MacScreenProbes) -> bool:
+        if await probes.screen_recording():
+            return True
+        return self.screen_recording is not None and await self.screen_recording()
+
+
+def _mac_build(finding: ScreenFinding) -> ScreenReport:
+    return ScreenReport((ScreenCheck(ScreenCheckKind.MAC_BUILD, finding),))

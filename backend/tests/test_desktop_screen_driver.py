@@ -381,6 +381,12 @@ def test_the_pin_in_this_build_is_whole() -> None:
         "cua-driver.exe",
         "cua-driver-uia.exe",
     }
+    # Without these, the driver on macOS hands every call to a separate app that nobody installed.
+    arguments, switches = pin.launch(pin.for_system("macos"))
+    assert arguments == ("mcp", "--direct", "--embedded")
+    assert switches["CUA_DRIVER_EMBEDDED"] == "1"
+    assert switches["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
+    assert pin.launch(pin.for_system("windows-x64")) == (("mcp",), dict(pin.environment))
     assert not any("BYPASS" in key.upper() for key in pin.environment)
     assert pin.environment["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
     assert pin.environment["CUA_DRIVER_DISABLE_RUN_SCRIPT"] == "1"
@@ -638,7 +644,9 @@ async def test_driver_is_given_clean_environment(
     given = fake.environment()
     assert "DROVER_SAMPLE_API_KEY" not in given
     assert "CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS" not in given
-    allowed = {name.casefold() for name in (set(INHERITED) | set(fake.switches) | {"LC_CTYPE"})}
+    # Python adds the first and macOS the second to a program that already runs.
+    own = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+    allowed = {name.casefold() for name in (set(INHERITED) | set(fake.switches) | own)}
     assert {name.casefold() for name in given}.issubset(allowed)
 
 

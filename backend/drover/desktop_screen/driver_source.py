@@ -168,10 +168,11 @@ class DriverScreenSource:
             driver = await self.process_factory(program, self.pin)
         else:
             logger = self.logger or _LOGGER
+            arguments, environment = self.pin.launch(self.store.artifact)
             driver = await DriverProcess.start(
                 program,
-                self.pin.arguments,
-                self.pin.environment,
+                arguments,
+                environment,
                 logger=logger,
                 inherited=self.inherited,
             )

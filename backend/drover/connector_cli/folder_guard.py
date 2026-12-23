@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
+import sys
 import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
@@ -16,6 +19,8 @@ CONFIG_SENTENCE: Final = "That path is inside the connector's own settings, whic
 LINK_WRITE_SENTENCE: Final = "That path is a link. Write to the file it points to instead."
 NO_FOLDER_SENTENCE: Final = "No folder is offered on this computer."
 
+# PATH_MAX on macOS.
+_MACOS_PATH_BYTES: Final = 1024
 _RESERVED_NAMES: Final = frozenset(
     {
         "CON",
@@ -117,9 +122,31 @@ class FolderGuard:
 
 def _real_path(full: str) -> str:
     try:
-        return os.path.realpath(full)
+        real = os.path.realpath(full)
+        return _macos_spelling(real) if sys.platform == "darwin" else real
     except (OSError, ValueError) as error:
         raise ConnectorRefusedError(OUTSIDE_SENTENCE) from error
+
+
+def _macos_spelling(real: str) -> str:
+    """Spell a path as the disk does.
+
+    Most Mac disks open a file under any capitalization, and Python keeps the caller's. Compared
+    as text, another spelling would then reach the connector's own settings.
+    """
+    system = ctypes.CDLL(None, use_errno=True)
+    system.realpath.argtypes = (ctypes.c_char_p, ctypes.c_char_p)
+    system.realpath.restype = ctypes.c_char_p
+    found = ctypes.create_string_buffer(_MACOS_PATH_BYTES)
+    known, missing = real, ""
+    while not system.realpath(os.fsencode(known), found):
+        error = ctypes.get_errno()
+        # Only a part that does not exist yet has no spelling. Every other failure is a refusal.
+        if error not in (errno.ENOENT, errno.ENOTDIR) or known == os.sep:
+            raise OSError(error, os.strerror(error))
+        known, name = os.path.split(known)
+        missing = os.path.join(name, missing) if missing else name
+    return os.path.join(os.fsdecode(found.value), missing) if missing else os.fsdecode(found.value)
 
 
 def _absolute(path: str) -> str:

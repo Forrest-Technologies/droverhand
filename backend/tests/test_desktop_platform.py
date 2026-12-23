@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from drover.desktop_screen import platform_host, posix_host
-from drover.desktop_screen.checks import ScreenReadiness
+from drover.desktop_screen.checks import ScreenFacts, ScreenFix, ScreenReadiness
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_source import NoStopKey
 from drover.desktop_screen.driver_store import DriverStore
@@ -53,4 +53,44 @@ async def test_macos_requires_signed_host_session_and_permissions(
     assert (await source.check()).readiness is ScreenReadiness.MISSING_PERMISSION
     permission.return_value = True
     assert (await source.check()).readiness is ScreenReadiness.READY
+    source.dispose()
+
+
+async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = DriverPin.read()
+    monkeypatch.setattr(posix_host, "stop_key", lambda **kwargs: NoStopKey())
+    monkeypatch.setattr(platform_host, "_signed_runtime", AsyncMock(return_value=True))
+    opened = AsyncMock()
+    monkeypatch.setattr(platform_host, "_open_settings", opened)
+    fresh = AsyncMock(return_value=False)
+    accessibility, recording = AsyncMock(return_value=True), AsyncMock(return_value=False)
+    ask_accessibility, ask_recording = AsyncMock(), AsyncMock()
+    probes = posix_host.MacScreenProbes(
+        accessibility, recording, AsyncMock(return_value=True), ask_accessibility, ask_recording
+    )
+    monkeypatch.setattr(posix_host, "macos_probes", lambda: probes)
+    source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path), fresh)
+
+    assert (await source.check()).readiness is ScreenReadiness.MISSING_PERMISSION
+    await source.request()
+    ask_accessibility.assert_not_awaited()
+    ask_recording.assert_awaited_once()
+
+    # This process still has the old answer. A new process has the current one.
+    fresh.return_value = True
+    assert (await source.check()).readiness is ScreenReadiness.READY
+    await source.request()
+    ask_recording.assert_awaited_once()
+
+    monkeypatch.setattr(
+        posix_host,
+        "screen_facts",
+        lambda *_args, **_kwargs: ScreenFacts("macos", 1, "", True, (25, 0)),
+    )
+    await source.fix(ScreenFix.SCREEN_RECORDING_SETTINGS)
+    assert [call.args for call in opened.await_args_list] == [
+        ("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",)
+    ]
     source.dispose()

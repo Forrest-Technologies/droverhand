@@ -65,7 +65,7 @@ Nothing is asked at install. Each missing condition is one line with one fix, in
 | System | Checks |
 | --- | --- |
 | All | Driver present at the pinned version, hash matches, the driver answers |
-| macOS | Signed driver bundle; Accessibility and Screen Recording granted to the driver's own identity, not to a terminal; Screen Recording needs a restart; the monthly system reconfirmation is explained once |
+| macOS | A signed build of DroverHand; Accessibility and Screen Recording granted to DroverHand, not to a terminal ([ADR 0064](../adr/0064-the-mac-app-controls-the-computer-itself.md)) |
 | Windows | Interactive session (not session 0); the target window is not elevated ("That window runs as administrator, so a bot cannot use it."); the driver is not installed under `WindowsApps` |
 | Linux | X11 or Wayland and which desktop; AT-SPI running; for Wayland, whether the driver supports this desktop, and any one-time helper it needs |
 
@@ -256,7 +256,7 @@ The desktop head implements `IScreen` as an MCP client of cua-driver (trycua/cua
   - **The accessibility service.** Windows are read through AT-SPI, so `LinuxSessionBus` asks the session's message bus, over a connection opened for the question and let go after it: is `org.a11y.Bus` owned, and does `org.a11y.Status.IsEnabled` say apps are to answer it. Running passes. Installed and not running, or running and switched off, says "The accessibility service (AT-SPI) is not running, so a bot could not read or use windows." with "Turn on accessibility", which asks the service for its address (the bus starts it to answer) and sets `IsEnabled`; the line is then checked again. A bus that knows no such service, or no bus, says "The accessibility service (AT-SPI) is not installed. Install at-spi2-core with your system's packages, then sign in again." and has no button, because the app installs nothing. Each question has two seconds.
   - **Esc on X11.** `X11StopKey` is a passive grab of Esc on the root window, with and without Caps Lock and Num Lock, on a display connection of its own that one thread owns. Whether the server lets the app have the key is found out once at the start, by grabbing it and letting it go, and that is what `EscStops` tells the card. The grab is held only while a bot holds the screen. A grab another program holds is an error the X library would end the process for, so the app's own error handler stands in for the length of the grab and the earlier one is put back. A Wayland session has no such grab, and its card names Pause only.
   - **Locked.** The login service's `LockedHint` for the app's own session, read over the system bus. A computer whose login service cannot be asked is not taken for locked.
-- **macOS (not built).** The bundle's code signature is checked before launch, and it is started through LaunchServices so Accessibility and Screen Recording attach to the driver's own identity. "Reset permissions" runs `tccutil reset` for that identity only.
+- **macOS.** The driver runs in its embedded mode as a child of the desktop helper, which is a child of the Mac app, so Accessibility and Screen Recording attach to DroverHand. The signature of the running program is checked before launch. macOS keeps a Screen Recording answer for the life of a process, so a new process asks for it again. Commands run without these permissions. See [ADR 0064](../adr/0064-the-mac-app-controls-the-computer-itself.md).
 
 ### Background first
 
@@ -317,7 +317,7 @@ Built: `ScreenChoices` in `ScreenLimits.cs` (four flags, all true in `ScreenChoi
 | System | Supported | Said in words |
 | --- | --- | --- |
 | Windows 10 and 11 | Through the driver, medium integrity | An elevated window, session 0, and the secure desktop: "That window runs as administrator, so a bot cannot use it." |
-| macOS 14 and later | Through the driver's signed bundle | A missing permission, an unsigned build of DroverHand that macOS will not keep permissions for |
+| macOS 14 and later | Through the driver, with the permissions of the signed Mac app | A missing permission, an unsigned build of DroverHand that macOS will not keep permissions for |
 | Linux, X11 | Through the driver | AT-SPI not running |
 | Linux, Wayland | Where the driver supports the desktop (it reports this); a one-time helper or portal dialog is explained first, and a portal restore token is kept so the dialog does not return | "Your desktop does not let apps control other windows yet." where it does not |
 
@@ -379,9 +379,9 @@ The CLI owns the HTTP loop, credentials, terminal prompts and shutdown. The brid
 
 ### Platform checks and verification
 
-- Windows uses Win32 session, secure desktop, process and elevation checks. Windows and X11 can register Escape during active control. Keep the terminal Pause command available when registration is unavailable.
+- Windows uses Win32 session, secure desktop, process and elevation checks. Windows, macOS and X11 can use Escape during active control. Keep the terminal Pause command available when it is unavailable.
 - Linux requires X11 and AT-SPI. Wayland is refused. A missing lock-state response prevents input.
-- macOS checks the runtime signature, active session, accessibility and screen recording permissions. Use the terminal to pause on macOS.
+- macOS checks the runtime signature, active session, accessibility and screen recording permissions. A plain Escape pauses during active control. The key still reaches the app in front, and the driver's own keys do not count.
 - The host resolves app records locally and rejects unsupported targets. The image codec limits output size and removes metadata when re-encoding.
 - [Driver verification](../verification/computer-performance.md) records the Linux fixture run. Windows and macOS still require live checks.
 

@@ -4,7 +4,7 @@ POSIX pieces of the ``dotnet-final`` reference: ``ScreenPlatform.cs`` and
 ``LocalProcess.ProgramOf`` (app identity, lock and elevation), ``LinuxSessionBus.cs``
 (AT-SPI and logind probes over the session and system message buses), ``X11StopKey.cs``
 (Esc as a passive X11 grab on a thread of its own) and the macOS permission probes
-(Accessibility, Screen Recording and the active console session). Native calls sit behind
+(Accessibility, Screen Recording and the active console session). ``MacStopKey`` is Esc on macOS. Native calls sit behind
 small protocols so tests script them. Every unreadable or failed answer fails closed: no
 app identity, locked, elevated, missing permission or no stop key.
 """
@@ -1776,6 +1776,246 @@ class X11StopKey:
             )
 
 
+# ---------------------------------------------------------------------------
+# macOS stop key
+# ---------------------------------------------------------------------------
+
+
+class MacKeyApi(Protocol):
+    """The macOS event tap calls behind ``MacStopKey``. ``listen`` owns the calling thread."""
+
+    def listen(self, ready: Callable[[bool], None], pressed: Callable[[], None]) -> None: ...
+
+    def hold(self, held: bool) -> None: ...
+
+    def stop(self) -> None: ...
+
+
+_KEY_DOWN: Final = 10
+_TAP_DISABLED: Final = frozenset({0xFFFFFFFE, 0xFFFFFFFF})
+_KEYCODE_FIELD: Final = 9
+_SOURCE_PROCESS_FIELD: Final = 41
+_ESCAPE_KEYCODE: Final = 53
+# Shift, Control, Option and Command. Option+Command+Esc must still open Force Quit.
+_MODIFIERS: Final = 0x20000 | 0x40000 | 0x80000 | 0x100000
+
+
+class _CtypesMacKeyApi:
+    """A session event tap that takes a plain Esc from the person and passes on every other key.
+
+    The tap is off except while a bot holds the screen. It needs the Accessibility permission
+    that screen sharing already asks for.
+    """
+
+    def __init__(self) -> None:
+        cf: Any = _load_first_library(_COREFOUNDATION_PATHS)
+        cg: Any = _load_first_library(_COREGRAPHICS_PATHS)
+        self._trusted = _load_first_library(_HISERVICES_PATHS).AXIsProcessTrusted
+        self._trusted.argtypes = []
+        self._trusted.restype = ctypes.c_ubyte
+        self._proc_pidinfo = _load_first_library(_LIBPROC_PATHS).proc_pidinfo
+        self._proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        self._proc_pidinfo.restype = ctypes.c_int
+        pointer = ctypes.c_void_p
+        self._callback_type = ctypes.CFUNCTYPE(pointer, pointer, ctypes.c_uint32, pointer, pointer)
+        for library, name, result, arguments in (
+            (
+                cg,
+                "CGEventTapCreate",
+                pointer,
+                [
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint64,
+                    self._callback_type,
+                    pointer,
+                ],
+            ),
+            (cg, "CGEventTapEnable", None, [pointer, ctypes.c_bool]),
+            (cg, "CGEventGetIntegerValueField", ctypes.c_int64, [pointer, ctypes.c_uint32]),
+            (cg, "CGEventGetFlags", ctypes.c_uint64, [pointer]),
+            (cf, "CFMachPortCreateRunLoopSource", pointer, [pointer, pointer, ctypes.c_long]),
+            (cf, "CFMachPortInvalidate", None, [pointer]),
+            (cf, "CFRunLoopGetCurrent", pointer, []),
+            (cf, "CFRunLoopAddSource", None, [pointer, pointer, pointer]),
+            (cf, "CFRunLoopRun", None, []),
+            (cf, "CFRunLoopStop", None, [pointer]),
+            (cf, "CFRelease", None, [pointer]),
+        ):
+            function = getattr(library, name)
+            function.argtypes = arguments
+            function.restype = result
+        self._cf = cf
+        self._cg = cg
+        self._gate = threading.Lock()
+        self._tap: int | None = None
+        self._loop: int | None = None
+        self._held = False
+        self._stopped = False
+
+    def listen(self, ready: Callable[[bool], None], pressed: Callable[[], None]) -> None:
+        # Without the permission, asking for a tap could make macOS show a prompt of its own.
+        mode = _symbol_pointer(self._cf, "kCFRunLoopCommonModes")
+        if not self._trusted() or mode is None:
+            ready(False)
+            return
+
+        def on_event(_proxy: int, kind: int, event: int, _context: int) -> int | None:
+            if kind in _TAP_DISABLED:
+                # macOS turns a tap off when an answer took too long.
+                self._enable()
+            elif kind == _KEY_DOWN and self._is_stop(event):
+                pressed()
+                return None
+            return event
+
+        callback = self._callback_type(on_event)
+        # The session's events, before other programs, with leave to take one out.
+        tap = self._cg.CGEventTapCreate(1, 0, 0, 1 << _KEY_DOWN, callback, None)
+        if not tap:
+            ready(False)
+            return
+        source = self._cf.CFMachPortCreateRunLoopSource(None, tap, 0)
+        try:
+            self._cg.CGEventTapEnable(tap, False)
+            loop = self._cf.CFRunLoopGetCurrent()
+            self._cf.CFRunLoopAddSource(loop, source, mode)
+            with self._gate:
+                self._tap, self._loop = tap, loop
+            ready(True)
+            while not self._stopped:
+                self._cf.CFRunLoopRun()
+        finally:
+            with self._gate:
+                self._tap = self._loop = None
+            self._cf.CFMachPortInvalidate(tap)
+            if source:
+                self._cf.CFRelease(source)
+            self._cf.CFRelease(tap)
+
+    def hold(self, held: bool) -> None:
+        with self._gate:
+            self._held = held
+        self._enable()
+
+    def stop(self) -> None:
+        with self._gate:
+            self._stopped = True
+            if self._loop is not None:
+                self._cf.CFRunLoopStop(self._loop)
+
+    def _enable(self) -> None:
+        with self._gate:
+            if self._tap is not None:
+                self._cg.CGEventTapEnable(self._tap, self._held)
+
+    def _is_stop(self, event: int) -> bool:
+        if self._cg.CGEventGetIntegerValueField(event, _KEYCODE_FIELD) != _ESCAPE_KEYCODE:
+            return False
+        if self._cg.CGEventGetFlags(event) & _MODIFIERS:
+            return False
+        source = int(self._cg.CGEventGetIntegerValueField(event, _SOURCE_PROCESS_FIELD))
+        return not self._is_own_child(source)
+
+    def _is_own_child(self, pid: int) -> bool:
+        """Whether the driver sent the key, which is a bot pressing Esc in an app."""
+        if not _valid_pid(pid):
+            return False
+        info = _ProcBsdInfo()
+        size = ctypes.sizeof(info)
+        filled = self._proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, ctypes.byref(info), size)
+        return bool(filled == size and info.pbi_ppid == os.getpid())
+
+
+def _default_mac_key_api() -> MacKeyApi | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        return _CtypesMacKeyApi()
+    except Exception as error:  # noqa: BLE001 - fail closed when any macOS library is unavailable
+        _LOGGER.debug("The macOS stop key is unavailable (%s).", type(error).__name__)
+        return None
+
+
+class MacStopKey:
+    """Esc taken from the person's keyboard only while a bot holds the screen."""
+
+    def __init__(
+        self, logger: logging.Logger | None = None, *, api: MacKeyApi | None = None
+    ) -> None:
+        self._logger = logger or _LOGGER
+        self._api = api if api is not None else _default_mac_key_api()
+        self._pressed: Callable[[], None] | None = None
+        self._works = False
+        self._started = threading.Event()
+        self._thread: threading.Thread | None = None
+        if self._api is None:
+            return
+        self._thread = threading.Thread(
+            target=self._listen, args=(self._api,), name="Drover stop key", daemon=True
+        )
+        self._thread.start()
+        self._started.wait()
+
+    @property
+    def works(self) -> bool:
+        return self._works
+
+    @property
+    def pressed(self) -> Callable[[], None] | None:
+        return self._pressed
+
+    @pressed.setter
+    def pressed(self, stop: Callable[[], None] | None) -> None:
+        self._pressed = stop
+
+    def hold(self, held: bool) -> None:
+        if self._api is not None and self._works:
+            self._api.hold(held)
+
+    def dispose(self) -> None:
+        if self._api is None or self._thread is None:
+            return
+        self._api.stop()
+        if self._thread is not threading.current_thread():
+            self._thread.join(2.0)
+
+    def _listen(self, api: MacKeyApi) -> None:
+        def ready(works: bool) -> None:
+            self._works = works
+            self._started.set()
+
+        try:
+            api.listen(ready, self._press)
+        except Exception as error:  # noqa: BLE001 - fail closed: no stop key is promised
+            self._logger.info("The macOS stop key stopped (%s).", type(error).__name__)
+        finally:
+            self._works = False
+            self._started.set()
+
+    def _press(self) -> None:
+        # macOS holds back every key until the tap answers, so the bot is stopped elsewhere.
+        threading.Thread(target=self._stop_bot, name="Drover stop", daemon=True).start()
+
+    def _stop_bot(self) -> None:
+        pressed = self._pressed
+        if pressed is None:
+            return
+        try:
+            pressed()
+        except Exception as error:  # noqa: BLE001 - a failed stop is logged by its kind only
+            self._logger.error(
+                "Stopping the bot from the stop key failed (%s).", type(error).__name__
+            )
+
+
 def linux_stop_key(
     *,
     env: Mapping[str, str] | None = None,
@@ -1793,10 +2033,11 @@ def linux_stop_key(
     return X11StopKey(logger, display, api=api)
 
 
-def macos_stop_key(*, logger: logging.Logger | None = None) -> StopKey:
-    """macOS has no stop-key registration, so the card names Pause."""
-    del logger
-    return NoStopKey()
+def macos_stop_key(
+    *, logger: logging.Logger | None = None, api: MacKeyApi | None = None
+) -> StopKey:
+    """Esc on macOS. Without the Accessibility permission it does not work, so the card names Pause."""
+    return MacStopKey(logger, api=api)
 
 
 # ---------------------------------------------------------------------------
@@ -1874,9 +2115,12 @@ def stop_key(
     system: str | None = None,
     env: Mapping[str, str] | None = None,
     api: X11Api | None = None,
+    mac_api: MacKeyApi | None = None,
 ) -> StopKey:
-    """Dispatch to the X11 stop key on X11; macOS, Wayland and unknown sessions get NoStopKey."""
+    """Dispatch to the X11 or macOS stop key; Wayland and unknown sessions get NoStopKey."""
     chosen = _chosen_system(system)
     if chosen == "linux":
         return linux_stop_key(env=env, logger=logger, api=api)
+    if chosen == "macos":
+        return macos_stop_key(logger=logger, api=mac_api)
     return NoStopKey()

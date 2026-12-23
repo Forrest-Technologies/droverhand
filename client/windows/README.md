@@ -59,7 +59,7 @@ Open **Computers** and choose **Pair this computer**. For each session, turn on 
 
 It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier companion kept it. Bots cannot use DroverHand's own windows, because the screen host refuses every program whose name contains the product name.
 
-`python desktop/test_helper.py` tests it against a local sample server on any system that has the backend packages. `--driver` also offers the real screen.
+`python client/desktop/test_helper.py` tests it against a local sample server on any system that has the backend packages. `--driver` also offers the real screen.
 
 ## Checks
 

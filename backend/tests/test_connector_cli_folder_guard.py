@@ -132,6 +132,19 @@ def test_the_connectors_own_config_is_refused(tmp_path: Path) -> None:
         FolderGuard([ConnectorFolder("config", str(config))], str(config))
 
 
+def test_another_spelling_does_not_reach_the_connectors_own_config(tmp_path: Path) -> None:
+    config = tmp_path / "Home" / "D\u00e9j\u00e0" / "Config"
+    config.mkdir(parents=True)
+    (config / "pairing.json").write_text("{}", encoding="utf-8")
+    guard = FolderGuard([ConnectorFolder("home", str(tmp_path / "Home"))], str(config))
+
+    for path in ("D\u00e9j\u00e0/CONFIG/pairing.json", "De\u0301ja\u0300/Config/pairing.json"):
+        if (tmp_path / "Home" / path).exists():
+            with pytest.raises(ConnectorRefusedError) as error:
+                guard.resolve(path)
+            assert str(error.value) == CONFIG_SENTENCE
+
+
 def test_the_filesystem_root_cannot_be_offered(tmp_path: Path) -> None:
     root = tmp_path.anchor
 

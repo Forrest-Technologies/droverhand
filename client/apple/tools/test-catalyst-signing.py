@@ -65,6 +65,7 @@ class CatalystSigningTest(SigningCase):
         shutil.copy(self.notices["mac"], resources / "THIRD-PARTY-NOTICES.txt")
         for name in FRAMEWORKS:
             self.write_framework(contents / "Frameworks", name)
+        self.write_desktop(self.app)
         write_entitlements(self.candidate / "Catalyst.entitlements")
 
     def sign(self, **env):
@@ -107,7 +108,10 @@ class CatalystSigningTest(SigningCase):
         signed = self.signatures()
         self.assertEqual(
             [Path(call[-1]).name for call in signed],
-            [*(f"{name}.framework" for name in FRAMEWORKS), "DroverHand.app", self.signed.name],
+            [
+                "libpython3.13.dylib", "DroverHandDesktop",
+                *(f"{name}.framework" for name in FRAMEWORKS), "DroverHand.app", self.signed.name,
+            ],
         )
         for call in signed:
             self.assertIn("--timestamp", call)
@@ -222,6 +226,9 @@ class CatalystSigningTest(SigningCase):
 
         cases = {
             "loose code": (add("Resources/extra.dylib"), "unexpected code"),
+            "another program in the desktop helper": (add("Resources/Desktop/packages/bin/tool"), "Unexpected program"),
+            "no desktop helper": (lambda: (contents / "Resources/Desktop/DroverHandDesktop").unlink(), "no complete desktop helper"),
+            "an unlisted Python package": (add("Resources/Desktop/packages/more-2.dist-info/METADATA", b"Name: more\n"), "outside licenses/allowed.json"),
             "code inside a framework": (add("Frameworks/React.framework/helper"), "unexpected code"),
             "an extra framework": (add("Frameworks/Other.framework/note.txt", b"x"), "unexpected items in Frameworks"),
             "a changed framework": (add("Frameworks/React.framework/React", MACHO + b"x"), f"audited {CATALYST_SLICE} slice"),
