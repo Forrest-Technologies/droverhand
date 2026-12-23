@@ -49,10 +49,14 @@ test('tables, nested list items, escapes and inline code keep their meaning', ()
     assert.equal(child.depth, 2)
 })
 
-test('HTML, remote images and unsafe link targets never become active content', () => {
-    const [html, paragraph] = replyBlocks(
-        '<script>alert(1)</script>\n\n![map](https://example.test/image) [note](javascript:alert(1))',
-    )
-    assert.match(content(html), /<script>/)
+test('HTML stays literal regardless of tag case', () => {
+    for (const source of ['<script>alert(1)</script>', '<SCRIPT>alert(1)</SCRIPT>']) {
+        const [html] = replyBlocks(source)
+        assert.equal(content(html), source)
+    }
+})
+
+test('remote images and unsafe link targets render only their labels', () => {
+    const [paragraph] = replyBlocks('![map](https://example.test/image) [note](javascript:alert(1))')
     assert.equal(content(paragraph), 'map note')
 })
