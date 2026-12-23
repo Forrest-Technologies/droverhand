@@ -58,7 +58,7 @@
     ".github/workflows/security.yml": "08319efa99dea0582f5275a37f888c931078eb479bd2e8e596c38d06b17019b8"
   },
   "lockfiles": {
-    "client/package-lock.json": "be9dac20231c435e130d57fd1aec2788034d3207979fd74a44e220a64435e835",
+    "client/package-lock.json": "db2cdcc330a5b3a6dff53022fd2fc56321307ce33ec63ebf206b2c26d5ccd244",
     "client/browser/scratch/package-lock.json": "32d0dc5e8e2ddcbeb1aef0d696e4723116dcaca1256dcaf66873ea2067d746bc"
   },
   "packages": {
@@ -219,7 +219,8 @@
     "evidence/css-in-js-utils-3.1.0-LICENSE.txt": "350d3529dc75e7a9b463b62c959a2abd24b568b8a6a39e3fb006f1a3c8cb31a0",
     "evidence/inline-style-prefixer-7.0.1-LICENSE.txt": "4345c259177dc1f552479360a7deed393207504d75603111c81efeba2202c559",
     "evidence/attribution.txt": "65c4ac63b3939d2611703dc6c539c47e4121f289b158ac6f33450024f93eaa99",
-    "evidence/Unicode-3.0.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    "evidence/Unicode-3.0.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+    "evidence/marked-18.4.4-LICENSE.txt": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
   },
   "outputSearchRoots": [
     "client/dist"
@@ -243,6 +244,7 @@
     "evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt",
     "evidence/css-in-js-utils-3.1.0-LICENSE.txt",
     "evidence/inline-style-prefixer-7.0.1-LICENSE.txt",
-    "evidence/Unicode-3.0.txt"
+    "evidence/Unicode-3.0.txt",
+    "evidence/marked-18.4.4-LICENSE.txt"
   ]
 }

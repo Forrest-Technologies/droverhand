@@ -67,6 +67,7 @@ Shared React and React Native client dependencies under [ADR 0053](../adr/0053-s
 
 | Dependency | License | Use |
 | --- | --- | --- |
+| `marked` 18.4.4 | MIT, includes the BSD-3-Clause Markdown notice | Tokenize bot replies for shared native text rendering |
 | `react` 19.3.0 | MIT | Shared UI runtime |
 | `react-native` 0.88.2 | MIT | Shared React Native runtime for iOS and Android hosts |
 | `react-dom` 19.3.0, `react-native-web` 0.21.2 (`client/browser/scratch/package-lock.json`) | MIT | Static browser bundle built by `npm run browser` (`client/browser/build.mjs` verifies every scratch package against `licenses/allowed.json`) |
