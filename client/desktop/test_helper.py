@@ -461,8 +461,11 @@ async def check_app_pairing(home: Path) -> None:
     async def answered(action: Awaitable[object], **reply: object) -> object:
         task = asyncio.ensure_future(action)
         await asyncio.sleep(0)
-        tokens.answer({"id": -1, "ok": True, "value": "another"})
-        assert not task.done()
+        # The app's JavaScript can write to the same pipe, but it cannot know the id.
+        for guess in (*range(20), None, "1"):
+            tokens.answer({"id": guess, "ok": True, "value": "another"})
+        await asyncio.sleep(0)
+        assert not task.done() and len({item["id"] for item in sent}) == len(sent)
         tokens.answer({"id": sent[-1]["id"], **reply})
         return await task
 

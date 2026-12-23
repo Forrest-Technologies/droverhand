@@ -9,6 +9,7 @@ import asyncio
 import ctypes
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -17,7 +18,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import IO, BinaryIO, cast
+from typing import IO, BinaryIO
 
 from drover.connector_cli.api import ConnectorApi
 from drover.connector_cli.desktop import ConnectorLoopRunner
@@ -185,8 +186,7 @@ class AppTokenStore:
 
     def __init__(self, send: Callable[[str], None]) -> None:
         self._send = send
-        self._last = 0
-        self._waiting: dict[int, asyncio.Future[str | None]] = {}
+        self._waiting: dict[str, asyncio.Future[str | None]] = {}
         self._closed = False
 
     async def load(self) -> ConnectorCredential | None:
@@ -202,17 +202,18 @@ class AppTokenStore:
     async def _ask(self, action: str, value: str | None = None) -> str | None:
         if self._closed:
             raise OSError("DroverHand is closed.")
-        self._last += 1
-        number = self._last
-        answer = self._waiting[number] = asyncio.get_running_loop().create_future()
-        self._send(json.dumps({"pairing": {"id": number, "do": action, "value": value}}))
+        # The app's JavaScript sends its commands over the same pipe. It does not see these lines, so
+        # it cannot give an answer in place of the app's native code.
+        request = secrets.token_hex(16)
+        answer = self._waiting[request] = asyncio.get_running_loop().create_future()
+        self._send(json.dumps({"pairing": {"id": request, "do": action, "value": value}}))
         try:
             return await asyncio.wait_for(answer, PAIRING_SECONDS)
         finally:
-            del self._waiting[number]
+            del self._waiting[request]
 
     def answer(self, reply: Mapping[str, object]) -> None:
-        waiting = self._waiting.get(cast("int", reply.get("id")))
+        waiting = self._waiting.get(str(reply.get("id")))
         if waiting is None or waiting.done():
             return
         value = reply.get("value")
@@ -223,8 +224,8 @@ class AppTokenStore:
 
     def close(self) -> None:
         self._closed = True
-        for number in list(self._waiting):
-            self.answer({"id": number})
+        for request in list(self._waiting):
+            self.answer({"id": request})
 
 
 class Desktop:

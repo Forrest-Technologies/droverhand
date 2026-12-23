@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import errno
 import os
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -36,15 +38,14 @@ only_macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS starts t
 OTHER = "0" * 40
 
 
-def _macos_holds_programs() -> bool:
-    """macOS ignores the requirement of a start while System Integrity Protection is off.
-
-    GitHub's hosted Macs run in that way.
+def _macos_can_skip_the_first_check() -> bool:
+    """GitHub's hosted Macs have System Integrity Protection off, and macOS ignores the requirement
+    of a start there. Every other answer, also an unknown one, must show the full protection.
     """
     shown = subprocess.run(
         ["/usr/bin/csrutil", "status"], capture_output=True, text=True, check=False
     ).stdout
-    return shown.splitlines()[:1] == ["System Integrity Protection status: enabled."]
+    return shown.splitlines()[:1] == ["System Integrity Protection status: disabled."]
 
 
 def _code_hashes(program: str) -> list[str]:
@@ -106,7 +107,7 @@ async def test_a_program_with_another_code_hash_never_runs(
         await start_checked("/usr/bin/touch", [str(mark)], {}, hashes)
 
     # Without the protection of macOS, the second look can come after the first steps.
-    assert not mark.exists() or (hashes == [OTHER] and not _macos_holds_programs())
+    assert not mark.exists() or (hashes == [OTHER] and _macos_can_skip_the_first_check())
 
 
 @only_macos
@@ -115,8 +116,8 @@ async def test_macos_itself_ends_another_program_before_its_first_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
 ) -> None:
     """Without the later look at the running code, which another program could come before."""
-    if not known and not _macos_holds_programs():
-        pytest.skip("System Integrity Protection is off, so macOS does not check the start")
+    if not known and _macos_can_skip_the_first_check():
+        pytest.skip("System Integrity Protection is off, so macOS may not check the start")
     monkeypatch.setattr(macos_spawn, "_has_code_hash", lambda *_arguments: True)
     mark = tmp_path / "ran"
     hashes = [OTHER, *(_code_hashes("/usr/bin/touch") if known else [])]
@@ -176,6 +177,92 @@ async def test_a_checked_program_can_be_ended() -> None:
 
     assert await asyncio.wait_for(process.wait(), 5) == -9
     writer.close()
+
+
+@only_macos
+async def test_a_program_that_replaced_itself_can_be_ended() -> None:
+    process, _, writer = await start_checked(
+        "/bin/bash", ["-c", "read line; exec /bin/sleep 600"], {}, _code_hashes("/bin/bash")
+    )
+    first = bytes(process.identity() or b"")
+    writer.write(b"go\n")
+    async with asyncio.timeout(5):
+        while bytes(process.identity() or b"") == first:  # noqa: ASYNC110 - another process
+            await asyncio.sleep(0.01)
+
+    process.kill()
+
+    assert await asyncio.wait_for(process.wait(), 5) == -9
+    writer.close()
+
+
+@only_macos
+@pytest.mark.parametrize("broken", ["_audit_token", "pipe", "Thread", "StreamWriter"])
+async def test_a_start_that_fails_leaves_no_program_and_no_open_file(
+    monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    hashes = _code_hashes("/bin/sleep")
+    started: list[int] = []
+    origin = macos_spawn._origin
+    pipe = os.pipe
+    pipes = iter([pipe])
+
+    def noted(pid: int) -> Any:
+        started.append(pid)
+        return origin(pid)
+
+    def fail(*_arguments: object, **_named: object) -> Any:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr(macos_spawn, "_origin", noted)
+    await asyncio.to_thread(int)
+    before = _open_files()
+    with monkeypatch.context() as patched:
+        match broken:
+            case "_audit_token":
+                patched.setattr(macos_spawn, broken, lambda _pid: None)
+            case "pipe":
+                patched.setattr(os, broken, lambda: next(pipes, fail)())
+            case "Thread":
+                patched.setattr(threading, broken, fail)
+            case _:
+                patched.setattr(asyncio, broken, fail)
+        # It does not end by itself when its input closes.
+        with pytest.raises(NotPinnedError if broken == "_audit_token" else OSError):
+            await asyncio.wait_for(start_checked("/bin/sleep", ["600"], {}, hashes), 5)
+
+    def left() -> bool:
+        return any(map(_is_known, started)) or _open_files() != before
+
+    assert bool(started) == (broken != "pipe")
+    async with asyncio.timeout(5):
+        while left():  # noqa: ASYNC110 - another process
+            await asyncio.sleep(0.01)
+
+
+def _open_files() -> set[str]:
+    # The look itself opens the folder.
+    return {name for name in os.listdir("/dev/fd") if os.path.exists(f"/dev/fd/{name}")}
+
+
+@only_macos
+async def test_a_process_id_that_is_no_child_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The program ended at once, and another one got its id before anyone looked."""
+    send = macos_spawn._Foundation.send
+    foreign = os.getppid()
+
+    def reused(self: Any, target: Any, message: str, *arguments: Any, **named: Any) -> Any:
+        answer = send(self, target, message, *arguments, **named)
+        return foreign if message == "processIdentifier" else answer
+
+    ended: list[tuple[int, int]] = []
+    monkeypatch.setattr(macos_spawn._Foundation, "send", reused)
+    monkeypatch.setattr(os, "kill", lambda *arguments: ended.append(arguments))
+
+    with pytest.raises(NotPinnedError):
+        await start_checked("/usr/bin/true", [], {}, _code_hashes("/usr/bin/true"))
+
+    assert not ended
 
 
 @only_macos

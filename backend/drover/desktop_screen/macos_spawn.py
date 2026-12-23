@@ -16,9 +16,11 @@ import ctypes
 import os
 import re
 import signal
+import struct
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from io import FileIO
 from typing import Any, Final
 
 _FRAMEWORKS: Final = "/System/Library/Frameworks/{0}.framework/{0}"
@@ -36,7 +38,15 @@ _ENDED_BY_SIGNAL: Final = 2
 _AUDIT_TOKEN: Final = 15
 _AuditToken = ctypes.c_uint32 * 8
 
+# <sys/proc_info.h>, struct proc_bsdinfo
+_PROCESS_INFO: Final = 3
+_PROCESS_INFO_SIZE: Final = 136
+_PARENT_AT: Final = 16
+_START_AT: Final = 120
+
 _NOT_STARTED: Final = 126
+# How long a program that was ended can take before nobody waits for it any more.
+_END_SECONDS: Final = 5
 
 
 class NotPinnedError(Exception):
@@ -57,7 +67,10 @@ class CheckedProcess:
 
     def __init__(self, foundation: _Foundation, task: ctypes.c_void_p) -> None:
         self.pid = int(foundation.send(task, "processIdentifier", result=ctypes.c_int))
-        self.identity = _identity(self.pid)
+        # Foundation can have collected a program that ended at once, and its id can then belong to
+        # any other program. So only a child of this process counts.
+        parent, started = _origin(self.pid) or (0, None)
+        self._started = started if parent == os.getpid() else None
         self.returncode: int | None = None
         loop = asyncio.get_running_loop()
         self._ended: asyncio.Future[int] = loop.create_future()
@@ -72,14 +85,32 @@ class CheckedProcess:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(self._end, -code if reason == _ENDED_BY_SIGNAL else code)
 
-        threading.Thread(target=wait, name="screen-driver", daemon=True).start()
+        try:
+            threading.Thread(target=wait, name="screen-driver", daemon=True).start()
+        except BaseException:
+            self.kill()
+            foundation.send(task, "release", result=None)
+            raise
 
     def kill(self) -> None:
-        # Foundation collects an ended program on a thread of its own. The process id can then
-        # belong to another program before this class hears of the end, so it is not used here.
-        if self.returncode is None and self.identity is not None:
-            library: Any = ctypes.CDLL(None)
-            library.proc_signal_with_audittoken(self.identity, signal.SIGKILL)
+        if self._runs():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
+
+    def identity(self) -> Any | None:
+        """What macOS calls this process with its current program. None if it ended."""
+        identity = _audit_token(self.pid)
+        return identity if self._runs() else None
+
+    def _runs(self) -> bool:
+        """Whether the process id still belongs to this process.
+
+        Foundation collects an ended program on a thread of its own, so the id can belong to
+        another program before this class hears of the end. The time of the start tells them apart.
+        It stays the same when the process replaces its program.
+        """
+        now = _origin(self.pid)
+        return now is not None and now[1] == self._started
 
     async def wait(self) -> int:
         return await asyncio.shield(self._ended)
@@ -103,60 +134,49 @@ async def start_checked(
     first instruction. From there macOS checks each page of the program against the same hash.
     Afterwards the running code is read once more, so a mistake in the hand-over is not missed.
 
-    With System Integrity Protection off, macOS skips the first check, and only the second one
-    ends another program. Such a Mac does not keep other programs out of DroverHand itself either.
+    macOS can skip the first check when a person has turned System Integrity Protection off. Then
+    only the second one ends another program, which can have run for a moment.
     """
     if not code_hashes or not all(_CODE_HASH.fullmatch(item) for item in code_hashes):
         raise NotPinnedError
     foundation = _Foundation()
     if not foundation.holds_programs():
         raise TooOldError
-    commands, to_driver = os.pipe()
-    from_driver, answers = os.pipe()
-    try:
-        task = foundation.start(program, arguments, environment, code_hashes, (commands, answers))
-    except BaseException:
-        os.close(to_driver)
-        os.close(from_driver)
-        raise
-    finally:
-        os.close(commands)
-        os.close(answers)
-    process = CheckedProcess(foundation, task)
-    pinned = False
-    try:
-        pinned = await asyncio.to_thread(_has_code_hash, process.identity, code_hashes)
-    finally:
-        if not pinned:
-            process.kill()
-            os.close(to_driver)
-            os.close(from_driver)
-    if not pinned:
-        await process.wait()
-        raise NotPinnedError
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
-    answering = os.fdopen(from_driver, "rb", 0)
-    commanding = os.fdopen(to_driver, "wb", 0)
-    reading: asyncio.ReadTransport | None = None
-    try:
+    with contextlib.ExitStack() as held:
+        commands, commanding = _pipe(held)
+        answering, answers = _pipe(held)
+        with commands, answers:
+            files = commands.fileno(), answers.fileno()
+            task = foundation.start(program, arguments, environment, code_hashes, files)
+        process = CheckedProcess(foundation, task)
+        held.callback(process.kill)
+        if not await asyncio.to_thread(_has_code_hash, process.identity(), code_hashes):
+            process.kill()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), _END_SECONDS)
+            raise NotPinnedError
+        reader = asyncio.StreamReader()
         reading, _ = await loop.connect_read_pipe(
             lambda: asyncio.StreamReaderProtocol(reader), answering
         )
+        # Closing the file alone would leave its number with the loop, and the next driver, which
+        # can get the same number, would never be heard.
+        held.callback(reading.close)
         transport, protocol = await loop.connect_write_pipe(
             lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader()), commanding
         )
-    except BaseException:
-        # Nobody would hold the driver then.
-        process.kill()
-        if reading is not None:
-            # Closing the file alone would leave its number with the loop, and the next driver,
-            # which can get the same number, would never be heard.
-            reading.close()
-        answering.close()
-        commanding.close()
-        raise
-    return process, reader, asyncio.StreamWriter(transport, protocol, None, loop)
+        held.callback(transport.abort)
+        writer = asyncio.StreamWriter(transport, protocol, None, loop)
+        # From here on the caller holds the driver.
+        held.pop_all()
+    return process, reader, writer
+
+
+def _pipe(held: contextlib.ExitStack[bool | None]) -> tuple[FileIO, FileIO]:
+    """The reading and the writing end of a new pipe, which ``held`` closes."""
+    reading, writing = os.pipe()
+    return held.enter_context(FileIO(reading, "r")), held.enter_context(FileIO(writing, "w"))
 
 
 def can_start_checked() -> bool:
@@ -353,8 +373,19 @@ def _strings(values: Sequence[str]) -> Any:
     return (ctypes.c_char_p * (len(values) + 1))(*map(os.fsencode, values), None)
 
 
-def _identity(pid: int) -> Any | None:
-    """What macOS calls this one process, and no later one with the same id. None if it ended."""
+def _origin(pid: int) -> tuple[int, tuple[int, int]] | None:
+    """The parent of a running process and the time of its start, in seconds and microseconds."""
+    library: Any = ctypes.CDLL(None)
+    found = ctypes.create_string_buffer(_PROCESS_INFO_SIZE)
+    size = library.proc_pidinfo(pid, _PROCESS_INFO, ctypes.c_uint64(0), found, len(found))
+    if size != len(found):
+        return None
+    seconds, microseconds = struct.unpack_from("=QQ", found, _START_AT)
+    return struct.unpack_from("=I", found, _PARENT_AT)[0], (seconds, microseconds)
+
+
+def _audit_token(pid: int) -> Any | None:
+    """What macOS calls this process and its current program, and no later one with the same id."""
     library: Any = ctypes.CDLL(None)
     own = ctypes.c_uint32.in_dll(library, "mach_task_self_")
     task = ctypes.c_uint32()

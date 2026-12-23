@@ -122,7 +122,7 @@ Open **Computers** and choose **Pair this computer**. The screens and rules are 
 - **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions. It forgets the pairing when it quits.
 - **macOS 14.4.** The screen needs it. On an older macOS the app says so before it asks for any permission. Folders work from macOS 14.0.
 - **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.
-- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs. With System Integrity Protection off, macOS skips this check, and the helper ends the wrong program just after its start.
+- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs. With System Integrity Protection off, macOS can skip this check, and the helper then ends the wrong program just after its start.
 
 `Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server and a stand-in for the Keychain. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 

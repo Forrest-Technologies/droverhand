@@ -19,6 +19,8 @@ CONFIG_SENTENCE: Final = "That path is inside the connector's own settings, whic
 LINK_WRITE_SENTENCE: Final = "That path is a link. Write to the file it points to instead."
 NO_FOLDER_SENTENCE: Final = "No folder is offered on this computer."
 
+# Outside Windows, a backslash is an ordinary part of a name.
+_SEPARATORS: Final = "/\\" if os.name == "nt" else "/"
 # PATH_MAX on macOS.
 _MACOS_PATH_BYTES: Final = 1024
 _RESERVED_NAMES: Final = frozenset(
@@ -170,7 +172,7 @@ def _trimmed(path: str) -> str:
     root = _root(path)
     if len(path) <= len(root):
         return path
-    return path.rstrip("/\\")
+    return path.rstrip(_SEPARATORS)
 
 
 def _same(left: str, right: str) -> bool:
@@ -183,9 +185,9 @@ def _is_inside(path: str, folder: str) -> bool:
         return True
     if len(path) <= len(trimmed) or not path.startswith(trimmed):
         return False
-    if trimmed.endswith(("/", "\\")):
+    if trimmed.endswith(tuple(_SEPARATORS)):
         return True
-    return path[len(trimmed)] in ("/", "\\")
+    return path[len(trimmed)] in _SEPARATORS
 
 
 def _refuse_windows_forms(path: str) -> None:

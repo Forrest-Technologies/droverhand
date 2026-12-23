@@ -17,6 +17,7 @@ from drover.connector_cli.folder_guard import (
 from drover.connector_cli.models import ConnectorFolder
 
 WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows file system forms.")
+NOT_WINDOWS = pytest.mark.skipif(os.name == "nt", reason="A backslash separates names there.")
 
 
 def _guard(folder: Path, config: Path | None = None) -> FolderGuard:
@@ -88,10 +89,13 @@ def test_a_link_that_stays_inside_is_followed(tmp_path: Path) -> None:
     assert _guard(site).resolve("alias/a.md") == str((docs / "a.md").resolve())
 
 
-def test_a_sibling_with_the_same_prefix_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "name", ["site-old", pytest.param("site\\old", marks=NOT_WINDOWS, id="backslash")]
+)
+def test_a_sibling_with_the_same_prefix_is_refused(tmp_path: Path, name: str) -> None:
     site = tmp_path / "site"
     site.mkdir()
-    sibling = tmp_path / "site-old"
+    sibling = tmp_path / name
     sibling.mkdir()
     file = sibling / "index.html"
     file.write_text("old", encoding="utf-8")
