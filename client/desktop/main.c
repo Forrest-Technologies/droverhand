@@ -1,10 +1,12 @@
 // Runs helper.py on macOS with the Python bundled beside this program. DroverHand starts it with
-// pipes. It is also the shell of a bot's command, see run_command.
+// pipes. It is also the shell of a bot's command, see run_command, and ends the commands of a
+// helper that crashed, see watch.
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
 #include <errno.h>
 #include <libgen.h>
+#include <libproc.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <signal.h>
@@ -80,6 +82,52 @@ static int run_separated(char **arguments) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : kNotStarted;
 }
 
+typedef struct {
+    pid_t leader;
+    uint64_t seconds, microseconds;
+} Command;
+
+// When a process started. Its number can go to another program later, this time cannot.
+static Command identify(pid_t process) {
+    struct proc_bsdinfo info;
+    Command command = {process, 0, 0};
+    if (proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)) {
+        command.seconds = info.pbi_start_tvsec;
+        command.microseconds = info.pbi_start_tvusec;
+    }
+    return command;
+}
+
+// The helper ends its commands itself. It cannot when it crashes or when DroverHand ends it because
+// it hangs, and then a bot's command would go on with nobody to stop it. So the helper writes the
+// process id of each command to this process. Their pipe closes however the helper ends.
+static int watch(void) {
+    Command *commands = NULL;
+    size_t count = 0;
+    char line[32];
+    while (fgets(line, sizeof(line), stdin)) {
+        const Command command = identify((pid_t)strtol(line, NULL, 10));
+        if (command.leader <= 1) continue;
+        size_t kept = 0;
+        for (size_t index = 0; index < count; index++) {
+            if (!killpg(commands[index].leader, 0) || errno != ESRCH) commands[kept++] = commands[index];
+        }
+        Command *larger = realloc(commands, (kept + 1) * sizeof(*commands));
+        if (!larger) return kNotStarted;
+        commands = larger;
+        commands[kept] = command;
+        count = kept + 1;
+    }
+    for (size_t index = 0; index < count; index++) {
+        const Command command = commands[index], now = identify(command.leader);
+        const int same = now.seconds == command.seconds && now.microseconds == command.microseconds;
+        // Without its leader, the group is what the command left running.
+        if (same || !now.seconds) killpg(command.leader, SIGKILL);
+    }
+    free(commands);
+    return 0;
+}
+
 static PyStatus configure(PyConfig *config, const char *folder, const char *path, int count, char **arguments) {
     char home[PATH_MAX], place[PATH_MAX];
     PyStatus status;
@@ -110,6 +158,7 @@ static PyStatus configure(PyConfig *config, const char *folder, const char *path
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "--command")) return run_command(argv + 1);
     if (argc > 2 && !strcmp(argv[1], "--separated")) return run_separated(argv + 2);
+    if (argc == 2 && !strcmp(argv[1], "--watch")) return watch();
     char path[PATH_MAX], folder[PATH_MAX];
     if (!program_path(path)) return kNotStarted;
     snprintf(folder, sizeof(folder), "%s", path);

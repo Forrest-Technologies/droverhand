@@ -104,7 +104,7 @@ DroverHand.app/Contents/Resources/Desktop/python
 
 Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Hermes from `hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework`. Each embedded binary must report Mac Catalyst and include `arm64`. An iOS slice, a missing `arm64` slice, or a .NET assembly fails closed.
 
-The desktop helper is macOS code for `arm64`. `client/desktop/build.py` builds it from a pinned Python and the wheels in `backend/uv.lock`, each checked against a committed hash. Set `DROVER_DOWNLOADS` to a folder to keep the pinned Python between builds.
+The desktop helper is macOS code for `arm64`. `client/desktop/build.py` builds it from a pinned Python and the wheels in `backend/uv.lock`, each checked against a committed hash. Set `DROVER_DOWNLOADS` to a folder to keep the pinned Python between builds. `client/desktop/code-macos-arm64.txt` lists every program and library of the helper. The build stops when they differ, and the signing tools sign only what is on that list. After an update of Python or a wheel, review the change and correct the list.
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
@@ -120,7 +120,8 @@ Open **Computers** and choose **Pair this computer**. The screens and rules are 
 
 - **Permissions.** The first time a person shares the screen, macOS asks for Accessibility and Screen Recording for DroverHand. The card names what is missing. Starting again opens the right page of System Settings.
 - **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions.
-- **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder.
+- **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.
+- **Driver.** macOS must confirm that it loaded the pinned driver before the driver runs. Another file in its place never runs.
 
 `Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 

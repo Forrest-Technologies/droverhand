@@ -21,10 +21,14 @@ from drover.desktop_screen.checks import (
 )
 from drover.desktop_screen.codec import as_jpeg, as_png
 from drover.desktop_screen.driver_pin import DriverPin
+from drover.desktop_screen.driver_process import DriverProcess
 from drover.desktop_screen.driver_source import DriverScreenSource
 from drover.desktop_screen.driver_store import DriverStore
+from drover.desktop_screen.errors import ScreenStartError
 from drover.desktop_screen.host import DesktopScreenHost, MemorySettingsStore
+from drover.desktop_screen.macos_spawn import NotPinnedError, start_checked
 from drover.desktop_screen.programs import create_opening
+from drover.desktop_screen.sentences import DRIVER_WRONG_FILE_SENTENCE
 
 if TYPE_CHECKING:
     from drover.desktop_screen.posix_host import MacScreenProbes
@@ -178,6 +182,18 @@ class _MacSource(DriverScreenSource):
             await probes.request_accessibility()
         if not await self._records(probes):
             await probes.request_screen_recording()
+
+    async def _launch(self, program: str) -> DriverProcess:
+        """The driver uses the screen as this app, so what runs must be the pinned program."""
+        artifact = self.store.artifact
+        arguments, switches = self.pin.launch(artifact)
+        environment = DriverProcess.build_environment(switches, self.inherited)
+        hashes = artifact.code_hashes if artifact is not None else ()
+        try:
+            process, reader, writer = await start_checked(program, arguments, environment, hashes)
+        except NotPinnedError:
+            raise ScreenStartError(DRIVER_WRONG_FILE_SENTENCE) from None
+        return DriverProcess(reader, writer, process, self.logger)
 
     async def _records(self, probes: MacScreenProbes) -> bool:
         if await probes.screen_recording():

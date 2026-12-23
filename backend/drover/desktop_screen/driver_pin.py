@@ -16,6 +16,7 @@ from typing import Final, TypeGuard
 from urllib.parse import urlsplit
 
 _HASH = re.compile(r"^[0-9a-f]{64}$")
+_CODE_HASH = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_PIN_PATH: Final = Path(__file__).with_name("driver.json")
 
 
@@ -40,6 +41,8 @@ class DriverArtifact:
     # What this system adds to the pin's own arguments and environment.
     arguments: tuple[str, ...] = ()
     environment: Mapping[str, str] = field(default_factory=dict)
+    # macOS: the CDHash of the program for each processor, as `codesign -dvvv --arch` prints it.
+    code_hashes: tuple[str, ...] = ()
 
     @property
     def is_whole(self) -> bool:
@@ -55,6 +58,7 @@ class DriverArtifact:
                 for file in self.files
             )
             and any(file.path == self.run for file in self.files)
+            and all(_CODE_HASH.match(code) for code in self.code_hashes)
         )
 
 
@@ -166,6 +170,7 @@ def _artifact(raw: object) -> DriverArtifact:
     files_raw = raw.get("files")
     arguments = raw.get("arguments", [])
     environment = raw.get("environment", {})
+    code_hashes = raw.get("codeHashes", [])
     if (
         not isinstance(url, str)
         or not isinstance(sha256, str)
@@ -174,6 +179,7 @@ def _artifact(raw: object) -> DriverArtifact:
         or not isinstance(files_raw, list)
         or not _are_arguments(arguments)
         or not _is_environment(environment)
+        or not _are_arguments(code_hashes)
     ):
         raise ValueError("The pin for the screen driver is not whole.")
     files: list[DriverFile] = []
@@ -192,4 +198,13 @@ def _artifact(raw: object) -> DriverArtifact:
         ):
             raise ValueError("The pin for the screen driver is not whole.")
         files.append(DriverFile(path, file_hash, file_size))
-    return DriverArtifact(url, sha256, size, run, tuple(files), tuple(arguments), dict(environment))
+    return DriverArtifact(
+        url,
+        sha256,
+        size,
+        run,
+        tuple(files),
+        tuple(arguments),
+        dict(environment),
+        tuple(code_hashes),
+    )

@@ -23,6 +23,7 @@ from apple_release import (
     notice_sections,
     section,
 )
+import build as desktop_build
 import desktop_notices
 
 
@@ -39,7 +40,6 @@ ENTITLEMENTS_NAME = "Catalyst.entitlements"
 ICON_NAME = "DroverHand.icns"
 DESKTOP = Path("Contents/Resources/Desktop")
 DESKTOP_PROGRAM = "DroverHandDesktop"
-DESKTOP_PYTHON = "python/lib/libpython3.13.dylib"
 DESKTOP_IDENTITY = f"{RELEASE_IDENTITY}.desktop"
 # Thin and universal files, in both byte orders.
 MACHO_MAGIC = {bytes.fromhex(magic) for magic in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
@@ -301,12 +301,13 @@ def desktop_code(app: Path) -> list[Path]:
     folder = app / DESKTOP
     program = folder / DESKTOP_PROGRAM
     code = nested_macho_files(folder)
-    if program not in code or folder / DESKTOP_PYTHON not in code:
-        fail("The Mac app has no complete desktop helper.")
+    # The reviewed list, and not the app, says what gets this app's signature.
+    changed = {str(path.relative_to(folder)) for path in code} ^ set(desktop_build.code("macos-arm64"))
+    if changed:
+        fail(f"Missing or unexpected code in the desktop helper: {', '.join(sorted(changed))}")
+    if any(path.is_symlink() for path in folder.rglob("*")):
+        fail("The desktop helper must hold no links.")
     libraries = [path for path in code if path != program]
-    for path in libraries:
-        if path.suffix not in (".so", ".dylib"):
-            fail(f"Unexpected program in the desktop helper: {path.relative_to(folder)}")
     for path in code:
         if "arm64" not in macho_arches(path) or macho_platform(path) != "MACOS":
             fail(f"{path.relative_to(folder)} must be built for macOS on arm64.")

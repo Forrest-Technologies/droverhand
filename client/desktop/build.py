@@ -57,6 +57,18 @@ def download(name: str, folder: Path) -> Path:
     return archive
 
 
+def code(name: str) -> list[str]:
+    """The programs and libraries of the helper, as reviewed. The signing tools sign no others."""
+    return (HERE / f"code-{name}.txt").read_text(encoding="utf8").splitlines()
+
+
+def check_code(dest: Path, name: str) -> None:
+    libraries = (str(path.relative_to(dest)) for path in dest.rglob("*") if path.suffix in (".so", ".dylib"))
+    changed = sorted({PROGRAM, *libraries} ^ set(code(name)))
+    if changed:
+        raise SystemExit(f"Review this code and correct code-{name}.txt: {', '.join(changed)}")
+
+
 def compile_program(dest: Path, python: Path) -> None:
     subprocess.run(
         ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", f"-mmacosx-version-min={MINIMUM_MACOS}",
@@ -91,6 +103,7 @@ def build(dest: Path) -> None:
              "-s", str(dest), str(dest)],
             check=True,
         )
+    check_code(dest, name)
     print(f"Built {dest / PROGRAM}")
 
 

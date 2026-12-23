@@ -39,8 +39,10 @@ static void DroverDesktopClose(int &file) {
         for (int *file : {&commands[0], &commands[1], &lines[0], &lines[1]}) DroverDesktopClose(*file);
         return nil;
     }
-    // A write to a helper that just ended is an error here, not a signal that ends this app.
+    // A write to a helper that just ended is an error here, not a signal that ends this app. A
+    // write to one that hangs fails at once, because the app's window sends the commands.
     fcntl(commands[1], F_SETNOSIGPIPE, 1);
+    fcntl(commands[1], F_SETFL, O_NONBLOCK);
 
     posix_spawn_file_actions_t files;
     posix_spawn_file_actions_init(&files);
@@ -114,19 +116,24 @@ static void DroverDesktopClose(int &file) {
 
 - (BOOL)send:(NSString *)line {
     const std::lock_guard lock(gate);
+    if (input < 0) return NO;
     const std::string text = std::string(line.UTF8String) + '\n';
-    size_t sent = 0;
-    while (input >= 0 && sent < text.size()) {
-        const ssize_t size = write(input, text.data() + sent, text.size() - sent);
-        if (size < 0 && errno == EINTR) continue;
-        if (size <= 0) return NO;
-        sent += size;
-    }
-    return input >= 0;
+    ssize_t size;
+    while ((size = write(input, text.data(), text.size())) < 0 && errno == EINTR) {}
+    if (size == ssize_t(text.size())) return YES;
+    // The pipe holds far more commands than a person can give, so this helper no longer reads them.
+    // It could not be told to stop either.
+    [self close];
+    return NO;
 }
 
 - (void)end {
     const std::lock_guard lock(gate);
+    [self close];
+}
+
+// The caller holds the gate.
+- (void)close {
     if (input < 0) return;
     DroverDesktopClose(input);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, DroverDesktopCloseSeconds * NSEC_PER_SEC),

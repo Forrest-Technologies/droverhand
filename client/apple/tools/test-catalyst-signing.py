@@ -226,8 +226,13 @@ class CatalystSigningTest(SigningCase):
 
         cases = {
             "loose code": (add("Resources/extra.dylib"), "unexpected code"),
-            "another program in the desktop helper": (add("Resources/Desktop/packages/bin/tool"), "Unexpected program"),
-            "no desktop helper": (lambda: (contents / "Resources/Desktop/DroverHandDesktop").unlink(), "no complete desktop helper"),
+            "another program in the desktop helper": (add("Resources/Desktop/packages/bin/tool"), "unexpected code in the desktop helper"),
+            "another library in the desktop helper": (add("Resources/Desktop/packages/more.so"), "unexpected code in the desktop helper"),
+            "a link in the desktop helper": (
+                lambda: (contents / "Resources/Desktop/packages/link.py").symlink_to("/tmp/other.py"),
+                "must hold no links",
+            ),
+            "no desktop helper": (lambda: (contents / "Resources/Desktop/DroverHandDesktop").unlink(), "Missing or unexpected code in the desktop helper: DroverHandDesktop"),
             "an unlisted Python package": (add("Resources/Desktop/packages/more-2.dist-info/METADATA", b"Name: more\n"), "outside licenses/allowed.json"),
             "code inside a framework": (add("Frameworks/React.framework/helper"), "unexpected code"),
             "an extra framework": (add("Frameworks/Other.framework/note.txt", b"x"), "unexpected items in Frameworks"),

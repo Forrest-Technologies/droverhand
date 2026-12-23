@@ -85,6 +85,18 @@ int main(int argc, char **argv) {
         [stuck until:^BOOL(NSString *line) { return [line isEqualToString:@"ready"]; } what:"the script starts"];
         [hangs end];
         [stuck until:ended what:"a helper that hangs is ended"];
+
+        // Commands to such a program never hold up the app, and end it once its pipe is full.
+        Lines *full = [Lines new];
+        DroverDesktopHelper *deaf = [[DroverDesktopHelper alloc] initWithProgram:script version:@"1.0" receiver:full.receiver];
+        [full until:^BOOL(NSString *line) { return [line isEqualToString:@"ready"]; } what:"the script starts again"];
+        NSString *command = [@"" stringByPaddingToLength:1000 withString:@"x" startingAtIndex:0];
+        NSDate *began = [NSDate date];
+        int taken = 0;
+        while (taken < 1000 && [deaf send:command]) taken++;
+        expect(taken > 10 && taken < 1000, "a full pipe refuses a command");
+        expect(-began.timeIntervalSinceNow < 2, "a full pipe does not hold up the app");
+        [full until:ended what:"a helper that does not read is ended"];
         [NSFileManager.defaultManager removeItemAtURL:script error:nil];
         puts("desktop helper process checks passed");
     }

@@ -12,6 +12,7 @@ import ctypes
 import json
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -155,6 +156,8 @@ class Program:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             env={**os.environ, "LOCALAPPDATA": str(self.home), "HOME": str(self.home)},
+            # The app starts it in this way, and ends the whole group of a helper that hangs.
+            **({} if WINDOWS else {"process_group": 0}),
         )
         return self
 
@@ -249,6 +252,9 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             await app.phase("sharing")
             await app.end()
 
+        if WINDOWS or len(command) == 2:
+            await check_crash(command, home, folder, server)
+
         async with Program(command, home) as app:
             await app.phase("ready")
             app.send("unpair")
@@ -261,6 +267,31 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             await app.phase("starting")
             assert "removed" in (await app.phase("unpaired"))["notice"]
             await app.end()
+
+
+async def check_crash(command: list[str], home: Path, folder: Path, server: Server) -> None:
+    """A helper that ends without its own cleaning up leaves no command behind."""
+    for file in ("left.txt", "still.txt"):
+        (folder / file).unlink()
+    server.results.clear()
+    server.jobs.update(left=LEFT_RUNNING, still=STILL_RUNNING)
+    async with Program(command, home) as app:
+        await app.phase("ready")
+        app.send("start", folders=[str(folder)])
+        await app.phase("sharing")
+        commands = [await number(folder / "left.txt"), await number(folder / "still.txt")]
+        async with asyncio.timeout(20):
+            while "left" not in server.results:
+                await asyncio.sleep(0.02)
+        assert all(map(is_running, commands)), "A command is not running"
+        if WINDOWS:
+            app.process.kill()
+        else:
+            os.killpg(app.process.pid, signal.SIGKILL)
+        await app.process.wait()
+        async with asyncio.timeout(10):
+            while any(map(is_running, commands)):
+                await asyncio.sleep(0.05)
 
 
 async def check_screen(app: Program, server: Server) -> None:

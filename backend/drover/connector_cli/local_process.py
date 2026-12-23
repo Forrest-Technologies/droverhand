@@ -45,6 +45,15 @@ class ProcessResult:
     timed_out: bool
 
 
+def screen_shell() -> tuple[str, ...]:
+    """What runs a command while this program may use the person's screen and keyboard."""
+    if sys.platform != "darwin":
+        return POSIX_SHELL
+    from drover.desktop_screen.macos_spawn import separated_shell
+
+    return separated_shell()
+
+
 def platform_name() -> str:
     """The platform word a state and a run result report."""
     if sys.platform == "win32":

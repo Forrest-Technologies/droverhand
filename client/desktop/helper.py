@@ -11,19 +11,20 @@ import json
 import os
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 from drover.connector_cli.api import ConnectorApi
 from drover.connector_cli.desktop import ConnectorLoopRunner
 from drover.connector_cli.errors import ConnectorRefusedError, ConnectorRemovedError
 from drover.connector_cli.folder_guard import FolderGuard
 from drover.connector_cli.http import check_origin
-from drover.connector_cli.local_process import POSIX_SHELL, platform_name
+from drover.connector_cli.local_process import POSIX_SHELL, platform_name, screen_shell
 from drover.connector_cli.loop import ConnectorLoop
 from drover.connector_cli.models import (
     ConnectorCredential,
@@ -71,11 +72,18 @@ class Groups:
     Apps that a bot opens on the screen are not in here: a person may be working in them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, watch: IO[bytes] | None = None) -> None:
         self.groups: set[int] = set()
+        self.watch = watch
 
     def add(self, process: int) -> None:
         """Every command starts as the leader of its own process group."""
+        if self.watch:
+            try:
+                self.watch.write(b"%d\n" % process)
+            except OSError as error:
+                # An error here stops the command, because nothing would end it after a crash.
+                raise OSError("DroverHand could not keep watch over this command.") from error
         for group in list(self.groups):
             try:
                 os.killpg(group, 0)
@@ -119,6 +127,7 @@ class Commands:
             ("CreateJobObjectW", handle, (handle, ctypes.c_wchar_p)),
             ("OpenProcess", handle, (number, ctypes.c_int, number)),
             ("AssignProcessToJobObject", ctypes.c_int, (handle, handle)),
+            ("SetInformationJobObject", ctypes.c_int, (handle, ctypes.c_int, handle, number)),
             ("TerminateJobObject", ctypes.c_int, (handle, number)),
             ("CloseHandle", ctypes.c_int, (handle,)),
         ):
@@ -130,7 +139,13 @@ class Commands:
         self.resume.restype = ctypes.c_long
         self.resume.argtypes = (handle,)
         self.job = kernel.CreateJobObjectW(None, None)
-        if not self.job:
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE. Windows ends
+        # the commands when this program ends in any way.
+        limits = (number * 36)()
+        limits[4] = 0x2000
+        if not self.job or not kernel.SetInformationJobObject(
+            self.job, 9, limits, ctypes.sizeof(limits)
+        ):
             raise OSError("Windows could not prepare commands.")
 
     def add(self, process: int) -> None:
@@ -160,7 +175,7 @@ class Desktop:
         home: Path,
         send: Callable[[str], None],
         version: str,
-        commands: Commands | None = None,
+        commands: Commands | Groups | None = None,
         shell: Sequence[str] = POSIX_SHELL,
     ) -> None:
         self.commands = commands
@@ -396,7 +411,9 @@ class Desktop:
     async def _unavailable(self, host: DesktopScreenHost) -> str:
         """Says why the screen cannot be shared, and opens the settings page of a permission."""
         state = host.state
-        missing = [PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS]
+        missing = [
+            PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
+        ]
         if state.problem or not missing:
             reason = state.readiness.value.replace("_", " ")
             return state.problem or f"Screen unavailable: {reason}."
@@ -498,6 +515,19 @@ def home_folder() -> Path:
     return Path.home() / "Library/Application Support/DroverHand/Desktop"
 
 
+def watcher() -> IO[bytes] | None:
+    """Starts the program that ends the commands of this one if it crashes or is ended, see main.c."""
+    return subprocess.Popen(
+        [sys.executable, "--watch"],
+        bufsize=0,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        # The app ends a helper that hangs together with its process group.
+        start_new_session=True,
+    ).stdin
+
+
 def lock(home: Path) -> BinaryIO | None:
     """Holds the one place for a helper of this person. main.c does this on Windows."""
     if sys.platform == "win32":
@@ -540,10 +570,11 @@ def main() -> None:
             pass
 
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
-    commands = Commands() if sys.platform == "win32" else None
-    # The packaged program takes the app's screen and keyboard permissions away from a command.
-    separate = sys.platform == "darwin" and program() == [sys.executable]
-    shell = (sys.executable, "--command", *POSIX_SHELL) if separate else POSIX_SHELL
+    # A command must not have the app's screen and keyboard permissions. The packaged program also
+    # stays beside it, see main.c.
+    packaged = sys.platform == "darwin" and program() == [sys.executable]
+    shell = (sys.executable, "--command", *POSIX_SHELL) if packaged else screen_shell()
+    commands = Commands() if sys.platform == "win32" else Groups(watcher() if packaged else None)
     try:
         asyncio.run(serve(Desktop(home, send, version, commands, shell), sys.stdin.buffer))
     finally:

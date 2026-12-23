@@ -147,6 +147,9 @@ Path(sys.argv[4]).write_text(render_catalyst_notices(version="0.1.0", js_package
 """
 
 
+DESKTOP_CODE = ("DroverHandDesktop", "python/lib/libpython3.13.dylib")
+
+
 class SigningCase(unittest.TestCase):
     identity_kind = ""
     fake_platform = ""
@@ -167,6 +170,8 @@ class SigningCase(unittest.TestCase):
         if "def verify_framework_slices(" not in self.release_helpers:
             (self.tools / "apple_release.py").write_text(self.release_helpers + SLICE_CHECK)
         self.pin_slices()
+        # The real list names 92 files, and each one costs three stand-in processes.
+        (self.repo / "client/desktop/code-macos-arm64.txt").write_text("\n".join(DESKTOP_CODE) + "\n")
         shutil.copy(REPO / "client/apple/README.md", self.apple)
 
         self.state = {
@@ -288,7 +293,7 @@ class SigningCase(unittest.TestCase):
         shutil.copy(self.apple / "PrivacyInfo.xcprivacy", framework)
 
     def write_desktop(self, app: Path) -> Path:
-        """A desktop helper with one library and one Python package."""
+        """A desktop helper with stand-ins for its code and one Python package."""
         folder = app / "Contents/Resources/Desktop"
         info = folder / "packages/sample-1.0.0.dist-info"
         (info / "licenses").mkdir(parents=True)
@@ -296,8 +301,8 @@ class SigningCase(unittest.TestCase):
             "Metadata-Version: 2.4\nName: sample\nVersion: 1.0.0\nLicense-Expression: MIT\nLicense-File: LICENSE\n"
         )
         (info / "licenses/LICENSE").write_text("Sample")
-        (folder / "python/lib").mkdir(parents=True)
-        for name in ("DroverHandDesktop", "python/lib/libpython3.13.dylib"):
+        for name in DESKTOP_CODE:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes(MACHO)
         return app
 

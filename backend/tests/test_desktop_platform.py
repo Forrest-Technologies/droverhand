@@ -71,6 +71,11 @@ async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
         accessibility, recording, AsyncMock(return_value=True), ask_accessibility, ask_recording
     )
     monkeypatch.setattr(posix_host, "macos_probes", lambda: probes)
+    monkeypatch.setattr(
+        posix_host,
+        "screen_facts",
+        lambda *_args, **_kwargs: ScreenFacts("macos", 1, "", True, (25, 0)),
+    )
     source = platform_host._source("macos", pin, DriverStore(pin, "macos", tmp_path), fresh)
 
     assert (await source.check()).readiness is ScreenReadiness.MISSING_PERMISSION
@@ -84,11 +89,6 @@ async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
     await source.request()
     ask_recording.assert_awaited_once()
 
-    monkeypatch.setattr(
-        posix_host,
-        "screen_facts",
-        lambda *_args, **_kwargs: ScreenFacts("macos", 1, "", True, (25, 0)),
-    )
     await source.fix(ScreenFix.SCREEN_RECORDING_SETTINGS)
     assert [call.args for call in opened.await_args_list] == [
         ("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",)
