@@ -14,7 +14,6 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.models.catalog import project
-from drover.spaces import require_space
 
 
 class Fallbacks(BaseModel):
@@ -157,8 +156,7 @@ def fallback_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     async def scope(
         request: Request, space: UUID, *, admin: bool = False
     ) -> tuple[TenantScope, UUID]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return TenantScope(pool.raw_pool, TenantContext(space, identity.user_id)), identity.user_id

@@ -15,7 +15,7 @@ from drover.ids import uuid7
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
-from drover.runs.signals import notify_decision, publish_user_signal
+from drover.runs.signals import notify_decision, signal_users
 from drover.spaces import lock_membership
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 from drover.worker.cancellation import request_cancel
@@ -31,8 +31,7 @@ class Decision(BaseModel):
 def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
-    async def summary(space: UUID, user: UUID, run: UUID, *, admin: bool = False) -> RunSummary:
-        found = await Runs(pool).get(space, user, run, admin=admin)
+    def shown(found: RunSummary | None) -> RunSummary:
         if not found:
             raise Problem(404)
         return found
@@ -170,8 +169,9 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 timed_computer,
             )
             await notify_decision(work, run)
+            found = await Runs.read(work, user, run["id"])
             await work.commit()
-        return await summary(space_id, user, run["id"])
+        return shown(found)
 
     @router.post("/runs/{run_id:uuid}/cancel")
     async def cancel(request: Request, space_id: UUID, run_id: UUID) -> RunSummary:
@@ -207,8 +207,9 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             if run["principal_user_id"] != user and not admin:
                 raise Problem(403)
             await request_cancel(pool, work, run, visible=thread is not None)
+            found = await Runs.read(work, user, run_id, admin=admin)
             await work.commit()
-        return await summary(space_id, user, run_id, admin=admin)
+        return shown(found)
 
     @router.post("/runs/{run_id:uuid}/retry", status_code=202)
     async def retry(
@@ -254,14 +255,15 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 raise Problem(409, "This bot is paused or removed, so it cannot answer.")
             await db.execute("UPDATE threads SET last_activity_at=now() WHERE id=$1", row["id"])
             run = await threads.queue(work, row, row["trigger_message_id"])
+            await signal_users(
+                work,
+                space_id,
+                [identity.user_id],
+                UserSignal(kind="thread.changed", threadId=row["id"], runId=run),
+            )
+            found = await Runs.read(work, identity.user_id, run)
             await work.commit()
-        await publish_user_signal(
-            pool,
-            space_id,
-            identity.user_id,
-            UserSignal(kind="thread.changed", threadId=row["id"], runId=run),
-        )
         response.headers["location"] = f"/api/spaces/{space_id}/runs/{run}"
-        return await summary(space_id, identity.user_id, run)
+        return shown(found)
 
     return router

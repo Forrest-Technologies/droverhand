@@ -23,7 +23,6 @@ from drover.git.service import Access, GitAccounts
 from drover.git.signins import GitSignIns
 from drover.http import Problem
 from drover.policy import DEFAULT, Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -40,8 +39,7 @@ def git_routes(
     service = GitAccounts(pool, vault, policy, signins)
 
     async def authorize(request: Request, space_id: UUID, *, admin: bool) -> Access:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return Access(space_id, identity.user_id, role)

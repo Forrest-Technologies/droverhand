@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from anyio import CancelScope
 
 from drover.accounts.service import SESSIONS_ENDED_CHANNEL
 from drover.data import DatabasePool, TenantWork
+from drover.data.wakes import RECONNECT_SECONDS, gone
 from drover.runs.contracts import UserSignal
 
 RUN_CHANNEL = "drover_run_events"
@@ -21,9 +23,16 @@ SIGNAL_KINDS = frozenset(
     {"thread.changed", "message.changed", "run.finished", "approval.waiting", "thread.seen"}
 )
 
+_LOG = logging.getLogger(__name__)
+
 
 class Notifications:
-    """Fan out one PostgreSQL listener connection to every active SSE reader."""
+    """Fan out one PostgreSQL listener connection to every active SSE reader.
+
+    When that connection drops, another takes its place and every run and session reader looks
+    again. Signals to a person have no replay, so their queues are shut down instead: the stream
+    ends, and a client fetches again when it reconnects.
+    """
 
     def __init__(self, pool: DatabasePool) -> None:
         self._pool = pool
@@ -32,6 +41,7 @@ class Notifications:
         self._context: (
             AbstractAsyncContextManager[asyncpg.pool.PoolConnectionProxy[asyncpg.Record]] | None
         ) = None
+        self._listening_again: asyncio.Task[None] | None = None
         self._readers = 0
         self._runs: dict[UUID, set[asyncio.Event]] = {}
         self._users: dict[tuple[UUID, UUID], set[asyncio.Queue[UserSignal]]] = {}
@@ -99,16 +109,20 @@ class Notifications:
                     await self._remove_reader()
 
     async def _add_reader(self) -> None:
-        if self._readers == 0:
+        if self._connection is None or gone(self._connection):
             await self._start()
         self._readers += 1
 
     async def _remove_reader(self) -> None:
         self._readers -= 1
         if self._readers == 0:
+            if self._listening_again is not None:
+                self._listening_again.cancel()
             await self._stop()
 
     async def _start(self) -> None:
+        """Listen on a live connection. The lock is held."""
+        await self._stop()
         context = self._pool.acquire()
         connection = await context.__aenter__()
         try:
@@ -116,14 +130,46 @@ class Notifications:
                 await connection.add_listener(RUN_CHANNEL, self._on_run)
                 await connection.add_listener(USER_CHANNEL, self._on_user)
                 await connection.add_listener(SESSIONS_ENDED_CHANNEL, self._on_sessions_ended)
+                connection.add_termination_listener(self._on_dropped)
         except BaseException:
             # A partially registered listener must never return to the pool.
-            connection.terminate()
+            if not gone(connection):
+                connection.terminate()
             with CancelScope(shield=True):
                 await context.__aexit__(None, None, None)
             raise
         self._context = context
         self._connection = connection
+        # Whoever already waits was not told what was committed while nothing listened.
+        for waiters in self._runs.values():
+            for wake in waiters:
+                wake.set()
+        for listeners in tuple(self._sessions.values()):
+            for heard in tuple(listeners):
+                heard()
+
+    def _on_dropped(self, connection: object) -> None:
+        del connection
+        for readers in self._users.values():
+            for queue in readers:
+                queue.shutdown()
+        self._users.clear()
+        self._listening_again = asyncio.create_task(self._listen_again())
+
+    async def _listen_again(self) -> None:
+        while True:
+            try:
+                async with self._lock:
+                    # A failed attempt, this one's or a new reader's, leaves no connection.
+                    if self._readers and (self._connection is None or gone(self._connection)):
+                        await self._start()
+                return
+            except Exception as error:  # noqa: BLE001 - the listener reconnects after any failure.
+                _LOG.warning(
+                    "Listening for run notifications failed (%s); reconnecting",
+                    type(error).__name__,
+                )
+            await asyncio.sleep(RECONNECT_SECONDS)
 
     async def _stop(self) -> None:
         connection, context = self._connection, self._context
@@ -131,12 +177,18 @@ class Notifications:
         self._context = None
         if connection is None or context is None:
             return
+        if gone(connection):
+            # Nothing to stop listening to; the pool only needs its slot back.
+            await context.__aexit__(None, None, None)
+            return
         try:
+            connection.remove_termination_listener(self._on_dropped)
             await connection.remove_listener(RUN_CHANNEL, self._on_run)
             await connection.remove_listener(USER_CHANNEL, self._on_user)
             await connection.remove_listener(SESSIONS_ENDED_CHANNEL, self._on_sessions_ended)
         except BaseException:
-            connection.terminate()
+            if not gone(connection):
+                connection.terminate()
             raise
         finally:
             await context.__aexit__(None, None, None)
@@ -220,12 +272,23 @@ async def publish_user_signal(
     user_id: UUID,
     signal: UserSignal,
 ) -> None:
-    payload = _payload(space_id, user_id, signal)
+    payload = user_signal_payload(space_id, user_id, signal)
     async with pool.acquire() as connection:
         await connection.execute("SELECT pg_notify($1, $2)", USER_CHANNEL, payload)
 
 
-def _payload(space_id: UUID, user_id: UUID, signal: UserSignal) -> str:
+async def signal_users(
+    work: TenantWork, space_id: UUID, user_ids: Iterable[UUID], signal: UserSignal
+) -> None:
+    """Signal each person when, and only if, the work commits, in one statement."""
+    await work.connection.execute(
+        "SELECT pg_notify($1, payload) FROM unnest($2::text[]) AS payload",
+        USER_CHANNEL,
+        [user_signal_payload(space_id, user_id, signal) for user_id in user_ids],
+    )
+
+
+def user_signal_payload(space_id: UUID, user_id: UUID, signal: UserSignal) -> str:
     if signal.kind not in SIGNAL_KINDS:
         raise ValueError("The user signal kind is unknown.")
     return json.dumps(
@@ -248,7 +311,7 @@ async def notify_decision(work: TenantWork, root: asyncpg.Record) -> None:
         RUN_CHANNEL,
         root["id"].hex,
         USER_CHANNEL,
-        _payload(space, user, signal),
+        user_signal_payload(space, user, signal),
     )
     if root["trigger"] == "initiative":
         main = await db.fetchval(
@@ -260,5 +323,5 @@ async def notify_decision(work: TenantWork, root: asyncpg.Record) -> None:
             await db.execute(
                 "SELECT pg_notify($1,$2)",
                 USER_CHANNEL,
-                _payload(space, user, UserSignal(kind="thread.changed", threadId=main)),
+                user_signal_payload(space, user, UserSignal(kind="thread.changed", threadId=main)),
             )

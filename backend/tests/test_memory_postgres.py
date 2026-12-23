@@ -11,10 +11,10 @@ import asyncpg
 import httpx
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
+from fixed_authentication import FixedAuthentication
 from starlette.responses import JSONResponse
 
 from drover.accounts.credentials import Identity, Tickets
-from drover.accounts.routes import Authentication
 from drover.bots.contracts import CreateBotRequest
 from drover.bots.service import Access as BotAccess
 from drover.bots.service import Bots
@@ -31,15 +31,6 @@ class Seed:
     member_id: UUID
     connection_id: UUID
     bot_id: UUID
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 async def _seed(database: asyncpg.Connection[Any], pool: DatabasePool) -> Seed:
@@ -103,7 +94,7 @@ def _app(pool: DatabasePool, user_id: UUID, tickets: Tickets) -> FastAPI:
     app = FastAPI()
     app.add_exception_handler(Problem, _problem_handler)  # type: ignore[arg-type]
     app.include_router(
-        memory_routes(FixedAuthentication(Identity(user_id, uuid4(), "stamp")), pool, tickets)
+        memory_routes(FixedAuthentication(Identity(user_id, uuid4(), "stamp"), pool), pool, tickets)
     )
     return app
 

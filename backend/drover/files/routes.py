@@ -23,7 +23,6 @@ from drover.files.preview import (
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.http import Problem
-from drover.spaces import require_space
 
 _DOWNLOAD_POLICY = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
 _PREVIEW_POLICY = (
@@ -56,8 +55,7 @@ def file_routes(
     async def service(
         request: Request, space_id: UUID, *, admin: bool = False
     ) -> tuple[Files, str]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return Files(pool, settings, space_id, identity.user_id), role

@@ -12,7 +12,6 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 from drover.voice.contracts import PhoneConnectionRequest, PhoneKeyRequest
 from drover.voice.protocols import PhoneProvider
@@ -32,8 +31,7 @@ def phone_routes(
     service = PhoneConnections(pool, vault, policy, providers)
 
     async def access(request: Request, space: UUID, *, write: bool = False) -> UUID:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if write and role not in {"owner", "admin"}:
             raise Problem(403)
         return identity.user_id

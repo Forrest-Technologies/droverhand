@@ -19,7 +19,6 @@ from drover.providers import (
     openai_api_efforts,
 )
 from drover.signins import load_signed_in_provider
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -99,8 +98,8 @@ def discovery_routes(
     async def inspect(
         request: Request, space: UUID, connection: UUID, *, test: bool
     ) -> dict[str, object]:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space) not in {"admin", "owner"}:
+        identity, role = await auth.require_member(request, space)
+        if role not in {"admin", "owner"}:
             raise Problem(403)
         scope = TenantScope(pool.raw_pool, TenantContext(space, identity.user_id))
         names: list[str] = []

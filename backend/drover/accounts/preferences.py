@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import BAD_REQUEST_TYPE, Problem
-from drover.spaces import require_space
 
 
 class Appearance(BaseModel):
@@ -216,8 +215,7 @@ def preference_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.get("/spaces/{space_id:uuid}/instructions")
     async def instructions(request: Request, space_id: UUID) -> Instructions:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
@@ -227,8 +225,8 @@ def preference_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     async def save_instructions(
         request: Request, space_id: UUID, body: Instructions
     ) -> Instructions:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space_id) not in {"admin", "owner"}:
+        identity, role = await auth.require_member(request, space_id)
+        if role not in {"admin", "owner"}:
             raise Problem(403)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)

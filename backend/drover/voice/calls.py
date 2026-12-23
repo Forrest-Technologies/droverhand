@@ -74,8 +74,7 @@ def call_routes(
 
     @router.get("/call/capabilities")
     async def capabilities(request: Request, space_id: UUID, thread_id: UUID) -> dict[str, bool]:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:

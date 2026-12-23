@@ -10,7 +10,7 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
 from drover.runs.contracts import UserSignal
-from drover.runs.signals import publish_user_signal
+from drover.runs.signals import signal_users
 from drover.threads.service import Threads
 
 
@@ -113,10 +113,8 @@ async def delete_side_chat(
             thread,
             json.dumps({"bot_id": str(row["bot_id"]), "files": len(files)}),
         )
+        await signal_users(work, space, [user], UserSignal(kind="thread.changed", threadId=thread))
         await work.commit()
-    await publish_user_signal(
-        service.pool, space, user, UserSignal(kind="thread.changed", threadId=thread)
-    )
     store = LocalFiles(settings.root)
     removed = []
     for file in files:

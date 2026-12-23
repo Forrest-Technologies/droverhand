@@ -10,8 +10,9 @@ from uuid import uuid4
 
 import asyncpg
 import httpx
+from fixed_authentication import FixedAuthentication
 from PIL import Image, PngImagePlugin
-from test_bots_postgres import FixedAuthentication, _app, _request, _seed
+from test_bots_postgres import _app, _request, _seed
 
 from drover.accounts.credentials import Identity
 from drover.bots.contracts import BotAvatarBody, UpdateBotRequest
@@ -32,7 +33,9 @@ async def test_appearance(
     identity = Identity(seed.owner_id, uuid4(), "owner-stamp")
     app = _app(app_pool, identity)
     app.include_router(
-        look_routes(FixedAuthentication(identity), app_pool, FileSettings(tmp_path), DEFAULT, None)
+        look_routes(
+            FixedAuthentication(identity, app_pool), app_pool, FileSettings(tmp_path), DEFAULT, None
+        )
     )
     path = f"/api/spaces/{seed.space_id}/bots/{bot.id}/look"
     async with httpx.AsyncClient(

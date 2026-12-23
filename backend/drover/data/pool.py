@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
+from drover.data.connections import ScopedConnection
 from drover.data.wakes import JobWakes
 
 API_POOL_SIZE = 10
@@ -68,6 +69,7 @@ class DatabasePool:
             min_size=min_size,
             max_size=max_size,
             command_timeout=command_timeout_seconds,
+            connection_class=ScopedConnection,
         )
         return cls(pool, dsn=dsn)
 

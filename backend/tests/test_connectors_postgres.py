@@ -15,10 +15,10 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import JSONResponse
 
 from drover.accounts.credentials import Identity, Tickets
-from drover.accounts.routes import Authentication
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
 from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication
 from drover.connectors.contracts import (
@@ -49,15 +49,6 @@ class Seed:
     thread: UUID
     run: UUID
     call: UUID
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> Seed:
@@ -186,7 +177,7 @@ def _app(
 
     app.include_router(
         connector_routes(
-            FixedAuthentication(identity),
+            FixedAuthentication(identity, pool),
             pool,
             tickets,
             previews=previews,

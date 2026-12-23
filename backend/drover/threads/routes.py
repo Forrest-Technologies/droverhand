@@ -11,7 +11,6 @@ from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.http import Problem
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.threads.cards import Answer
 from drover.threads.deletion import delete_side_chat
 from drover.threads.idempotency import read_request_key, send_payload_hash
@@ -42,8 +41,7 @@ def thread_routes(
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def service(request: Request, space_id: UUID) -> Threads:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         return Threads(pool, space_id, identity.user_id)
 
     outreach_path = "/threads/{thread_id:uuid}/messages/{message_id:uuid}/outreach"

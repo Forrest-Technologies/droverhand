@@ -15,10 +15,10 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import Response
 
 from drover.accounts.credentials import Identity
-from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT, Policy
@@ -38,15 +38,6 @@ from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedu
 from drover.vault import Vault
 
 
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
-
-
 def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
     app = FastAPI(redirect_slashes=False)
     app.add_middleware(Boundary)
@@ -57,7 +48,7 @@ def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
         del error
         return problem_reply(request, Problem(400))
 
-    app.include_router(schedule_routes(FixedAuthentication(identity), pool))
+    app.include_router(schedule_routes(FixedAuthentication(identity, pool), pool))
     return app
 
 

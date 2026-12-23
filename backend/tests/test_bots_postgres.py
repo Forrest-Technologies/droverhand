@@ -13,10 +13,10 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import Response
 
 from drover.accounts.credentials import Identity
-from drover.accounts.routes import Authentication
 from drover.bots import bot_routes
 from drover.bots.contracts import CreateBotRequest, ToolGrantChange
 from drover.bots.looks import look_routes
@@ -28,7 +28,6 @@ from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes.routes import sandbox_routes
 from drover.schedules import schedule_routes
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -40,20 +39,6 @@ class Seed:
     connection_id: UUID
     builtin_tool_id: UUID
     connected_tool_id: UUID
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity, pool: DatabasePool | None = None) -> None:
-        self._pool = pool
-        self._identity = identity
-
-    async def require_member(self, request: Request, space: UUID) -> tuple[Identity, str]:
-        assert self._pool
-        return self._identity, await require_space(self._pool, self._identity, space)
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> Seed:
@@ -379,7 +364,7 @@ async def test_production_http_bot_editor_routes_match_contracts(
     member = Identity(seed.member_id, uuid4(), "member-stamp")
     root = f"/api/spaces/{seed.space_id}/bots"
     app = _app(app_pool, owner)
-    auth = FixedAuthentication(owner)
+    auth = FixedAuthentication(owner, app_pool)
     app.include_router(
         sandbox_routes(auth, app_pool, Vault([secrets.token_bytes(32)]), None, DEFAULT)
     )

@@ -13,9 +13,9 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
 from drover.rules.suggestions import briefs as suggestion_briefs
-from drover.runs.contracts import UserSignal
+from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import publish_user_signal
+from drover.runs.signals import signal_users
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
@@ -43,9 +43,20 @@ def _thread_query(*, recent: bool, where: str = "", limit: int = 200) -> str:
         else """LEFT JOIN LATERAL (SELECT NULL::uuid id,NULL::varchar status,
                     NULL::timestamptz started_at,NULL::timestamptz finished_at) recent ON true"""
     )
+    # Unfinished runs are few and have an index of their own, so a list reads them once. One thread
+    # reads only its own runs.
+    active = (
+        """LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+                    AND status IN ('queued','running','waiting') ORDER BY id LIMIT 1) active ON true"""
+        if recent
+        else """LEFT JOIN (SELECT DISTINCT ON (thread_id) thread_id,id FROM runs
+                    WHERE parent_run_id IS NULL AND status IN ('queued','running','waiting')
+                    ORDER BY thread_id,id) active ON active.thread_id=t.id"""
+    )
     # Every part is a constant of this module; values only ever go in as $n parameters.
     return f"""
-SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
+SELECT t.id, t.bot_id, t.audience_user_id, t.title, t.last_activity_at, t.is_main, t.project_id,
+       t.context_from_position, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
        mine.id mine_id, mine.error mine_error, seen.seen_at,
        mine.status='waiting' AND (mine.status_reason IS DISTINCT FROM 'awaiting_approval'
@@ -65,10 +76,10 @@ FROM (SELECT * FROM threads t
               OR t.owner_user_id=sys.current_user_id()){where}
        ORDER BY t.last_activity_at DESC,t.id DESC LIMIT {limit}) t
 LEFT JOIN thread_reads seen ON seen.thread_id=t.id AND seen.audience_user_id=sys.current_user_id()
-LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL AND status IN
-                    ('queued','running','waiting') ORDER BY id LIMIT 1) active ON true
+{active}
 {finished}
-LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+LEFT JOIN LATERAL (SELECT id,status,status_reason,error,finished_at FROM runs
+                    WHERE thread_id=t.id AND parent_run_id IS NULL
                     AND principal_user_id=sys.current_user_id() ORDER BY id DESC LIMIT 1) mine ON true
 ORDER BY t.last_activity_at DESC,t.id DESC
 """  # noqa: S608
@@ -87,6 +98,9 @@ _SIDE_CHATS = _thread_query(
     limit=31,
 )
 
+
+# How far back a page looks for the person's message that opens it.
+_WINDOW = 200
 
 _CAUSES = {
     "unreachable": "model_unreachable",
@@ -362,13 +376,13 @@ class Threads:
             )
             if not changed:
                 raise Problem(404)
+            await signal_users(
+                work,
+                self.space,
+                [self.user],
+                UserSignal(kind="thread.changed", threadId=thread, runId=run),
+            )
             await work.commit()
-        await publish_user_signal(
-            self.pool,
-            self.space,
-            self.user,
-            UserSignal(kind="thread.changed", threadId=thread, runId=run),
-        )
         return message_view(changed)
 
     async def assign(self, thread: UUID, project: UUID | None) -> dict[str, object]:
@@ -409,6 +423,14 @@ class Threads:
                 _LIST if thread is None else _FIELDS, thread, bot, project
             )
             return [summary(row, detail=thread is not None) for row in rows]
+
+    @staticmethod
+    async def read(work: TenantWork, thread: UUID) -> dict[str, object]:
+        """One thread as ``list_threads`` shows it, in a transaction the caller already has."""
+        row = await work.connection.fetchrow(_FIELDS, thread, None, None)
+        if not row:
+            raise Problem(404)
+        return summary(row, detail=True)
 
     async def create(
         self, bot: UUID, *, main: bool, title: str | None = None, project: UUID | None = None
@@ -479,10 +501,9 @@ class Threads:
 
         async with self.scope.begin() as work:
             db = work.connection
-            if not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
-                raise Problem(404)
             cursor = before or from_id or around
             end = start = position = None
+            earlier: bool | None = None
             if cursor:
                 position = await db.fetchval(
                     "SELECT position FROM messages WHERE thread_id=$1 AND id=$2 AND shelved_at IS NULL",
@@ -499,10 +520,11 @@ class Threads:
                 window = await db.fetch(
                     """SELECT role,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
                      AND shelved_at IS NULL AND ($2::int IS NULL OR position<$2) AND ($3::int IS NULL OR position<=$3)
-                     ORDER BY position DESC LIMIT 200""",
+                     ORDER BY position DESC LIMIT $4""",
                     thread,
                     end,
                     position if around else None,
+                    _WINDOW,
                 )
                 reached = 0 if around else limit - 1
                 if len(window) > reached:
@@ -510,6 +532,10 @@ class Threads:
                         (r["position"] for r in window[reached:] if r["role"] == "user"),
                         window[-1]["position"],
                     )
+                    # A window that ends above the start has not looked below it.
+                    earlier = window[-1]["position"] < start or None
+                if len(window) < _WINDOW:
+                    earlier = bool(earlier)
             rows = await db.fetch(
                 """SELECT m.*,r.principal_user_id,
                   CASE WHEN m.author_user_id=sys.current_user_id() AND m.role='user'
@@ -528,16 +554,19 @@ class Threads:
                 end,
                 start,
             )
-            earlier = bool(
-                rows
-                and rows[0]["position"]
-                and start
-                and await db.fetchval(
-                    "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL",
-                    thread,
-                    start,
+            # A message is only ever in a thread its reader can see, so only an empty page asks.
+            if not rows and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
+                raise Problem(404)
+            if not rows or not rows[0]["position"] or not start:
+                earlier = False
+            elif earlier is None:
+                earlier = bool(
+                    await db.fetchval(
+                        "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL LIMIT 1",
+                        thread,
+                        start,
+                    )
                 )
-            )
             counts = await reactions(work, [r["id"] for r in rows], self.user)
             parents = [r["parent_id"] for r in rows if r["parent_id"]]
             siblings = await db.fetch(
@@ -580,36 +609,34 @@ class Threads:
             )
             if not result:
                 raise Problem(404)
+            await signal_users(
+                work, self.space, [self.user], UserSignal(kind="thread.seen", threadId=thread)
+            )
             await work.commit()
-        await publish_user_signal(
-            self.pool, self.space, self.user, UserSignal(kind="thread.seen", threadId=thread)
-        )
 
     async def queue(self, work: TenantWork, thread: asyncpg.Record, message: UUID) -> UUID:
+        """Store the run and its first event and wake the worker on commit, in one statement."""
         run = uuid7()
         await work.connection.execute(
-            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
-               trigger_message_id,root_run_id,depth,status,tainted,attempt,last_event_seq)
-               VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',false,0,1)""",
+            """WITH queued AS (
+                 INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
+                 trigger_message_id,root_run_id,depth,status,tainted,attempt,last_event_seq)
+                 VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',false,0,1)),
+               logged AS (
+                 INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,
+                 type,data) VALUES ($2,$1,1,$1,$3,$7,'run.queued',$8))
+               SELECT pg_notify('drover_runs','')""",
             run,
             self.space,
             thread["id"],
             thread["bot_id"],
             self.user,
             message,
-        )
-        await work.connection.execute(
-            """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-               VALUES ($1,$2,1,$2,$3,$4,'run.queued',$5)""",
-            self.space,
-            run,
-            thread["id"],
             thread["audience_user_id"],
             json.dumps(
                 {"status": "queued", "reason": None, "error": None, "attempt": 0, "usage": None}
             ),
         )
-        await work.connection.execute("SELECT pg_notify('drover_runs','')")
         return run
 
     async def send(
@@ -628,8 +655,8 @@ class Threads:
         request_key: UUID | None = None,
         payload_hash: bytes | None = None,
     ) -> tuple[UUID, dict[str, object]]:
-        """``summary=False`` leaves out the run's view, which takes a second transaction to read,
-        and gives the run's ``lastEventSeq`` as it stood in this one (a live call's hand-over)."""
+        """``summary=False`` leaves out the run's view and gives only its ``lastEventSeq`` (a live
+        call's hand-over)."""
         if files and (not settings or len(files) > settings.max_files_per_message):
             raise Problem(400, "Attach up to 10 files.")
         if files and len(files) != len(set(files)):
@@ -689,15 +716,18 @@ class Threads:
             if replayed is None:
                 last = None
                 if not active:
-                    if not await db.fetchval(
-                        "SELECT status='active' FROM bots WHERE id=$1", row["bot_id"]
-                    ):
-                        raise Problem(400, "This bot is paused or removed, so it cannot answer.")
-                    last = await db.fetchrow(
-                        """SELECT id,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
-                           AND shelved_at IS NULL ORDER BY position DESC LIMIT 1""",
+                    ready = await db.fetchrow(
+                        """SELECT m.id,m.position FROM bots b LEFT JOIN LATERAL (
+                             SELECT id,position FROM messages WHERE thread_id=$2
+                             AND position IS NOT NULL AND shelved_at IS NULL
+                             ORDER BY position DESC LIMIT 1) m ON true
+                           WHERE b.id=$1 AND b.status='active'""",
+                        row["bot_id"],
                         thread,
                     )
+                    if ready is None:
+                        raise Problem(400, "This bot is paused or removed, so it cannot answer.")
+                    last = ready if ready["id"] is not None else None
                 author_can_steer = bool(
                     active
                     and active["principal_user_id"] == self.user
@@ -790,6 +820,13 @@ class Threads:
                         message,
                         run,
                     )
+                view = await Runs.read(work, self.user, run) if summary else None
+                await signal_users(
+                    work,
+                    self.space,
+                    [self.user],
+                    UserSignal(kind="thread.changed", threadId=thread, runId=run),
+                )
                 await work.commit()
         if replayed is not None:
             replay_stored, replay_run, replay_steer, replay_can_steer, last_event_seq = replayed
@@ -798,7 +835,7 @@ class Threads:
             )
             if summary and found is None:
                 raise Problem(409, "This send can no longer be returned.")
-            return await self._send_result(
+            return self._send_result(
                 replay_stored,
                 replay_run,
                 steer=replay_steer,
@@ -807,22 +844,16 @@ class Threads:
                 last_event_seq=last_event_seq,
                 run_view=found,
             )
-        await publish_user_signal(
-            self.pool,
-            self.space,
-            self.user,
-            UserSignal(kind="thread.changed", threadId=thread, runId=run),
-        )
-        persisted = stored
-        if persisted is None:
+        if stored is None:
             raise RuntimeError("Missing persisted message")
-        return await self._send_result(
-            persisted,
+        return self._send_result(
+            stored,
             run,
             steer=steer,
             author_can_steer=author_can_steer,
             summary=summary,
             last_event_seq=active["last_event_seq"] if active else 1,
+            run_view=view,
         )
 
     async def _replay_send(
@@ -863,7 +894,7 @@ class Threads:
             active["last_event_seq"] if active else 1,
         )
 
-    async def _send_result(
+    def _send_result(
         self,
         stored: asyncpg.Record,
         run: UUID,
@@ -872,7 +903,7 @@ class Threads:
         author_can_steer: bool,
         summary: bool,
         last_event_seq: int,
-        run_view: object | None = None,
+        run_view: RunSummary | None,
     ) -> tuple[UUID, dict[str, object]]:
         view = message_view(stored)
         if author_can_steer and not steer:
@@ -880,9 +911,4 @@ class Threads:
         if not summary:
             # A top-level run is its own root; a new one has written run.queued, seq 1.
             return run, {"message": view, "lastEventSeq": last_event_seq}
-        found = (
-            run_view
-            if run_view is not None
-            else await Runs(self.pool).get(self.space, self.user, run)
-        )
-        return run, {"message": view, "run": found}
+        return run, {"message": view, "run": run_view}

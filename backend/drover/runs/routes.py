@@ -19,7 +19,6 @@ from drover.runs.contracts import RunPage, RunSummary, UserSignal, WaitingPage
 from drover.runs.feed import Guard, RunFeeds, frame
 from drover.runs.repository import EVENT_PAGE_SIZE, Runs, parse_waiting_cursor
 from drover.runs.signals import Notifications
-from drover.spaces import require_space
 
 _OUTCOMES = frozenset({"queued", "running", "waiting", "completed", "failed", "cancelled"})
 _TRIGGERS = frozenset({"message", "schedule", "delegation", "initiative"})
@@ -74,15 +73,9 @@ def _choice(value: str | None, choices: frozenset[str], title: str) -> str | Non
     return selected
 
 
-async def _still_allowed(
-    request: Request,
-    auth: Authentication,
-    pool: DatabasePool,
-    space_id: UUID,
-) -> bool:
+async def _still_allowed(request: Request, auth: Authentication, space_id: UUID) -> bool:
     try:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        await auth.require_member(request, space_id)
         return True
     except Problem:
         return False
@@ -95,8 +88,7 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     feeds = RunFeeds(runs, notifications, poll_seconds=feed.HEARTBEAT_SECONDS)
 
     async def access(request: Request, space_id: UUID) -> tuple[UUID, bool]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         return identity.user_id, role in {"owner", "admin"}
 
     @router.get("/runs", response_model=RunPage)
@@ -164,7 +156,7 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             raise Problem(404, "Not Found")
 
         guard = Guard(
-            lambda: _still_allowed(request, auth, pool, space_id),
+            lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
         )
 
@@ -224,11 +216,10 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.get("/stream")
     async def watch_signals(request: Request, space_id: UUID) -> StreamingResponse:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
 
         guard = Guard(
-            lambda: _still_allowed(request, auth, pool, space_id),
+            lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
         )
 
@@ -256,7 +247,12 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                         heard.clear()
                         signal = None
                         if getting.done():
-                            signal = getting.result()
+                            try:
+                                signal = getting.result()
+                            except asyncio.QueueShutDown:
+                                # Signals were missed and are not kept; a client that
+                                # reconnects fetches again.
+                                return
                             getting = None
                         elif not guard.heard:
                             # Quiet for a heartbeat interval.

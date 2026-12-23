@@ -19,7 +19,6 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.limits import Limits
 from drover.policy import Policy
-from drover.spaces import require_space
 
 _POLICIES = ("none", "private", "subtree", "named")
 _NETWORKS = ("off", "allowlist", "open")
@@ -263,8 +262,7 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
         admin: bool = False,
         sent: Callable[[], tuple[str, Defaults | None, str | None]] | None = None,
     ) -> Response:
-        who = await auth.require(request)
-        role = await require_space(pool, who, space)
+        who, role = await auth.require_member(request, space)
         if (admin or setting) and role not in {"owner", "admin"}:
             raise Problem(403)
         # What the request carried is read only now that the caller is known to be allowed.

@@ -33,7 +33,6 @@ from drover.rules.types import (
     TryRules,
     parse_stored_condition,
 )
-from drover.spaces import require_space
 from drover.vault import Vault
 
 SentenceReader = Callable[[str], Awaitable[RuleBody | None]]
@@ -66,8 +65,7 @@ def rule_routes(
     store = RuleStore(policy)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> UUID:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if admin and role not in ("owner", "admin"):
             raise Problem(403)
         return identity.user_id
@@ -346,8 +344,7 @@ def rule_routes(
         suggestion_id: UUID,
         body: SuggestionAnswer,
     ) -> dict[str, object]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         answer = (body.answer or "").strip().lower()
         if answer not in ("yes", "no"):
             raise Problem(400, 'Answer "yes" or "no".')
