@@ -410,6 +410,11 @@ class Runner:
                     # is held by nobody.
                     break
                 if not lease.held:
+                    # The run's own last commit gives the lease up too. A run that ended while its
+                    # row was read is done in a moment, and is still remembered and summarized.
+                    await asyncio.wait({task}, timeout=self.options.watch_interval)
+                    if task.done():
+                        break
                     raise LeaseLost()
                 if lease.cancel_requested:
                     await _stop(task)
