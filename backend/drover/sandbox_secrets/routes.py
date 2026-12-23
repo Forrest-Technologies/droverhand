@@ -16,7 +16,6 @@ from drover.sandbox_secrets.contracts import (
     RotateSandboxSecret,
 )
 from drover.sandbox_secrets.service import SandboxSecrets, SecretRefusal
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -27,8 +26,7 @@ def sandbox_secret_routes(
     limit = policy.limit("MaxSandboxSecretsPerSpace")
 
     async def service(request: Request, space: UUID, *, admin: bool) -> SandboxSecrets:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return SandboxSecrets(pool, vault, space, identity.user_id, max_secrets=limit)

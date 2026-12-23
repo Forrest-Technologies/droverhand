@@ -38,8 +38,8 @@ def sandbox_terminal_routes(
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/sandbox/terminals")
 
     async def terminals(request: Request, space: UUID) -> SandboxTerminals:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space) not in {"owner", "admin"}:
+        identity, role = await auth.require_member(request, space)
+        if role not in {"owner", "admin"}:
             raise Problem(403)
         return SandboxTerminals(pool, vault, provider, policy, space, identity.user_id)
 

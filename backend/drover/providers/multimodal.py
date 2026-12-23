@@ -37,7 +37,7 @@ def inline_image(
     if media_type not in _SUPPORTED:
         raise ModelInputError("Provider requests accept supported image data only.")
     prefix = f"data:{media_type};base64,"
-    if not uri.lower().startswith(prefix):
+    if uri[: len(prefix)].lower() != prefix:
         raise ModelInputError("Inline image data is malformed.")
     encoded = uri[len(prefix) :]
     if len(encoded) > ((MAX_PROVIDER_IMAGE_BYTES + 2) // 3) * 4:
@@ -64,7 +64,7 @@ def inline_pdf(content_type: str, uri: str | None, media_type_value: str | None)
     if content_type != "data" or media_type != "application/pdf":
         return None
     prefix = "data:application/pdf;base64,"
-    if not isinstance(uri, str) or not uri.lower().startswith(prefix):
+    if not isinstance(uri, str) or uri[: len(prefix)].lower() != prefix:
         raise ModelInputError("Inline PDF data is malformed.")
     encoded = uri[len(prefix) :]
     if len(encoded) > ((MAX_PROVIDER_PDF_BYTES + 2) // 3) * 4:

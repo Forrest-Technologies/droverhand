@@ -9,7 +9,6 @@ from drover.data import DatabasePool
 from drover.decisions.service import Decisions, Key, Setup
 from drover.http import Problem
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -19,8 +18,7 @@ def decision_routes(
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/decision-model")
 
     async def service(request: Request, space: UUID, *, write: bool = True) -> Decisions:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if write and role not in {"owner", "admin"}:
             raise Problem(403)
         return Decisions(pool, policy, vault, space, identity.user_id)

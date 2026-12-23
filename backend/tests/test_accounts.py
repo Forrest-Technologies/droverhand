@@ -121,6 +121,11 @@ async def test_first_account(database: asyncpg.Connection, app_pool: DatabasePoo
         assert (await client.get(path)).json() == space
         assert (await client.get(path + "/bots")).status_code == 200
         assert (await client.get(f"/api/spaces/{uuid4()}/bots")).status_code == 404
+        # Without the antiforgery token a member is refused for that, and anyone else learns
+        # only that the space is not there.
+        unproven = f"/bots/{uuid4()}/main-thread"
+        assert (await client.put(path + unproven)).status_code == 400
+        assert (await client.put(f"/api/spaces/{uuid4()}{unproven}")).status_code == 404
         assert (await client.get(path + "/secrets")).json() == []
         assert (await client.get(f"/api/spaces/{uuid4()}")).status_code == 404
         assert (

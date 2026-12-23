@@ -10,8 +10,7 @@ from drover.data import DatabasePool, TenantWork
 from drover.http import Problem
 from drover.policy import Policy
 from drover.runs.contracts import RunEvent, UserSignal
-from drover.runs.signals import publish_user_signal
-from drover.spaces import require_space
+from drover.runs.signals import signal_users
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 
 _TOOLS = [
@@ -105,14 +104,13 @@ async def react(
                 )
             ]
         )
-        await work.commit()
-    for recipient in recipients:
-        await publish_user_signal(
-            service.pool,
+        await signal_users(
+            work,
             service.space,
-            recipient,
+            recipients,
             UserSignal(kind="message.changed", threadId=thread, messageId=message),
         )
+        await work.commit()
     return found
 
 
@@ -143,18 +141,16 @@ async def context(service: Threads, thread: UUID, *, clear: bool) -> dict[str, o
         await db.execute(
             "DELETE FROM agent_sessions WHERE thread_id=$1 AND bot_id=$2", thread, row["bot_id"]
         )
+        changed = await service.read(work, thread)
+        await signal_users(
+            work,
+            service.space,
+            [service.user],
+            UserSignal(kind="thread.changed", threadId=thread),
+        )
         await work.commit()
-    await publish_user_signal(
-        service.pool,
-        service.space,
-        service.user,
-        UserSignal(kind="thread.changed", threadId=thread),
-    )
-    results = await service.list_threads(thread)
-    if not results:
-        raise Problem(404)
-    results[0]["attention"] = None
-    return results[0]
+    changed["attention"] = None
+    return changed
 
 
 def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
@@ -162,8 +158,7 @@ def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
     path = "/messages/{message_id:uuid}/reactions"
 
     async def service(request: Request, space: UUID) -> Threads:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space)
+        identity, _ = await auth.require_member(request, space)
         return Threads(pool, space, identity.user_id)
 
     @router.get(path)
@@ -250,13 +245,15 @@ def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
             )
             if not origin:
                 raise Problem(404)
+            # The runs go to the event index as one array: joined run by run, every run probed every
+            # month's partition. $5 holds every type in $4, so asking for it first drops nothing.
             rows = await work.connection.fetch(
                 """WITH RECURSIVE tree AS (
               SELECT id, id AS anchor FROM runs WHERE thread_id=$1 AND
               ($2 OR (id=root_run_id AND ($3::uuid[] IS NULL OR id=ANY($3::uuid[]))))
               UNION SELECT r.id,t.anchor FROM runs r JOIN tree t ON r.parent_run_id=t.id)
               SELECT e.seq,e.run_id,e.type,e.data,e.created_at FROM tree JOIN run_events e ON e.run_id=tree.id
-              WHERE e.type=ANY(CASE WHEN tree.id=tree.anchor THEN $4::text[] ELSE $5::text[] END)
+              WHERE e.run_id=ANY(ARRAY(SELECT id FROM tree)) AND e.type=ANY($5::text[]) AND e.type=ANY(CASE WHEN tree.id=tree.anchor THEN $4::text[] ELSE $5::text[] END)
               ORDER BY e.root_run_id,e.seq""",
                 thread_id,
                 origin == "delegation",

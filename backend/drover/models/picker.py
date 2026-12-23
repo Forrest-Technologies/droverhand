@@ -14,7 +14,6 @@ from drover.http import Problem
 from drover.models.catalog import project
 from drover.models.connections import _KINDS, uses_sign_in
 from drover.policy import Policy
-from drover.spaces import require_space
 
 _KINDS_BY_ID = {r["kind"]: r["displayName"] for r in _KINDS}
 _LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -163,8 +162,7 @@ def picker_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> A
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
-        user = await auth.require(request)
-        await require_space(pool, user, space)
+        user, _ = await auth.require_member(request, space)
         return user.user_id
 
     @router.get("/models")

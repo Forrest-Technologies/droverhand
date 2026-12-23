@@ -239,6 +239,11 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
     )
 
 
+# What `_summary` reads. The settings and descriptions of every bot stay out of a list.
+_SUMMARY_COLUMNS = """
+    b.id, b.name, b.handle, b.instructions, b.model_connection_id, b.model, b.status,
+    b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text
+"""
 _BOT_COLUMNS = """
     b.*, b.avatar::text AS avatar_text, b.model_settings::text AS model_settings_text,
     b.memory_settings::text AS memory_settings_text,
@@ -267,7 +272,7 @@ class Bots:
     async def list_bots(self, access: Access) -> list[BotSummary]:
         async with self._scope(access).begin() as work:
             rows = await work.connection.fetch(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
             )
             await work.commit()
         return [_summary(row) for row in rows]
@@ -275,7 +280,7 @@ class Bots:
     async def get(self, access: Access, bot_id: UUID) -> BotSummary | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
                 bot_id,
             )
             await work.commit()

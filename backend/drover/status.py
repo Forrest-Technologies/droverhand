@@ -25,7 +25,6 @@ from drover.data import (
 from drover.http import Problem
 from drover.policy import Policy
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
-from drover.spaces import require_space
 
 CHANNEL = "drover_scheduler_pass"
 
@@ -98,8 +97,8 @@ def status_routes(
 
     @router.get("/api/spaces/{space_id:uuid}/status")
     async def status(request: Request, space_id: UUID) -> dict[str, object]:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+        identity, held = await auth.require_member(request, space_id)
+        if held not in {"owner", "admin"}:
             raise Problem(403)
         server = policy.enabled("SpaceAdminsSeeServerStatus")
         rows = []

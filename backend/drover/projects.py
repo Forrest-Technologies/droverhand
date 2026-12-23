@@ -13,7 +13,6 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, cleanup_pending_project_files
 from drover.http import Problem
 from drover.ids import uuid7
-from drover.spaces import require_space
 from drover.threads.service import Threads
 from drover.timestamps import format_offset
 
@@ -78,8 +77,7 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID) -> UUID:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space)
+        identity, _ = await auth.require_member(request, space)
         return identity.user_id
 
     async def require_admin(work: TenantWork, space: UUID, user: UUID) -> None:

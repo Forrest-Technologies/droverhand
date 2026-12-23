@@ -56,14 +56,13 @@ def sandbox_routes(
     in_flight: dict[tuple[UUID, bool], int] = {}
 
     async def runtime(request: Request, space: UUID) -> SandboxRuntime:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space) not in {"owner", "admin"}:
+        identity, role = await auth.require_member(request, space)
+        if role not in {"owner", "admin"}:
             raise Problem(403)
         return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def member_runtime(request: Request, space: UUID) -> SandboxRuntime:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space)
+        identity, _ = await auth.require_member(request, space)
         return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id, git=commands)
 
     async def answer(operation: object) -> object:

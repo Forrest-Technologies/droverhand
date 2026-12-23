@@ -7,6 +7,7 @@ import asyncpg
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from test_message_send_keys import _ready
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
@@ -869,3 +870,50 @@ async def test_the_thread_lists_answer_byte_for_byte_as_before_the_query_picked_
 
     assert len(after) > 20
     assert after == before
+
+
+async def test_a_page_of_a_long_thread_says_whether_more_came_before(
+    database: asyncpg.Connection, app_pool: DatabasePool, tmp_path: Path
+) -> None:
+    client, account, space, bot, path = await _ready(database, app_pool, tmp_path)
+    thread = UUID(path.split("/")[-2])
+
+    async def page(query: str) -> tuple[int, int, bool]:
+        answer = (await client.get(f"{path}/page?{query}")).json()
+        said = [int(message["parts"][0]["text"]) for message in answer["messages"]]
+        assert said == list(range(said[0], said[-1] + 1))
+        return said[0], said[-1], answer["hasEarlier"]
+
+    try:
+        empty = (await client.get(path + "/page?limit=1")).json()
+        assert empty["messages"] == [] and not empty["hasEarlier"]
+        missing = path.replace(str(thread), str(uuid4()))
+        assert (await client.get(missing + "/page?limit=1")).status_code == 404
+        # The person wrote first and at 300; the bot wrote everything else.
+        await database.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                                    author_user_id,author_bot_id,parts)
+               SELECT gen_random_uuid(),$1,$2,$3,n,CASE WHEN n IN (1,300) THEN 'user'
+                        ELSE 'assistant' END,
+                      CASE WHEN n IN (1,300) THEN $2::uuid END,
+                      CASE WHEN n NOT IN (1,300) THEN $4::uuid END,
+                      jsonb_build_array(jsonb_build_object('type','text','text',n::text))
+                 FROM generate_series(1,450) n""",
+            space,
+            account.user_id,
+            thread,
+            bot,
+        )
+        ids = {
+            row["position"]: row["id"]
+            for row in await database.fetch("SELECT id,position FROM messages")
+        }
+        assert await page("limit=1") == (300, 450, True)
+        assert await page(f"limit=1&before={ids[300]}") == (100, 299, True)
+        assert await page(f"limit=1&before={ids[202]}") == (2, 201, True)
+        assert await page(f"limit=1&before={ids[201]}") == (1, 200, False)
+        assert await page(f"limit=1&before={ids[100]}") == (1, 99, False)
+        assert await page(f"from={ids[2]}") == (2, 450, True)
+        assert await page(f"from={ids[1]}") == (1, 450, False)
+    finally:
+        await client.aclose()

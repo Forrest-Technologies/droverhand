@@ -13,7 +13,6 @@ from drover.models.connections import connection_view
 from drover.policy import Policy
 from drover.providers import ProviderError
 from drover.signins.service import ModelSignIns, SignInProblem
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -78,8 +77,7 @@ def signin_routes(
         )
 
     async def access(request: Request, space_id: UUID) -> UUID:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         return identity.user_id
 
     def available() -> ModelSignIns:

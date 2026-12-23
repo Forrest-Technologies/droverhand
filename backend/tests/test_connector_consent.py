@@ -8,7 +8,8 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
-from test_connectors_postgres import FixedAuthentication, _paired, _seed
+from fixed_authentication import FixedAuthentication
+from test_connectors_postgres import _paired, _seed
 
 from drover.accounts.credentials import Identity, Tickets
 from drover.agents import ApprovalRequested, ToolCallRequest
@@ -108,7 +109,9 @@ async def test_consent_binds_one_computer_and_scope(
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(
-        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+        command_routes(
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner"), app_pool), app_pool
+        )
     )
     path = f"/api/spaces/{seed.space}/tool-calls/{event['toolCallId']}/decision"
     async with httpx.AsyncClient(
@@ -276,7 +279,9 @@ async def test_timed_click(
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(
-        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+        command_routes(
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner"), app_pool), app_pool
+        )
     )
     path = f"/api/spaces/{seed.space}/tool-calls/{event['toolCallId']}/decision"
     async with httpx.AsyncClient(

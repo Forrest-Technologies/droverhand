@@ -10,7 +10,6 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 from drover.voice.contracts import AvatarKeyRequest
 from drover.voice.protocols import AvatarProvider, SimliProvider
@@ -32,8 +31,7 @@ def avatar_routes(
     service = AvatarConnections(pool, vault, policy)
 
     async def admin(request: Request, space: UUID) -> UUID:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if role not in {"owner", "admin"}:
             raise Problem(403)
         return identity.user_id

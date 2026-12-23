@@ -31,7 +31,6 @@ from drover.memory.service import (
     removed_to_json,
 )
 from drover.policy import DEFAULT, Policy
-from drover.spaces import require_space
 
 _UNDO_LIFETIME = timedelta(minutes=10)
 _LISTS = frozenset({"goals", "upcoming", "loops", "ideas"})
@@ -51,8 +50,7 @@ def memory_routes(
     )
 
     async def access(request: Request, space_id: UUID) -> Access:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         return Access(space_id, identity.user_id)
 
     def problem(error: MemoryProblem) -> Problem:

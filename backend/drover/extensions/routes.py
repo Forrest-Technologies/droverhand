@@ -15,7 +15,6 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.mcp import ConnectionBody, McpConnections, McpError
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -72,8 +71,7 @@ def extension_routes(
     async def access(
         request: Request, space: UUID, *, admin: bool = True
     ) -> tuple[UUID, TenantScope]:
-        who = await auth.require(request)
-        role = await require_space(pool, who, space)
+        who, role = await auth.require_member(request, space)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return who.user_id, TenantScope(pool.raw_pool, TenantContext(space, who.user_id))

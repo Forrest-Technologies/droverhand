@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
@@ -168,7 +169,8 @@ class GovernedMcp:
             raise TypeError("The tool server returned an invalid result.")
         secrets = prepared.secrets if tokens is None else (*prepared.secrets, *tokens.seen)
         return McpInvocationResult(
-            model_result(_scrub(tool_result(value), secrets)),
+            # Up to 8 MB is walked and written out again, which took 0.3 s of the event loop.
+            await asyncio.to_thread(_shown, value, secrets),
             value.get("isError") is True,
             prepared.taints_run,
         )
@@ -293,6 +295,10 @@ def tool_result(result: dict[str, object]) -> object:
         for block in blocks
         if isinstance(block, dict)
     )
+
+
+def _shown(value: dict[str, object], secrets: tuple[str, ...]) -> object:
+    return model_result(_scrub(tool_result(value), secrets))
 
 
 def model_result(result: object) -> object:
