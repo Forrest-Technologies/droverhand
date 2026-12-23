@@ -91,6 +91,7 @@ async function main() {
         if (response.url() === origin + '/api/setup' && response.status() === 404 &&
             response.request().method() === 'GET') return
         if (speechProof && response.url().includes('/voice/') && [400, 502].includes(response.status())) return
+        if (speechProof && response.url().endsWith('/voice/speak') && response.status() === 402) return
         if (response.status() >= 400 && response.status() !== 401) {
             failures.push(`${response.status()} ${response.request().method()} ${response.url()}`)
         }
@@ -102,6 +103,7 @@ async function main() {
         if (text.includes('401')) return
         if (message.location().url === origin + '/api/setup' && text.includes('404')) return
         if (speechProof && message.location().url.includes('/voice/') && /400|502/.test(text)) return
+        if (speechProof && message.location().url.endsWith('/voice/speak') && text.includes('402')) return
         failures.push(text)
     })
     await page.goto(origin, { waitUntil: 'networkidle' })

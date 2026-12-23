@@ -26,6 +26,7 @@ from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
 from drover.connectors.browser import valid_command
+from drover.connectors.execution import without_screen
 from drover.connectors.pilot import offered_decision_kinds
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
@@ -35,7 +36,7 @@ from drover.ids import uuid7
 from drover.mcp import McpAuthorizationError
 from drover.policy import DEFAULT, Policy
 from drover.redaction import redact, redact_json
-from drover.rules.runtime import RuleRuntime
+from drover.rules.runtime import RuleRuntime, RuleSet
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
 from drover.rules.types import Rule, RuleDecision, RuleSubject, ToolKind
@@ -142,6 +143,15 @@ class Grant:
 
 
 PREVIEW_LENGTH = 500
+# The grants a bot must also hold for an action on a computer to answer with the screen it left.
+_SHOWN_BY: Mapping[str, tuple[str, ...]] = {
+    "local.browser": ("local_browser",),
+    "local.click": ("local_look",),
+    "local.type": ("local_look",),
+    "local.key": ("local_look",),
+    "local.scroll": ("local_look",),
+    "local.open": ("local_windows", "local_look"),
+}
 _CARD_MODEL_NAME = "conversation_show"
 
 # RunExecutor.LoadRun: the answers an execution hands over. ReadLastApprovalRequests: the
@@ -963,7 +973,8 @@ class Governor:
             await work.connection.fetchval(
                 "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
             )
-            grant = (await self.grants(work)).get(request.tool_name)
+            grants = await self.grants(work)
+            grant = grants.get(request.tool_name)
             if not grant or str(grant.id) != request.tool_id:
                 return await self._unauthorized(work, request, refused)
             db = work.connection
@@ -1114,6 +1125,8 @@ class Governor:
                     rule.enabled and rule.checkpoint == "after_tool" for rule in rules.rules
                 )
                 remote.secrets = self.secrets
+                remote.shows_screen = self._shows_screen(grant, grants, rules, request.call_id)
+                remote.shows_picture = self.browser_vision
 
                 # The MCP bridge verifies the approval state before marking it dispatched.
                 async def running() -> None:
@@ -1162,7 +1175,9 @@ class Governor:
                         )
                     finally:
                         await answer.cleanup()
-                return await self._external(grant, request, row["id"], answer, remote.taints)
+                return await self._external(
+                    grant, request, row["id"], answer, remote.taints, shown=remote.shows_screen
+                )
             if grant.tool.name == "time.now":
                 result = read_time(request.arguments.get("time_zone"))
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
@@ -1205,6 +1220,30 @@ class Governor:
             if outcome and outcome.effect == "stop":
                 raise self._end(outcome)
             return done
+
+    def _shows_screen(
+        self, grant: Grant, grants: Mapping[str, Grant], rules: RuleSet, call_id: str
+    ) -> bool:
+        """Whether this action may answer with the screen it left, which spares the bot a turn.
+
+        A grant to act is not a grant to read, so the bot must hold both without being asked.
+        A rule judges one tool's call or result, so with any such rule the reading stays a call
+        of its own.
+        """
+        needed = _SHOWN_BY.get(grant.tool.name)
+        if grant.remote_name or needed is None:
+            return False
+        if enabled(rules, "before_tool") or enabled(rules, "after_tool"):
+            return False
+        for name in needed:
+            held = grants.get(name)
+            if held is None or held.remote_name or held.effect != "allow":
+                return False
+        # Reading a screen numbers its elements anew. Actions asked for side by side all name
+        # them by the old numbers, so only an action asked for on its own may read.
+        replies = self.claim.calls.stored
+        reply = replies.get(call_id)
+        return reply is not None and list(replies.values()).count(reply) == 1
 
     async def _unauthorized(
         self, work: TenantWork, request: ToolCallRequest, refused: ToolOutcome
@@ -1425,6 +1464,7 @@ class Governor:
         pending: PendingFile | None = None,
         child: Claim | None = None,
         child_status: str | None = None,
+        shown: bool = False,
     ) -> ToolOutcome:
         # `taints` says the result holds content an untrusted party wrote. An error flag does not
         # change that: a server chooses its own flag, and the text beside it still reaches the
@@ -1447,7 +1487,8 @@ class Governor:
         async with c.begin(self.pool) as work:
             db = work.connection
             await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
-            current = (await self.grants(work)).get(request.tool_name)
+            grants = await self.grants(work)
+            current = grants.get(request.tool_name)
             live = await RuleRuntime(self.policy).load(work, c.bot)
             if not await db.fetchval(
                 """SELECT true FROM tool_calls WHERE id=$1 AND run_id=$2
@@ -1461,6 +1502,9 @@ class Governor:
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
                 taints = False
             else:
+                if shown and not self._shows_screen(grant, grants, live, request.call_id):
+                    # The right to read was taken back while the computer worked.
+                    result = without_screen(result)
                 decision = await tool_rule(
                     work, c, live, grant.tool, result.result, after=True, scores=scores
                 )

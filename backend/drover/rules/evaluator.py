@@ -9,6 +9,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from drover.rules.emails import EmailAddresses
 from drover.rules.types import (
     Effect,
     Judgment,
@@ -23,8 +24,8 @@ Judge = Callable[[Rule, RuleSubject], Awaitable[float | None]]
 _MAX_TEXT = 1_000_000
 _REDACTION = "[redacted]"
 _ORDER = {"redact": 0, "ask": 1, "block": 2, "stop": 3}
-_BUILTINS = {
-    "email_address": re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),
+_BUILTINS: dict[str, re.Pattern[str] | EmailAddresses] = {
+    "email_address": EmailAddresses(),
     "card_number": re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),
     "key": re.compile(r"\b(?:sk|pk|api|key)[-_][A-Za-z0-9_-]{16,}\b", re.IGNORECASE),
 }
@@ -173,10 +174,10 @@ def _hard_condition(
             else None
         )
     if condition.kind == "text_holds":
-        pattern = _BUILTINS.get(condition.builtin or "")
+        builtin = _BUILTINS.get(condition.builtin or "")
         return (
             "the text holds the named kind"
-            if pattern and any(pattern.search(t) for t in texts)
+            if builtin and any(builtin.search(t) for t in texts)
             else None
         )
     if condition.kind == "not_in_list":
@@ -243,7 +244,7 @@ def _within(condition: RuleCondition, now: datetime | None) -> bool:
 
 
 def _redact(rule: Rule, text: str | None, value: object | None) -> tuple[str | None, object | None]:
-    patterns: list[re.Pattern[str]] = []
+    patterns: list[re.Pattern[str] | EmailAddresses] = []
     for condition in rule.conditions:
         if condition.kind == "text_contains":
             patterns.extend(

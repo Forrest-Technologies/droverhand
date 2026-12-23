@@ -12,7 +12,6 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
-from drover.spaces import require_space
 
 LEVELS = ("writes", "risky", "never")
 STORED = ("ask_before_writes", "ask_before_risky", "never_ask")
@@ -96,8 +95,7 @@ def approval_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def read(request: Request, space: UUID, body: Approvals | None) -> dict[str, object]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if body is not None and role not in {"admin", "owner"}:
             raise Problem(403)
         async with TenantScope(

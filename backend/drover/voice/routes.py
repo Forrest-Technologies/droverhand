@@ -9,7 +9,6 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Problem
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 from drover.voice.avatars import avatar_routes
 from drover.voice.call_faces import CallFaces
@@ -36,8 +35,7 @@ def voice_routes(
     service = VoiceService(pool, vault, policy, providers.speech, providers.realtime)
 
     async def access(request: Request, space: UUID, *, write: bool = False) -> UUID:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
+        identity, role = await auth.require_member(request, space)
         if write and role not in {"owner", "admin"}:
             raise Problem(403)
         return identity.user_id

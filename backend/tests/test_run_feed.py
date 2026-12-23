@@ -17,7 +17,8 @@ import pytest
 import uvicorn
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
-from test_runs_postgres import FixedAuthentication, Seed, _problem_handler, _seed
+from fixed_authentication import FixedAuthentication
+from test_runs_postgres import Seed, _problem_handler, _seed
 
 from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
@@ -185,7 +186,7 @@ async def test_watchers_of_one_run_share_one_read_per_wake(
         async def require(self, request: Any) -> Identity:
             return identities[UUID(request.headers["x-user"])]
 
-    app = _app(app_pool, PerHeader(identities[seed.user_id]))
+    app = _app(app_pool, PerHeader(identities[seed.user_id], app_pool))
     url = f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events"
     streams = [Stream() for _ in range(10)]
     async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
@@ -246,7 +247,7 @@ async def test_a_watcher_never_receives_another_persons_private_event(
             return identities[UUID(request.headers["x-user"])]
 
     reads = _count_reads(monkeypatch)
-    app = _app(app_pool, PerHeader(identities[seed.user_id]))
+    app = _app(app_pool, PerHeader(identities[seed.user_id], app_pool))
     url = f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events"
     owner, other = Stream(), Stream()
     order = [(owner, seed.user_id), (other, seed.other_user_id)]
@@ -366,7 +367,7 @@ async def test_quiet_stream_sends_comment_heartbeats_and_the_tree_is_released(
 ) -> None:
     monkeypatch.setattr(feed, "HEARTBEAT_SECONDS", 0.2)
     seed = await _seed(database, status="running")
-    app = _app(app_pool, FixedAuthentication(Identity(seed.user_id, uuid4(), "stamp")))
+    app = _app(app_pool, FixedAuthentication(Identity(seed.user_id, uuid4(), "stamp"), app_pool))
     url = f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events"
     stream = Stream()
     async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
@@ -432,7 +433,7 @@ async def test_a_cursor_ahead_of_the_run_does_not_move_the_shared_reader(
 ) -> None:
     seed = await _seed(database, status="running")
     reads = _count_reads(monkeypatch)
-    app = _app(app_pool, FixedAuthentication(Identity(seed.user_id, uuid4(), "stamp")))
+    app = _app(app_pool, FixedAuthentication(Identity(seed.user_id, uuid4(), "stamp"), app_pool))
     url = f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events"
     ahead, behind = Stream(), Stream()
     async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:

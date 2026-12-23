@@ -11,7 +11,6 @@ from drover.policy import Policy
 from drover.skills import service
 from drover.skills.document import archive
 from drover.skills.service import BotSkills, SkillBody, SkillDetail, SkillLibrary
-from drover.spaces import require_space
 
 
 def skill_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
@@ -20,8 +19,7 @@ def skill_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
     async def access(
         request: Request, space: UUID, *, change: bool = False
     ) -> tuple[UUID, TenantScope]:
-        who = await auth.require(request)
-        role = await require_space(pool, who, space)
+        who, role = await auth.require_member(request, space)
         if change and role not in {"owner", "admin"}:
             raise Problem(403)
         return who.user_id, TenantScope(pool.raw_pool, TenantContext(space, who.user_id))

@@ -225,6 +225,7 @@ function Voice({ request, form, edit }: Fields) {
                     key={slot}
                     request={request}
                     slot={data[slot]}
+                    preview={{ name: slot, limits: data.limits }}
                     value={form.voice[slot]}
                     disabled={false}
                     change={value => edit({ voice: { ...form.voice, [slot]: value } })}

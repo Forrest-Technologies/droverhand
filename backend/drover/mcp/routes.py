@@ -27,7 +27,6 @@ from drover.mcp.oauth import (
 )
 from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh, OAuthAttempt
 from drover.policy import Policy
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -114,8 +113,8 @@ def mcp_routes(
                 await service.discard_oauth_flow(flow.space, flow.user, flow.connection, state_hash)
 
     async def member(request: Request, space_id: UUID) -> tuple[UUID, str]:
-        identity = await auth.require(request)
-        return identity.user_id, await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
+        return identity.user_id, role
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> UUID:
         user, role = await member(request, space_id)

@@ -4,7 +4,8 @@ import test from "node:test";
 
 const source = await readFile(new URL("../../src/Drover.Chromium/control.js", import.meta.url), "utf8");
 const overlay = source.slice(source.indexOf("function overlaySource"), source.indexOf("async function tabFor"));
-const movement = source.slice(source.indexOf("async function move"), source.indexOf("async function requireEditableField"));
+const movement = source.slice(source.indexOf("async function dragTo"), source.indexOf("async function requireEditableField"));
+const arrival = source.slice(source.indexOf("async function moveTo"), source.indexOf("async function dragTo"));
 
 test("the control surface remains accessible and resists page interference", () => {
     assert.match(overlay, /attachShadow\(\{mode:"closed"\}\)/u);
@@ -31,7 +32,16 @@ test("indicator lifetime survives cached-page restoration and cleans globals", (
     assert.doesNotMatch(overlay, /beforeunload/u);
 });
 
-test("pointer motion is curved and renders before native input", () => {
+test("the pointer glides to a click in one move and renders before native input", () => {
+    const visible = arrival.indexOf("await showPointer(tabId, to.x, to.y");
+    const native = arrival.indexOf('await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved"');
+    assert(visible >= 0 && visible < native);
+    assert.equal(arrival.split("Input.dispatchMouseEvent").length, 2);
+    assert.match(overlay, /transition:left 140ms ease-out,top 140ms ease-out/u);
+    assert.match(overlay, /prefers-reduced-motion[^}]*\{[^@]*transition:none/u);
+});
+
+test("pointer motion with a held button is curved and renders before native input", () => {
     assert.match(movement, /const steps = reduced \? 1 : 16/u);
     assert.match(movement, /Math\.sin\(Math\.PI \* eased\) \* bow/u);
     assert.match(movement, /Math\.min\(distance \* 0\.03, 4\)/u);

@@ -13,7 +13,6 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.policy import DEFAULT, Policy
-from drover.spaces import require_space
 
 _EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
 
@@ -163,8 +162,7 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
     async def models(
         request: Request, space_id: UUID, connection_id: UUID
     ) -> list[dict[str, object]]:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
@@ -183,8 +181,8 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
     async def update(
         request: Request, space: UUID, connection: UUID, body: Settings | Vision | Voice | str
     ) -> dict[str, object]:
-        user = await auth.require(request)
-        if await require_space(pool, user, space) not in {"owner", "admin"}:
+        user, role = await auth.require_member(request, space)
+        if role not in {"owner", "admin"}:
             raise Problem(403)
         name = (body if isinstance(body, str) else body.model).strip()
         if not name or len(name) > 200:

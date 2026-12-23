@@ -17,7 +17,7 @@ RECONNECT_SECONDS = 5.0
 _LOG = logging.getLogger(__name__)
 
 
-def _gone(connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record]) -> bool:
+def gone(connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record]) -> bool:
     """Whether the server session behind a pinned connection has ended."""
     try:
         return connection.is_closed()
@@ -66,7 +66,7 @@ class JobWakes:
 
     async def _attach(self) -> bool:
         """Listen on a live connection. The lock is held. False when the pool is too small."""
-        if self._connection is not None and _gone(self._connection):
+        if self._connection is not None and gone(self._connection):
             await self._detach()
         # Leave capacity for the scheduler, stream listener and a tenant transaction.
         if self._connection is None and self._pool.get_max_size() >= 4:
@@ -93,7 +93,7 @@ class JobWakes:
         listened, self._runs_listening = self._runs_listening, False
         if connection is None:
             return
-        if _gone(connection):
+        if gone(connection):
             # Nothing to stop listening to, and the pool already has the connection back.
             return
         try:
@@ -160,5 +160,5 @@ class JobWakes:
                     await self._detach()
                 elif self._connection is not None and self._runs_listening:
                     self._runs_listening = False
-                    if not _gone(self._connection):
+                    if not gone(self._connection):
                         await self._connection.remove_listener(RUN_WAKE_CHANNEL, self._receive_run)

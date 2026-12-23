@@ -22,7 +22,7 @@ from drover.ids import uuid7
 from drover.memory.service import flatten
 from drover.policy import Policy
 from drover.runs.contracts import UserSignal
-from drover.runs.signals import USER_CHANNEL, _payload
+from drover.runs.signals import USER_CHANNEL, user_signal_payload
 from drover.schedules import initiative as words
 
 type Connection = asyncpg.Connection[Any] | asyncpg.pool.PoolConnectionProxy[Any]
@@ -608,7 +608,7 @@ async def announce(db: Connection, delivery: Delivery, pass_thread: UUID | None 
         await db.execute(
             "SELECT pg_notify($1,$2)",
             USER_CHANNEL,
-            _payload(
+            user_signal_payload(
                 delivery.space_id,
                 delivery.user_id,
                 UserSignal(kind="thread.changed", threadId=thread),

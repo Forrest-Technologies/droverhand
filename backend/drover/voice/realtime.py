@@ -6,11 +6,12 @@ import asyncio
 import base64
 import binascii
 import json
+import math
 import re
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Protocol, cast, runtime_checkable
@@ -60,6 +61,13 @@ _MAX_PROVIDER_EVENT = 4 * 1024 * 1024
 _MAX_AUDIO_FRAME = 256 * 1024
 _REALTIME_AUDIO_PREFIX = b'{"type":"input_audio_buffer.append","audio":"'
 _CELLULAR_FRAME_BYTES = 960
+# 24 kHz, 16-bit, one channel.
+_PCM_BYTES_PER_MS = 48
+_TRANSCRIPT_DELTAS = frozenset(
+    {"response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+)
+# Begins the event ids of what an interruption sends, so its errors are known.
+_INTERRUPTION = "drover_interrupt"
 _CELLULAR_FRAME_SECONDS = 0.02
 # As .NET CellularMedia: at most 30 seconds of provider audio waits for the handset, and a late frame may catch
 # up by at most two frames before pacing resumes.
@@ -312,6 +320,14 @@ class AudioWire(Protocol):
     """A wire that writes the person's audio straight into its frame."""
 
     async def send_audio(self, samples: bytes) -> None: ...
+
+
+@runtime_checkable
+class InterruptWire(Protocol):
+    """A wire whose provider is told how much of an answer the person heard before talking over it.
+    The others notice it by themselves and take no message about it."""
+
+    async def interrupt(self, heard_ms: int) -> None: ...
 
 
 class QueryConnection(Protocol):
@@ -1174,6 +1190,14 @@ async def open_realtime_wire(plan: RealtimePlan) -> RealtimeWire:
     return await OpenAIRealtimeWire.open(plan)
 
 
+@dataclass(slots=True)
+class _Sound:
+    """The sound of one answer: for each of its items, the content part and how many bytes."""
+
+    answer: int
+    items: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+
 class OpenAIRealtimeWire:
     def __init__(
         self,
@@ -1182,6 +1206,14 @@ class OpenAIRealtimeWire:
     ) -> None:
         self._session = session
         self._socket = socket
+        # Whether the provider is making an answer now, a number that changes whenever one begins
+        # or ends, and the newest answer that has sound.
+        self._answering = False
+        self._answer = 0
+        self._sound = _Sound(0)
+        # The sound, and the answer being made, when the person last began to speak. What the
+        # client says was heard is about those.
+        self._talked_over: tuple[_Sound, int | None] | None = None
 
     @classmethod
     async def open(cls, plan: RealtimePlan) -> OpenAIRealtimeWire:
@@ -1206,7 +1238,7 @@ class OpenAIRealtimeWire:
             trust_env=False,
             trace_configs=[redirects],
         )
-        headers = {"OpenAI-Beta": "realtime=v1"}
+        headers: dict[str, str] = {}
         if plan.config.api_key:
             headers["Authorization"] = f"Bearer {plan.config.api_key}"
         try:
@@ -1244,13 +1276,75 @@ class OpenAIRealtimeWire:
             value = json.loads(message.data)
             if not isinstance(value, dict):
                 raise ValueError("The realtime provider returned a non-object event.")
-            return value
+            return {} if self._answers_an_interruption(value) else self._followed(value)
         if message.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED}:
             return None
         if message.type is aiohttp.WSMsgType.ERROR:
             error = self._socket.exception()
             raise OSError("The realtime provider connection failed.") from error
         return {}
+
+    async def interrupt(self, heard_ms: int) -> None:
+        """The person talked over the bot after hearing this much. The model keeps only that part
+        of its answer, once for each answer and never more than was sent. The provider stops an
+        answer by itself when it hears the person, so it is told to only while it still goes on.
+
+        This word crosses the network, so the next answer may have begun. It is left alone."""
+        sound, making = self._talked_over or self._now()
+        self._talked_over = None
+        items, sound.items = sound.items, {}
+        for item, (part, size) in items.items():
+            length = size // _PCM_BYTES_PER_MS
+            if heard_ms < length:
+                await self.send(
+                    {
+                        "type": "conversation.item.truncate",
+                        "event_id": f"{_INTERRUPTION}_cut",
+                        "item_id": item,
+                        "content_index": part,
+                        "audio_end_ms": heard_ms,
+                    }
+                )
+            heard_ms = max(heard_ms - length, 0)
+        if self._answering and making == self._answer:
+            await self.send({"type": "response.cancel", "event_id": f"{_INTERRUPTION}_cancel"})
+
+    def _begin(self) -> None:
+        if self._sound.answer != self._answer:
+            self._sound = _Sound(self._answer)
+
+    def _now(self) -> tuple[_Sound, int | None]:
+        return self._sound, self._answer if self._answering else None
+
+    @staticmethod
+    def _answers_an_interruption(event: Mapping[str, object]) -> bool:
+        """An error about our own interruption: it raced the provider's own and harms nothing."""
+        error = event.get("error")
+        cause = error.get("event_id") if isinstance(error, dict) else None
+        return (
+            event.get("type") == "error"
+            and isinstance(cause, str)
+            and cause.startswith(_INTERRUPTION)
+        )
+
+    def _followed(self, event: Mapping[str, object]) -> Mapping[str, object]:
+        kind = event.get("type")
+        if kind in {"response.created", "response.done"}:
+            self._answering = kind == "response.created"
+            self._answer += 1
+        elif kind == "input_audio_buffer.speech_started":
+            self._talked_over = self._now()
+        elif kind in _TRANSCRIPT_DELTAS and event.get("delta"):
+            # The client goes on to an answer with its first words, before there is any sound.
+            self._begin()
+        elif kind in {"response.output_audio.delta", "response.audio.delta"}:
+            item, part, sound = event.get("item_id"), event.get("content_index"), event.get("delta")
+            if isinstance(item, str) and isinstance(sound, str):
+                self._begin()
+                first, size = self._sound.items.get(item, (part if type(part) is int else 0, 0))
+                size += len(sound) * 3 // 4 - sound.count("=", -2)
+                self._sound.items[item] = (first, size)
+        return event
 
     async def report(self, work_id: str, text: str) -> None:
         """Tell the model what handed-over work has come to, so it says it to the person."""
@@ -1423,8 +1517,6 @@ class GeminiRealtimeWire:
                             "turnComplete": True,
                         }
                     }
-        elif kind == "response.cancel":
-            native = {"realtimeInput": {"activityEnd": {}}}
         if native is not None:
             await self._send_native(native)
 
@@ -1782,8 +1874,8 @@ async def _send_inputs(
         if command == "hangup":
             stop.set()
             return
-        if command == "interrupt":
-            await wire.send({"type": "response.cancel", "event_id": "drover_interrupt"})
+        if command == "interrupt" and isinstance(wire, InterruptWire):
+            await wire.interrupt(_whole_ms(item.get("heardMs")))
         if command == "guidance":
             guidance = item.get("text")
             if (
@@ -1812,12 +1904,19 @@ async def _send_inputs(
                 )
 
 
+def _whole_ms(heard: object) -> int:
+    """A length from a client in whole milliseconds, or 0 when it is not a length."""
+    if isinstance(heard, bool) or not isinstance(heard, int | float) or not math.isfinite(heard):
+        return 0
+    return max(int(heard), 0)
+
+
 def _translate(event: Mapping[str, object], spoken: list[str]) -> tuple[LiveCallOutput, ...]:
     kind = event.get("type")
     if kind in {"response.output_audio.delta", "response.audio.delta"}:
         samples = _base64(event.get("delta"))
         return (samples,) if samples else ()
-    if kind in {"response.output_audio_transcript.delta", "response.audio_transcript.delta"}:
+    if kind in _TRANSCRIPT_DELTAS:
         words = event.get("delta")
         if not isinstance(words, str) or not words:
             return ()
@@ -1933,6 +2032,25 @@ def _cellular_instructions(
     )
 
 
+def _check_sample(event: Mapping[str, object]) -> None:
+    """A refusal may arrive on its own or in the final response, even on an open socket."""
+    if event.get("type") == "error":
+        failure = describe_error(event)
+    elif event.get("type") == "response.done":
+        response = event.get("response")
+        if not isinstance(response, dict) or response.get("status") != "failed":
+            return
+        details = response.get("status_details")
+        failure = describe_error(details if isinstance(details, dict) else {})
+    else:
+        return
+    if failure.failure == "out_of_credit":
+        raise VoiceProviderError(failure.message, status=402, failure="out_of_credit")
+    if failure.failure == "retry_later":
+        raise VoiceProviderError(failure.message, status=429, failure="retry_later")
+    raise VoiceProviderError(failure.message)
+
+
 async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
     maximum = 24_000 * 2 * 8
     clip = bytearray()
@@ -1954,6 +2072,7 @@ async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
                 event = await wire.receive()
                 if event is None:
                     break
+                _check_sample(event)
                 for output in _translate(event, []):
                     if isinstance(output, bytes):
                         if len(output) % 2:

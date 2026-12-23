@@ -33,7 +33,7 @@ function pcm(hex) {
 
 function incoming(frame) {
     if (frame.kind === 'text') return JSON.stringify(frame.frame)
-    if (frame.kind === 'audio') return pcm(frame.pcmHex)
+    if (frame.kind === 'audio') return pcm(frame.pcmHex.repeat(frame.repeat ?? 1))
     if (frame.kind === 'avatar') {
         const packed = writeAvatarFrame(Buffer.from(frame.jpegHex, 'hex'), frame.answer ?? null, frame.audioMs ?? null)
         return new Uint8Array(packed)
@@ -642,3 +642,88 @@ test('browserCallSocket forwards text and binary after open', async () => {
         else delete globalThis.WebSocket
     }
 })
+
+for (const head of ['android', 'apple', 'browser', 'desktop']) {
+    test(`clock ticks while the ${head} devices open do not close them`, async () => {
+        const { call, microphone, speaker, socket } = heldCall(head)
+        const pending = call.start()
+        await speaker.opening.promise
+        for (let tick = 0; tick < 4; tick += 1) call.advance(250)
+        assert.equal(speaker.closes, 0)
+        speaker.release.resolve()
+        await pending
+        assert.equal(call.view().audio.playback, 'open')
+
+        const ready = socket.deliver(JSON.stringify({ type: 'ready', model: 'fixture-live', voice: 'fixture-voice' }))
+        await microphone.opening.promise
+        for (let tick = 0; tick < 4; tick += 1) call.advance(250)
+        assert.equal(microphone.closes, 0)
+        microphone.release.resolve()
+        await ready
+        assert.equal(call.view().audio.microphone, 'open')
+
+        call.close()
+        assert.ok(speaker.closes > 0)
+        assert.ok(microphone.closes > 0)
+    })
+}
+
+test('hanging up while the loudspeaker opens closes it after the open finishes', async () => {
+    const { call, microphone, speaker } = heldCall('android')
+    const pending = call.start()
+    await speaker.opening.promise
+    call.advance(250)
+    call.hangup()
+    const closes = speaker.closes
+    assert.ok(closes > 0)
+    speaker.release.resolve()
+    await pending
+    assert.ok(speaker.closes > closes)
+    assert.ok(microphone.closes > 0)
+    assert.equal(call.view().phase, 'idle')
+})
+
+function heldPort() {
+    return {
+        opening: deferred(),
+        release: deferred(),
+        closes: 0,
+        open() {
+            this.opening.resolve()
+            return this.release.promise
+        },
+        close() {
+            this.closes += 1
+        },
+    }
+}
+
+function heldCall(head) {
+    const microphone = Object.assign(heldPort(), { availability: 'ok' })
+    const speaker = Object.assign(heldPort(), {
+        cancelsEcho: true,
+        enqueue() {},
+        flush() {},
+        playedMs: () => 0,
+    })
+    const socket = fakeSocket()
+    const call = createLiveCall({
+        scope: {
+            origin: 'http://127.0.0.1:9',
+            accountId,
+            spaceId: sampleSpaceId,
+            threadId: sampleThreadId,
+            mode: 'device',
+            head,
+            bearer: () => 'fixture-token',
+            cookie: () => null,
+            current: () => true,
+        },
+        fetch: async () => jsonResponse(426, null),
+        connect: async () => socket,
+        microphone,
+        speaker,
+        avatar: fakeAvatar({}),
+    })
+    return { call, microphone, speaker, socket }
+}

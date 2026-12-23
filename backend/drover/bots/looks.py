@@ -18,7 +18,6 @@ from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderError
 from drover.providers.images import PROVIDERS, generate
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -108,8 +107,8 @@ def look_routes(
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/look")
 
     async def access(request: Request, space: UUID) -> Files:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space) not in {"admin", "owner"}:
+        identity, role = await auth.require_member(request, space)
+        if role not in {"admin", "owner"}:
             raise Problem(403)
         return Files(pool, settings, space, identity.user_id)
 

@@ -102,6 +102,16 @@ def test_every_port_of_the_main_file_is_bound_to_this_machine_only() -> None:
     assert all(str(port).startswith("127.0.0.1:") for port in ports)
 
 
+def test_speech_loads_its_phonemizer_outside_the_audio_tmpfs() -> None:
+    speech = _services("compose.voice.yaml")["speech"]
+    assert not speech.get("ports")
+    audio = Path(speech["environment"]["TEMP_FILE_DIR"])
+    library = Path(speech["environment"]["TMPDIR"])
+    assert str(audio.parent) in speech["tmpfs"]
+    assert library == Path("/home/appuser")
+    assert not library.is_relative_to(audio.parent)
+
+
 def test_data_secrets_keys_and_files_each_live_on_a_named_volume() -> None:
     volumes = _read(MAIN)["volumes"]
     for name in (

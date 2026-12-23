@@ -9,10 +9,10 @@ import asyncpg
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import JSONResponse
 
 from drover.accounts.credentials import Identity
-from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.git import GitHost, HostAccount, Repository, SignInPoll, SignInStep, git_routes
 from drover.http import Problem
@@ -58,15 +58,6 @@ class SyntheticHost:
         return (Repository("private-repo", True), Repository("public-repo", False))
 
 
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
-
-
 async def _problem(_: Request, error: Problem) -> JSONResponse:
     return JSONResponse(
         {"status": error.status, "title": error.title or "Problem"},
@@ -93,7 +84,9 @@ def _app(
         )
 
     hosts: tuple[GitHost, ...] = (host,)
-    app.include_router(git_routes(FixedAuthentication(identity), pool, vault, DEFAULT, hosts=hosts))
+    app.include_router(
+        git_routes(FixedAuthentication(identity, pool), pool, vault, DEFAULT, hosts=hosts)
+    )
     return app
 
 

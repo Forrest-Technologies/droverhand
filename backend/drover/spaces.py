@@ -102,8 +102,7 @@ def space_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.get("/spaces/{space_id:uuid}")
     async def space(request: Request, space_id: UUID) -> dict[str, object]:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)
         ).begin() as work:
@@ -116,8 +115,8 @@ def space_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.get("/spaces/{space_id:uuid}/secrets")
     async def secrets(request: Request, space_id: UUID) -> list[dict[str, object]]:
-        identity = await auth.require(request)
-        if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+        identity, role = await auth.require_member(request, space_id)
+        if role not in {"owner", "admin"}:
             raise Problem(403)
         async with TenantScope(
             pool.raw_pool, TenantContext(space_id, identity.user_id)

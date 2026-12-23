@@ -12,10 +12,10 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fixed_authentication import FixedAuthentication
 from starlette.responses import Response
 
 from drover.accounts.credentials import Identity, Tickets
-from drover.accounts.routes import Authentication
 from drover.accounts.service import Accounts
 from drover.connectors.auth import ConnectorAuthentication, ConnectorIdentity
 from drover.connectors.contracts import PairConnectorRequest
@@ -41,15 +41,6 @@ from drover.voice.providers import (
     VoiceProviders,
 )
 from drover.voice.routes import voice_routes
-
-
-class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
-        self._identity = identity
-
-    async def require(self, request: Request) -> Identity:
-        del request
-        return self._identity
 
 
 class SyntheticSpeech(OperatorSpeechProvider):
@@ -208,7 +199,9 @@ def _app(
         del error
         return problem_reply(request, Problem(400))
 
-    app.include_router(voice_routes(FixedAuthentication(identity), pool, vault, policy, providers))
+    app.include_router(
+        voice_routes(FixedAuthentication(identity, pool), pool, vault, policy, providers)
+    )
     return app
 
 

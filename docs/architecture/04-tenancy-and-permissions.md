@@ -213,6 +213,8 @@ API endpoints get this from an endpoint filter that opens the scope before the h
 
 The same results held with Npgsql's `No Reset On Close=true`, which disables the pool's own state reset. Isolation does not rely on the pool cleaning up.
 
+In the Python server a scope still leaves its connection reset, without a round trip for it: `ScopedConnection` (`backend/drover/data/connections.py`) sends the pool's reset in the same message as the scope's `COMMIT` or `ROLLBACK`. The pool resets on release unless that reset was the last thing the session did, so a failed ending, a cancel, or any later statement gets the ordinary reset. Only a `TenantScope` asks for this. A connection taken for session state (an advisory lock, a listener) keeps it across transactions.
+
 Settings that interact, and the decision for each:
 
 | Setting | Decision | Reason |

@@ -22,6 +22,10 @@ export const limits = {
     talkingReportTimeoutMs: 2000,
 }
 
+const bytesPerMs = (limits.sampleRate * limits.bytesPerSample) / 1000
+// Cutting less than this off the end of a finished answer is not talking over it.
+const unheardTailMs = 150
+
 export const messages = {
     interrupt: 'interrupt',
     hangup: 'hangup',
@@ -298,6 +302,9 @@ export function createSession(options = {}) {
         droppingAnswer: false,
         answerStartedAt: 0,
         playedMs: 0,
+        answerSaid: false,
+        answerBytes: 0,
+        wordsSaid: false,
         queuedBytes: 0,
         heldBytes: 0,
         clock: 0,
@@ -380,13 +387,26 @@ function holdAudio(session, byteLength) {
 }
 
 function beginAnswer(session) {
-    if (session.answering) {
+    if (session.answering && !session.answerSaid) {
         return
     }
 
+    if (session.answering) {
+        // The next answer is heard once the one before it has played out.
+        session.answerStartedAt = Math.max(session.playedMs, session.answerStartedAt + answerMs(session))
+    } else {
+        session.answerStartedAt = session.playedMs
+        session.botWords = ''
+        session.wordsSaid = false
+    }
+
     session.answering = true
-    session.answerStartedAt = session.playedMs
-    session.botWords = ''
+    session.answerSaid = false
+    session.answerBytes = 0
+}
+
+function answerMs(session) {
+    return session.answerBytes / bytesPerMs
 }
 
 function pushText(session, frame) {
@@ -452,11 +472,16 @@ function applyText(session, frame) {
         clearAnswerHold(session)
         if (session.answering) {
             const heardMs = Math.max(0, session.playedMs - session.answerStartedAt)
+            const heardAll = session.answerSaid && heardMs + unheardTailMs >= answerMs(session)
             session.queuedBytes = 0
             session.answering = false
-            session.droppingAnswer = true
+            // An answer said to its end sends no more sound: what comes next is the next answer.
+            session.droppingAnswer = !session.answerSaid
             show(session, 'listening')
-            pushText(session, { type: messages.interrupt, heardMs })
+            if (!heardAll) {
+                pushText(session, { type: messages.interrupt, heardMs: Math.floor(heardMs) })
+            }
+
             return
         }
 
@@ -482,13 +507,16 @@ function applyText(session, frame) {
 
         session.problem = null
         beginAnswer(session)
-        session.botWords += frame.text ?? ''
+        session.botWords = (session.wordsSaid ? '' : session.botWords) + (frame.text ?? '')
+        session.wordsSaid = false
         show(session, 'speaking')
         return
     }
 
     if (frame.type === messages.botSaid) {
         session.droppingAnswer = false
+        session.answerSaid = true
+        session.wordsSaid = true
         if ((frame.text ?? '').length > 0) {
             session.problem = null
             session.botWords = frame.text
@@ -538,12 +566,13 @@ function applyText(session, frame) {
 }
 
 function applyAudio(session, byteLength) {
-    if (session.droppingAnswer || session.playback !== 'open') {
+    if (session.droppingAnswer || session.playback !== 'open' || byteLength === 0) {
         return
     }
 
     session.problem = null
     beginAnswer(session)
+    session.answerBytes += byteLength
     const startHold = session.videoRequested && session.face === 'live' && session.queuedBytes === 0 && session.heldBytes === 0
     if (startHold || session.heldBytes > 0) {
         holdAudio(session, byteLength)
@@ -675,7 +704,7 @@ export function applyStep(session, step) {
         if (incoming.kind === 'text') {
             applyText(session, incoming.frame)
         } else if (incoming.kind === 'audio') {
-            applyAudio(session, fromHex(incoming.pcmHex).length)
+            applyAudio(session, fromHex(incoming.pcmHex.repeat(incoming.repeat ?? 1)).length)
         } else if (incoming.kind === 'avatar') {
             const jpeg = fromHex(incoming.jpegHex)
             const packed = writeAvatarFrame(jpeg, incoming.answer ?? null, incoming.audioMs ?? null)

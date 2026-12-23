@@ -1,11 +1,13 @@
 import { ConnectorClient, ConnectorError } from "./connector-client.js";
 import { approve, decisionMatches, defaultSettings, mayRun, normalizeSettings, validBrowserJob, waitForDecision } from "./consent.js";
-import { execute, forgetAll, release, share, setStopHandler } from "./control.js";
+import { doneBeforeStop, execute, forgetAll, release, share, setStopHandler } from "./control.js";
 import { supportsDebugger } from "./mobile.js";
 import { extensionStorage } from "./storage.js";
 
 const POLL_ALARM = "drover-browser-poll";
 const HEARTBEAT_MS = 15_000;
+// A claim holds a job for 45 seconds. Within these bounds it was given a moment ago, by clocks that nearly agree.
+const FRESH_CLAIM_MS = [30_000, 50_000];
 const RETRY_MS = 5_000;
 const MAX_ATTEMPTED_JOBS = 64;
 const RESULT_ATTEMPTS = 2;
@@ -178,13 +180,15 @@ async function handleJob(job) {
     let executed = false;
     let settled = null;
     try {
-        if (!await client.heartbeat(job, controller.signal)) {
-            controller.abort();
-            await release();
-            return;
-        }
         heartbeat = keepAlive(job, controller);
+        let current = freshClaim(job);
         if (!mayRun(settings, job.request)) {
+            // A request the server has taken back is not put to the person.
+            if (!await client.heartbeat(job, controller.signal)) {
+                controller.abort();
+                await release();
+                return;
+            }
             const allowed = await ask(job.request);
             if (!allowed) {
                 await refuse(job, "The person did not allow this browser request.");
@@ -192,10 +196,11 @@ async function handleJob(job) {
             }
             settings = approve(settings, job.request);
             await extensionStorage.saveSettings(settings);
+            current = false;
         }
 
         if (settings.paused || settings.blocked || !mayRun(settings, job.request)
-            || !await client.heartbeat(job, controller.signal)) {
+            || !current && !await client.heartbeat(job, controller.signal)) {
             controller.abort();
             await release();
             return;
@@ -259,6 +264,13 @@ async function handleJob(job) {
     }
 }
 
+// The claim was the server's permission, given after the same checks as a heartbeat. Ask again only when it may be
+// old: the person took time to answer, or this browser slept with the reply. A clock that is off asks again too.
+function freshClaim(job) {
+    const left = Date.parse(job.leaseExpiresAt) - Date.now();
+    return left >= FRESH_CLAIM_MS[0] && left <= FRESH_CLAIM_MS[1];
+}
+
 async function deliverResult(job, result, isError, picture) {
     for (let attempt = 1; attempt <= RESULT_ATTEMPTS; attempt++) {
         let outcome;
@@ -270,8 +282,8 @@ async function deliverResult(job, result, isError, picture) {
                 if (!active.stopReason) return { state: "ambiguous" };
                 const stopped = job.request.action === "pilot" && Number.isInteger(result?.ran)
                     ? { ran: result.ran, stop: "refused", reason: "paused" }
-                    : { reason: "paused", error: active.stopReason };
-                outcome = await client.resultOutcome(job, stopped, !Number.isInteger(stopped.ran), null);
+                    : doneBeforeStop(job.request, result) ?? { reason: "paused", error: active.stopReason };
+                outcome = await client.resultOutcome(job, stopped, "error" in stopped, null);
             } else {
                 outcome = await client.resultOutcome(job, result, isError, picture, active?.controller.signal);
             }

@@ -22,6 +22,7 @@ import pytest_asyncio
 from isolation_harness import Harness, World, module_harness, server_dsn, shared_database
 
 from drover.data import TenantContext, TenantScope, TenantScopeError, tenant_scope_is_open
+from drover.data.connections import ScopedConnection
 from drover.ids import uuid7
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -46,7 +47,11 @@ async def _no_reset(connection: asyncpg.Connection[asyncpg.Record]) -> None:
 
 
 @asynccontextmanager
-async def pool_of_one(*, reset: bool) -> AsyncIterator[asyncpg.Pool[asyncpg.Record]]:
+async def pool_of_one(
+    *, reset: bool, scoped: bool = False
+) -> AsyncIterator[asyncpg.Pool[asyncpg.Record]]:
+    """``scoped`` hands out the connections DatabasePool does, which reset as a scope ends."""
+
     async def as_app(connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record]) -> None:
         await connection.execute("SET ROLE drover_app")
 
@@ -56,6 +61,7 @@ async def pool_of_one(*, reset: bool) -> AsyncIterator[asyncpg.Pool[asyncpg.Reco
         max_size=1,
         setup=as_app,
         reset=None if reset else _no_reset,
+        connection_class=ScopedConnection if scoped else asyncpg.Connection,
     )
     try:
         yield pool
@@ -99,11 +105,15 @@ async def identity_left_on_the_connection(pool: asyncpg.Pool[asyncpg.Record]) ->
     return row["space"], row["user"]
 
 
-@pytest.mark.parametrize("reset", [False, True], ids=["no-reset", "reset"])
+@pytest.mark.parametrize(
+    ("reset", "scoped"),
+    [(False, False), (True, False), (True, True)],
+    ids=["no-reset", "reset", "scoped"],
+)
 async def test_with_a_pool_of_one_each_space_sees_only_its_own_rows(
-    world: World, reset: bool
+    world: World, reset: bool, scoped: bool
 ) -> None:
-    async with pool_of_one(reset=reset) as pool:
+    async with pool_of_one(reset=reset, scoped=scoped) as pool:
         seen_by_a = await observe(pool, world.space_a, world.user_a1)
         seen_by_b = await observe(pool, world.space_b, world.user_b1)
         seen_by_nobody = await observe(pool, None, None)
@@ -176,8 +186,9 @@ async def run_one(
     return pid
 
 
+@pytest.mark.parametrize("scoped", [False, True], ids=["no-reset", "scoped"])
 async def test_a_thousand_alternating_transactions_on_one_connection_never_cross_tenants(
-    world: World,
+    world: World, scoped: bool
 ) -> None:
     tenants = [
         Tenant(world.space_a, world.user_a1, [world.space_a]),
@@ -191,7 +202,7 @@ async def test_a_thousand_alternating_transactions_on_one_connection_never_cross
     endings = list(Ending)
     seen: list[str] = []
     backends: set[int] = set()
-    async with pool_of_one(reset=False) as pool:
+    async with pool_of_one(reset=scoped, scoped=scoped) as pool:
         for index in range(TRANSACTIONS):
             tenant = tenants[index % len(tenants)]
             ending = endings[index // len(tenants) % len(endings)]

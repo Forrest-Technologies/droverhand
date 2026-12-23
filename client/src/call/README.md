@@ -51,7 +51,7 @@ await call.start()
 | `problem` | The sentence for a refusal, a failed socket, a microphone the host refused, or the end of the call |
 | `note` | The face is missing or stalled, while the voice continues |
 | `face` | `still`, `live`, or `stalled` |
-| `personWords`, `botWords` | Captions. `bot_saying` appends. `bot_said` replaces them with the whole answer |
+| `personWords`, `botWords` | Captions. `bot_saying` appends, and after a `bot_said` it starts the next answer. `bot_said` replaces them with the whole answer |
 | `audio.muted` | Mute is on. It changes the listening word to `muted` and does not send a frame |
 
 Mute, a missing face, and a stalled face leave the bot's voice playing. `failed` does not end the call. The sentence clears when speech resumes.
@@ -81,9 +81,9 @@ The ports are silent until the module calls them. `open` on the microphone runs 
 
 PCM is 16-bit little-endian, one channel, 24,000 samples a second (`limits` in `frames.ts`). Give `microphone.open` a callback and pass each chunk to it. Mute, the 600 ms echo guard, and a chunk larger than 256 KB drop the chunk. Nothing is sent for those. The echo guard runs only when `speaker.cancelsEcho` is false, starting when bot audio begins to play.
 
-`speaker.enqueue` plays bot PCM. `speaker.flush` drops what has not been played, which is the interruption. `speaker.playedMs()` is how many milliseconds of bot audio have left the loudspeaker. It may accumulate for the whole call. The module reports the increase since the answer's first audio as `heardMs`. Returning zero reports that the person heard nothing.
+`speaker.enqueue` plays bot PCM. `speaker.flush` drops what has not been played, which is the interruption. `speaker.playedMs()` is how many milliseconds of bot audio have left the loudspeaker. It may accumulate for the whole call. The module reports the increase since the answer's first audio as `heardMs`, or since the answer before it played out when two follow each other. When the server has said the whole answer and no more than 150 ms of it are unheard, the person is answering rather than talking over the bot, so nothing is reported. Returning zero reports that the person heard nothing.
 
-`speaker.close` and `microphone.close` release the devices and are safe to call more than once, including when `open` never ran. `close` on the speaker stops playback.
+`speaker.close` and `microphone.close` release the devices and are safe to call more than once, including when `open` never ran. They run only when the call ends or an open fails. A native close can queue behind an open that is still in flight, so no other step, including `advance`, may close a device. `close` on the speaker stops playback.
 
 `avatar.showLive` receives the JPEG bytes. This module does not decode them. `showStill` and `showStalled` are the other faces. Acknowledge happens when a picture is taken off the socket, before `showLive`. Empty pictures are not frames. A picture the module cannot decode is still acknowledged and is not shown.
 

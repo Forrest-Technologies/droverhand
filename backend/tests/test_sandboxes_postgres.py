@@ -643,7 +643,7 @@ async def test_successful_provider_create_is_compensated_when_vault_store_fails(
 async def test_handback_drains_screen_and_rejects_queued_input(
     database: asyncpg.Connection, app_pool: DatabasePool, shared: bool
 ) -> None:
-    from test_connectors_postgres import FixedAuthentication
+    from fixed_authentication import FixedAuthentication
     from test_connectors_postgres import _seed as seed_handover
 
     from drover.connectors.routes import connector_routes
@@ -712,7 +712,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(
         connector_routes(
-            FixedAuthentication(Identity(seed.owner, uuid4(), "owner")),
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner"), app_pool),
             app_pool,
             Tickets([Fernet.generate_key()]),
             screens=SandboxBroker(app_pool, vault, provider, DEFAULT),

@@ -47,7 +47,11 @@ from drover.vault import Vault
 from drover.voice.call_work import CARD_MODEL_NAME, CARD_RUN_GUIDANCE
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import ensure_search_tool
-from drover.worker.browser_pilot import BROWSER_PILOT_RUN_GUIDANCE, BROWSER_RUN_GUIDANCE
+from drover.worker.browser_pilot import (
+    BROWSER_PILOT_RUN_GUIDANCE,
+    BROWSER_RUN_GUIDANCE,
+    SCREEN_RUN_GUIDANCE,
+)
 from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.feed import MemoryFeed
@@ -558,6 +562,9 @@ class Runtime:
             # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(CARD_RUN_GUIDANCE)]))
+        if {"local_look", "local_click"} <= {t.name for t in tools if not t.defined_by_server}:
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(SCREEN_RUN_GUIDANCE)]))
         if any(tool.name == "local_browser" and not tool.defined_by_server for tool in tools):
             guidance = BROWSER_RUN_GUIDANCE
             if not governor.browser_vision:

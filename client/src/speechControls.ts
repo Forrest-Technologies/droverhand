@@ -23,6 +23,13 @@ type State =
 
 export type SpeechControls = ReturnType<typeof createSpeechControls>
 
+function speechLimit(error: unknown) {
+    if (!(error instanceof ApiError)) return
+    if (error.status === 402)
+        return 'This speech connection has reached its quota. Check API billing or choose another connection.'
+    if (error.status === 429) return 'The speech provider is limiting requests. Try again in a moment.'
+}
+
 export function appendTranscript(draft: string, words: string) {
     return draft + (draft && !/\s$/.test(draft) ? ' ' : '') + words.trim()
 }
@@ -94,6 +101,8 @@ export function createSpeechControls(host: ReturnType<SpeechHost>) {
         } catch (error) {
             if (cancel !== discard) return
             if (isAbort(error)) return stop()
+            const limit = speechLimit(error)
+            if (limit) return stop(limit)
             if (error instanceof ApiError && error.status === 413) {
                 const { maxBytes } = recordingBounds({ maxBytes: limits.maxRecordingBytes })
                 return stop(`Record a shorter message, up to ${maxBytes.toLocaleString()} bytes.`)
@@ -146,6 +155,10 @@ export function createSpeechControls(host: ReturnType<SpeechHost>) {
             if (cancel === end) stop()
         } catch (error) {
             if (cancel !== end) return
+            const limit = speechLimit(error)
+            if (limit) return stop(limit)
+            if (error instanceof ApiError && error.status === 502)
+                return stop('The speech service couldn’t provide audio. Check the connection or try again later.')
             if (error instanceof ApiError && error.status === 413 && maxCharacters) {
                 return stop(
                     `Choose a shorter passage. This server reads up to ${maxCharacters.toLocaleString()} characters.`,

@@ -17,7 +17,6 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Problem
 from drover.redaction import redact
-from drover.spaces import require_space
 from drover.threads.parts import direct_text
 from drover.threads.service import Threads
 
@@ -290,8 +289,7 @@ def export_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     async def export(
         request: Request, space_id: UUID, thread_id: UUID, format: str = "markdown"
     ) -> StreamingResponse:
-        identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        identity, _ = await auth.require_member(request, space_id)
         if format not in {"markdown", "json"}:
             raise Problem(400, "format is 'markdown' or 'json'.")
         user = identity.user_id

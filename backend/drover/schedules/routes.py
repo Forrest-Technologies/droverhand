@@ -27,7 +27,6 @@ from drover.schedules.contracts import (
     UpdateInitiativeRequest,
 )
 from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
-from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -49,8 +48,7 @@ def schedule_routes(
     async def access(
         request: Request, space_id: UUID, *, admin: bool = False, hidden: bool = False
     ) -> Access:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if admin and role not in {"admin", "owner"}:
             raise Problem(404 if hidden else 403)
         return Access(space_id, identity.user_id, role)

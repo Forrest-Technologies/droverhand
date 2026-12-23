@@ -8,6 +8,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from typing import Literal
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -326,18 +327,21 @@ class GitHubHost:
         )
         signed = f"{header}.{payload}".encode()
         try:
-            key = serialization.load_pem_private_key(
-                self._settings.private_key.encode(), password=None
-            )
-            if not isinstance(key, rsa.RSAPrivateKey):
-                raise TypeError("not RSA")
-            signature = key.sign(signed, padding.PKCS1v15(), hashes.SHA256())
+            signature = self._app_key.sign(signed, padding.PKCS1v15(), hashes.SHA256())
         except (TypeError, ValueError) as error:
             raise GitHostError(
                 "This server's GitHub app key cannot be read. Its operator sets the key again.",
                 failure=GitHostFailure.NOT_SET_UP,
             ) from error
         return f"{signed.decode()}.{self._b64(signature)}"
+
+    @cached_property
+    def _app_key(self) -> rsa.RSAPrivateKey:
+        """Read once: checking the key takes 20 ms of the event loop."""
+        key = serialization.load_pem_private_key(self._settings.private_key.encode(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey):
+            raise TypeError("not RSA")
+        return key
 
     def _ready(self) -> None:
         if self.setup_problem:
