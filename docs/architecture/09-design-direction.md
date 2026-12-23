@@ -450,10 +450,9 @@ Ordinary feedback appears at the top of the window for six seconds. Success, war
 
 ## Markdown
 
-Markdig, as decided. No reason was found to do otherwise.
+The shared React client uses Marked to tokenize bot text when the message has no structured reply blocks. Streaming and saved replies use the same native text, list, quote, code and table components. User messages stay literal.
 
-- **Streaming**: the message is re-parsed on each flushed chunk (at most ten times a second). An unclosed code fence renders as a code block to the end of the text, which is the right look mid-stream. Completed messages are parsed once and cached.
-- **Safety**: the pipeline disables raw HTML, and the output then passes through HtmlSanitizer with a short allowlist of elements and attributes. Links open in a new context with `rel="noopener noreferrer"`. Only `http`, `https`, and `mailto` addresses survive.
-- **Remote images** are not loaded automatically ([06-mcp.md](06-mcp.md)).
-- **Every target**: the native client draws the same `MarkdownDocument` nodes on web, desktop, and Android. Nothing platform-specific.
-- Code blocks get a copy button and syntax coloring from a small bundled highlighter, loaded on first use.
+- Each update parses the accumulated reply. An unclosed code fence extends to the end of the current text. The mounted reply reuses its blocks while the text stays unchanged.
+- The renderer treats HTML as text. Inline links show their labels and safe addresses as text. The separate link review uses the message’s supplied links.
+- Remote images are never fetched by the Markdown renderer ([06-mcp.md](06-mcp.md)).
+- Copy uses the original message text. Tables also offer a Markdown view.
