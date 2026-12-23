@@ -5,7 +5,8 @@
 #include <unistd.h>
 
 static const char NAME[] = "com.forresttechnologies.drover.client";
-static const char PATH[] = "/com/forresttechnologies/drover/client";
+// Window.cpp says why this is not the path that belongs to the name.
+static const char PATH[] = "/com/forresttechnologies/drover/handover";
 
 /// True when the open window took it.
 static gboolean hand_over(const char *link) {

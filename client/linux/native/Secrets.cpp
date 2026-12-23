@@ -26,6 +26,9 @@ const SecretSchema kSchema = {
     0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 };
 
+/// Asks the person to unlock what is locked.
+constexpr auto kUnlocking = static_cast<SecretSearchFlags>(SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK);
+
 struct FreeSecret {
     void operator()(char *text) const { secret_password_free(text); }
 };
@@ -77,8 +80,10 @@ public:
                 const std::unique_ptr<char, FreeSecret> value(
                     secret_password_lookup_sync(&kSchema, nullptr, &error, "application", kApplication, "key", key.c_str(), nullptr));
                 check(error);
-                if (!value) return std::nullopt;
-                return std::string(value.get());
+                if (value) return std::string(value.get());
+                // libsecret also says nothing when the person refuses to unlock the keyring.
+                if (!keysOf(key.c_str(), SECRET_SEARCH_ALL).empty()) throw std::runtime_error(kFailed);
+                return std::nullopt;
             },
             [&]() -> std::optional<std::string> {
                 const auto found = memory_.find(key);
@@ -98,7 +103,7 @@ public:
     void clearPrefix(const std::string &prefix) {
         either<void>(
             [&] {
-                for (const auto &key : unlockedKeys(nullptr)) {
+                for (const auto &key : keysOf(nullptr, kUnlocking)) {
                     if (key.starts_with(prefix)) clear(key);
                 }
             },
@@ -132,12 +137,12 @@ private:
     }
 
     static void erase(const std::string &key) {
-        if (!unlockedKeys(key.c_str()).empty()) clear(key);
+        if (!keysOf(key.c_str(), kUnlocking).empty()) clear(key);
     }
 
-    /// The keys that the keyring holds, unlocked. Clearing skips a locked item without a word.
-    static std::vector<std::string> unlockedKeys(const char *only) {
-        const auto flags = static_cast<SecretSearchFlags>(SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK);
+    /// The keys that the keyring holds, all of them or one. Fails when one is locked, because
+    /// reading and clearing skip a locked item without a word.
+    static std::vector<std::string> keysOf(const char *only, SecretSearchFlags flags) {
         GError *error = nullptr;
         GList *items = only
             ? secret_password_search_sync(&kSchema, flags, nullptr, &error, "application", kApplication, "key", only, nullptr)

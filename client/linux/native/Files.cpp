@@ -101,7 +101,8 @@ std::string safeName(const std::string &name) {
 
 void saveFile(const std::string &path, std::string data, Reply<> reply) {
     std::thread([path, data = std::move(data), reply = std::move(reply)] {
-        const bool saved = g_file_set_contents_full(path.c_str(), data.data(), static_cast<gssize>(data.size()), G_FILE_SET_CONTENTS_CONSISTENT, 0666, nullptr);
+        // The new file does not take over who could read the old one, so only this account can.
+        const bool saved = g_file_set_contents_full(path.c_str(), data.data(), static_cast<gssize>(data.size()), G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
         if (saved) reply.done();
         else reply.failed(kUnsaved);
     }).detach();

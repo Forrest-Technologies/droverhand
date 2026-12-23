@@ -16,6 +16,8 @@ namespace {
 constexpr size_t kMaxBody = 64 * 1024 * 1024;
 constexpr size_t kMaxFrame = 1024 * 1024;
 constexpr size_t kMaxQueued = 4 * 1024 * 1024;
+// A message without content takes memory too.
+constexpr size_t kMaxWaiting = 4096;
 constexpr size_t kChunk = 16 * 1024;
 constexpr guint kConnectSeconds = 60;
 constexpr guint kKeepAliveSeconds = 30;
@@ -270,7 +272,7 @@ struct Sockets::Link {
 
     void accept(SocketMessage message) {
         if (failed) return;
-        failed = message.data.size() > kMaxFrame || queued + message.data.size() > kMaxQueued;
+        failed = message.data.size() > kMaxFrame || queued + message.data.size() > kMaxQueued || inbox.size() >= kMaxWaiting;
         if (!failed) {
             queued += message.data.size();
             inbox.push_back(std::move(message));
@@ -326,6 +328,8 @@ void Sockets::open(const std::string &id, const std::string &url, const Headers 
     const Uri uri = addressOf(url, "wss", "ws");
     if (id.empty() || links_.contains(id) || !uri) return reply.failed(kSocketFailed);
     const Object<SoupMessage> message(soup_message_new_from_uri("GET", uri.get()));
+    // Another server would get the sign-in that belongs to this one.
+    soup_message_add_flags(message.get(), SOUP_MESSAGE_NO_REDIRECT);
     // A native client never claims a web origin. The server refuses one that is not its own.
     if (!addHeaders(message.get(), headers, {"origin", "cookie2", "content-length", "host", "transfer-encoding"})) {
         return reply.failed(kSocketFailed);

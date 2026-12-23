@@ -7,7 +7,10 @@ on:
     paths:
       - client/**
       - backend/drover/connector_cli/**
+      - backend/drover/connectors/clipboard_text.py
       - backend/drover/desktop_screen/**
+      - backend/drover/files/screen_images.py
+      - backend/drover/providers/transport.py
       - backend/uv.lock
       - assets/brandkit/03-platforms/macos/**
       - .github/workflows/linux-app.yml
@@ -17,7 +20,10 @@ on:
     paths:
       - client/**
       - backend/drover/connector_cli/**
+      - backend/drover/connectors/clipboard_text.py
       - backend/drover/desktop_screen/**
+      - backend/drover/files/screen_images.py
+      - backend/drover/providers/transport.py
       - backend/uv.lock
       - assets/brandkit/03-platforms/macos/**
       - .github/workflows/linux-app.yml

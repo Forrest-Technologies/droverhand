@@ -19,7 +19,9 @@ constexpr int kSmallest = -2;
 constexpr int kLargest = 5;
 constexpr double kLookAgainMs = 100;
 constexpr char kAppId[] = "com.forresttechnologies.drover.client";
-constexpr char kAppPath[] = "/com/forresttechnologies/drover/client";
+// Not the path that belongs to the name. GTK offers the same interface there for Basalt, which would
+// answer in place of this window. launch.c has the same path.
+constexpr char kAppPath[] = "/com/forresttechnologies/drover/handover";
 constexpr char kLinkStart[] = "com.forresttechnologies.drover.client://";
 constexpr char kNotifications[] = "org.freedesktop.Notifications";
 constexpr char kNotificationsPath[] = "/org/freedesktop/Notifications";
@@ -191,9 +193,10 @@ struct Window::Parts {
             nullptr, nullptr, {},
         };
         GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(kApplication, nullptr);
-        g_dbus_connection_register_object(bus, kAppPath, node->interfaces[0], &calls, this, nullptr, nullptr);
+        const guint offered = g_dbus_connection_register_object(bus, kAppPath, node->interfaces[0], &calls, this, nullptr, nullptr);
         g_dbus_node_info_unref(node);
-        g_bus_own_name_on_connection(bus, kAppId, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, nullptr, nullptr, nullptr, nullptr);
+        // Whoever has the name must answer. Without it, a second start opens a window of its own.
+        if (offered) g_bus_own_name_on_connection(bus, kAppId, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, nullptr, nullptr, nullptr, nullptr);
     }
 
     void called(const std::string &method, GVariant *given) {
