@@ -86,12 +86,14 @@ export function LiveSandboxScreen({ request, bot, name, working, fallback, answe
     }
     function send(event?: ScreenInput) {
         if (!event) return report('That key isn’t supported. Try another key.')
+        report('')
         queued.current?.send(event)
     }
     function type(value: string) {
         const pieces = typedPieces(value)
-        report(pieces ? '' : 'That text can’t be typed here. It’s too long or has unsupported characters.')
-        for (const text of pieces ?? []) send({ kind: 'type', text })
+        if (!pieces) return report('That text can’t be typed here. It’s over 4,000 characters or has unsupported ones.')
+        report('')
+        queued.current?.send(...pieces.map((text) => ({ kind: 'type' as const, text })))
     }
     const state = {
         connecting: 'Connecting to the screen…', reconnecting: 'The connection dropped. Reconnecting in view-only mode…',

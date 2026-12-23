@@ -100,6 +100,16 @@ test('hand back waits for ordered input, and failed input cancels all remaining 
     }
 })
 
+test('a long text goes in order before later keys and fills one place of the queue', async () => {
+    const events = []
+    const queue = screenQueue({ async input(n) { events.push(n) }, async releaseControl() {} }, () => assert.fail())
+    const text = Array.from({ length: 100 }, (_, n) => n)
+    queue.send(...text)
+    queue.send('enter')
+    assert.equal(await queue.release(), true)
+    assert.deepEqual(events, [...text, 'enter'])
+})
+
 test('leaving or exceeding the queue bound never sends queued keys to a later session', async () => {
     for (const cancel of [true, false]) {
         let failures = 0

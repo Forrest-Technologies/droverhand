@@ -12,8 +12,9 @@ export const screenHeight = 768
 const maxTypedUnits = 2000
 const controlCharacter = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
 const loneSurrogate = /[\ud800-\udfff]/u
-// A screen queue holds 64 inputs, and one more ends the session.
-const maxTypedPieces = 32
+// The sandbox types about 80 characters a second, and a screen waits 10 seconds for an answer.
+const typedPiece = 200
+const maxTyped = 4000
 const buttons = ['left', 'right', 'middle']
 const directions = ['up', 'down', 'left', 'right']
 const keyNames = new Set([
@@ -166,16 +167,16 @@ function scrollOf(args: Record<string, unknown>): ScreenInput {
 /** The parts in which a text is typed, or undefined when it can't be. */
 export function typedPieces(value: string) {
     const text = value.replace(/\r\n?/g, '\n')
-    if (controlCharacter.test(text) || loneSurrogate.test(text)) return undefined
+    if (text.length > maxTyped || controlCharacter.test(text) || loneSurrogate.test(text)) return undefined
     const pieces: string[] = []
     for (let start = 0; start < text.length;) {
-        let end = start + maxTypedUnits
+        let end = start + typedPiece
         // An emoji stays in one part.
         if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1]!)) end--
         pieces.push(text.slice(start, end))
         start = end
     }
-    return pieces.length > maxTypedPieces ? undefined : pieces
+    return pieces
 }
 
 function pointOf(x: unknown, y: unknown): { x: number; y: number } {

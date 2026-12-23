@@ -118,8 +118,8 @@ function Measure-Colors($Element) {
     @($colors | Sort-Object -Unique).Count
 }
 
-function Set-Width([int]$Width) {
-    [Drover.Native]::MoveWindow([IntPtr](Get-Window).Current.NativeWindowHandle, 0, 0, $Width, 740, $true) | Out-Null
+function Set-Width([int]$Width, [int]$Height = 740) {
+    [Drover.Native]::MoveWindow([IntPtr](Get-Window).Current.NativeWindowHandle, 0, 0, $Width, $Height, $true) | Out-Null
     Start-Sleep -Seconds 1
 }
 

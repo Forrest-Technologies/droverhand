@@ -43,12 +43,13 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
         failed()
     }
     return {
-        send(event: ScreenInput) {
+        /** Events sent together count once, so typing goes on while a long text is entered. */
+        send(...events: ScreenInput[]) {
             if (!active || releasing) return
             if (pending >= maxPending) return stop()
             pending++
             tail = tail.then(async () => {
-                if (active) await session.input(event)
+                for (const event of events) if (active) await session.input(event)
                 pending--
             }).catch(stop)
         },

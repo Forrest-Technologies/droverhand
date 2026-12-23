@@ -372,10 +372,10 @@ test('opening a screen requires an existing desktop, including one that can be r
 
 test('a long paste is typed in parts the server takes, and text it refuses is never sent', () => {
     assert.deepEqual(typedPieces('one\r\ntwo\rthree'), ['one\ntwo\nthree'])
-    const long = 'a'.repeat(1999) + '😀' + 'b'.repeat(2500)
+    const long = 'a'.repeat(199) + '😀' + 'b'.repeat(250)
     const pieces = typedPieces(long)
     assert.equal(pieces.join(''), long)
-    assert.deepEqual(pieces.map((piece) => piece.length), [1999, 2000, 502])
+    assert.deepEqual(pieces.map((piece) => piece.length), [199, 200, 52])
     assert.deepEqual(typedPieces(''), [])
-    for (const bad of ['\u001b[31m', 'a\ud83d', 'a'.repeat(64_001)]) assert.equal(typedPieces(bad), undefined)
+    for (const bad of ['\u001b[31m', 'a\ud83d', 'a'.repeat(4001)]) assert.equal(typedPieces(bad), undefined)
 })

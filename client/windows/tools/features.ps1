@@ -239,6 +239,24 @@ try {
         Wait-Gone 'Use space defaults'
     }
 
+    Check 'a click on a scroll bar scrolls and presses nothing' {
+        Open-Chat
+        # The list in the sidebar scrolls only in a low window.
+        Set-Width 1024 400
+        try {
+            $row = Find 'Projects' 'Button'
+            $before = $row.Current.BoundingRectangle
+            $settings = (Find 'Settings' 'Button').Current.BoundingRectangle
+            # The arrow at the lower end of the bar covers the last row.
+            Move-Mouse ($before.Right - 3) ($settings.Y - 14)
+            Save-Screen 'scroll-bar'
+            Push-Mouse
+            Wait-For 'the list to scroll' { $row.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
+            Start-Sleep -Seconds 1
+            Find 'Message*' 'Edit' | Out-Null
+        } finally { Set-Width 1024 }
+    }
+
     Check 'files are chosen, saved, pasted and dropped' {
         $folder = New-Item (Join-Path $env:TEMP 'drover-files') -ItemType Directory -Force
         foreach ($name in 'chosen', 'pasted', 'dropped') { [IO.File]::WriteAllText("$folder\$name.txt", "$name words") }
@@ -451,6 +469,11 @@ try {
         Move-Mouse ($area.X + $area.Width / 2) ($area.Y + 20)
         Push-Mouse
         Wait-For 'the click to reach the sandbox' { @(Select-String -Path $serverLog -Pattern '"click"').Count -gt $clicks } | Out-Null
+        $sent = (Select-String -Path $serverLog -Pattern '"click","x":(\d+),"y":(\d+)' | Select-Object -Last 1).Matches[0].Groups
+        $down = 20 * 1024 / $area.Width
+        if ([Math]::Abs([int]$sent[1].Value - 512) -gt 4 -or [Math]::Abs([int]$sent[2].Value - $down) -gt 4) {
+            throw "A click at 512,$down arrived at $($sent[1].Value),$($sent[2].Value)."
+        }
         Turn-Wheel 1
         Wait-For 'the wheel to reach the sandbox' { @(Select-String -Path $serverLog -Pattern '"scroll"').Count -gt $before } | Out-Null
         Press 'Hand back as done' 'Button'

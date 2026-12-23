@@ -73,6 +73,7 @@ struct TransferEvent {
 struct OpenDialog {
     int view;
     comp::ComponentView content;
+    comp::RootComponentView root;
     /** The content of the window that opened it. */
     comp::RootComponentView opener;
 };
@@ -295,7 +296,7 @@ struct AppModule {
             const auto content = comp::CompositionUIService::ComponentFromReactTag(context, view).try_as<comp::ComponentView>();
             if (!content) return;
             const auto opener = comp::CompositionUIService::ComponentFromReactTag(context, place);
-            dialogs->push_back({view, content, RootOf(opener)});
+            dialogs->push_back({view, content, RootOf(content), RootOf(opener)});
             FocusContent(content);
         });
     }
@@ -306,7 +307,11 @@ struct AppModule {
         context_.UIDispatcher().Post([dialogs = dialogs_, view] {
             const auto dialog = std::ranges::find(*dialogs, view, &OpenDialog::view);
             if (dialog == dialogs->end()) return;
-            const auto opener = dialog->opener;
+            const auto [root, opener] = std::pair(dialog->root, dialog->opener);
+            // React closes a dialog before the ones it opened.
+            for (auto &other : *dialogs) {
+                if (root && other.opener == root) other.opener = opener;
+            }
             const bool front = std::next(dialog) == dialogs->end();
             dialogs->erase(dialog);
             DWORD process = 0;
