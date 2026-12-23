@@ -6,7 +6,9 @@ param(
     [ValidateSet('light', 'dark')][string]$Mode = 'light',
     [int]$Port = 18080,
     # Also shares the real screen of this Windows session.
-    [switch]$Screen
+    [switch]$Screen,
+    # An earlier journey left this computer paired, with a server that no longer knows it.
+    [switch]$Paired
 )
 $ErrorActionPreference = 'Stop'
 # The app keeps its sign-in and pairing in the Windows account, so this never runs on a person's own.
@@ -131,6 +133,11 @@ try {
         Save-Picture "06-$($tab.ToLower())"
     }
 
+    if ($Paired) {
+        Press 'Remove pairing' 'Button'
+        Find 'Remove this pairing?*' | Out-Null
+        Press 'Remove pairing' 'Button'
+    }
     Press 'Pair this computer' 'Button'
     Wait-Server 'paired windows'
     Find 'Start sharing' 'Button' | Out-Null

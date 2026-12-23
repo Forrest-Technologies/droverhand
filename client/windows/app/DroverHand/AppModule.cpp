@@ -40,7 +40,12 @@ constexpr char kSecureFailed[] = "Secure storage is unavailable.";
 constexpr char kClipboard[] = "Clipboard unavailable.";
 
 bool CopyText(HWND owner, const std::wstring &text) {
-    if (text.empty() || !OpenClipboard(owner)) return false;
+    // Another program can hold the clipboard for a moment.
+    int attempts = text.empty() ? 0 : 5;
+    while (attempts && !OpenClipboard(owner)) {
+        if (--attempts) Sleep(20);
+    }
+    if (!attempts) return false;
     const size_t size = (text.size() + 1) * sizeof(wchar_t);
     const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
     bool copied = false;
@@ -78,7 +83,7 @@ struct AppModule {
     REACT_INIT(Initialize)
     void Initialize(rn::ReactContext const &context) noexcept {
         context_ = context;
-        Host::Shared().Listen({
+        Host::Shared().Listen(this, {
             .zoom = [this](int step) { zoomed(step); },
             .transfer =
                 [this](int ticket, std::string problem) {
@@ -91,6 +96,8 @@ struct AppModule {
             .share = [this] { shared(true); },
         });
     }
+
+    ~AppModule() { Host::Shared().Forget(this); }
 
     REACT_METHOD(CopyText_, L"copyText")
     void CopyText_(std::string text, rn::ReactPromise<void> promise) noexcept {

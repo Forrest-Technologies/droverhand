@@ -14,8 +14,10 @@ class DesktopHelper {
 public:
     static DesktopHelper &Shared();
 
-    /** Receives each state line, and an empty string when the program ends. Called on another thread. */
-    void Listen(std::function<void(std::string)> receive);
+    /** Receives each state line, and an empty string when the program ends. `busy` means another one runs. Called on another thread. */
+    void Listen(const void *owner, std::function<void(std::string)> receive);
+    /** Ends the owner's calls and sharing. Waits only for a call that is running. */
+    void Forget(const void *owner);
     /** Starts the program unless it already runs. */
     void Open();
     /** Writes one command line. */
@@ -27,6 +29,9 @@ private:
     void Read(HANDLE output);
 
     std::mutex gate_;
+    // Held during a call, so the receiver cannot go away under it.
+    std::mutex listener_;
+    const void *owner_ = nullptr;
     std::function<void(std::string)> receive_;
     winrt::handle process_;
     winrt::handle input_;

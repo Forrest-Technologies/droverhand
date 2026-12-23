@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import secrets
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
@@ -24,6 +25,20 @@ from drover.desktop_screen.checks import ScreenAppRequest, ScreenReadiness, Scre
 from drover.desktop_screen.models import ScreenAppAnswer
 
 
+# A command that starts a program and does not wait for it.
+LEFT_RUNNING = (
+    "(Start-Process ping -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru).Id"
+    " | Set-Content -Encoding ascii left.txt"
+)
+
+
+def is_running(process: int) -> bool:
+    listed = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {process}", "/NH"], capture_output=True, text=True, check=True
+    )
+    return "PING.EXE" in listed.stdout.upper()
+
+
 class Server:
     """A local stand-in for the connector routes of a DroverHand server."""
 
@@ -32,6 +47,8 @@ class Server:
         self.token = secrets.token_urlsafe()
         self.refresh = secrets.token_urlsafe()
         self.jobs = {"shared": "sample.txt", "outside": "../outside.txt"}
+        if sys.platform == "win32":
+            self.jobs["left"] = LEFT_RUNNING
         self.states: list[dict] = []
         self.results: dict[str, dict] = {}
         self.removed = asyncio.Event()
@@ -71,8 +88,10 @@ class Server:
                 {
                     "id": key,
                     "claimId": secrets.token_hex(8),
-                    "kind": "read_file",
-                    "request": {"path": name},
+                    "kind": "run" if key == "left" else "read_file",
+                    "request": {"command": name, "timeoutSeconds": 60}
+                    if key == "left"
+                    else {"path": name},
                     "unattended": False,
                     "shared": False,
                 }
@@ -161,16 +180,23 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert state["screen"] is None and [Path(path).name for path in state["folders"]] == [
                 "My folder"
             ]
-            async with asyncio.timeout(10):
-                while len(server.results) < 2:
+            expected = 2 + (sys.platform == "win32")
+            async with asyncio.timeout(45):
+                while len(server.results) < expected:
                     await asyncio.sleep(0.02)
             shared, outside = server.results["shared"], server.results["outside"]
             assert shared["result"].get("content") == "shared", shared
             assert outside["isError"] and "content" not in outside["result"]
             assert server.states[0]["version"] == "1.2.3"
             assert server.states[0]["screen"] is None and not server.states[0]["allowRoutines"]
+            left = folder / "left.txt"
+            if sys.platform == "win32":
+                assert not server.results["left"]["isError"], server.results["left"]
+                assert is_running(int(left.read_text())), "The command left nothing running"
             app.send("stop")
             state = await app.phase("ready")
+            if sys.platform == "win32":
+                assert not is_running(int(left.read_text())), "A program outlived the session"
             assert not state["folders"] and state["person"]
             if driver:
                 await check_screen(app, server)

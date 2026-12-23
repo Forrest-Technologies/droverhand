@@ -18,6 +18,9 @@ constexpr char kUnavailable[] = "Desktop control could not start. Reinstall Drov
 constexpr char kClosed[] = "Desktop control stopped. Try again.";
 constexpr DWORD kPipeSize = 64 * 1024;
 constexpr DWORD kCloseWaitMs = 5000;
+constexpr DWORD kExitWaitMs = 1000;
+// desktop/main.c returns this when another program already controls this computer.
+constexpr DWORD kBusy = 3;
 
 struct Pipe {
     winrt::handle read;
@@ -75,9 +78,21 @@ DesktopHelper &DesktopHelper::Shared() {
     return shared;
 }
 
-void DesktopHelper::Listen(std::function<void(std::string)> receive) {
-    const std::lock_guard lock(gate_);
+void DesktopHelper::Listen(const void *owner, std::function<void(std::string)> receive) {
+    const std::lock_guard lock(listener_);
+    owner_ = owner;
     receive_ = std::move(receive);
+}
+
+void DesktopHelper::Forget(const void *owner) {
+    {
+        const std::lock_guard lock(listener_);
+        if (owner_ != owner) return;
+        receive_ = nullptr;
+    }
+    const std::lock_guard lock(gate_);
+    // The program stops sharing and ends when its input closes.
+    input_.close();
 }
 
 void DesktopHelper::Open() {
@@ -118,12 +133,8 @@ void DesktopHelper::Open() {
 void DesktopHelper::Read(HANDLE output) {
     const winrt::handle owned(output);
     const auto tell = [this](std::string line) {
-        std::function<void(std::string)> receive;
-        {
-            const std::lock_guard lock(gate_);
-            receive = receive_;
-        }
-        if (receive) receive(std::move(line));
+        const std::lock_guard lock(listener_);
+        if (receive_) receive_(std::move(line));
     };
     std::string text;
     std::array<char, 4096> part;
@@ -135,14 +146,18 @@ void DesktopHelper::Read(HANDLE output) {
             text.erase(0, end + 1);
         }
     }
+    DWORD code = 0;
     {
         const std::lock_guard lock(gate_);
         input_.close();
+        // The pipe closes a moment before the exit code is known.
+        WaitForSingleObject(process_.get(), kExitWaitMs);
+        GetExitCodeProcess(process_.get(), &code);
         process_.close();
         // Ends anything the program left running.
         job_.close();
     }
-    tell({});
+    tell(code == kBusy ? "busy" : "");
 }
 
 void DesktopHelper::Send(const std::string &line) {
@@ -155,10 +170,13 @@ void DesktopHelper::Send(const std::string &line) {
 }
 
 void DesktopHelper::Close() {
+    {
+        const std::lock_guard lock(listener_);
+        receive_ = nullptr;
+    }
     winrt::handle process;
     {
         const std::lock_guard lock(gate_);
-        receive_ = nullptr;
         if (!process_) return;
         DuplicateHandle(GetCurrentProcess(), process_.get(), GetCurrentProcess(), process.put(), SYNCHRONIZE, FALSE, 0);
         input_.close();

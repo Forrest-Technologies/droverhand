@@ -299,6 +299,8 @@ void Audio::RunSpeaker(void *stop, std::function<void(std::string)> opened) {
         }
         client.audio->Stop();
     }
+    const std::lock_guard lock(listeners_);
+    if (interruption_) interruption_(true, false);
 }
 
 void Audio::RunMicrophone(void *stop, std::function<void(std::string)> opened) {

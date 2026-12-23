@@ -36,13 +36,14 @@ export type DesktopHostPorts = {
     open(): Promise<void>
     send(command: string): Promise<void>
     pickFolder(): Promise<string | null>
-    /** Receives each state line, and an empty line when the helper ends. */
+    /** Receives each state line, an empty line when the helper ends, and `busy` when another one runs. */
     listen(receive: (line: string) => void): void
     notify(title: string, body: string): void
 }
 
 const closed: DesktopState = { phase: 'closed', notice: '', person: null, folders: [], screen: null }
 const stopped = 'Desktop control stopped, so nothing is shared.'
+const busy = 'Another desktop control program is open. Close it, then try again.'
 const unavailable = 'Desktop control is unavailable. Reinstall DroverHand.'
 
 function readState(line: string): DesktopState | undefined {
@@ -124,6 +125,7 @@ export class DesktopSharing {
             this.set({ ...closed, notice: this.value.phase === 'sharing' ? stopped : unavailable })
             return
         }
+        if (line === 'busy') return this.set({ ...closed, notice: busy })
         const next = readState(line)
         if (!next) return
         const asking = next.screen?.asking

@@ -20,6 +20,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $solution = Join-Path $root 'app\DroverHand.sln'
 $options = "/p:Configuration=Release", "/p:Platform=$platform", "/p:DroverVersion=$Version", '/m', '/nologo', '/v:minimal'
 & $msbuild $solution '/t:Restore' '/p:RestorePackagesConfig=true' @options
+& $Python (Join-Path $PSScriptRoot 'packages.py')
 & $msbuild $solution "/bl:$root\dist\$Architecture.binlog" @options
 
 $output = Get-ChildItem (Join-Path $root 'app') -Recurse -Filter DroverHand.exe |

@@ -68,7 +68,11 @@ async def run_command(
 ) -> ProcessResult:
     if sys.platform == "win32":
         return await _run(
-            "powershell",
+            # The full path, so a program of that name elsewhere is never run instead.
+            os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"),
+                r"System32\WindowsPowerShell\v1.0\powershell.exe",
+            ),
             ["-NoProfile", "-NonInteractive", "-Command", command],
             folder,
             timeout_seconds,

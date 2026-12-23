@@ -15,6 +15,7 @@ namespace drover {
 namespace {
 
 constexpr size_t kMaxFile = 8 * 1024 * 1024;
+constexpr char kNotRemoved[] = "Secure storage could not remove this value.";
 constexpr char kFailed[] = "Secure storage could not save this value.";
 
 struct FileCloser {
@@ -70,16 +71,18 @@ bool WriteWhole(const std::filesystem::path &target, const void *data, size_t si
     std::error_code ignored;
     std::filesystem::create_directories(target.parent_path(), ignored);
     auto staged = target;
-    staged += L".new";
+    // A name of its own, so a person's file beside the target is never replaced.
+    staged += L"." + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".new";
+    bool whole = true;
     {
-        const auto file = OpenFile(staged, GENERIC_WRITE, CREATE_ALWAYS);
+        const auto file = OpenFile(staged, GENERIC_WRITE, CREATE_NEW);
         DWORD written = 0;
         if (!file || !WriteFile(file.get(), data, static_cast<DWORD>(size), &written, nullptr) || written != size ||
             !FlushFileBuffers(file.get())) {
-            return false;
+            whole = false;
         }
     }
-    if (MoveFileExW(staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    if (whole && MoveFileExW(staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     DeleteFileW(staged.c_str());
     return false;
 }
@@ -124,17 +127,21 @@ void SecretFiles::Set(const std::string &key, const std::string &value) {
 void SecretFiles::Remove(const std::string &key) {
     const std::lock_guard lock(gate_);
     if (!DeleteFileW(PathOf(key).c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
-        throw std::runtime_error("Secure storage could not remove this value.");
+        throw std::runtime_error(kNotRemoved);
     }
 }
 
 void SecretFiles::ClearPrefix(const std::string &prefix) {
     const std::lock_guard lock(gate_);
     std::error_code missing;
+    bool failed = false;
     for (const auto &entry : std::filesystem::directory_iterator(folder_, missing)) {
         const auto held = Load(entry.path());
-        if (held && held->first.starts_with(prefix)) DeleteFileW(entry.path().c_str());
+        // A file that opens but cannot be read lost its Windows key, so it holds no usable secret.
+        if (!held) failed = failed || !OpenFile(entry.path(), GENERIC_READ, OPEN_EXISTING);
+        else if (held->first.starts_with(prefix)) failed = !DeleteFileW(entry.path().c_str()) || failed;
     }
+    if (failed) throw std::runtime_error(kNotRemoved);
 }
 
 bool SecretFiles::Works() {

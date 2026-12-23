@@ -35,6 +35,14 @@ test('the helper starts once and commands wait for it', async () => {
     assert.deepEqual(sent, ['open', { do: 'start', folders: [], screen: false, control: false }, { do: 'pause' }])
 })
 
+test('another desktop control program is named as the reason', async () => {
+    const { desktop, raw } = host()
+    await desktop.open()
+    raw('busy')
+    assert.match(desktop.get().notice, /Another desktop control program/)
+    assert.equal(desktop.get().phase, 'closed')
+})
+
 test('a pairing that could not be read is read again on request', async () => {
     const { desktop, sent, report } = host()
     await desktop.open()

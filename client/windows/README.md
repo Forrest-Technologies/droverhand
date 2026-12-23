@@ -49,7 +49,7 @@ Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is 
 
 ## Desktop control
 
-Open **Computers** and choose **Pair this computer**. For each session, turn on the screen, then the mouse and keyboard, and add folders. A bar on every screen shows what a bot is doing, asks before a bot uses an app, and pauses or stops the session. An icon stays beside the clock while bots can use the computer. Esc pauses the screen from any app.
+Open **Computers** and choose **Pair this computer**. For each session, turn on the screen, then the mouse and keyboard, and add folders. A bar above every screen shows what a bot is doing, asks before a bot clicks or types in an app, and pauses or stops the session. A dialog covers it, but Esc pauses the screen from any app. A bot with screen access can see everything on the screen, and a bot with a folder can run commands with your Windows rights. Stopping a session that shared folders also ends the programs its commands started. The icon beside the clock says when bots can use the computer.
 
 `DroverHandDesktop.exe` does the work. It runs the same connector and screen host as the command line connector, and speaks one JSON object on each line over standard input and output:
 
@@ -63,7 +63,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 ## Checks
 
-[windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
+[windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
 `tools/journey.ps1` and `tools/install-check.ps1` use the Windows account they run in, so they refuse to run unless `CI` is set.
 

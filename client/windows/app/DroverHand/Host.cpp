@@ -28,6 +28,8 @@ constexpr UINT_PTR kRunTimer = 1;
 constexpr UINT kRunLifetimeMs = 120000;
 constexpr size_t kMaxArguments = 64 * 1024;
 constexpr size_t kMaxFiles = 20;
+// Longer than the wait for desktop control when the app closes.
+constexpr int kHandOverAttempts = 80;
 constexpr int kMinZoom = -2;
 constexpr int kMaxZoom = 5;
 
@@ -97,28 +99,33 @@ Host &Host::Shared() {
 }
 
 bool Host::HandOver() {
-    // Windows releases the mutex when the first app exits, including after a crash.
+    // The first app owns the mutex until it exits, including after a crash.
     static const HANDLE lock = CreateMutexW(nullptr, FALSE, kMutex);
-    if (!lock || GetLastError() != ERROR_ALREADY_EXISTS) return false;
-    HWND open = nullptr;
-    for (int attempt = 0; attempt < 50 && !open; attempt++) {
-        EnumWindows(FindOpen, reinterpret_cast<LPARAM>(&open));
-        if (!open) Sleep(100);
-    }
-    if (!open) return true;
+    if (!lock) return false;
     std::wstring text;
     for (const auto &argument : Arguments()) text += argument + L'\0';
     COPYDATASTRUCT data{kArguments, static_cast<DWORD>(text.size() * sizeof(wchar_t)), text.data()};
-    DWORD process = 0;
-    GetWindowThreadProcessId(open, &process);
-    AllowSetForegroundWindow(process);
-    SendMessageTimeoutW(open, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, nullptr);
+    for (int attempt = 0; attempt < kHandOverAttempts; attempt++) {
+        // An app that is closing has no window. This launch then takes its place.
+        const DWORD held = WaitForSingleObject(lock, 100);
+        if (held == WAIT_OBJECT_0 || held == WAIT_ABANDONED) return false;
+        HWND open = nullptr;
+        EnumWindows(FindOpen, reinterpret_cast<LPARAM>(&open));
+        if (!open) continue;
+        DWORD process = 0;
+        DWORD_PTR taken = 0;
+        GetWindowThreadProcessId(open, &process);
+        AllowSetForegroundWindow(process);
+        if (SendMessageTimeoutW(open, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, &taken) && taken) return true;
+        if (GetLastError() == ERROR_TIMEOUT) return true;
+    }
     return true;
 }
 
 void Host::Attach(HWND window) {
     window_ = window;
     SetPropW(window, kMarker, window);
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     SetWindowSubclass(window, OnMessage, 1, reinterpret_cast<DWORD_PTR>(this));
     // Keys go to the content island, so the window procedure never sees them.
     SetWindowsHookExW(WH_GETMESSAGE, OnQueue, nullptr, GetCurrentThreadId());
@@ -131,14 +138,29 @@ void Host::Attach(HWND window) {
     Receive(Arguments());
 }
 
-void Host::Listen(HostEvents events) {
+void Host::Listen(const void *owner, HostEvents events) {
     const std::lock_guard lock(gate_);
+    owner_ = owner;
     events_ = std::move(events);
+}
+
+void Host::Forget(const void *owner) {
+    const std::lock_guard lock(gate_);
+    if (owner_ == owner) events_ = {};
 }
 
 LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM data, UINT_PTR, DWORD_PTR context) {
     const auto host = reinterpret_cast<Host *>(context);
+    if (message == host->taskbarCreated_ && host->notice_) {
+        // Explorer restarted and forgot the icon.
+        host->notice_ = false;
+        host->ClearNotice();
+    }
     switch (message) {
+    case WM_ACTIVATE:
+        // The person is here, so a waiting notice has done its job.
+        if (LOWORD(word) != WA_INACTIVE) host->ClearNotice();
+        break;
     case WM_COPYDATA: {
         const auto copied = reinterpret_cast<const COPYDATASTRUCT *>(data);
         if (copied->dwData != kArguments || copied->cbData > kMaxArguments || copied->cbData % sizeof(wchar_t)) break;
@@ -183,13 +205,13 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
 LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     const auto message = reinterpret_cast<MSG *>(data);
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
-        GetKeyState(VK_MENU) >= 0 && GetAncestor(message->hwnd, GA_ROOT) == Shared().window_ && Shared().OnKey(message->wParam)) {
+        GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {
         message->message = WM_NULL;
     }
     return CallNextHookEx(nullptr, code, removed, data);
 }
 
-bool Host::OnKey(WPARAM key) {
+bool Host::OnKey(WPARAM key, bool main) {
     switch (key) {
     case VK_OEM_PLUS:
     case VK_ADD:
@@ -204,7 +226,8 @@ bool Host::OnKey(WPARAM key) {
         SetZoom(0);
         return true;
     case 'V':
-        return PasteFiles();
+        // A dialog has its own window, and its files would land in the chat behind it.
+        return main && PasteFiles();
     default:
         return false;
     }
@@ -261,7 +284,10 @@ void Host::Receive(const std::vector<std::wstring> &arguments) {
     std::error_code ignored;
     for (const auto &argument : arguments) {
         if (auto text = Narrow(argument); text.starts_with(kLinkScheme)) link = std::move(text);
-        else if (std::filesystem::path(argument).is_absolute() && std::filesystem::is_regular_file(argument, ignored)) files.emplace_back(argument);
+    }
+    for (const auto &argument : arguments) {
+        // A web page can start a link, so nothing beside one is opened.
+        if (link.empty() && std::filesystem::path(argument).is_absolute() && std::filesystem::is_regular_file(argument, ignored)) files.emplace_back(argument);
     }
     const std::lock_guard lock(gate_);
     if (!link.empty()) {
@@ -295,7 +321,9 @@ void Host::SetLightTheme(bool light) {
 }
 
 void Host::Notify(const std::wstring &title, const std::wstring &body) {
-    if (GetForegroundWindow() != window_) ShowIcon(NIF_INFO, title, body);
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    if (front != GetCurrentProcessId()) ShowIcon(NIF_INFO, title, body);
 }
 
 void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {

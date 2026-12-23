@@ -58,6 +58,11 @@ Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueData: 
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\DefaultIcon"; ValueType: string; ValueData: "{app}\DroverHand.exe,0"
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\shell\open\command"; ValueType: string; ValueData: """{app}\DroverHand.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Forrest Technologies\DroverHand"; Flags: dontcreatekey uninsdeletekey
+
+[UninstallDelete]
+; The sign-in, the pairing and temporary copies. Nothing a person saved is kept there.
+Type: filesandordirs; Name: "{localappdata}\DroverHand"
 
 [Run]
 Filename: "{app}\DroverHand.exe"; Description: "Open DroverHand"; Flags: nowait postinstall skipifsilent

@@ -8,8 +8,8 @@ stops the build.
 
 import json
 import sys
-import xml.etree.ElementTree as ElementTree
 from pathlib import Path
+from xml.etree import ElementTree
 
 WINDOWS = Path(__file__).resolve().parents[1]
 ROOT = WINDOWS.parents[1]
@@ -18,7 +18,11 @@ NATIVE = MODULES / "react-native-windows"
 # These packages name MIT and Meta in package.json and carry no license file of their own.
 META = ("@react-native/", "metro-runtime")
 # Restored for the build only. None of their files are in the app.
-BUILD_ONLY = ("microsoft.sourcelink.", "microsoft.build.", "microsoft.netframework.referenceassemblies")
+BUILD_ONLY = (
+    "microsoft.sourcelink.",
+    "microsoft.build.",
+    "microsoft.netframework.referenceassemblies",
+)
 NAMES = ("license", "licence", "copying", "notice", "thirdpartynotices", "third-party")
 
 
@@ -63,7 +67,10 @@ def vendored() -> list[str]:
 
 def packages() -> list[str]:
     found: dict[str, Path] = {}
-    for assets in [*(WINDOWS / "app").rglob("project.assets.json"), *NATIVE.rglob("project.assets.json")]:
+    for assets in [
+        *(WINDOWS / "app").rglob("project.assets.json"),
+        *NATIVE.rglob("project.assets.json"),
+    ]:
         value = json.loads(assets.read_text(encoding="utf8"))
         for name, library in value["libraries"].items():
             if library["type"] != "package" or name.lower().startswith(BUILD_ONLY):
@@ -73,11 +80,14 @@ def packages() -> list[str]:
                     found[name.replace("/", " ")] = Path(root) / library["path"]
     if not any(name.lower().startswith("microsoft.windowsappsdk") for name in found):
         raise SystemExit("The restored Windows packages were not found")
-    return [section(name, terms(folder), license_files(folder)) for name, folder in sorted(found.items())]
+    return [
+        section(name, terms(folder), license_files(folder))
+        for name, folder in sorted(found.items())
+    ]
 
 
 def terms(folder: Path) -> str:
-    metadata = ElementTree.parse(next(folder.glob("*.nuspec"))).getroot()  # noqa: S314 - restored by hash
+    metadata = ElementTree.parse(next(folder.glob("*.nuspec"))).getroot()  # noqa: S314 - packages.py checked its hash
     values = {element.tag.rpartition("}")[2]: element for element in metadata.iter()}
     lines = []
     for tag in ("copyright", "license", "licenseUrl", "projectUrl"):

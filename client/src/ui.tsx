@@ -4,7 +4,6 @@ import {
     Switch,
     Animated,
     Image,
-    Pressable,
     StyleSheet,
     Text,
     TextInput,
@@ -13,6 +12,7 @@ import {
     type ViewStyle,
     type StyleProp,
 } from 'react-native'
+import { Pressable } from './Pressable'
 import CharacterArt from './CharacterArt'
 import Sprite from './Sprite'
 import { characterIndex, type Pose } from './poses'

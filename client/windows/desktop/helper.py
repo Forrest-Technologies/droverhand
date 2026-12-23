@@ -6,11 +6,13 @@ app closes its end, for any reason, sharing stops and the program ends.
 """
 
 import asyncio
+import ctypes
 import json
 import os
 import socket
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -45,10 +47,93 @@ ANSWERS = {
 }
 
 
+class Programs:
+    """Everything this program starts, so that ending a session can end what a command left running.
+
+    Windows only. The app's own job object covers the end of the app.
+    """
+
+    def __init__(self) -> None:
+        self.job = 0
+        if sys.platform != "win32":
+            return
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        for name, result, arguments in (
+            ("CreateJobObjectW", ctypes.c_void_p, (ctypes.c_void_p, ctypes.c_wchar_p)),
+            ("GetCurrentProcess", ctypes.c_void_p, ()),
+            ("AssignProcessToJobObject", ctypes.c_int, (ctypes.c_void_p, ctypes.c_void_p)),
+            (
+                "QueryInformationJobObject",
+                ctypes.c_int,
+                (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p),
+            ),
+            ("OpenProcess", ctypes.c_void_p, (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)),
+            ("IsProcessInJob", ctypes.c_int, (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)),
+            ("TerminateProcess", ctypes.c_int, (ctypes.c_void_p, ctypes.c_uint32)),
+            ("CloseHandle", ctypes.c_int, (ctypes.c_void_p,)),
+        ):
+            function = getattr(kernel, name)
+            function.restype = result
+            function.argtypes = arguments
+        self.kernel = kernel
+        self.job = kernel.CreateJobObjectW(None, None) or 0
+        if not self.job or not kernel.AssignProcessToJobObject(
+            self.job, kernel.GetCurrentProcess()
+        ):
+            raise OSError("Windows could not group this program's children.")
+
+    def end(self) -> None:
+        """Ends every other program in the group, including ones started meanwhile."""
+        for _attempt in range(10):
+            others = [process for process in self._running() if process != os.getpid()]
+            if not others:
+                return
+            for process in others:
+                self._terminate(process)
+            time.sleep(0.05)
+
+    def _running(self) -> list[int]:
+        if not self.job:
+            return []
+
+        class Processes(ctypes.Structure):
+            _fields_ = (
+                ("assigned", ctypes.c_uint32),
+                ("listed", ctypes.c_uint32),
+                ("ids", ctypes.c_size_t * 1024),
+            )
+
+        found = Processes()
+        # 3 is JobObjectBasicProcessIdList. A longer list is cut, and the next pass reads the rest.
+        self.kernel.QueryInformationJobObject(
+            self.job, 3, ctypes.byref(found), ctypes.sizeof(found), None
+        )
+        return list(found.ids[: found.listed])
+
+    def _terminate(self, process: int) -> None:
+        # PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+        handle = self.kernel.OpenProcess(0x1001, 0, process)
+        if not handle:
+            return
+        inside = ctypes.c_int()
+        # Windows can give an ended program's number to another one.
+        self.kernel.IsProcessInJob(handle, self.job, ctypes.byref(inside))
+        if inside.value:
+            self.kernel.TerminateProcess(handle, 1)
+        self.kernel.CloseHandle(handle)
+
+
 class Desktop:
     """One paired account and at most one sharing session."""
 
-    def __init__(self, home: Path, send: Callable[[str], None], version: str) -> None:
+    def __init__(
+        self,
+        home: Path,
+        send: Callable[[str], None],
+        version: str,
+        programs: Programs | None = None,
+    ) -> None:
+        self.programs = programs
         self.home = home
         self.version = version
         self.tokens = FileTokenStore(home / "pairing.json")
@@ -266,6 +351,9 @@ class Desktop:
                     await host.close()
                 finally:
                     host.dispose()
+            # Without folders there were no commands, and apps a bot opened stay with the person.
+            if paths and self.programs:
+                await asyncio.to_thread(self.programs.end)
 
 
 def named(paths: list[str]) -> list[ConnectorFolder]:
@@ -331,7 +419,7 @@ def main() -> None:
             pass
 
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
-    asyncio.run(serve(Desktop(home, send, version), sys.stdin.buffer))
+    asyncio.run(serve(Desktop(home, send, version, Programs()), sys.stdin.buffer))
 
 
 if __name__ == "__main__":

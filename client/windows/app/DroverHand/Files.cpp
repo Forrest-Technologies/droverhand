@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <stdexcept>
 
 #include <shlwapi.h>
@@ -68,7 +69,7 @@ winrt::com_ptr<IFileOpenDialog> OpenDialog(FILEOPENDIALOGOPTIONS extra) {
 } // namespace
 
 PickedFile HeldFiles::Hold(const std::filesystem::path &path) {
-    const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (opened == INVALID_HANDLE_VALUE) throw std::runtime_error(kUnreadable);
     std::unique_ptr<void, Closer> file(opened);
     LARGE_INTEGER size{};
@@ -128,7 +129,10 @@ void SaveFile(const std::filesystem::path &target, const Bytes &data) {
     if (!WriteWhole(target, data.data(), data.size())) throw std::runtime_error(kUnsaved);
     // Windows scans the file and marks that it came from another computer. It deletes a file it blocks.
     winrt::com_ptr<IAttachmentExecute> attachment;
-    if (FAILED(CoCreateInstance(CLSID_AttachmentServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(attachment.put())))) return;
+    if (FAILED(CoCreateInstance(CLSID_AttachmentServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(attachment.put())))) {
+        std::ofstream(target.wstring() + L":Zone.Identifier") << "[ZoneTransfer]\r\nZoneId=3\r\n";
+        return;
+    }
     attachment->SetClientGuid(kAttachmentClient);
     attachment->SetLocalPath(target.c_str());
     attachment->SetSource(L"about:internet");

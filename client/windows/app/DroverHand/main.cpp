@@ -6,6 +6,7 @@
 
 #include "NativeModules.h"
 
+#include <algorithm>
 #include <fstream>
 
 // Themed system dialogs.
@@ -43,6 +44,16 @@ void Configure(rn::ReactInstanceSettings const &settings) {
     }
 }
 
+/** The preferred size in the display's own pixels, kept inside its work area. */
+winrt::Windows::Graphics::SizeInt32 FirstSize(HWND hwnd) {
+    const int dpi = static_cast<int>(GetDpiForWindow(hwnd));
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const RECT &work = monitor.rcWork;
+    return {std::min<int>(MulDiv(1180, dpi, USER_DEFAULT_SCREEN_DPI), work.right - work.left),
+            std::min<int>(MulDiv(800, dpi, USER_DEFAULT_SCREEN_DPI), work.bottom - work.top)};
+}
+
 void SetIcon(HWND hwnd, HINSTANCE instance) {
     for (const auto &[kind, metric] : {std::pair{ICON_BIG, SM_CXICON}, std::pair{ICON_SMALL, SM_CXSMICON}}) {
         const int size = GetSystemMetricsForDpi(metric, GetDpiForWindow(hwnd));
@@ -63,8 +74,8 @@ _Use_decl_annotations_ int CALLBACK wWinMain(HINSTANCE instance, HINSTANCE, PWST
 
     const auto window = app.AppWindow();
     window.Title(kProduct);
-    window.Resize({1180, 800});
     const HWND hwnd = winrt::Microsoft::UI::GetWindowFromWindowId(window.Id());
+    window.Resize(FirstSize(hwnd));
     SetIcon(hwnd, instance);
     drover::Host::Shared().Attach(hwnd);
 

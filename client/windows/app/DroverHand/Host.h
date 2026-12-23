@@ -28,7 +28,9 @@ public:
     static bool HandOver();
     void Attach(HWND window);
     HWND Window() const { return window_; }
-    void Listen(HostEvents events);
+    void Listen(const void *owner, HostEvents events);
+    /** Ends the owner's calls, and waits for one that is running. */
+    void Forget(const void *owner);
 
     int Zoom() const { return zoom_; }
     void SetLightTheme(bool light);
@@ -49,7 +51,7 @@ public:
 private:
     static LRESULT CALLBACK OnMessage(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK OnQueue(int code, WPARAM removed, LPARAM message);
-    bool OnKey(WPARAM key);
+    bool OnKey(WPARAM key, bool main);
     void Receive(const std::vector<std::wstring> &arguments);
     void Transfer(const std::vector<std::filesystem::path> &files);
     bool PasteFiles();
@@ -59,9 +61,11 @@ private:
 
     HWND window_ = nullptr;
     int zoom_ = 0;
+    UINT taskbarCreated_ = 0;
     bool notice_ = false;
     bool sharing_ = false;
     std::mutex gate_;
+    const void *owner_ = nullptr;
     HostEvents events_;
     std::string link_;
     std::vector<std::filesystem::path> shared_;

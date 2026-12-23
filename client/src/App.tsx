@@ -44,7 +44,7 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
-import { alertFor, appAlerts } from './appAlerts'
+import { alertFor, appAlerts, sendAlert } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -423,6 +423,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [hidden, collapse] = useState(false)
     const thisComputer = desktopSharing()
     const alerts = appAlerts()
+    const unalerted = React.useRef<Signal[]>([])
+    // Signing out removes this screen, so nothing may stay shared behind it.
+    useEffect(() => () => void thisComputer?.stop(), [thisComputer])
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar) : undefined
     const compact = desktop?.wide && hidden
@@ -640,16 +643,19 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
     }, [])
     const receive = React.useEffectEvent((batch: Signal[]) => {
-        const alert = alerts && alertFor(batch, recent, bots)
-        if (alert) alerts(...alert)
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
         if (!delta.inbox) return
+        if (alerts) unalerted.current.push(...batch)
         const number = ++readNumber.current
         const revision = serial.current
         request<Thread[]>('inbox')
             .then((list) => {
-                if (number === readNumber.current && revision === serial.current) setRecent(list)
+                if (number !== readNumber.current || revision !== serial.current) return
+                setRecent(list)
+                const alert = alerts && alertFor(unalerted.current, recent, list, thread?.id)
+                unalerted.current = []
+                if (alert) void sendAlert(request, alerts, alert, bots)
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)
@@ -803,6 +809,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         return (
             <>
                 {shared.dialog}
+                {thisComputer && <SharingBar desktop={thisComputer} />}
                 <FirstBot
                     request={request}
                     space={space.name}

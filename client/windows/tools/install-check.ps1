@@ -18,10 +18,18 @@ foreach ($path in "$folder\DroverHand.exe", "$folder\Desktop\DroverHandDesktop.e
 # Installing again is how a person updates.
 Start-Quiet (Resolve-Path $Installer) 'Updating'
 
+# An open app is never replaced under the person using it.
+$open = Start-Process "$folder\DroverHand.exe" -PassThru
+Start-Sleep -Seconds 5
+$refused = Start-Process (Resolve-Path $Installer) '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+if (!$refused.ExitCode -or $open.HasExited) { throw 'The installer replaced an open app.' }
+Stop-Process $open
+$open.WaitForExit()
+
 foreach ($mode in 'light', 'dark') {
-    & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light')
+    & (Join-Path $PSScriptRoot 'journey.ps1') -Stage $folder -Pictures $Pictures -Mode $mode -Screen:($mode -eq 'light') -Paired:($mode -eq 'dark')
 }
 
 Start-Quiet (Get-ChildItem $folder 'unins*.exe' | Select-Object -First 1).FullName 'Removing'
-foreach ($path in "$folder\DroverHand.exe", $scheme) { if (Test-Path $path) { throw "Removing left $path behind." } }
+foreach ($path in "$folder\DroverHand.exe", $scheme, "$env:LOCALAPPDATA\DroverHand", 'HKCU:\Software\Forrest Technologies\DroverHand') { if (Test-Path $path) { throw "Removing left $path behind." } }
 Write-Output 'Install, update, use and removal passed.'

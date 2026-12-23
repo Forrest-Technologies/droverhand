@@ -125,11 +125,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TITLE: DroverHand for Windows 0.1.${{ github.run_number }} (preview)
         run: |
-          if gh release view windows >/dev/null 2>&1; then
-            gh release upload windows release/* --clobber
-            gh release edit windows --title "$TITLE"
-          else
-            gh release create windows release/* --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "$TITLE" \
-              --notes "Preview installers for Windows on x64 and ARM64, each with a SHA-256 checksum. They are not signed yet, so Windows SmartScreen warns before the first start."
-          fi
+          # The complete draft replaces the old release, so one never holds two versions.
+          gh release delete windows-next --yes 2>/dev/null || true
+          gh release create windows-next release/* --draft --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$TITLE" \
+            --notes "Preview installers for Windows on x64 and ARM64, each with a SHA-256 checksum. They are not signed yet, so Windows SmartScreen warns before the first start."
+          if gh release view windows >/dev/null 2>&1; then gh release delete windows --yes --cleanup-tag; fi
+          gh release edit windows-next --tag windows --draft=false

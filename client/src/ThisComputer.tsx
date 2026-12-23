@@ -140,7 +140,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
             <>
                 <T>
                     {confirming === 'folders'
-                        ? 'Bots that can use this computer will read and change files in these folders and run commands as you. Commands can reach other files on this computer.'
+                        ? 'Bots that can use this computer will read and change files in these folders and run commands as you. Commands can reach everything you can on this computer, including your DroverHand sign-in.'
                         : 'Remove this pairing? Bots lose access to this computer until you pair it again.'}
                 </T>
                 {confirming === 'folders' && folders.map((path) => <T key={path} kind="mono" one select>{path}</T>)}
@@ -158,7 +158,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     } else {
         body = (
             <>
-                <Choice title="Screen" detail="Bots can see the apps you allow." value={screen}
+                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen." value={screen}
                     onValueChange={(value) => {
                         setScreen(value)
                         if (!value) setControl(false)
@@ -203,8 +203,6 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
 export function SharingBar({ desktop }: { desktop: DesktopSharing }) {
     const c = useTheme()
     const state = useDesktop(desktop)
-    // Signing out removes this bar, so nothing may stay shared behind it.
-    useEffect(() => () => void desktop.stop(), [desktop])
     if (state.phase !== 'sharing' && state.phase !== 'stopping') return null
     const { screen } = state
     const question = screen?.asking
@@ -218,9 +216,9 @@ export function SharingBar({ desktop }: { desktop: DesktopSharing }) {
             {question ? (
                 <>
                     <Button title="Deny" press={() => void desktop.answer(question.id, 'deny')} />
-                    <Button title="Allow once" press={() => void desktop.answer(question.id, 'once')} />
+                    <Button title="Allow in this chat" press={() => void desktop.answer(question.id, 'once')} />
                     {question.canRemember && (
-                        <Button title="Allow for this session" press={() => void desktop.answer(question.id, 'session')} />
+                        <Button title="Allow in every chat" press={() => void desktop.answer(question.id, 'session')} />
                     )}
                 </>
             ) : screen && !screen.problem && state.phase === 'sharing' && (
