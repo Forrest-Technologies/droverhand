@@ -26,7 +26,7 @@ client/linux/build.sh 0.1.0
 client/linux/package.sh 0.1.0
 ```
 
-The staged app is in `client/linux/dist/app` and the packages in `client/linux/dist/packages`. The first build compiles the JavaScript engine and React Native, which takes most of an hour. Set `DROVER_THIRD_PARTY` to a folder that keeps their sources and the engine, and `CMAKE_LAUNCHER=ccache` to keep the compiled objects.
+The staged app is in `client/linux/dist/app` and the packages in `client/linux/dist/packages`. The first build compiles the JavaScript engine and React Native, which takes about ten minutes on GitHub's computers and longer on a small one. Set `DROVER_THIRD_PARTY` to a folder that keeps their sources and the engine, and `CMAKE_LAUNCHER=ccache` to keep the compiled objects.
 
 Without Linux you can still typecheck and bundle the shared source:
 

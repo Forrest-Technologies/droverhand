@@ -2,7 +2,7 @@
 # Builds the Linux app for this computer's processor family. Usage: build.sh VERSION
 #
 # The app is in dist/app afterwards. README.md lists the packages it needs. The first build compiles
-# the JavaScript engine and React Native, which takes most of an hour. DROVER_THIRD_PARTY names a
+# the JavaScript engine and React Native, which takes a while. DROVER_THIRD_PARTY names a
 # folder that keeps their sources and the engine for the next build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
