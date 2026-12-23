@@ -158,8 +158,8 @@ class Journey:
             pass
 
     def value(self, name: str) -> str:
-        field = self.find(name, "text")
-        return field.get_text_iface().get_text(0, -1)
+        # The method of the same name on the control itself is an older one without a range.
+        return Atspi.Text.get_text(self.find(name, "text"), 0, -1)
 
     def picture(self, name: str) -> None:
         time.sleep(0.5)

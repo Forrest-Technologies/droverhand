@@ -1,18 +1,21 @@
 """POSIX platform callbacks, D-Bus probes and X11 stop key offline tests.
 
 Every native boundary is scripted: no real display, message bus, /proc entry or macOS
-framework is touched.
+framework is touched. One test puts a scripted bus behind a real socket.
 """
 
 from __future__ import annotations
 
 import logging
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 from collections import deque
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -715,6 +718,60 @@ def test_bus_call_matches_replies_and_raises_errors() -> None:
             "org.sample.Interface",
             "DoThing",
         )
+
+
+def _message_bus(listener: socket.socket, asked: list[bytes]) -> None:
+    """Answers one client the way dbus-daemon does: it hangs up unless Hello comes first."""
+    client, _address = listener.accept()
+    with client, client.makefile("rb") as given:
+        client.settimeout(5)
+        assert given.read(1) == b"\0" and given.readline().startswith(b"AUTH EXTERNAL ")
+        client.sendall(b"OK 0123456789abcdef0123456789abcdef\r\n")
+        assert given.readline() == b"BEGIN\r\n"
+        while len(head := given.read(16)) == 16:
+            body, serial, fields = struct.unpack("<III", head[4:16])
+            rest = given.read(fields + (-fields) % 8)
+            given.read(body)
+            asked.append(next(name for name in (b"Hello", b"NameHasOwner", b"Get") if name in rest))
+            if asked[0] != b"Hello":
+                return
+            if asked[-1] == b"Hello":
+                name = _dbus_string(":1.7")
+                client.sendall(_frame_bytes(2, 1, name, reply_serial=serial, signature="s"))
+                # The bus also says which name the client got. No one asked for that.
+                client.sendall(_frame_bytes(4, 2, name, signature="s"))
+            elif asked[-1] == b"NameHasOwner":
+                client.sendall(_frame_bytes(2, 3, _bool_body(True), reply_serial=serial))
+            else:
+                client.sendall(_frame_bytes(2, 4, _variant_bool_body(False), reply_serial=serial))
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="needs Unix sockets")
+async def test_the_probes_introduce_themselves_to_a_real_bus_socket() -> None:
+    # A Unix socket's path can only be short, so pytest's own folder is too long on macOS.
+    with tempfile.TemporaryDirectory(prefix="bus") as folder:
+        path = str(Path(folder) / "bus")
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(path)
+            listener.listen(2)
+            listener.settimeout(5)
+            address = f"unix:path={path}"
+            env = {"DBUS_SESSION_BUS_ADDRESS": address, "DBUS_SYSTEM_BUS_ADDRESS": address}
+
+            asked: list[bytes] = []
+            bus = threading.Thread(target=_message_bus, args=(listener, asked))
+            bus.start()
+            found = await posix_host.linux_accessibility(env=env)
+            bus.join(5)
+            assert found is LinuxAccessibility.NOT_RUNNING
+            assert asked == [b"Hello", b"NameHasOwner", b"Get"]
+
+            asked = []
+            bus = threading.Thread(target=_message_bus, args=(listener, asked))
+            bus.start()
+            assert posix_host.linux_is_locked(env=env) is False
+            bus.join(5)
+            assert asked == [b"Hello", b"Get"]
 
 
 def _bus_for_test(sock: FakeSocket) -> posix_host._Bus:

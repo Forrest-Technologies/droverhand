@@ -157,7 +157,6 @@ class Server:
             await asyncio.sleep(0.05)
         return web.Response(status=204)
 
-
     def renew(self, *used: str) -> dict:
         self.token, self.refresh = secrets.token_urlsafe(), secrets.token_urlsafe()
         self.issued += (self.token, self.refresh)

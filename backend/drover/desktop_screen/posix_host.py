@@ -1238,7 +1238,10 @@ def _open_bus(variable: str, timeout: float, env: Mapping[str, str] | None) -> L
             sock.settimeout(timeout)
             sock.connect(endpoint.address)
             _authenticate(sock, timeout)
-            return _Bus(sock, timeout)
+            bus = _Bus(sock, timeout)
+            # A message bus hangs up on a client that asks anything else first.
+            bus.call(_DBUS, _DBUS_PATH, _DBUS, "Hello")
+            return bus
         except (OSError, _DBusError) as error:
             last = error
             try:
