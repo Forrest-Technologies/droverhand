@@ -2,7 +2,7 @@
 # keyboard, and the sample server. A script sets $Stage, $Pictures, $Mode and $Port, then loads this.
 $ErrorActionPreference = 'Stop'
 # The app keeps its sign-in and pairing in the Windows account, so this never runs on a person's own.
-if (!$env:CI) { throw 'Run this in a disposable Windows account with CI=1.' }
+if ($env:CI -notin '1', 'true') { throw 'Run this in a disposable Windows account with CI=1.' }
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace Drover -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);

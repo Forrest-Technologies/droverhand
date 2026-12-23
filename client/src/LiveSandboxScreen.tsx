@@ -142,6 +142,7 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     useLayoutEffect(() => { gesture.current = undefined }, [input])
     // Windows reports a wheel turn without its place, so the picture keeps where the mouse is.
     const over = useRef<ScreenPoint | undefined>(undefined)
+    const area = useRef<React.ComponentRef<typeof View>>(null)
     const rest = useRef({ turn: 0, sideways: false })
     const turned = React.useEffectEvent(({ turn, sideways }: WheelTurn) => {
         if (!over.current) return
@@ -156,7 +157,7 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
     }
     useEffect(() => {
         if (!input) return
-        const stop = watchWheel((wheel) => turned(wheel))
+        const stop = watchWheel(area.current, (wheel) => turned(wheel))
         return () => {
             stop()
             hover()
@@ -223,7 +224,7 @@ function Picture({ frame, input, send, ready, failed, name, field }: {
         onResponderTerminate: () => { gesture.current = undefined },
     }
     return (
-        <View {...handlers as React.ComponentProps<typeof View>}
+        <View ref={area} {...handlers as React.ComponentProps<typeof View>}
             onLayout={e => { size.current = e.nativeEvent.layout }}
             style={{ width: '100%', aspectRatio: frame.width / frame.height,
                 ...(Platform.OS === 'web' && input ? { touchAction: 'none', cursor: 'crosshair' } : {}) } as ViewStyle}>

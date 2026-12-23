@@ -38,7 +38,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
@@ -73,7 +73,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 `tools/features.ps1` checks what needs a real mouse, keyboard or second window: zoom, announcements, questions, the message menu, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
 
-These scripts use the Windows account they run in, so they refuse to run unless `CI` is set.
+These scripts use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change two settings of the whole computer.
 
 ## Releases
 
@@ -107,5 +107,6 @@ Check each one when the package is updated, and remove it when the release no lo
 | `LiveRegion.js` | A change in a live region is never announced. |
 | `client/src/TextField.windows.tsx` | Esc has another name than on the other platforms. |
 | `client/src/confirm.windows.ts` | In an alert, Enter confirms the action and Esc does nothing. |
-| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before the app hears of it. |
+| `client/src/screenKeys.windows.ts` | A text field acts on Ctrl+C, the arrows and other keys without reporting them, and reports its first change twice. |
+| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before any view hears of it. |
 | `droverState` and `droverMotion` in `client/index.windows.js` | The app always counts as active, and a change of the animation setting is never reported. |

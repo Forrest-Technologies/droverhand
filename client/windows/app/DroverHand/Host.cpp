@@ -108,6 +108,32 @@ std::filesystem::path SavePicture(HBITMAP bitmap) {
     return target;
 }
 
+std::wstring ClipboardText(HWND owner) {
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return {};
+    std::wstring text;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto words = static_cast<const wchar_t *>(GlobalLock(data))) {
+            text = words;
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    return text;
+}
+
+/** A dialog is a window of its own, and a question in a dialog belongs to that dialog. */
+void ShowDialogs(HWND main, BOOL show) {
+    ShowOwnedPopups(main, show);
+    std::vector<HWND> dialogs;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM found) -> BOOL {
+        reinterpret_cast<std::vector<HWND> *>(found)->push_back(window);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&dialogs));
+    for (const HWND dialog : dialogs) {
+        if (GetWindow(dialog, GW_OWNER) == main) ShowOwnedPopups(dialog, show);
+    }
+}
+
 } // namespace
 
 std::filesystem::path TemporaryFolder() {
@@ -186,12 +212,13 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
     if (message == host->taskbarCreated_) {
         // Explorer started, or restarted and forgot the icon.
         host->notice_ = false;
-        host->ClearNotice();
+        host->RetryIcon();
     }
     switch (message) {
     case WM_ACTIVATE:
         // The person is here, so a waiting notice has done its job.
-        if (LOWORD(word) == WA_INACTIVE) break;
+        // The menu of the icon also activates the window, even while it is closed.
+        if (LOWORD(word) == WA_INACTIVE || host->hidden_) break;
         // Windows keeps old notifications until the icon goes, and a click does not say which one it was.
         if (!host->noticed_.empty()) host->RemoveIcon();
         host->ClearNotice();
@@ -274,7 +301,7 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
             return 0;
         }
         if (word == kIconTimer) {
-            host->ClearNotice();
+            host->RetryIcon();
             return 0;
         }
         if (word != kRunTimer) break;
@@ -296,6 +323,7 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
 
 LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     const auto message = reinterpret_cast<MSG *>(data);
+    if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnHeldKey(*message)) message->message = WM_NULL;
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
         GetKeyState(VK_MENU) >= 0 && Shared().OnKey(message->wParam, GetAncestor(message->hwnd, GA_ROOT) == Shared().window_)) {
         message->message = WM_NULL;
@@ -303,15 +331,40 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     return CallNextHookEx(nullptr, code, removed, data);
 }
 
-void Host::WatchWheel(const winrt::Microsoft::UI::Content::ContentIsland &island) {
-    pointers_ = winrt::Microsoft::UI::Input::InputPointerSource::GetForIsland(island);
-    pointers_.PointerWheelChanged([this](const auto &, const winrt::Microsoft::UI::Input::PointerEventArgs &args) {
-        const auto turned = args.CurrentPoint().Properties();
-        // Shift turns the wheel sideways, as in other Windows apps.
-        const bool shifted = (args.KeyModifiers() & winrt::Windows::System::VirtualKeyModifiers::Shift) != winrt::Windows::System::VirtualKeyModifiers::None;
+void Host::HoldKeys(std::set<int> keys) {
+    held_ = std::move(keys);
+    typed_.clear();
+    // A question or a menu of Windows can open meanwhile, and keeps its own keys.
+    const HWND focus = GetFocus();
+    heldIn_ = focus ? GetAncestor(focus, GA_ROOT) : window_;
+}
+
+bool Host::OnHeldKey(const MSG &message) {
+    if (held_.empty() || GetAncestor(message.hwnd, GA_ROOT) != heldIn_) return false;
+    if (message.message == WM_CHAR) {
+        const auto character = static_cast<wchar_t>(message.wParam);
+        if (character < L' ' || character == 0x7F) return false;
+        // An emoji arrives in two parts.
+        typed_.push_back(character);
+        if (IS_HIGH_SURROGATE(character)) return true;
+        const std::string text = winrt::to_string(std::exchange(typed_, {}));
         const std::lock_guard lock(gate_);
-        if (events_.wheel) events_.wheel(turned.MouseWheelDelta(), turned.IsHorizontalMouseWheel() || shifted);
-    });
+        if (events_.text) events_.text(text);
+        return true;
+    }
+    if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN) return false;
+    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
+    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
+    if (key == ('V' | kControl)) {
+        const std::string text = winrt::to_string(ClipboardText(window_));
+        const std::lock_guard lock(gate_);
+        if (!text.empty() && events_.text) events_.text(text);
+        return true;
+    }
+    if (!held_.contains(key)) return false;
+    const std::lock_guard lock(gate_);
+    if (events_.key) events_.key(key);
+    return true;
 }
 
 bool Host::OnKey(WPARAM key, bool main) {
@@ -416,7 +469,7 @@ std::vector<std::filesystem::path> Host::TakeShared() {
 void Host::Raise() {
     if (hidden_.exchange(false)) {
         ShowWindow(window_, std::exchange(maximize_, false) ? SW_MAXIMIZE : SW_SHOW);
-        ShowOwnedPopups(window_, TRUE);
+        ShowDialogs(window_, TRUE);
     }
     if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
     SetForegroundWindow(window_);
@@ -424,8 +477,7 @@ void Host::Raise() {
 }
 
 void Host::Hide() {
-    // A dialog has a window of its own.
-    ShowOwnedPopups(window_, FALSE);
+    ShowDialogs(window_, FALSE);
     ShowWindow(window_, SW_HIDE);
     hidden_ = true;
     ReportState();
@@ -538,14 +590,25 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
         icon.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &icon);
         // Right after signing in to Windows, the taskbar may not take icons yet.
-        if (notice_) KillTimer(window_, kIconTimer);
-        else SetTimer(window_, kIconTimer, kIconRetryMs, nullptr);
+        if (notice_) {
+            unsent_.reset();
+            KillTimer(window_, kIconTimer);
+        } else {
+            if (extra & NIF_INFO) unsent_.emplace(title, body);
+            SetTimer(window_, kIconTimer, kIconRetryMs, nullptr);
+        }
     } else {
         Shell_NotifyIconW(NIM_MODIFY, &icon);
     }
 }
 
+void Host::RetryIcon() {
+    if (const auto waiting = unsent_) return ShowIcon(NIF_INFO, waiting->first, waiting->second);
+    ClearNotice();
+}
+
 void Host::ClearNotice() {
+    unsent_.reset();
     if ((sharing_ || stays_) && IsWindow(window_)) return ShowIcon(0, {}, {});
     RemoveIcon();
 }

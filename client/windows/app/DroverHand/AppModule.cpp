@@ -7,10 +7,14 @@
 
 #include <array>
 #include <fstream>
+#include <set>
 
 #include <commctrl.h>
 
 namespace drover {
+
+namespace comp = winrt::Microsoft::ReactNative::Composition;
+using keys = winrt::Windows::System::VirtualKeyModifiers;
 
 REACT_STRUCT(AppBuild)
 struct AppBuild {
@@ -48,6 +52,12 @@ struct WheelEvent {
     int turn = 0;
     REACT_FIELD(sideways)
     bool sideways = false;
+};
+
+/** The view whose wheel turns are reported. */
+struct WatchedView {
+    winrt::Microsoft::ReactNative::ComponentView view{nullptr};
+    winrt::event_token token;
 };
 
 REACT_STRUCT(TransferEvent)
@@ -158,7 +168,8 @@ struct AppModule {
             .share = [this] { shared(true); },
             .state = [this] { stateChanged(Host::Shared().State()); },
             .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
-            .wheel = [this](int turn, bool sideways) { wheeled({turn, sideways}); },
+            .key = [this](int key) { keyed(key); },
+            .text = [this](std::string text) { typed(std::move(text)); },
             .notice = [this](std::string chat) { noticeOpened(std::move(chat)); },
         });
     }
@@ -219,6 +230,29 @@ struct AppModule {
         });
     }
 
+    REACT_METHOD(HoldKeys, L"holdKeys")
+    void HoldKeys(std::vector<int> keys) noexcept {
+        context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
+    }
+
+    /** Reports wheel turns over one view, in any window of the app. The view 0 ends it. */
+    REACT_METHOD(WatchWheel, L"watchWheel")
+    void WatchWheel(int view) noexcept {
+        context_.UIDispatcher().Post([watched = watched_, context = context_.Handle(), report = wheeled, view] {
+            if (watched->view) watched->view.PointerWheelChanged(watched->token);
+            watched->view = view ? comp::CompositionUIService::ComponentFromReactTag(context, view) : nullptr;
+            if (!watched->view) return;
+            watched->token = watched->view.PointerWheelChanged([report](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
+                const auto turned = args.GetCurrentPoint(-1).Properties();
+                const bool sideways = turned.IsHorizontalMouseWheel();
+                // Shift turns the wheel sideways, and down becomes right, as in other Windows apps.
+                const bool shifted = !sideways && (args.KeyModifiers() & keys::Shift) == keys::Shift;
+                report({shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted});
+                args.Handled(true);
+            });
+        });
+    }
+
     REACT_METHOD(Ask, L"confirm")
     void Ask(std::string title, std::string detail, std::string keep, std::string action, rn::ReactPromise<bool> promise) noexcept {
         Dialog([title = Wide(title), detail = Wide(detail), keep = Wide(keep), action = Wide(action), promise] {
@@ -267,11 +301,16 @@ struct AppModule {
     std::function<void(bool)> motionChanged;
     REACT_EVENT(wheeled, L"droverWheel")
     std::function<void(WheelEvent)> wheeled;
+    REACT_EVENT(keyed, L"droverKey")
+    std::function<void(int)> keyed;
+    REACT_EVENT(typed, L"droverText")
+    std::function<void(std::string)> typed;
     REACT_EVENT(noticeOpened, L"droverNotice")
     std::function<void(std::string)> noticeOpened;
 
 private:
     rn::ReactContext context_;
+    std::shared_ptr<WatchedView> watched_ = std::make_shared<WatchedView>();
     std::shared_ptr<SecretFiles> secrets_ = std::make_shared<SecretFiles>(DataFolder() / L"Secrets");
 };
 

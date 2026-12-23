@@ -28,6 +28,12 @@ const messages = []
 messages.push(row('user', 'Can you check the trail reports for the weekend?'))
 messages.push(row('assistant', 'The **northern trail is closed** through Sunday after the recent storm.\n\n- The southern loop is open\n- The ranger log confirms it\n\n`trail status --all`'))
 
+// A bot waits for a person to take over the screen of its sandbox.
+const waitingRun = randomUUID()
+let handover = {
+    id: randomUUID(), runId: waitingRun, rootRunId: waitingRun, threadId: threads[0].id, botId: bots[0].id, botName: bots[0].name,
+    toolName: 'computer.handover', arguments: JSON.stringify({ reason: 'Sign in to the map.' }), kind: 'takeover', since: createdAt,
+}
 const skill = { id: randomUUID(), name: 'trail-check', description: 'Read the latest trail reports' }
 
 const voice = { sources: [], selected: {
@@ -104,7 +110,7 @@ async function connector(request, response, path, reply) {
         if (screen && folders.length) {
             // The server names a run and a chat by their ids without dashes.
             const [run, conversation] = [randomUUID(), threads[0].id].map((id) => id.replaceAll('-', ''))
-            jobs.push(['screen_open', { app: 'Notepad', run, conversation, bot: bots[0].name }])
+            jobs.push(['screen_open', { app: process.env.SAMPLE_APP ?? 'Notepad', run, conversation, bot: bots[0].name }])
         }
         return reply(undefined, 204)
     }
@@ -216,6 +222,16 @@ const server = http.createServer(async (request, response) => {
         return response.end(bytes)
     }
     if (pathname === `${root}/bots`) return reply(bots)
+    if (pathname === `${root}/runs/waiting`) return reply({ calls: handover ? [handover] : [] })
+    const step = pathname.match(/\/tool-calls\/([^/]+)\/(takeover|handback)$/)
+    if (step && step[1] === handover?.id) {
+        const { id, threadId, botId } = { ...handover, id: handover.runId }
+        if (step[2] === 'handback') {
+            console.log(`handed back ${(await read(request)).done}`)
+            handover = undefined
+        }
+        return reply({ id, threadId, botId, rootRunId: id, status: 'waiting', attempt: 1 })
+    }
     if (pathname.endsWith('/skills')) return reply({ skills: [skill], maxSkills: null })
     if (pathname === `${root}/threads`) return reply(threads)
     if (pathname.endsWith('/messages/page')) return reply({ messages: pathname.startsWith(chat) ? messages : [], hasEarlier: false })

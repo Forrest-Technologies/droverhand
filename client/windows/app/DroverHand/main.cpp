@@ -90,7 +90,6 @@ _Use_decl_annotations_ int CALLBACK wWinMain(HINSTANCE instance, HINSTANCE, PWST
     window.Resize(FirstSize(hwnd));
     SetIcon(hwnd, instance);
     drover::Host::Shared().Attach(hwnd);
-    drover::Host::Shared().WatchWheel(app.ReactNativeWindow().ReactNativeIsland().Island());
 
     app.ReactViewOptions().ComponentName(L"Drover");
     app.Start();

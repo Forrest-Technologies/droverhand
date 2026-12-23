@@ -57,11 +57,13 @@ function Answer-Dialog([string]$Field, [string]$Path) {
 
 # GitHub's ARM64 computers show the privacy questions of a new Windows account over the whole
 # desktop, where they would take every click and key.
-New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
-# Those computers also open the setup of Linux over the app, more than once. Windows now runs a
-# command that ends at once in its place.
-New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force |
-    New-ItemProperty -Name Debugger -Value "$env:SystemRoot\System32\cmd.exe /c rem" -Force | Out-Null
+# They also open the setup of Linux over the app, more than once. Windows then runs a command that
+# ends at once in its place. Both settings are for the whole computer, so only GitHub's get them.
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 -Force | Out-Null
+    New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force |
+        New-ItemProperty -Name Debugger -Value "$env:SystemRoot\System32\cmd.exe /c rem" -Force | Out-Null
+}
 Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { "closed $($_.Name)" }
 Start-Sleep -Seconds 2
 # The Start menu opens behind those questions and ignores Esc. Windows starts it again, closed.
@@ -76,9 +78,11 @@ Save-Screen 'desktop'
 try {
     # A runner has Windows animations off, which is also how a person asks for less motion.
     [Drover.Native]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3) | Out-Null
+    # Not every computer has the same apps. Bots can open the ones with a shortcut in the Start menu.
+    $names = (Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *.lnk -Recurse).BaseName
+    $env:SAMPLE_APP = 'Notepad', 'Character Map', 'Paint', 'WordPad', 'Microsoft Edge' | Where-Object { $_ -in $names } | Select-Object -First 1
+    Write-Output "app to allow: $env:SAMPLE_APP"
     Start-Sample 'features'
-    # An app that is already starting may never be heard.
-    Start-Listening
     Start-App
     Enter 'Server address' "http://127.0.0.1:$Port"
     Press 'Connect' 'Button'
@@ -86,6 +90,8 @@ try {
     Enter 'Password' 'sample-password'
     Press 'Sign in' 'Button'
     Find 'Chats' 'Button' | Out-Null
+    # Announcements are heard only from a window that already exists.
+    Start-Listening
 
     Check 'zoom keys change the size and say it' {
         Open-Chat
@@ -303,16 +309,57 @@ try {
         Wait-Server 'screen .*"click".*"left"'
         Click $picture 'right'
         Wait-Server 'screen .*"click".*"right"'
+        $top = $picture.Current.BoundingRectangle.Y
         Turn-Wheel 1
         Wait-Server 'screen .*"scroll".*"up"'
-        Push-Keys 0x41
-        Wait-Server 'screen .*"type".*"a"'
+        Turn-Wheel -1
+        Wait-Server 'screen .*"scroll".*"down"'
+        [Drover.Native]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)
+        Turn-Wheel -1
+        [Drover.Native]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
+        Wait-Server 'screen .*"scroll".*"right"'
+        if ((Find '*screen, exclusive control').Current.BoundingRectangle.Y -ne $top) { throw 'The page scrolled with the sandbox.' }
+        # The first letter and quick ones were once sent twice.
+        foreach ($key in 0x41, 0x42, 0x43) { [Drover.Native]::keybd_event($key, 0, 0, [UIntPtr]::Zero); [Drover.Native]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+        Wait-Server 'screen .*"type".*"c"'
+        $typed = (Select-String -Path $serverLog -Pattern '"kind":"type","text":"(.*)"').Matches | ForEach-Object { $_.Groups[1].Value }
+        if (($typed -join '') -cne 'abc') { throw "Typing abc sent '$($typed -join "', '")'." }
         Push-Keys 0x11, 0x43
         Wait-Server 'screen .*"key".*"ctrl","c"'
         Push-Keys 0x25
         Wait-Server 'screen .*"key".*"left"'
+        Push-Keys 0x0D
+        Wait-Server 'screen .*"key".*"enter"'
+        [Windows.Forms.Clipboard]::SetText('pasted into the sandbox')
+        Push-Keys 0x11, 0x56
+        Wait-Server 'screen .*"type".*"pasted into the sandbox"'
         Push-Keys 0x11, 0x10, 0x7B
         Wait-Server 'screen control false'
+        # The page scrolls again once the picture gives the wheel back. The keyboard above it is gone.
+        Find '*screen, view only' | Out-Null
+        Start-Sleep -Seconds 1
+        $top = (Find '*screen, view only').Current.BoundingRectangle.Y
+        1..4 | ForEach-Object { Turn-Wheel -1 }
+        Wait-For 'the page to scroll' { (Find '*screen, view only').Current.BoundingRectangle.Y -lt $top } | Out-Null
+    }
+
+    Check 'a sandbox screen in a dialog takes the mouse wheel' {
+        Press 'Runs' 'Button'
+        Press 'Waiting for me' 'Button'
+        Press '*Sample Planner*computer.handover*' 'Button'
+        Press 'Take over screen' 'Button'
+        $picture = Find '*screen, exclusive control'
+        $before = @(Select-String -Path $serverLog -Pattern '"scroll"').Count
+        Start-Sleep -Seconds 1
+        Save-Screen 'sandbox-dialog'
+        # The dialog can cut off the lower part of the picture.
+        $area = $picture.Current.BoundingRectangle
+        Move-Mouse ($area.X + $area.Width / 2) ($area.Y + 20)
+        Turn-Wheel 1
+        Wait-For 'the wheel to reach the sandbox' { @(Select-String -Path $serverLog -Pattern '"scroll"').Count -gt $before } | Out-Null
+        Press 'Hand back as done' 'Button'
+        Wait-Server 'handed back true'
+        Press 'Close runs' 'Button'
     }
 
     Check 'a shared folder is read, an app needs permission and closing the window ends both' {
@@ -338,7 +385,7 @@ try {
         Press 'Share these folders' 'Button'
         Wait-Server 'result read_file .*words from this computer' 120
         Press 'Allow in this chat' 'Button'
-        Wait-Server 'result screen_open' 60
+        Wait-Server 'result screen_open .*"done":true' 60
         Save-Screen 'folder-and-app'
         $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
         Close-Window $handle

@@ -1,14 +1,21 @@
 import { useSyncExternalStore } from 'react'
-import { NativeEventEmitter } from 'react-native'
-import type { WheelTurn } from './wheel'
+import { NativeEventEmitter, findNodeHandle } from 'react-native'
+import type { WheelTurn, WheelView } from './wheel'
+import { windowsModule } from './windowsNative'
+
+const native = windowsModule<{ watchWheel(view: number): void }>('Drover')
 
 /**
  * React Native for Windows tells no view about the wheel, so the host does. A list that can scroll
- * takes the wheel before the host hears of it, so a view that wants it holds it first.
+ * takes the wheel before any view hears of it, so a view that wants it holds it first.
  */
-export function watchWheel(receive: (wheel: WheelTurn) => void) {
+export function watchWheel(view: WheelView, receive: (wheel: WheelTurn) => void) {
     const sub = new NativeEventEmitter().addListener('droverWheel', (wheel) => receive(wheel as WheelTurn))
-    return () => sub.remove()
+    native.watchWheel(findNodeHandle(view) ?? 0)
+    return () => {
+        sub.remove()
+        native.watchWheel(0)
+    }
 }
 
 let held = false

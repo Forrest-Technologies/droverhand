@@ -2,7 +2,7 @@ import React from 'react'
 import Base from 'react-native-windows/Libraries/Components/View/View'
 import StyleSheet from 'react-native-windows/Libraries/StyleSheet/StyleSheet'
 import { fillStyle, turnStyle } from '../src/windowsFill'
-import { inRegion } from './LiveRegion'
+import { ScreenPart, inRegion } from './LiveRegion'
 
 // React Native for Windows 0.85 draws a first child behind its parent's background when the child
 // arrives after the background. Here the background is a child too, so the order is always right.
@@ -12,10 +12,14 @@ import { inRegion } from './LiveRegion'
 export default function View(props) {
     const style = turnStyle(StyleSheet.flatten(props.style))
     const fill = fillStyle(style, props.children)
-    return inRegion(props, (
+    // Every screen, list and panel starts with a view that fills it. A view keeps its first answer,
+    // because changing it would lose the state of everything inside.
+    const [fills] = React.useState(style?.flex === 1)
+    const view = inRegion(props, (
         <Base {...props} style={fill ? { ...style, backgroundColor: undefined } : style}>
             {fill ? <Base key="fill" style={fill} pointerEvents="none" accessible={false} /> : null}
             {props.children}
         </Base>
     ))
+    return fills ? <ScreenPart>{view}</ScreenPart> : view
 }

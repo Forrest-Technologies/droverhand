@@ -5,7 +5,7 @@ import { cardLayout, editor, useTheme } from './theme'
 import { Button, s, T } from './ui'
 import { TextField } from './TextField'
 import type { Key } from './sandboxKeys'
-import { screenKeys } from './screenKeys'
+import { useScreenKeys } from './screenKeys'
 
 export type KeyboardRef = React.ComponentRef<typeof TextInput>
 
@@ -61,7 +61,11 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
             releasing.current = false
         },
     } : {}
-    const keys = screenKeys(key, leave)
+    function typed(value: string) {
+        if ((ctrl || alt) && [...value].length === 1) key({ key: value })
+        else text(value)
+    }
+    const keys = useScreenKeys({ send: key, text: typed, leave })
     const clipboard = (globalThis as { navigator?: { clipboard?: { readText?(): Promise<string> } } }).navigator?.clipboard
     async function paste() {
         report('')
@@ -91,9 +95,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
                         }}
                         onChangeText={value => {
                             field.current?.clear()
-                            if (!value) return
-                            if ((ctrl || alt) && [...value].length === 1) key({ key: value })
-                            else text(value)
+                            if (value) typed(value)
                         }} />
                 </View>
                 <Button title="Ctrl" active={ctrl} press={() => { control(!ctrl); field.current?.focus() }} />

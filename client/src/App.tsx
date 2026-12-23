@@ -117,6 +117,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         setPerson(account)
         setSpace(account.spaces[0])
         setError('')
+        setOffline(false)
     }
     useEffect(() => {
         call<string | null>('address')
@@ -143,8 +144,15 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     useEffect(() => {
         if (!waiting) return
         // Without a session, only a person can sign in again.
-        return whileHidden(AppState, () => call<Person | null>('resume', { address }), (previous) => {
-            if (previous) entered(previous)
+        return whileHidden(AppState, async () => {
+            const server = address || await call<string | null>('address')
+            return { server, previous: server ? await call<Person | null>('resume', { address: server }) : null }
+        }, ({ server, previous }) => {
+            if (server) setAddress(server)
+            if (previous) return entered(previous)
+            // The server answered, so the connection is no longer the problem.
+            setOffline(false)
+            setError('')
         })
     }, [waiting, address])
     useEffect(() => {

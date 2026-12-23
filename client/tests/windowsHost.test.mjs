@@ -7,7 +7,7 @@ import { fillStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 import { added, announcer, textOf } from '../src/windowsLive.ts'
 import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
-import { screenKeys } from '../src/screenKeys.windows.ts'
+import { heldKeys, keyOf, leaveKey } from '../src/windowsKeys.ts'
 import { wheelLinesOf } from '../src/screenAccess.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
@@ -96,7 +96,8 @@ test('each native module the entry point asks for exists in the Windows host', (
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
     const wanted = new Set(
         ['../index.windows.js', '../src/bridge.windows.ts', '../src/deviceSettings.windows.ts', '../src/toolReturn.windows.ts',
-            '../src/confirm.windows.ts', '../src/wheel.windows.ts', '../src/TextField.windows.tsx']
+            '../src/confirm.windows.ts', '../src/wheel.windows.ts', '../src/screenKeys.windows.ts',
+            '../src/TextField.windows.tsx']
             .flatMap((path) => [...read(path).matchAll(/windowsModule(?:<[\s\S]*?>)?\('(\w+)'\)/g)].map((match) => match[1])),
     )
     const project = read('../windows/app/DroverHand/DroverHand.vcxproj')
@@ -165,22 +166,20 @@ test('small turns of a touchpad add up to whole lines', () => {
     assert.equal(wheelLinesOf(rest, 39, true), 0)
 })
 
-test('the Windows sandbox keyboard sends keys that type nothing, and only its own chord leaves', () => {
-    const calls = []
-    const keys = screenKeys((key) => calls.push(key), () => calls.push('leave'))
-    const press = (code, held) => keys.onKeyDown({ nativeEvent: { code, key: '?', ...held } })
-    press('KeyC', { ctrlKey: true })
-    press('Tab', { shiftKey: true })
-    press('ArrowUp')
-    assert.deepEqual(calls.map(terminalKey), ['\x03', '\x1b[Z', '\x1b[A'])
-    assert.deepEqual(screenKey(calls[0]), { kind: 'key', keys: ['ctrl', 'c'] })
-    calls.length = 0
-    // Plain letters, AltGr characters and pasting stay with the field.
-    press('KeyC')
-    press('KeyQ', { ctrlKey: true, altKey: true })
-    press('KeyV', { ctrlKey: true })
-    assert.ok(!keys.keyDownEvents.some((key) => key.code === 'KeyV' && key.ctrlKey && !key.shiftKey))
-    assert.deepEqual(calls, [])
-    press('F12', { ctrlKey: true, shiftKey: true })
-    assert.deepEqual(calls, ['leave'])
+test('the Windows sandbox keyboard takes keys that type nothing, and only its own chord leaves', () => {
+    const [shift, ctrl, alt] = [0x100, 0x200, 0x400]
+    const letter = (name) => name.charCodeAt(0)
+    const pressed = [letter('C') + ctrl, 0x09 + shift, 0x26].map((key) => {
+        assert.ok(heldKeys.includes(key), key.toString(16))
+        return keyOf(key)
+    })
+    assert.deepEqual(pressed.map(terminalKey), ['\x03', '\x1b[Z', '\x1b[A'])
+    assert.deepEqual(screenKey(pressed[0]), { kind: 'key', keys: ['ctrl', 'c'] })
+    assert.deepEqual([0x25, 0x24, 0x2e, 0x0d, 0x7b].map((key) => keyOf(key).key), ['ArrowLeft', 'Home', 'Delete', 'Enter', 'F12'])
+    // Plain letters and AltGr characters are text. Ctrl+V pastes, and Ctrl+0 sets the zoom of the app.
+    for (const key of [letter('C'), letter('Q') + ctrl + alt, letter('V') + ctrl, letter('0') + ctrl]) {
+        assert.ok(!heldKeys.includes(key), key.toString(16))
+    }
+    assert.ok(heldKeys.includes(leaveKey))
+    assert.deepEqual(keyOf(leaveKey), { key: 'F12', ctrlKey: true, altKey: false, shiftKey: true })
 })

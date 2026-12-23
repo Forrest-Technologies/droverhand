@@ -8,9 +8,15 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 
 namespace drover {
+
+/** What HoldKeys adds to a virtual key. */
+constexpr int kShift = 0x100;
+constexpr int kControl = 0x200;
+constexpr int kAlt = 0x400;
 
 /** What the window tells the app. Handlers may be called on any thread. */
 struct HostEvents {
@@ -24,8 +30,9 @@ struct HostEvents {
     std::function<void()> state;
     /** Windows turned its animations on or off. */
     std::function<void()> motion;
-    /** The person turned the mouse wheel where no list took it. A positive turn is up or right. */
-    std::function<void(int turn, bool sideways)> wheel;
+    /** A held key, as HoldKeys takes them, and text typed or pasted while keys are held. */
+    std::function<void(int key)> key;
+    std::function<void(std::string text)> text;
     /** The person opened a notification. The chat is empty when several chats sent one. */
     std::function<void(std::string chat)> notice;
 };
@@ -38,14 +45,17 @@ public:
     /** Sends this launch's link or files to an app that is already open. */
     static bool HandOver();
     void Attach(HWND window);
-    /** Reports wheel turns over the interface that no list takes. They never arrive as window messages. */
-    void WatchWheel(const winrt::Microsoft::UI::Content::ContentIsland &island);
     HWND Window() const { return window_; }
     void Listen(const void *owner, HostEvents events);
     /** Ends the owner's calls, and waits for one that is running. */
     void Forget(const void *owner);
 
     int Zoom() const { return zoom_; }
+    /**
+     * Takes these keys and all typed text from the window that has the focus, before its field does.
+     * A key is a virtual key plus kShift, kControl and kAlt. No keys gives everything back.
+     */
+    void HoldKeys(std::set<int> keys);
     void SetLightTheme(bool light);
     /** active, inactive while minimized or locked, or background while the window is closed. */
     const char *State() const;
@@ -70,6 +80,7 @@ private:
     static LRESULT CALLBACK OnMessage(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK OnQueue(int code, WPARAM removed, LPARAM message);
     bool OnKey(WPARAM key, bool main);
+    bool OnHeldKey(const MSG &message);
     void Receive(const std::vector<std::wstring> &arguments);
     void Transfer(const std::vector<std::filesystem::path> &files);
     bool PasteFiles();
@@ -83,25 +94,31 @@ private:
     /** Adds or removes the entry that starts the app with Windows. */
     static bool StartWithWindows(bool start);
     void RemoveIcon();
+    /** Adds an icon that the taskbar refused, with the notification it was for. */
+    void RetryIcon();
     void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
 
     HWND window_ = nullptr;
-    int zoom_ = 0;
     UINT taskbarCreated_ = 0;
     bool notice_ = false;
     bool measuring_ = false;
     bool sharing_ = false;
     // JavaScript reads these on its own thread.
+    std::atomic<int> zoom_ = 0;
     std::atomic<bool> stays_ = false;
     std::atomic<bool> hidden_ = false;
     std::atomic<bool> locked_ = false;
     std::atomic<bool> minimized_ = false;
     bool maximize_ = false;
     bool quitting_ = false;
-    winrt::Microsoft::UI::Input::InputPointerSource pointers_{nullptr};
+    std::set<int> held_;
+    HWND heldIn_ = nullptr;
+    std::wstring typed_;
     std::string reported_ = "active";
     /** The chats that sent a notification since the person was last here. */
     std::set<std::string> noticed_;
+    /** The title and text of a notification that the taskbar did not take yet. */
+    std::optional<std::pair<std::wstring, std::wstring>> unsent_;
     std::mutex gate_;
     const void *owner_ = nullptr;
     HostEvents events_;
