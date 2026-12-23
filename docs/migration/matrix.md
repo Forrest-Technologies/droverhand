@@ -200,7 +200,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [iPhone and iPad app host](capabilities.md#hostios) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | None |
 | [Mac app host](capabilities.md#hostcatalyst) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850), [#1844](https://github.com/Forrest-Technologies/droverhand/issues/1844) | None |
 | [Windows app](capabilities.md#hostwindows) | Implemented | Missing | Partial | Offline tests | No | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | [desktop-direction](work-packages.md#desktop-direction) |
-| [Linux desktop app](capabilities.md#hostlinux) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
+| [Linux desktop app](capabilities.md#hostlinux) | Implemented | Missing | Partial | Offline tests | No | [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Keep a device session in protected storage](capabilities.md#hostsecure-storage) | Implemented | Implemented | Implemented | Sample in an app | Preview | [#1855](https://github.com/Forrest-Technologies/droverhand/issues/1855) | [apple-release](work-packages.md#apple-release) |
 | [Notice in the retired Android preview app](capabilities.md#hostretired-app-notice) | Implemented | Retired | Retired | None | No | None | None |
 
@@ -245,7 +245,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [iPhone app on TestFlight](capabilities.md#releaseios-testflight) | Implemented | Partial | Partial | Offline tests | Preview | [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434) | [apple-release](work-packages.md#apple-release) |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Implemented | Partial | Implemented | Offline tests | Preview | [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434) | [apple-release](work-packages.md#apple-release) |
 | [Windows installer](capabilities.md#releasewindows-installer) | Implemented | Missing | Partial | Offline tests | No | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | [desktop-direction](work-packages.md#desktop-direction) |
-| [Linux AppImage](capabilities.md#releaselinux-appimage) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
+| [Linux packages](capabilities.md#releaselinux-appimage) | Implemented | Missing | Partial | Offline tests | No | [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Desktop update checks](capabilities.md#releasedesktop-updates) | Implemented | Missing | Missing | None | No | None | [desktop-direction](work-packages.md#desktop-direction) |
 | [License reviews that block app distribution](capabilities.md#releaselicense-gates) | Not applicable | Partial | Partial | Offline tests | No | None | [license-reviews](work-packages.md#license-reviews) |
 

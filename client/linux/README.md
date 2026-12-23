@@ -1,0 +1,89 @@
+# DroverHand for Linux
+
+A native app for x64 and ARM64. It draws the shared screens in `client/src` with [Basalt](https://github.com/vincentvella/basalt), a React Native host on GTK 4, and includes desktop control. [ADR 0065](../../docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md) records why.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `native/` | The native modules in C++, and `launch.c`, the program a person starts |
+| `native/tests/` | Checks of the native code that need no window |
+| `../desktop/` | Desktop control: the Python helper that the Mac app also uses |
+| `package/` | The desktop entry |
+| `notices/` | The native components the app contains, and their terms |
+| `tools/` | Sources, notices and the checks that CI runs |
+| `sources.json` | The commit of every C++ source that is compiled into the app |
+| `../index.linux.js` | The entry point that binds the native modules to the shared client |
+
+## Build
+
+Use Ubuntu 24.04 with Node 26 and CPython 3.13.
+
+```sh
+sudo apt-get install $(grep -v '^#' client/linux/packages.txt)
+npm ci --prefix client/linux --ignore-scripts
+client/linux/build.sh 0.1.0
+client/linux/package.sh 0.1.0
+```
+
+The staged app is in `client/linux/dist/app` and the packages in `client/linux/dist/packages`. The first build compiles the JavaScript engine and React Native, which takes most of an hour. Set `DROVER_THIRD_PARTY` to a folder that keeps their sources and the engine, and `CMAKE_LAUNCHER=ccache` to keep the compiled objects.
+
+Without Linux you can still typecheck and bundle the shared source:
+
+```sh
+npm --prefix client/linux run check
+```
+
+## Install
+
+```sh
+sudo apt install ./DroverHand-Linux-x64.deb
+```
+
+The `.deb` is for Ubuntu 24.04. The `.tar.xz` holds the same files for other systems, which need the same versions of the libraries that the `.deb` depends on. Unpack it and start `droverhand/droverhand`.
+
+## Native modules
+
+Each module has the methods of the Windows module of the same name, so shared code does not branch on the platform.
+
+| Module | Job |
+| --- | --- |
+| `Drover` | Clipboard, sign-ins in the person's keyring, zoom keys, keys that a field claims, links, notifications, notices |
+| `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through libsoup |
+| `DroverFiles` | File and folder dialogs |
+| `DroverDesktop` | Starts and ends desktop control |
+
+`droverhand` hands a second start or a link to the open window over the session bus. It starts the app when there is none.
+
+## Desktop control
+
+Open **Computers** and choose **Pair this computer**. It works as in the [Windows app](../windows/README.md#desktop-control).
+
+- **The screen needs an X11 session.** Under Wayland the app says that the desktop does not let apps control other windows yet, and offers folders only. On the sign-in screen of Ubuntu, the gear button offers "Ubuntu on Xorg" where it is installed.
+- **Windows are read through AT-SPI**, the accessibility service. The package installs it.
+- **Esc pauses the screen** from any app while a bot uses it.
+- **Clicks and keys need a desktop that says whether it is locked.** Without that answer a bot can look and cannot act.
+
+`DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.
+
+## Checks
+
+[linux-app.yml](../../.github/workflows/linux-app.yml) runs on GitHub's x64 and ARM64 Linux computers for every change to the client. It typechecks, checks the native code with and without a keyring, builds, tests desktop control with a real X11 screen, builds the packages, installs the `.deb`, walks through the app in light and dark, and removes it again. The pictures of the walk-through are attached to the run.
+
+```sh
+client/linux/native/tests/run.sh
+client/linux/tools/session.sh /usr/bin/python3 client/linux/tools/journey.py client/linux/dist/app/droverhand pictures --screen
+```
+
+`tools/session.sh` gives a check a desktop session and a home folder of its own, so it cannot reach the windows or sign-ins of the person who starts it.
+
+## Releases
+
+A merge to `develop` updates the fixed [Linux preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/linux) with the packages of both processor families and their checksums. If either family fails, neither is published.
+
+## Known limits
+
+- No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
+- Notifications arrive only while the app is open.
+- The packages are not signed, and the app does not update itself.
+- Files cannot be dropped on the window or pasted into a message yet. Use the attach button.

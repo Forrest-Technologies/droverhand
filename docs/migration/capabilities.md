@@ -1341,12 +1341,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.linux
 
-**Linux desktop app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Linux desktop app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No replacement and no decision about one. The browser client is the current path.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Linux computers. Not yet tried on a person's own desktop or with a screen reader's speech. It has no calls, dictation or dropped files, and notifications arrive only while the app is open.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-linux-app](decisions.md#decide-linux-app)
+- Tests: [client/linux/tools/journey.py](../../client/linux/tools/journey.py), [client/linux/native/tests/NativeCheck.cpp](../../client/linux/native/tests/NativeCheck.cpp)
+- Current source: [client/linux/README.md](../../client/linux/README.md), [client/index.linux.js](../../client/index.linux.js), [client/linux/native/Modules.cpp](../../client/linux/native/Modules.cpp)
 - Old source: [src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs), [src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs), [src/Drover.Native/Platforms/Desktop/Screen/LinuxDesktop.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen/LinuxDesktop.cs)
+- Tracking issues: [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527)
 
 ### host.secure-storage
@@ -1630,12 +1633,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.linux-appimage
 
-**Linux AppImage.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Linux packages.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The old AppImage remains on the releases page and gets no fixes.
+- Gap: Replaced by a .deb and a plain archive, which are built and checked together. They are not signed. The old AppImage remains on the releases page and gets no fixes.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-linux-app](decisions.md#decide-linux-app)
 - Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Tests: [client/linux/tools/install-check.sh](../../client/linux/tools/install-check.sh)
+- Current source: [client/linux/package.sh](../../client/linux/package.sh), [.github/workflows/linux-app.yml](../../.github/workflows/linux-app.yml)
+- Tracking issues: [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.desktop-updates

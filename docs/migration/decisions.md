@@ -6,24 +6,6 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 ## Open
 
-### decide-linux-app
-
-**Does Linux get an app?** No document proposes a replacement for the AppImage.
-
-- Option: Retire it and say so in an ADR
-- Option: Plan a host with or after Windows
-- Affects: [Linux desktop app](capabilities.md#hostlinux), [Linux AppImage](capabilities.md#releaselinux-appimage)
-- Record: [docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md](../../docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md)
-
-### decide-desktop-connector
-
-**What offers a desktop screen and folders to a bot?** The Windows app does both under ADR 0063, and the Mac app under ADR 0064. The command-line connector offers folders, commands and the screen on every desktop. A Linux app has no answer yet.
-
-- Option: Give each desktop app the job, as on Windows and macOS
-- Option: Keep the command-line connector on Linux
-- Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
-- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md), [docs/adr/0064-the-mac-app-controls-the-computer-itself.md](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md)
-
 ### decide-push-channels
 
 **Which push channels do the new apps support?** Expo push is optional by ADR 0054. Wave 48 adds browser subscriptions. Wave 60 supports installed Android distributors by explicit choice. Migration of existing subscriptions remains open.
@@ -106,3 +88,17 @@ An open decision needs a maintainer. Record the answer in an ADR or on an issue,
 
 - Affects: [Windows app](capabilities.md#hostwindows), [Windows installer](capabilities.md#releasewindows-installer)
 - Record: [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md), [client/windows/README.md](../../client/windows/README.md)
+
+### decide-linux-app
+
+**Linux gets a native app** ADR 0065 adds an app for x64 and ARM64 on Basalt, a React Native host for GTK 4. It draws the shared screens and includes desktop control.
+
+- Affects: [Linux desktop app](capabilities.md#hostlinux), [Linux packages](capabilities.md#releaselinux-appimage)
+- Record: [docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md](../../docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md), [client/linux/README.md](../../client/linux/README.md)
+
+### decide-desktop-connector
+
+**Each desktop app offers the screen and folders** The Windows app does both under ADR 0063, the Mac app under ADR 0064 and the Linux app under ADR 0065. The command-line connector also offers folders, commands and the screen on every desktop.
+
+- Affects: [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen)
+- Record: [docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md](../../docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), [docs/adr/0042-the-screen-runs-through-a-pinned-driver.md](../../docs/adr/0042-the-screen-runs-through-a-pinned-driver.md), [docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md](../../docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md), [docs/adr/0064-the-mac-app-controls-the-computer-itself.md](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md), [docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md](../../docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md)

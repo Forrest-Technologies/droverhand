@@ -47,6 +47,13 @@ Approval and merge of this section by a maintainer other than the author records
 - Accept the Boost headers (BSL-1.0) compiled into the app. The app's notices include the license text.
 - Accept `caniuse-lite` 1.0.30001835 (CC-BY-4.0) and `unicode-match-property-value-ecmascript` 2.2.1 (MIT with generated Unicode data) in `client/windows/package-lock.json`. Both are the artifacts already reviewed for the main client, and both are used only to build. `client/audit/pins.json` pins the complete lockfile, so any change to it needs review.
 
+### Linux preview
+
+Approval and merge of this section by a maintainer other than the author records the following decisions for the DroverHand Linux app and its public GitHub preview release, for x64 and ARM64.
+
+- Accept the embedded LLVH ConvertUTF, regular-expression and MD5 terms in Hermes 260318099.0.5, and Apache-2.0 WITH LLVM-exception for LLVH and Dragonbox in that build. They are the terms accepted for the [Android Play internal](#android-play-internal) app. The app's notices include the texts.
+- Accept `caniuse-lite` 1.0.30001835 (CC-BY-4.0) and `unicode-match-property-value-ecmascript` 2.2.1 (MIT with generated Unicode data) in `client/linux/package-lock.json`. Both are the artifacts already reviewed for the main client, and both are used only to build. `client/audit/pins.json` pins the complete lockfile, so any change to it needs review.
+
 ## Development-only tools
 
 Tools that never enter a serving image or shipping client bundle (such as `ruff`, `mypy`, `pytest`, `certifi`, and `pathspec` in Python dev environments, or `typescript` and `metro` in `client/devDependencies`) are separated from runtime exports. `backend/checks/licenses.py` refuses dev-only MPL packages in runtime CycloneDX SBOMs.
@@ -106,6 +113,19 @@ The Windows app has its own lockfile under [ADR 0063](../adr/0063-windows-gets-a
 | CPython 3.13, `aiohttp` and its dependencies, `pillow` | PSF-2.0, Apache-2.0, MIT, BSD-3-Clause, MIT-CMU | Desktop control, at the versions in `backend/uv.lock` |
 | `metro` 0.84.6, `typescript` 5.9.3 and their packages | MIT, Apache-2.0, BSD, ISC, BlueOak-1.0.0, and for `caniuse-lite` CC-BY-4.0 | Development-only. `overrides` in `client/windows/package.json` holds `minimatch` and `fast-xml-parser` at patched versions, because the React Native command line tools ask for older ones. Remove them when those tools move on. `caniuse-lite` and `unicode-match-property-value-ecmascript` are the versions reviewed for the main client. See [Windows preview](#windows-preview). |
 | Inno Setup 6 | Inno Setup License | Builds the installer. Its setup program is part of the installer. See [Windows preview](#windows-preview). |
+
+## Linux app (`client/linux`)
+
+The Linux app has its own lockfile under [ADR 0065](../adr/0065-linux-gets-a-native-app-with-desktop-control.md). `client/linux/bundle.cjs` checks every package that enters the bundle against `licenses/allowed.json`. `client/linux/sources.json` pins the commit of every C++ source, and `client/linux/notices/components.json` lists the native components with their terms. `client/linux/tools/notices.py` writes the notices of everything the app ships and stops at terms that nobody accepted.
+
+| Dependency | License | Use |
+| --- | --- | --- |
+| `react` 19.3.0, `react-native` 0.88.2 | MIT | The versions of the other apps. The C++ core is compiled into the app with Folly (Apache-2.0), fast_float (MIT), JSON for Modern C++ (MIT), and headers of fmt (MIT), Boost (BSL-1.0), double-conversion and glog (BSD-3-Clause) |
+| `basalt-core`, `basalt-gtk` 0.2.17 | MIT | The Linux host of React Native. It contains Monocypher (BSD-2-Clause) |
+| Hermes 260318099.0.5 | MIT, with parts under other terms | JavaScript engine, compiled from source. See [Linux preview](#linux-preview). |
+| CPython 3.13.18 from `python-build-standalone` 20261215, `aiohttp` and its dependencies, `pillow` | As for the [Mac desktop helper](#mac-desktop-helper-clientdesktop), and zlib | Desktop control, at the versions in `backend/uv.lock` |
+| GTK 4, GLib, Pango, libsoup 3, libsecret and other system libraries | LGPL-2.1-or-later and others | Linked dynamically from the person's system. The packages do not contain them |
+| `metro` 0.87.4, `typescript` 5.9.3, `yarn` 1.22.22 and their packages | MIT, Apache-2.0, BSD, ISC, BlueOak-1.0.0, 0BSD, and for `caniuse-lite` CC-BY-4.0 | Development-only. Basalt's setup script wants `yarn` and would otherwise fetch it. See [Linux preview](#linux-preview). |
 
 ## Android companion (`companion/android`)
 
