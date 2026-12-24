@@ -322,8 +322,10 @@ class WorkflowTest(unittest.TestCase):
     def test_a_change_to_the_backend_that_a_desktop_app_ships_builds_it_again(self):
         shipped = {f"backend/drover/{name}/**" for name in package.FOLDERS}
         shipped |= {f"backend/drover/{name}" for name in package.FILES} | {"backend/uv.lock"}
-        windows = self.workflows["windows-app.yml"]["true"]
-        for trigger in (self.preview["true"]["push"], windows["push"], windows["pull_request"]):
+        on = [self.preview["true"]["push"]]
+        for name in ("windows-app.yml", "linux-app.yml"):
+            on += [self.workflows[name]["true"][event] for event in ("push", "pull_request")]
+        for trigger in on:
             self.assertEqual({path for path in trigger["paths"] if path.startswith("backend/")}, shipped)
 
     def test_pull_request_jobs_hold_no_secret_and_no_environment(self):

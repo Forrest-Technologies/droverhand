@@ -33,6 +33,7 @@ def copy_repo_slice(target: Path) -> None:
         "client/package-lock.json",
         "client/browser/scratch/package-lock.json",
         "client/windows/package-lock.json",
+        "client/linux/package-lock.json",
     ):
         source = REPO / relative
         dest = target / relative

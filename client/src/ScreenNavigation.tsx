@@ -10,7 +10,7 @@ type Navigation = {
     choose: (panel?: Setting) => void
     dismiss: React.RefObject<(() => void) | null>
 }
-const NavigationContext = createContext<Navigation | null>(null)
+export const NavigationContext = createContext<Navigation | null>(null)
 
 export function ScreenNavigation({ navigation, settings, children }: {
     navigation: Navigation
@@ -60,4 +60,13 @@ export function Inspector({ children, ...props }: React.ComponentProps<typeof Mo
             </View>
         </Modal>
     )
+}
+
+/**
+ * A layout effect that goes among the children of a dialog. On Linux those are drawn after the
+ * component that opens the dialog, so an effect of that component does not find them yet.
+ */
+export function WhenDrawn({ run, after }: { run: () => void; after: React.DependencyList }) {
+    React.useLayoutEffect(run, after)
+    return null
 }

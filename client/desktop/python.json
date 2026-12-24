@@ -7,6 +7,18 @@
       "size": 22986874,
       "sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8",
       "wheels": "macosx_14_0_arm64"
+    },
+    "linux-x64": {
+      "target": "x86_64-unknown-linux-gnu",
+      "size": 31647691,
+      "sha256": "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7",
+      "wheels": "manylinux_2_28_x86_64"
+    },
+    "linux-arm64": {
+      "target": "aarch64-unknown-linux-gnu",
+      "size": 27388148,
+      "sha256": "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d",
+      "wheels": "manylinux_2_28_aarch64"
     }
   }
 }

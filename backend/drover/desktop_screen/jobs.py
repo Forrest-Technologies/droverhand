@@ -80,6 +80,7 @@ from drover.desktop_screen.constants import (
 )
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
+    TextLeftError,
     _ClosedError,
     _ScreenStopped,
 )
@@ -1066,6 +1067,9 @@ class ScreenJobs:
                 unanswered = await self._unanswered(asking, bot, caller, checked.app)
                 if unanswered is not None:
                     return answer(unanswered.sentence, unanswered.code)
+                # The answer can take a minute, and the computer can lock in that time.
+                if await self._screen.locked():
+                    return answer(msg.locked_sentence(caller.computer), REFUSAL_NEEDS_PERSON)
             if self._closing:
                 raise _ClosedError()
             self._stop_if_interrupted()
@@ -1340,7 +1344,11 @@ class ScreenJobs:
         self, window: str, element: str | None, chunk: str
     ) -> Callable[[bool], Awaitable[ScreenAct]]:
         async def run(foreground: bool) -> ScreenAct:
-            came = await self._screen.type_text(window, element, chunk, foreground)
+            try:
+                came = await self._screen.type_text(window, element, chunk, foreground)
+            except TextLeftError as error:
+                self._remember(window, error.text)
+                raise
             if came is ScreenAct.DONE:
                 self._remember(window, chunk)
             return came
@@ -1618,7 +1626,7 @@ class ScreenJobs:
             self._logger.warning(
                 "The lock could not be read between steps (%s).", type(error).__name__
             )
-            return False
+            return True
 
     async def _watch(
         self,
@@ -1890,23 +1898,34 @@ class ScreenJobs:
         with self._lock:
             self._acting = acting
         finished = False
+
+        async def may_not() -> LocalJobOutcome | None:
+            if self._closing:
+                raise _ClosedError()
+            if await self._taken_back(window, stop):
+                return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+            if lands_where_may_not is not None:
+                field = await self._await_stop(lands_where_may_not, stop)
+                if field is not None:
+                    return _not_done(field, REFUSAL_NEEDS_PERSON)
+            if self._closing:
+                raise _ClosedError()
+            return None
+
         try:
             foreground = False
             for step in steps:
-                if self._closing:
-                    raise _ClosedError()
-                if await self._taken_back(window, stop):
-                    return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-                if lands_where_may_not is not None:
-                    field = await self._await_stop(lands_where_may_not, stop)
-                    if field is not None:
-                        return _not_done(field, REFUSAL_NEEDS_PERSON)
-                if self._closing:
-                    raise _ClosedError()
+                refused = await may_not()
+                if refused is not None:
+                    return refused
                 came = await self._await_stop(partial(step, foreground), stop)
                 if came is ScreenAct.NOT_IN_BACKGROUND and not foreground:
                     if not self.take_over:
                         return _not_done(msg.background_sentence(self._app_of(window)))
+                    # The window can have changed during the first attempt.
+                    refused = await may_not()
+                    if refused is not None:
+                        return refused
                     came = await self._await_stop(partial(step, True), stop)
                     foreground = came is ScreenAct.DONE
                     if foreground:

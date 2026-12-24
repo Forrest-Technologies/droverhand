@@ -13,11 +13,11 @@ export const notificationActions = {
     disableNotifications: 'Turn off notifications',
 }
 export type NotificationAction = keyof typeof notificationActions
-type Host = 'device' | 'windows' | 'web' | 'ios' | 'mac' | 'android'
+type Host = 'device' | 'windows' | 'linux' | 'web' | 'ios' | 'mac' | 'android'
 
 export function notificationHost(os: string, catalyst: boolean): Host {
     if (os === 'ios') return catalyst ? 'mac' : 'ios'
-    if (os === 'web' || os === 'android' || os === 'windows') return os
+    if (os === 'web' || os === 'android' || os === 'windows' || os === 'linux') return os
     return 'device'
 }
 
@@ -27,6 +27,7 @@ const permissionHelp = {
     mac: 'In System Settings, open Notifications and allow alerts for DroverHand. Return here to finish turning on alerts for this account.',
     android: 'In Settings, open Apps, choose DroverHand and turn on notifications. Then check again.',
     windows: 'In Windows Settings, open Notifications and allow DroverHand. Then check again.',
+    linux: 'In your system settings, open Notifications and allow DroverHand. Then check again.',
     device: 'Allow notifications for DroverHand in your device settings, then check again.',
 }
 
@@ -74,6 +75,11 @@ export function notificationPreference(
     if (host === 'windows') {
         const wanted = action === 'notifications' ? on : action === 'enableNotifications'
         return on === wanted ? windowsPreference(on) : failed()
+    }
+    if (host === 'linux') return {
+        title: 'On while DroverHand is open',
+        detail: 'Your desktop tells you when a bot finishes or needs your approval and another window is in front. To turn this off, open Notifications in your system settings.',
+        privacy: 'A notification names the bot. It never shows what the bot wrote.',
     }
     if (action === 'disableNotifications') {
         if (on || state.problem) return failed()

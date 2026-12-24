@@ -9,7 +9,7 @@ import { useTheme } from './theme'
 import { T } from './ui'
 
 type Place = React.RefObject<MatchPlace | undefined>
-const Found = createContext<(Marks & { place: Place }) | undefined>(undefined)
+export const Found = createContext<(Marks & { place: Place }) | undefined>(undefined)
 
 /** Holds one message's marks for the parts drawn inside it. */
 export function FoundIn({ marks, place, children }: { marks?: Marks; place: Place; children: React.ReactNode }) {

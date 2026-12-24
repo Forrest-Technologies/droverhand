@@ -8,9 +8,11 @@ screen of the signed-in session through the pinned driver.
 
 import argparse
 import asyncio
+import contextlib
 import ctypes
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -18,7 +20,7 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import helper
 from aiohttp import web
@@ -29,6 +31,7 @@ from drover.desktop_screen.checks import (
     ScreenCheck,
     ScreenCheckKind,
     ScreenFinding,
+    ScreenFix,
     ScreenReadiness,
     ScreenState,
 )
@@ -89,7 +92,8 @@ class Server:
         self.refresh = ""
         self.issued: list[str] = []
         self.valid: set[str] = set()
-        self.jobs = {
+        # What a bot asks for: a file, a command or the kind and the request of a job.
+        self.jobs: dict[str, str | tuple[str, dict]] = {
             "shared": "sample.txt",
             "outside": "../outside.txt",
             "left": LEFT_RUNNING,
@@ -133,16 +137,18 @@ class Server:
             self.states.append(await request.json())
         elif request.path.endswith("/claim") and self.jobs:
             key = next(iter(self.jobs))
-            name = self.jobs.pop(key)
-            command = key in ("left", "still")
+            job = self.jobs.pop(key)
+            if key in ("left", "still"):
+                job = "run", {"command": job, "timeoutSeconds": 0}
+            elif isinstance(job, str):
+                job = "read_file", {"path": job}
+            kind, wanted = job
             return web.json_response(
                 {
                     "id": key,
                     "claimId": secrets.token_hex(8),
-                    "kind": "run" if command else "read_file",
-                    "request": {"command": name, "timeoutSeconds": 0}
-                    if command
-                    else {"path": name},
+                    "kind": kind,
+                    "request": wanted,
                     "unattended": False,
                     "shared": False,
                 }
@@ -156,6 +162,21 @@ class Server:
             await asyncio.sleep(0.05)
         return web.Response(status=204)
 
+    async def ask(self, kind: str, **request: object) -> dict:
+        """Does one job on the screen for a bot."""
+        key = secrets.token_hex(4)
+        self.jobs[key] = kind, {
+            "run": "1" * 32,
+            "conversation": "2" * 32,
+            "bot": "Sample bot",
+            **request,
+        }
+        async with asyncio.timeout(60):
+            while key not in self.results:
+                await asyncio.sleep(0.02)
+        answer = self.results.pop(key)
+        assert not answer["isError"], (kind, answer["result"])
+        return answer["result"]
 
     def renew(self, *used: str) -> dict:
         self.token, self.refresh = secrets.token_urlsafe(), secrets.token_urlsafe()
@@ -180,7 +201,12 @@ class Program:
             *self.command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            env={**os.environ, "LOCALAPPDATA": str(self.home), "HOME": str(self.home)},
+            env={
+                **os.environ,
+                "LOCALAPPDATA": str(self.home),
+                "HOME": str(self.home),
+                "XDG_CONFIG_HOME": str(self.home / ".config"),
+            },
             # The app starts it in this way, and ends the whole group of a helper that hangs.
             **({} if WINDOWS else {"process_group": 0}),
         )
@@ -288,6 +314,8 @@ async def check_program(command: list[str], home: Path, driver: bool) -> None:
             assert not state["folders"] and state["person"]
             if driver:
                 await check_screen(app, server)
+                if sys.platform == "linux" and helper.APP_PAIRING not in command:
+                    await check_control(app, server)
             await app.end()
             for secret in (*server.issued, server.code):
                 assert secret not in app.text
@@ -358,6 +386,11 @@ async def check_screen(app: Program, server: Server) -> None:
     state = await app.phase("starting")
     # The first use downloads the pinned driver.
     state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
+    if state["notice"] == helper.ACCESSIBILITY_OFF:
+        # Many Linux desktops start with it off. The second start turns it on.
+        app.send("start", folders=[], screen=True, control=False)
+        await app.phase("starting")
+        state = await app.until(lambda state: state["phase"] in ("sharing", "ready"), 120)
     assert state["phase"] == "sharing", state["notice"]
     assert not state["screen"]["control"]
     async with asyncio.timeout(10):
@@ -371,6 +404,127 @@ async def check_screen(app: Program, server: Server) -> None:
     app.send("stop")
     assert (await app.phase("ready", 30))["screen"] is None
     print("screen offer, pause, resume and stop passed")
+
+
+async def dialog(kind: str, title: str, *more: str) -> asyncio.subprocess.Process:
+    """A window of another program. It prints what its field holds when someone presses OK."""
+    return await asyncio.create_subprocess_exec(
+        "zenity", f"--{kind}", f"--title={title}", *more, stdout=asyncio.subprocess.PIPE
+    )
+
+
+async def end_all(*programs: asyncio.subprocess.Process) -> None:
+    for program in programs:
+        if program.returncode is None:
+            program.kill()
+        await program.wait()
+
+
+async def find_field(server: Server, title: str) -> tuple[str, str]:
+    """The window with this title and the number of its field, once a bot can see both."""
+    window = tree = None
+    try:
+        async with asyncio.timeout(30):
+            while window is None:
+                listed = (await server.ask("screen_windows"))["windows"]
+                window = next((item["id"] for item in listed if item["title"] == title), None)
+            while True:
+                # A window that has just opened can have no tree yet.
+                with contextlib.suppress(AssertionError):
+                    tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+                field = re.search(r"\[(\d+)\] (?:text|entry)\b", tree or "", re.I)
+                if field is not None:
+                    return window, field[1]
+    except TimeoutError:
+        print(f"The window {title!r}:", tree)
+        raise
+
+
+def go_to(title: str) -> None:
+    words = ["search", "--sync", "--name", f"^{title}$", "windowactivate", "--sync"]
+    subprocess.run(["xdotool", *words], check=True, timeout=20)
+
+
+async def check_control(app: Program, server: Server) -> None:
+    """A bot uses another program: one action at a time, and with several in a row (the fast lane)."""
+    app.send("start", folders=[], screen=True, control=True)
+    state = await app.phase("sharing", 60)
+    assert state["screen"]["control"] and state["screen"]["escStops"]
+    sample = await dialog("entry", "Sample", "--text=Name")
+    # The person works in this one. A bot stops when they go to the window that it uses.
+    person = await dialog("info", "Person")
+    try:
+        window, field = await find_field(server, "Sample")
+        go_to("Person")
+        picture = await server.ask("screen_look", window=window)
+        assert picture["width"] > 0 and picture["height"] > 0
+
+        # The person allows the program once, when the bot first acts in it. A number like this can
+        # be the dots of a password, so typing on after it proves that the field shows its text.
+        typed = asyncio.create_task(
+            server.ask("screen_type", window=window, element=field, text="1000")
+        )
+        state = await app.until(lambda state: bool(state["screen"]["asking"]), 30)
+        assert not typed.done() and "zenity" in state["screen"]["asking"]["app"].lower(), state
+        app.send("answer", id=state["screen"]["asking"]["id"], choice="session")
+        assert (await typed)["done"], await typed
+
+        # The first Esc pauses the bot, and does not reach the program.
+        await app.until(lambda state: state["screen"]["inUse"])
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        await app.until(lambda state: state["screen"]["paused"])
+        assert sample.returncode is None and person.returncode is None
+        go_to("Person")
+        app.send("resume")
+        await app.until(lambda state: not state["screen"]["paused"])
+
+        # A stop ends the bot's turn, so it has to look for its window again.
+        window, field = await find_field(server, "Sample")
+        go_to("Person")
+        steps = [
+            # Longer than what is typed at once. GTK 4 leaves the caret in front of typed text.
+            {"do": "type", "element": field, "text": " words about Ada Lovelace and the first program"},
+            {"do": "type", "text": ", for a machine that was never built"},
+            {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
+        ]
+        queued = await server.ask("screen_queue", window=window, steps=steps)
+        assert queued["ran"] == 3 and queued["stop"] == "done", queued
+        printed = await asyncio.wait_for(sample.stdout.read(), 10)
+        assert printed.decode().strip() == "1000" + steps[0]["text"] + steps[1]["text"], printed
+        await check_password_field(server)
+    finally:
+        await end_all(sample, person)
+    app.send("stop")
+    await app.phase("ready", 30)
+    print("looking, typing, clicking, several actions in a row and Esc passed")
+
+
+async def check_password_field(server: Server) -> None:
+    """A bot neither reads nor fills a field that shows dots. Only the person does."""
+    held = "typed-by-the-person"
+    locked = await dialog("password", "Locked")
+
+    async def refused(window: str, field: str) -> None:
+        go_to("Person")
+        answer = await server.ask("screen_type", window=window, element=field, text="by a bot")
+        assert not answer["done"] and "password field" in answer["note"], answer
+
+    try:
+        window, field = await find_field(server, "Locked")
+        await refused(window, field)
+        go_to("Locked")
+        subprocess.run(["xdotool", "type", held], check=True)
+        go_to("Person")
+        tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+        assert held not in tree and "(left out: " in tree, tree
+        await refused(window, field)
+        go_to("Locked")
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        printed = await asyncio.wait_for(locked.stdout.read(), 10)
+        assert printed.decode().strip() == held, printed
+    finally:
+        await end_all(locked)
+    print("a password field stays the person's")
 
 
 class FakeHost:
@@ -499,6 +653,44 @@ async def check_old_system(home: Path) -> None:
     assert "macOS 14.4" in await desktop._unavailable(host)  # type: ignore[arg-type]
 
 
+async def check_accessibility(home: Path) -> None:
+    """The first start only says that the service is off. The next one turns it on."""
+    desktop = helper.Desktop(home, lambda _text: None, "1.0.0")
+    person = ConnectorCredential("http://127.0.0.1:1", "secret", "1", "Name", "A", "S")
+    desktop.tokens.load = AsyncMock(return_value=person)  # type: ignore[method-assign]
+    await desktop.load()
+    fixes: list[ScreenFix] = []
+
+    async def start(finding: ScreenFinding = ScreenFinding.ACCESSIBILITY_NOT_RUNNING) -> str:
+        host = FakeHost()
+        host.checks = (ScreenCheck(ScreenCheckKind.LINUX_ACCESSIBILITY, finding),)
+        host.fix = AsyncMock(side_effect=fixes.append)
+        host.open = host.set_allowed = host.close = AsyncMock()
+        host.add_changed, host.dispose, host.jobs = Mock(), Mock(), None
+        with patch.object(helper, "create_host", return_value=host):
+            desktop.do({"do": "start", "screen": True})
+            assert desktop.task
+            await desktop.task
+        return desktop.notice
+
+    assert await start() == helper.ACCESSIBILITY_OFF and not fixes
+    assert await start() == helper.ACCESSIBILITY_STAYS_OFF
+    assert fixes == [ScreenFix.TURN_ON_ACCESSIBILITY]
+    # Each time needs its own notice, and the person must have read it last.
+    assert await start() == helper.ACCESSIBILITY_OFF
+    desktop.do({"do": "start"})
+    assert await start() == helper.ACCESSIBILITY_OFF
+    desktop._remove = AsyncMock()  # type: ignore[method-assign]
+    desktop.do({"do": "unpair"})
+    assert desktop.task
+    await desktop.task
+    assert await start() == helper.ACCESSIBILITY_OFF and len(fixes) == 1
+    missing = await start(ScreenFinding.ACCESSIBILITY_NOT_INSTALLED)
+    assert "at-spi2-core" in missing
+    for notice in (helper.ACCESSIBILITY_OFF, helper.ACCESSIBILITY_STAYS_OFF, missing):
+        assert len(notice) <= 240
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -519,6 +711,7 @@ async def main() -> None:
         check_retry,
         check_app_pairing,
         check_old_system,
+        check_accessibility,
     ):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))

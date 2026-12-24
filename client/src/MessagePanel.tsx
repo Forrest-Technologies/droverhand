@@ -1,4 +1,4 @@
-import { Inspector } from './ScreenNavigation'
+import { Inspector, WhenDrawn } from './ScreenNavigation'
 import { TimestampLabel } from './TimestampLabel'
 import { focusControl, FocusTarget, Pending } from './Feedback'
 import React, { useState } from 'react'
@@ -42,9 +42,9 @@ export default function MessagePanel({
     const [error, setError] = useState(''),
         [busy, setBusy] = useState(false)
     const back = React.useRef<React.ComponentRef<typeof View>>(null)
-    React.useLayoutEffect(() => {
+    function focusBack() {
         if (!inspect && !mode) focusControl(back.current)
-    }, [mode, inspect])
+    }
     const available = actions(m, messages, run)
     const title = m.pending ? 'Remove from queue' : m.role === 'user' ? 'Delete message' : 'Delete reply'
     const updating = mode === 'rewrite'
@@ -307,7 +307,10 @@ export default function MessagePanel({
     )
     return (
         <Inspector visible onRequestClose={leave} supportedOrientations={['portrait', 'landscape']}>
-            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>{panel}</SafeAreaView>
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                {panel}
+                <WhenDrawn run={focusBack} after={[mode, inspect]} />
+            </SafeAreaView>
         </Inspector>
     )
 }

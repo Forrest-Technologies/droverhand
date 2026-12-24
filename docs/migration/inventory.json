@@ -78,8 +78,8 @@
     },
     "linux": {
       "title": "Linux desktop",
-      "host": "No host",
-      "release": "Nothing published. The old AppImage remains.",
+      "host": "Basalt host on GTK 4",
+      "release": "Each merge to develop updates a preview with packages for x64 and ARM64. Nothing is published before the first merge. The old AppImage remains.",
       "released": "none"
     },
     "companion": {
@@ -633,30 +633,24 @@
       ]
     },
     "decide-linux-app": {
-      "status": "open",
-      "title": "Does Linux get an app?",
-      "detail": "No document proposes a replacement for the AppImage.",
+      "status": "settled",
+      "title": "Linux gets a native app",
+      "detail": "ADR 0065 adds an app for x64 and ARM64 on Basalt, a React Native host for GTK 4. It draws the shared screens and includes desktop control.",
       "sources": [
-        "docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md"
-      ],
-      "options": [
-        "Retire it and say so in an ADR",
-        "Plan a host with or after Windows"
+        "docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md",
+        "client/linux/README.md"
       ]
     },
     "decide-desktop-connector": {
-      "status": "open",
-      "title": "What offers a desktop screen and folders to a bot?",
-      "detail": "The Windows app does both under ADR 0063, and the Mac app under ADR 0064. The command-line connector offers folders, commands and the screen on every desktop. A Linux app has no answer yet.",
+      "status": "settled",
+      "title": "Each desktop app offers the screen and folders",
+      "detail": "The Windows app does both under ADR 0063, the Mac app under ADR 0064 and the Linux app under ADR 0065. The command-line connector also offers folders, commands and the screen on every desktop.",
       "sources": [
         "docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md",
         "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md",
         "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md",
-        "docs/adr/0064-the-mac-app-controls-the-computer-itself.md"
-      ],
-      "options": [
-        "Give each desktop app the job, as on Windows and macOS",
-        "Keep the command-line connector on Linux"
+        "docs/adr/0064-the-mac-app-controls-the-computer-itself.md",
+        "docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md"
       ]
     },
     "decide-push-channels": {
@@ -1064,6 +1058,7 @@
       "title": "Windows, Linux and old desktop downloads",
       "outcome": "Maintainers record what desktop people get, and the releases page says so.",
       "touches": [
+        "client/linux",
         "client/windows",
         "docs/adr",
         "docs/desktop-updates.md"
@@ -5332,10 +5327,12 @@
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
         "client/src/Modal.tsx",
+        "client/src/Modal.linux.tsx",
         "client/src/Modal.windows.tsx",
         "client/src/Pressable.tsx",
         "client/src/Pressable.windows.tsx",
         "client/src/TextField.tsx",
+        "client/src/TextField.linux.tsx",
         "client/src/TextField.windows.tsx",
         "client/src/SectionPane.tsx",
         "client/src/ui.tsx"
@@ -6101,10 +6098,10 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs",
         "src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs",
@@ -6118,13 +6115,26 @@
         {
           "number": 1527,
           "role": "related"
+        },
+        {
+          "number": 2013,
+          "role": "tracks"
         }
       ],
-      "gap": "No replacement and no decision about one. The browser client is the current path.",
+      "gap": "Builds and runs on GitHub's x64 and ARM64 Linux computers. Not yet tried on a person's own desktop or with a screen reader's speech. It has no calls, dictation or dropped files, and notifications arrive only while the app is open.",
       "package": "desktop-direction",
       "decision": "decide-linux-app",
       "platforms": [
         "linux"
+      ],
+      "sources": [
+        "client/linux/README.md",
+        "client/index.linux.js",
+        "client/linux/native/Modules.cpp"
+      ],
+      "tests": [
+        "client/linux/tools/journey.py",
+        "client/linux/native/tests/NativeCheck.cpp"
       ]
     },
     {
@@ -6975,14 +6985,14 @@
     },
     {
       "id": "release.linux-appimage",
-      "title": "Linux AppImage",
+      "title": "Linux packages",
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "evidence": [
         "releases"
       ],
@@ -6994,13 +7004,24 @@
         {
           "number": 611,
           "role": "related"
+        },
+        {
+          "number": 2013,
+          "role": "tracks"
         }
       ],
-      "gap": "The old AppImage remains on the releases page and gets no fixes.",
+      "gap": "Replaced by a .deb and a plain archive, which are built and checked together. They are not signed. The old AppImage remains on the releases page and gets no fixes.",
       "package": "desktop-direction",
       "decision": "decide-linux-app",
       "platforms": [
         "linux"
+      ],
+      "sources": [
+        "client/linux/package.sh",
+        ".github/workflows/linux-app.yml"
+      ],
+      "tests": [
+        "client/linux/tools/install-check.sh"
       ]
     },
     {

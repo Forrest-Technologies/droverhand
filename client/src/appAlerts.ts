@@ -15,6 +15,12 @@ export type AlertHost = {
     /** Reports the chat of a notification that the person opened. */
     listen(open: (chat: string) => void): () => void
 }
+
+/** For an app that tells its person things while it is open, and leaves the choice to the desktop. */
+export function alertsWhileOpen(show: AlertHost['show']): AlertHost {
+    return { show, on: () => true, turn: async () => {}, listen: () => () => {} }
+}
+
 type Chat = Pick<Thread, 'id' | 'botId' | 'activeRunId' | 'attention'>
 /** `run` is set when only that run can say whether it was stopped. */
 export type Alert = { bot: string; chat: string; kind: keyof typeof words; run?: string }

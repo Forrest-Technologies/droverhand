@@ -8,6 +8,7 @@
     { "ref": "libffi", "name": "libffi", "version": "as built into the pinned CPython", "terms": ["MIT"], "texts": ["libffi.txt"] },
     { "ref": "liblzma", "name": "liblzma", "version": "5.8.5", "terms": ["0BSD"], "texts": ["liblzma.txt"] },
     { "ref": "libuuid", "name": "libuuid", "version": "as built into the pinned CPython", "terms": ["BSD-3-Clause"], "texts": ["libuuid.txt"] },
-    { "ref": "mpdecimal", "name": "mpdecimal", "version": "4.0.0", "terms": ["BSD-2-Clause"], "texts": ["mpdecimal.txt"] }
+    { "ref": "mpdecimal", "name": "mpdecimal", "version": "4.0.0", "terms": ["BSD-2-Clause"], "texts": ["mpdecimal.txt"] },
+    { "ref": "zlib", "name": "zlib", "version": "1.4", "terms": ["Zlib"], "texts": ["zlib.txt"], "systems": ["linux"] }
   ]
 }

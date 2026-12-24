@@ -19,6 +19,7 @@ on:
       - backend/uv.lock
       - client/**
       - '!client/android/**'
+      - '!client/linux/**'
       - '!client/windows/**'
       - licenses/**
   workflow_dispatch:

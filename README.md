@@ -150,6 +150,10 @@ and expires after 30 days. The companion installs beside DroverHand, not over it
 
 The Windows app runs on x64 and ARM64. It has the same screens as the other apps and lets bots use folders or the screen of your computer when you share them. Every merge to `develop` that changes the client updates both installers in the [Windows preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows), each with a SHA-256 file. They are not signed, so Windows SmartScreen warns before the first start. See the [Windows guide](client/windows/README.md).
 
+#### Linux
+
+The Linux app runs on x64 and ARM64. It has the same screens as the other apps, without calls and dictation, and lets bots use folders or the screen of your computer when you share them. Sharing the screen needs an X11 session. Every merge to `develop` that changes the client updates the packages in the [Linux preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/linux), each with a SHA-256 file. The `.deb` is for Ubuntu 24.04. See the [Linux guide](client/linux/README.md).
+
 The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file from the [companion release](https://github.com/Forrest-Technologies/droverhand/releases/tag/companion). Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.
 
 On Android, expand a notification to read recent replies from a conversation. Updates to the same conversation

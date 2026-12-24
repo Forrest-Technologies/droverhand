@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { notificationPreference, notificationFailure, notificationHost } from '../src/notificationPreference.ts'
+import { alertState, alertsWhileOpen, sendAlert } from '../src/appAlerts.ts'
 
 const off = { status: 'off', available: true, permission: 'undetermined', problem: null }
 const on = { ...off, status: 'on', permission: 'granted' }
@@ -222,6 +223,19 @@ test('unconfirmed native changes require a read before another write', () => {
         assert.equal(view.action, 'notifications')
         assert.doesNotMatch(JSON.stringify(view), /Sample private/)
     }
+})
+
+test('Linux leaves the choice to the desktop, and never offers a button that does nothing', async () => {
+    assert.equal(notificationHost('linux', false), 'linux')
+    const shown = []
+    const host = alertsWhileOpen((...notice) => shown.push(notice))
+    const view = notificationPreference(await alertState(host, 'notifications'), undefined, 'linux')
+    assert.match(view.title, /while DroverHand is open/)
+    assert.equal(view.action, undefined)
+    host.listen(() => {})()
+    const chat = { bot: 'b1', chat: 'c1', kind: 'waiting' }
+    await sendAlert(async () => ({ notifies: true }), host, [chat], [{ id: 'b1', name: 'Sample' }])
+    assert.equal(shown.length, 1)
 })
 
 test('Windows says that alerts keep the app running, and recovers when the choice is not saved', () => {

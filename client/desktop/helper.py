@@ -69,6 +69,18 @@ PERMISSIONS = {
         ScreenFix.SCREEN_RECORDING_SETTINGS,
     ),
 }
+ACCESSIBILITY_OFF = (
+    "A bot reads windows through your desktop's accessibility service, which is off. "
+    "Start sharing again to turn it on."
+)
+ACCESSIBILITY_STAYS_OFF = (
+    "Your desktop's accessibility service could not be turned on. "
+    "Sign out of your desktop and in again, then start sharing."
+)
+ACCESSIBILITY_NOT_INSTALLED = (
+    "The accessibility service (AT-SPI) is not installed. "
+    "Install at-spi2-core with your system's packages, then sign in again."
+)
 ANSWERS = {
     "deny": ScreenAppAnswer.DONT_ALLOW,
     "once": ScreenAppAnswer.ALLOW_ONCE,
@@ -386,7 +398,9 @@ class Desktop:
             self.notice = f"Share at most {MAX_FOLDERS} folders."
             return
         control = screen and command.get("control") is True
-        self._launch("starting", lambda: self._share(chosen, screen, control))
+        # The person read that this start turns it on. Any other notice takes that back.
+        turn_on = screen and self.notice == ACCESSIBILITY_OFF
+        self._launch("starting", lambda: self._share(chosen, screen, control, turn_on))
 
     def _launch(self, phase: str, action: Callable[[], Awaitable[None]]) -> None:
         self.phase = phase
@@ -417,7 +431,9 @@ class Desktop:
         self.task = None
         await self.load(notice)
 
-    async def _share(self, paths: list[str], screen: bool, control: bool) -> None:
+    async def _share(
+        self, paths: list[str], screen: bool, control: bool, turn_on: bool = False
+    ) -> None:
         assert self.person
         person = self.person
         guard = FolderGuard(named(paths), str(self.home))
@@ -431,9 +447,11 @@ class Desktop:
                 # The screen host also reports from the driver's own threads.
                 self.host.add_changed(lambda: loop.call_soon_threadsafe(self.show))
                 await self.host.open(person.connector_id)
+                if turn_on:
+                    await self.host.fix(ScreenFix.TURN_ON_ACCESSIBILITY)
                 await self.host.set_allowed(True)
                 if self.host.jobs is None:
-                    raise ConnectorRefusedError(await self._unavailable(self.host))
+                    raise ConnectorRefusedError(await self._unavailable(self.host, turn_on))
                 await self.host.set_take_over(control)
                 bridge = DesktopConnector(self.host, person.connector_id)
             async with ConnectorApi(person.origin, self.tokens) as api:
@@ -473,11 +491,16 @@ class Desktop:
             finally:
                 await self._close_screen()
 
-    async def _unavailable(self, host: DesktopScreenHost) -> str:
+    async def _unavailable(self, host: DesktopScreenHost, turned_on: bool = False) -> str:
         """Says why the screen cannot be shared, and opens the settings page of a permission."""
         state = host.state
-        if any(check.finding is ScreenFinding.SYSTEM_TOO_OLD for check in state.checks):
+        findings = {check.finding for check in state.checks}
+        if ScreenFinding.SYSTEM_TOO_OLD in findings:
             return MACOS_TOO_OLD_SENTENCE
+        if ScreenFinding.ACCESSIBILITY_NOT_INSTALLED in findings:
+            return ACCESSIBILITY_NOT_INSTALLED
+        if ScreenFinding.ACCESSIBILITY_NOT_RUNNING in findings:
+            return ACCESSIBILITY_STAYS_OFF if turned_on else ACCESSIBILITY_OFF
         missing = [
             PERMISSIONS[check.finding] for check in state.checks if check.finding in PERMISSIONS
         ]
@@ -592,7 +615,12 @@ def program() -> list[str]:
 def home_folder() -> Path:
     if sys.platform == "win32":
         return Path(os.environ["LOCALAPPDATA"]) / "DroverHand" / "Companion"
-    return Path.home() / "Library/Application Support/DroverHand/Desktop"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/DroverHand/Desktop"
+    chosen = os.environ.get("XDG_CONFIG_HOME", "")
+    # The standard for this folder ignores a path that is not absolute.
+    config = Path(chosen) if os.path.isabs(chosen) else Path.home() / ".config"
+    return config / "droverhand" / "desktop"
 
 
 def watcher() -> IO[bytes] | None:
@@ -651,10 +679,11 @@ def main() -> None:
 
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
     tokens = AppTokenStore(send) if APP_PAIRING in sys.argv[2:] else None
-    # A command must not have the app's screen and keyboard permissions. The packaged program also
-    # stays beside it, see main.c.
-    packaged = sys.platform == "darwin" and program() == [sys.executable]
-    shell = (sys.executable, "--command", *POSIX_SHELL) if packaged else screen_shell()
+    # The packaged program also watches the commands, see main.c. On a Mac it runs them too, because a
+    # command must not have the app's screen and keyboard permissions.
+    packaged = program() == [sys.executable]
+    separated = packaged and sys.platform == "darwin"
+    shell = (sys.executable, "--command", *POSIX_SHELL) if separated else screen_shell()
     commands = Commands() if sys.platform == "win32" else Groups(watcher() if packaged else None)
     try:
         desktop = Desktop(home, send, version, commands, shell, tokens)

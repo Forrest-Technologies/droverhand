@@ -70,6 +70,7 @@ import { watchFindKeys } from './findPlatform'
 import { createFindShortcuts } from './findShortcuts'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
+import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
 import { ScreenNavigation } from './ScreenNavigation'
 import {
@@ -470,7 +471,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         })
         return () => observer.remove()
     }, [thisComputer])
-    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
+    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || linux || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
