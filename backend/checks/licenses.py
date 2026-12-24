@@ -72,9 +72,6 @@ NATIVE: dict[tuple[str, str], dict[str, str]] = {
         "rust crates, linked in": "Apache-2.0 AND MIT AND BSD-3-Clause",
     },
     ("frozenlist", "1.8.0"): {},
-    # http-parser and llhttp, both vendored, parse URLs and messages. Their license texts are in
-    # the wheel.
-    ("httptools", "0.9.0"): {"http-parser, linked in": "MIT", "llhttp, linked in": "MIT"},
     # Development only. The mypyc runtime with libbase64; three files of it are from CPython.
     ("librt", "0.17.0"): {
         "libbase64, linked in": "BSD-2-Clause",

@@ -66,7 +66,7 @@ Locked with `uv` for CPython 3.13. `backend/checks/licenses.py` checks every loc
 | Dependency | License | Use |
 | --- | --- | --- |
 | `fastapi`, `starlette`, `uvicorn`, `websockets` | MIT / BSD-3-Clause | HTTP, SSE, and WebSocket server |
-| `uvloop` (libuv linked in), `httptools` (llhttp and http-parser linked in) | MIT OR Apache-2.0 / MIT | The event loop and HTTP parser uvicorn serves with; not installed on Windows |
+| `uvloop` (libuv 1.53.0 linked in) | MIT OR Apache-2.0; libuv is MIT AND BSD-2-Clause AND ISC (`LICENSE` and `LICENSE-extra` in the uvloop source archive `uv.lock` pins) | The event loop uvicorn serves with; not installed on Windows |
 | `pydantic`, `pydantic-core` | MIT | Wire models and request validation |
 | `asyncpg` | Apache-2.0 | PostgreSQL driver (`TenantScope` + parameterized SQL) |
 | `pgvector` 0.8.2 (in the PostgreSQL image `compose.yaml` pins; not a Python package) | PostgreSQL | The distance between two vectors, for [search by meaning](02-data-model.md#search-by-meaning). Optional: the server also runs on a database without it. The query is written by hand and the vectors go in and out as `real[]`, so no client package is needed |

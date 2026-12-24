@@ -9,6 +9,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -19,13 +20,16 @@ import uvloop
 import websockets.asyncio.client
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
+from h11._connection import DEFAULT_MAX_INCOMPLETE_EVENT_SIZE
 from test_database_pool import test_dsn
 from test_run_feed import Stream, _signed_in
 from test_runs_postgres import Seed, _seed
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from drover import __main__ as entry
 from drover.accounts.credentials import Identity, Tickets
 from drover.app import create_app
+from drover.claude_runner import __main__ as runner
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.data.pool import PoolBusyError
 from drover.runs.repository import Runs
@@ -224,11 +228,96 @@ async def test_no_web_socket_frame_is_compressed() -> None:
         listener.close()
 
 
-def test_the_server_parses_http_with_httptools() -> None:
+def test_the_api_parses_http_with_h11_whatever_else_is_installed() -> None:
     config = server_config(FastAPI(), {}, MAX_CONNECTIONS)
-    config.load()
 
-    assert config.http_protocol_class.__name__ == "HttpToolsProtocol"
+    # Named, not left to uvicorn's "auto", which takes httptools when it finds it.
+    assert config.http == "h11"
+    config.load()
+    assert config.http_protocol_class is H11Protocol
+
+
+def test_the_claude_runner_parses_http_with_h11(monkeypatch: pytest.MonkeyPatch) -> None:
+    served: list[dict[str, Any]] = []
+    monkeypatch.setattr(runner.RunnerOptions, "from_environment", lambda: object())
+    monkeypatch.setattr(runner, "create_app", lambda _: FastAPI())
+    monkeypatch.setattr(runner.uvicorn, "run", lambda app, **settings: served.append(settings))
+
+    runner.main()
+
+    assert [settings["http"] for settings in served] == ["h11"]
+
+
+async def test_a_header_block_past_the_limit_is_refused_before_it_ends(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    app, _ = _api(app_pool)
+    async with _served(app) as (origin, _):
+        reader, writer = await _connect(origin)
+        try:
+            # No blank line: the block never ends, so a parser with no limit keeps reading it.
+            endless = b"GET /health/live HTTP/1.1\r\nHost: x\r\nX-Endless: "
+            writer.write(endless + b"a" * (2 * DEFAULT_MAX_INCOMPLETE_EVENT_SIZE))
+            async with asyncio.timeout(30):
+                await writer.drain()
+                answer = await _read_to_close(reader)
+        finally:
+            writer.close()
+
+    assert answer.startswith(b"HTTP/1.1 400 ")
+
+
+async def test_a_post_that_offers_another_protocol_keeps_its_body() -> None:
+    received: list[bytes] = []
+
+    async def keep(
+        scope: Mapping[str, Any],
+        receive: Callable[[], Awaitable[dict[str, Any]]],
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
+        received.append((await receive())["body"])
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    config = server_config(keep, {}, MAX_CONNECTIONS)
+    config.log_config, config.lifespan = None, "off"
+    served = uvicorn.Server(config)
+    serving = asyncio.create_task(served.serve(sockets=[listener]))
+    try:
+        reader, writer = await _connect(f"http://127.0.0.1:{listener.getsockname()[1]}")
+        writer.write(
+            b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n"
+            b"Connection: Upgrade\r\nUpgrade: h2c\r\n\r\nhello"
+        )
+        async with asyncio.timeout(30):
+            await reader.readuntil(b"\r\n\r\n")
+        writer.close()
+    finally:
+        served.should_exit = True
+        await serving
+        listener.close()
+
+    assert received == [b"hello"]
+
+
+async def _connect(origin: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    address = urlsplit(origin)
+    return await asyncio.open_connection(address.hostname, address.port)
+
+
+async def _read_to_close(reader: asyncio.StreamReader) -> bytes:
+    """Everything the server sends before it closes. It may close with a reset, having left
+    bytes it was sent unread."""
+    answer = bytearray()
+    try:
+        while part := await reader.read(65536):
+            answer.extend(part)
+    except ConnectionResetError:
+        pass
+    return bytes(answer)
 
 
 # endregion

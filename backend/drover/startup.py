@@ -113,6 +113,9 @@ def server_config(
         proxy_headers=False,
         access_log=False,
         server_header=False,
+        # h11 refuses a header block past 16 KiB while it is still arriving. uvicorn's "auto" takes
+        # httptools wherever it is installed, which has no such limit.
+        http="h11",
         limit_concurrency=connections,
         timeout_graceful_shutdown=30,
         # A screen frame is a PNG, compressed already, and several are sent each second to every

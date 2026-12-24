@@ -132,10 +132,10 @@ async def _app(
 
 
 @asynccontextmanager
-async def _serving(block: str, http: str) -> AsyncIterator[int]:
+async def _serving(block: str) -> AsyncIterator[int]:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("0.0.0.0", 0))  # noqa: S104 - the wildcard bind is the case the guard exists for
-    config = uvicorn.Config(_app, log_config=None, access_log=False, http=http)
+    config = uvicorn.Config(_app, log_config=None, access_log=False)
     config.load()
     config.http_protocol_class = guard_connections(config.http_protocol_class, SandboxRange(block))
     listening: asyncio.Future[list[tuple[str, int]]] = asyncio.get_running_loop().create_future()
@@ -171,21 +171,20 @@ _UPGRADE = (
 )
 
 
-async def _refused_and_answered(http: str) -> None:
+async def _refused_and_answered() -> None:
     # A forwarded address is never read: only the address the connection really arrived on.
     forged = _GET.replace(b"\r\n\r\n", b"\r\nX-Forwarded-For: 8.8.8.8\r\n\r\n")
-    async with _serving("127.0.0.0/8", http) as port:
+    async with _serving("127.0.0.0/8") as port:
         assert await _exchange(port, _GET) == b""
         assert await _exchange(port, forged) == b""
         assert await _exchange(port, _UPGRADE) == b""
-    async with _serving("10.213.0.0/16", http) as port:
+    async with _serving("10.213.0.0/16") as port:
         assert (await _exchange(port, _GET)).startswith(b"HTTP/1.1 204")
 
 
-# The server parses with httptools and runs on uvloop where they are installed, else as before.
+# The server runs on uvloop where it is installed, else on the standard loop.
 @pytest.mark.parametrize("loop", [asyncio.new_event_loop, uvloop.new_event_loop])
-@pytest.mark.parametrize("http", ["h11", "httptools"])
 def test_a_request_and_a_socket_upgrade_on_a_sandbox_address_get_no_answer_at_all(
-    http: str, loop: Callable[[], asyncio.AbstractEventLoop]
+    loop: Callable[[], asyncio.AbstractEventLoop],
 ) -> None:
-    asyncio.run(_refused_and_answered(http), loop_factory=loop)
+    asyncio.run(_refused_and_answered(), loop_factory=loop)
