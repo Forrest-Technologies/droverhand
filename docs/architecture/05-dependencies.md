@@ -49,9 +49,10 @@ Approval and merge of this section by a maintainer other than the author records
 
 ### Linux preview
 
-Approval and merge of this section by a maintainer other than the author records the following decisions for the DroverHand Linux app and its public GitHub preview release, for x64 and ARM64.
+Approval and merge of this section by a maintainer other than the author records the following decisions for the DroverHand Linux app and its public GitHub preview release, for x64 and ARM64. Steven Forrest accepted the terms on 2026-12-24.
 
 - Accept the embedded LLVH ConvertUTF, regular-expression and MD5 terms in Hermes 260318099.0.5, and Apache-2.0 WITH LLVM-exception for LLVH and Dragonbox in that build. They are the terms accepted for the [Android Play internal](#android-play-internal) app. The app's notices include the texts.
+- Distribute the Lucent notices in the packages and in the accompanying [Linux README](../../client/linux/README.md#native-component-notices).
 - Accept `caniuse-lite` 1.0.30001835 (CC-BY-4.0) and `unicode-match-property-value-ecmascript` 2.2.1 (MIT with generated Unicode data) in `client/linux/package-lock.json`. Both are the artifacts already reviewed for the main client, and both are used only to build. `client/audit/pins.json` pins the complete lockfile, so any change to it needs review.
 
 ## Development-only tools
