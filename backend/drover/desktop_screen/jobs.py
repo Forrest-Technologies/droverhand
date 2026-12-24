@@ -1893,23 +1893,34 @@ class ScreenJobs:
         with self._lock:
             self._acting = acting
         finished = False
+
+        async def may_not() -> LocalJobOutcome | None:
+            if self._closing:
+                raise _ClosedError()
+            if await self._taken_back(window, stop):
+                return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+            if lands_where_may_not is not None:
+                field = await self._await_stop(lands_where_may_not, stop)
+                if field is not None:
+                    return _not_done(field, REFUSAL_NEEDS_PERSON)
+            if self._closing:
+                raise _ClosedError()
+            return None
+
         try:
             foreground = False
             for step in steps:
-                if self._closing:
-                    raise _ClosedError()
-                if await self._taken_back(window, stop):
-                    return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-                if lands_where_may_not is not None:
-                    field = await self._await_stop(lands_where_may_not, stop)
-                    if field is not None:
-                        return _not_done(field, REFUSAL_NEEDS_PERSON)
-                if self._closing:
-                    raise _ClosedError()
+                refused = await may_not()
+                if refused is not None:
+                    return refused
                 came = await self._await_stop(partial(step, foreground), stop)
                 if came is ScreenAct.NOT_IN_BACKGROUND and not foreground:
                     if not self.take_over:
                         return _not_done(msg.background_sentence(self._app_of(window)))
+                    # The window can have changed during the first attempt.
+                    refused = await may_not()
+                    if refused is not None:
+                        return refused
                     came = await self._await_stop(partial(step, True), stop)
                     foreground = came is ScreenAct.DONE
                     if foreground:

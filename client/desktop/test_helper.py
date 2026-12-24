@@ -477,6 +477,9 @@ async def check_control(app: Program, server: Server) -> None:
         app.send("resume")
         await app.until(lambda state: not state["screen"]["paused"])
 
+        # A stop ends the bot's turn, so it has to look for its window again.
+        window, _ = await find_field(server, "Sample")
+        go_to("Person")
         steps = [
             {"do": "type", "text": " Lovelace"},
             {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
@@ -510,7 +513,7 @@ async def check_password_field(server: Server) -> None:
         subprocess.run(["xdotool", "type", held], check=True)
         go_to("Person")
         tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
-        assert held not in tree and "words are left out" in tree, tree
+        assert held not in tree and "(left out: " in tree, tree
         await refused(window, field)
         go_to("Locked")
         subprocess.run(["xdotool", "key", "Return"], check=True)

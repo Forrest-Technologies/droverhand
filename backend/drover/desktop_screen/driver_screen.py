@@ -107,10 +107,14 @@ _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _PASSWORD_ROLES = frozenset({"axsecuretextfield", "password text"})
 # GTK 4's name for every field of text, also for one that shows dots.
 _GTK4_FIELD_ROLE = "text box"
-_ROW = re.compile(r"\s*- (?:\[\d+\] )?")
-_FIELD_ROW = re.compile(rf"(\s*- (?:\[\d+\] )?{_GTK4_FIELD_ROLE})\b", re.IGNORECASE)
-_HIDDEN_FIELD = " (its words are left out: a field in this window hides what it holds)"
-_ASKS_FOR_A_SECRET = re.compile(r"pass(?:word|phrase|code)|\bpin\b", re.IGNORECASE)
+_GTK4_FIELD_ROW = re.compile(
+    rf"^\s*- (?:\[\d+\] )?{_GTK4_FIELD_ROLE}\b", re.IGNORECASE | re.MULTILINE
+)
+_LEFT_OUT = "(left out: this computer cannot tell that the screen shows these words)"
+# What systems draw for a hidden character.
+MASKS = frozenset("*\u2022\u25cf\u2731\u273a\u2b24")
+_PASSWORD = re.compile(r"pass(?:word|phrase|code)", re.IGNORECASE)
+_PIN = re.compile(r"\bpin\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +134,18 @@ class DesktopOpening(Protocol):
 
 
 LockedFn = Callable[[], bool | Awaitable[bool]]
-HidesTextFn = Callable[[int], Awaitable[bool]]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FieldTexts:
+    """What the text fields of a GTK 4 program hold, where the screen shows the same."""
+
+    shown: frozenset[str]
+    # Whether the program has a field that draws something else than it holds.
+    hiding: bool
+
+
+FieldTextsFn = Callable[[int], Awaitable[FieldTexts | None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,8 +156,8 @@ class ScreenSystem:
     as_png: Callable[[bytes, int], ScreenCapture | None] | None = None
     opening: DesktopOpening | None = None
     as_jpeg: Callable[[bytes, int, int], ScreenCapture | None] | None = None
-    # Whether a GTK 4 program has a field that hides its text. Only Linux needs to ask.
-    hides_text: HidesTextFn | None = None
+    # Asks a GTK 4 program which text it shows. None is no answer. Only Linux has these programs.
+    field_texts: FieldTextsFn | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -180,11 +195,19 @@ class _WindowTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class _Seen:
+    """An element as a bot saw it."""
+
+    kind: tuple[str, str | None]
+    field: ScreenField
+
+
+@dataclass(frozen=True, slots=True)
 class _Look:
     """The read of a window that a bot's element numbers belong to."""
 
     snapshot: str
-    passwords: frozenset[int]
+    elements: dict[int, _Seen]
 
 
 class CuaDriverScreen(ScreenBase):
@@ -264,8 +287,9 @@ class CuaDriverScreen(ScreenBase):
         with self._gate:
             look = self._looks.get(window)
         # What is typed goes to the element of that look, also when the window has changed.
-        if look is not None and index in look.passwords:
-            return ScreenField.SECURE
+        seen = None if look is None or index is None else look.elements.get(index)
+        if seen is not None and seen.field is not ScreenField.OPEN:
+            return seen.field
         arguments: dict[str, object] = dict(target.arguments())
         arguments["include_screenshot"] = False
         arguments["include_accessibility_tree"] = True
@@ -286,22 +310,18 @@ class CuaDriverScreen(ScreenBase):
         )
         read = elements[:MAX_ELEMENTS]
         if element is None:
-            aimed = read
             if not whole or any(_is_password(item) for item in read):
                 return ScreenField.UNKNOWN
+            aimed = read
         else:
-            aimed = [item for item in read if DriverAnswer.number(item, "element_index") == index][
-                :1
-            ]
-            if not aimed:
+            aimed = [item for item in read if DriverAnswer.number(item, "element_index") == index]
+            # Another element has that number now, so this read says nothing about the old one.
+            if not aimed or (seen is not None and _kind(aimed[0]) != seen.kind):
                 return ScreenField.UNKNOWN
-            if _is_password(aimed[0]):
-                return ScreenField.SECURE
-        if any(_is_gtk4_field(item) for item in aimed) and (
-            _asks_for_a_secret(data) or await self._hides_text(target.pid)
-        ):
-            return ScreenField.UNKNOWN
-        return ScreenField.OPEN
+            aimed = aimed[:1]
+        texts = await self._field_texts(target.pid, aimed)
+        fields = [_field(item, data, texts) for item in aimed]
+        return next((field for field in fields if field is not ScreenField.OPEN), ScreenField.OPEN)
 
     async def click(
         self,
@@ -440,9 +460,11 @@ class CuaDriverScreen(ScreenBase):
             raise DriverFailedError("The screen driver is not running.")
         return await self._driver.call(tool, arguments, limit)
 
-    async def _hides_text(self, pid: int) -> bool:
-        ask = self._system.hides_text
-        return ask is not None and await ask(pid)
+    async def _field_texts(self, pid: int, rows: list[object]) -> FieldTexts | None:
+        ask = self._system.field_texts
+        if ask is None or not any(_is_gtk4_field(row) for row in rows):
+            return None
+        return await ask(pid)
 
     async def _list(self) -> list[_Listed]:
         answer = await self._call(LIST_WINDOWS_TOOL, {"on_screen_only": True}, CALL_LIMIT_SECONDS)
@@ -505,18 +527,14 @@ class CuaDriverScreen(ScreenBase):
                 else "The screen driver gave no accessibility tree."
             )
         data = answer.data()
-        tree = (
-            DriverAnswer.text(data, "tree_markdown")
-            if data is not None
-            else "\n".join(answer.texts)
-        )
-        if tree and _GTK4_FIELD_ROLE in tree.casefold() and await self._hides_text(target.pid):
-            tree = _without_field_words(tree)
+        rows = _all_rows(data)
+        texts = await self._field_texts(target.pid, rows)
+        tree = _without_secrets(DriverAnswer.text(data, "tree_markdown"), rows, texts)
         with self._gate:
             self._scales.pop(window, None)
-            snapshot = DriverAnswer.text(data, "snapshot_id") if data is not None else None
-            if snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, _passwords(data))
+            snapshot = DriverAnswer.text(data, "snapshot_id")
+            if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
+                self._looks[window] = _Look(snapshot, _seen(data, texts))
             else:
                 self._looks.pop(window, None)
         text = _bounded(tree, MAX_TREE_CHARACTERS)
@@ -622,40 +640,95 @@ def _is_password(element: object) -> bool:
     return any(kind is not None and kind.strip().casefold() in _PASSWORD_ROLES for kind in kinds)
 
 
-def _passwords(data: object) -> frozenset[int]:
-    elements = data.get("elements") if isinstance(data, dict) else None
-    if not isinstance(elements, list):
-        return frozenset()
-    found = (DriverAnswer.number(item, "element_index") for item in elements if _is_password(item))
-    return frozenset(index for index in found if index is not None)
-
-
 def _is_gtk4_field(element: object) -> bool:
     return (DriverAnswer.text(element, "role") or "").strip().casefold() == _GTK4_FIELD_ROLE
-
-
-def _asks_for_a_secret(data: dict[str, object]) -> bool:
-    """An empty field gives no sign that it will show dots, so the words around it decide."""
-    rows = [item for name in ("elements", "observations") for item in _rows(data.get(name))]
-    words = (DriverAnswer.text(item, name) for item in rows for name in ("label", "description"))
-    return any(text is not None and _ASKS_FOR_A_SECRET.search(text) for text in words)
 
 
 def _rows(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _without_field_words(tree: str) -> str:
-    kept: list[str] = []
-    skipping = False
-    for line in tree.splitlines():
-        if _ROW.match(line):
-            field = _FIELD_ROW.match(line)
-            skipping = field is not None
-            kept.append(line if field is None else f"{field[1]}{_HIDDEN_FIELD}")
-        elif not skipping:
-            kept.append(line)
-    return "\n".join(kept)
+def _all_rows(data: dict[str, object] | None) -> list[object]:
+    """The elements, and the rows of a tree that nothing can be done with."""
+    if data is None:
+        return []
+    return [*_rows(data.get("elements")), *_rows(data.get("observations"))]
+
+
+def _name(row: object) -> str | None:
+    """The driver names a field without a name after what is in it. That is not its name."""
+    label = DriverAnswer.text(row, "label")
+    if _is_gtk4_field(row) and label == DriverAnswer.text(row, "value"):
+        return None
+    return label
+
+
+def _kind(element: object) -> tuple[str, str | None]:
+    """What does not change about an element while a bot types into it."""
+    role = (DriverAnswer.text(element, "role") or "").strip().casefold()
+    return role, _name(element) if _is_gtk4_field(element) else None
+
+
+def _asks_for_a_secret(row: object) -> bool:
+    words = [text for text in (_name(row), DriverAnswer.text(row, "description")) if text]
+    # A button that says "Pin" pins something.
+    button = "button" in (DriverAnswer.text(row, "role") or "").casefold()
+    return any(_PASSWORD.search(text) or (not button and _PIN.search(text)) for text in words)
+
+
+def _shows_its_words(row: object, texts: FieldTexts | None) -> bool:
+    words = DriverAnswer.text(row, "value")
+    return not words or (texts is not None and words in texts.shown and not _asks_for_a_secret(row))
+
+
+def _field(row: object, data: dict[str, object], texts: FieldTexts | None) -> ScreenField:
+    if _is_password(row):
+        return ScreenField.SECURE
+    if not _is_gtk4_field(row):
+        return ScreenField.OPEN
+    words = DriverAnswer.text(row, "value") or ""
+    # GTK can show the last typed character of a password, so one character proves nothing.
+    blank = len(words) <= 1
+    if texts is None or _asks_for_a_secret(row) or not (blank or _shows_its_words(row, texts)):
+        return ScreenField.UNKNOWN
+    # A blank field gives no sign that it will show dots, so the words around it decide.
+    if (blank or _name(row) is None) and any(_asks_for_a_secret(item) for item in _all_rows(data)):
+        return ScreenField.UNKNOWN
+    return ScreenField.UNKNOWN if blank and texts.hiding else ScreenField.OPEN
+
+
+def _seen(data: dict[str, object], texts: FieldTexts | None) -> dict[int, _Seen]:
+    seen: dict[int, _Seen] = {}
+    for item in _rows(data.get("elements"))[:MAX_ELEMENTS]:
+        index = DriverAnswer.number(item, "element_index")
+        if index is not None:
+            seen[index] = _Seen(_kind(item), _field(item, data, texts))
+    return seen
+
+
+def _without_secrets(tree: str | None, rows: list[object], texts: FieldTexts | None) -> str | None:
+    """The tree without what password fields hold. None when that cannot be told."""
+    if tree is None:
+        return None
+    if len(_GTK4_FIELD_ROW.findall(tree)) > sum(_is_gtk4_field(row) for row in rows):
+        return None
+    secrets: set[tuple[str, str]] = set()
+    for row in rows:
+        words = DriverAnswer.text(row, "value") or ""
+        # Most systems give the dots of a password field, which say nothing.
+        if (_is_password(row) and not set(words) <= MASKS) or (
+            _is_gtk4_field(row) and not _shows_its_words(row, texts)
+        ):
+            secrets.add((words, DriverAnswer.text(row, "role") or ""))
+    # A longer text can hold what looks like the row of a shorter one, so it goes first.
+    for words, role in sorted(secrets, key=lambda secret: len(secret[0]), reverse=True):
+        # The value of a field, and the name that the driver gives a nameless one.
+        places = (f'value="{words}"', f'" = "{words}"', f'{role} "{words}"', f'{role} = "{words}"')
+        if not any(place in tree for place in places):
+            return None
+        for place in places:
+            tree = tree.replace(place, place.removesuffix(f'"{words}"') + _LEFT_OUT)
+    return tree
 
 
 def _delivery(foreground: bool) -> str:

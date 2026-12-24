@@ -15,10 +15,12 @@ import asyncio
 import ctypes
 import logging
 import os
+import re
 import socket
 import struct
 import sys
 import threading
+import time
 import unicodedata
 import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
@@ -34,7 +36,7 @@ from drover.desktop_screen.checks import (
     current_system,
     read_screen_facts,
 )
-from drover.desktop_screen.driver_screen import ScreenSystem
+from drover.desktop_screen.driver_screen import MASKS, FieldTexts, ScreenSystem
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,7 +60,13 @@ _ATSPI_CACHE_PATH: Final = "/org/a11y/atspi/cache"
 _ATSPI_TEXT: Final = "org.a11y.atspi.Text"
 _ATSPI_EDITABLE: Final = "org.a11y.atspi.EditableText"
 _ATSPI_PASSWORD_ROLE: Final = 40
-_ATSPI_CHARACTER: Final = 0
+_ATSPI_PARAGRAPH: Final = 4
+# As many characters as the driver reads of a field.
+_FIELD_CHARACTERS: Final = 4096
+_PARAGRAPH_END: Final = re.compile("\r\n|[\n\r\u2029]")
+_MAX_FIELDS: Final = 500
+_FIELDS_LIMIT_SECONDS: Final = 5.0
+_MAX_REPLY_BYTES: Final = 16 * 1024 * 1024
 
 ESCAPE_KEYSYM: Final = 0xFF1B
 KEY_PRESS: Final = 2
@@ -1281,6 +1289,8 @@ class _Bus:
         body_len = int(struct.unpack_from(order + "I", head, 4)[0])
         tail = _recv_exact(self._sock, 4)
         fields_len = int(struct.unpack_from(order + "I", tail, 0)[0])
+        if body_len + fields_len > _MAX_REPLY_BYTES:
+            raise _DBusError("A D-Bus message is too long.")
         remaining = fields_len + ((-fields_len) % 8)
         fields = _recv_exact(self._sock, remaining)
         body = _recv_exact(self._sock, body_len)
@@ -1475,57 +1485,73 @@ def _process_of(bus: LinuxBus, name: str) -> int | None:
     return _Reader(body).u32()
 
 
-def _shows_other_text(bus: LinuxBus, program: str, path: str) -> bool:
-    """Compares the first character that a field holds with the one that it draws."""
+def _held_and_drawn(bus: LinuxBus, program: str, path: str) -> tuple[str, str]:
     held = _Reader(
-        bus.call(program, path, _ATSPI_TEXT, "GetCharacterAtOffset", "i", _body_numbers(0))
-    ).u32()
-    if held == 0:
-        return False
-    drawn = _Reader(
-        bus.call(
-            program,
-            path,
-            _ATSPI_TEXT,
-            "GetStringAtOffset",
-            "iu",
-            _body_numbers(0, _ATSPI_CHARACTER),
-        )
+        bus.call(program, path, _ATSPI_TEXT, "GetText", "ii", _body_numbers(0, _FIELD_CHARACTERS))
     ).string()
-    return drawn[:1] != chr(held)
+    if not held:
+        return "", ""
+    # The text of the layout on the screen: all of a single line, or the first paragraph.
+    body = _body_numbers(0, _ATSPI_PARAGRAPH)
+    drawn = _Reader(bus.call(program, path, _ATSPI_TEXT, "GetStringAtOffset", "iu", body)).string()
+    return held, drawn
 
 
-def _has_hidden_field(bus: LinuxBus, pid: int) -> bool:
+def _read_field_texts(bus: LinuxBus, pid: int, ends: float) -> FieldTexts | None:
+    def in_time() -> None:
+        if time.monotonic() > ends:
+            raise _DBusError("The program took too long.")
+
     root = _Reader(bus.call(_ATSPI_REGISTRY, _ATSPI_ROOT, _ATSPI_ACCESSIBLE, "GetChildren"))
-    programs = {name for name, _ in root.items(root.reference)}
-    own = [name for name in programs if _process_of(bus, name) == pid]
-    for program in own:
-        body = bus.call(program, _ATSPI_CACHE_PATH, _ATSPI_CACHE, "GetItems")
-        for item in _read_accessibles(body):
-            if item.role == _ATSPI_PASSWORD_ROLE:
-                return True
-            if {_ATSPI_TEXT, _ATSPI_EDITABLE} <= set(item.interfaces) and _shows_other_text(
-                bus, program, item.path
-            ):
-                return True
-    return not own
+    fields: list[tuple[str, _Accessible]] = []
+    found = False
+    for program in sorted({name for name, _ in root.items(root.reference)}):
+        in_time()
+        if _process_of(bus, program) != pid:
+            continue
+        found = True
+        items = _read_accessibles(bus.call(program, _ATSPI_CACHE_PATH, _ATSPI_CACHE, "GetItems"))
+        fields += [
+            (program, item)
+            for item in items
+            if {_ATSPI_TEXT, _ATSPI_EDITABLE} <= set(item.interfaces)
+        ]
+    if not found or len(fields) > _MAX_FIELDS:
+        return None
+    shown: set[str] = set()
+    hidden: set[str] = set()
+    hiding = False
+    for program, item in fields:
+        in_time()
+        held, drawn = _held_and_drawn(bus, program, item.path)
+        first = _PARAGRAPH_END.split(held, maxsplit=1)[0]
+        same = drawn[:_FIELD_CHARACTERS] in (held, first)
+        if item.role == _ATSPI_PASSWORD_ROLE or not same:
+            hiding = True
+            hidden.add(held)
+        elif len(held) > 1 and not set(held) <= MASKS:
+            # GTK can show the last typed character of a password, and one can consist of the
+            # character that hides it. Neither proves anything.
+            shown.add(held)
+    return FieldTexts(frozenset(shown - hidden), hiding)
 
 
-def linux_hides_text(
+def linux_field_texts(
     pid: int,
     *,
     env: Mapping[str, str] | None = None,
     logger: logging.Logger | None = None,
     open_bus: BusOpener | None = None,
     timeout: float = _BUS_LIMIT_SECONDS,
-) -> bool:
-    """True when a GTK 4 program has a field that hides its text, or when that cannot be read.
+) -> FieldTexts | None:
+    """The texts that the fields of a GTK 4 program hold and show. None when nobody can tell.
 
-    GTK 4 gives such a field the same role name as any other, and gives its real text to every
-    program that asks. The driver passes both on.
+    GTK 4 gives a field that shows dots the same role name as any other, and gives its real text
+    to every program that asks. The driver passes both on.
     """
     log = logger or _LOGGER
     opener = open_bus or _open_bus
+    ends = time.monotonic() + _FIELDS_LIMIT_SECONDS
     try:
         session = opener("session", timeout, env)
         try:
@@ -1535,15 +1561,15 @@ def linux_hides_text(
         address = _Reader(body).string()
         bus = opener("session", timeout, {"DBUS_SESSION_BUS_ADDRESS": address})
         try:
-            return _has_hidden_field(bus, pid)
+            return _read_field_texts(bus, pid, ends)
         finally:
             _close_quietly(bus, log)
-    except Exception as error:  # noqa: BLE001 - fail closed: an unreadable field counts as hidden
+    except Exception as error:  # noqa: BLE001 - fail closed: without an answer no text is shown
         log.debug(
-            "The accessibility service did not say whether a field hides its text (%s).",
+            "The accessibility service did not say what the fields show (%s).",
             type(error).__name__,
         )
-        return True
+        return None
 
 
 def linux_probes(
@@ -1582,16 +1608,16 @@ def linux_screen_system(
     async def locked() -> bool:
         return await asyncio.to_thread(linux_is_locked, env=env, logger=logger, open_bus=open_bus)
 
-    async def hides_text(pid: int) -> bool:
+    async def field_texts(pid: int) -> FieldTexts | None:
         return await asyncio.to_thread(
-            linux_hides_text, pid, env=env, logger=logger, open_bus=open_bus
+            linux_field_texts, pid, env=env, logger=logger, open_bus=open_bus
         )
 
     return ScreenSystem(
         app_of=lambda pid: linux_app_of(pid, api=backend),
         locked=locked,
         elevated=lambda pid: linux_is_elevated(pid, api=backend),
-        hides_text=hides_text,
+        field_texts=field_texts,
     )
 
 

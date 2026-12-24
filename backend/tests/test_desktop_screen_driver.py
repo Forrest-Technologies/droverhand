@@ -46,6 +46,7 @@ from drover.desktop_screen.driver_screen import (
     UNKNOWN_KEY_SENTENCE,
     WINDOW_STATE_TOOL,
     CuaDriverScreen,
+    FieldTexts,
     ScreenSystem,
     default_screen_system,
 )
@@ -799,73 +800,233 @@ async def test_checking_a_field_keeps_the_numbers_of_the_last_look(tmp_path: Pat
         await screen.aclose()
 
 
-async def test_a_gtk4_window_that_hides_text_gives_no_words_and_takes_none(
-    tmp_path: Path,
-) -> None:
-    fake = FakeDriver(tmp_path)
-    tree = (
-        '- [0] dialog "Sample"\n'
-        '  - label = "Sample text box"\n'
-        '  - [1] text box "Name" value="Ada\n'
-        'Lovelace" [actions=[activate]]\n'
-        '  - [2] text box "sample-secret" value="sample-secret" []\n'
-        '  - text box = "sample-secret"\n'
-        '  - [3] button "OK" []'
-    )
-    elements = [
-        {"element_index": 1, "role": "text box", "label": "Name"},
-        {"element_index": 3, "role": "button", "label": "OK"},
-    ]
-    answer: dict[str, object] = {"snapshot_id": "s1", "tree_markdown": tree, "elements": elements}
-    fake.answers(WINDOW_STATE_TOOL, answer)
-    hides = True
-    asked: list[int] = []
+LEFT_OUT = "(left out: this computer cannot tell that the screen shows these words)"
 
-    async def hides_text(pid: int) -> bool:
-        asked.append(pid)
-        return hides
 
-    screen = await fake.start(
-        ScreenSystem(
-            app_of=lambda pid: None,
-            locked=lambda: False,
-            elevated=lambda pid: False,
-            hides_text=hides_text,
+def _text_box(index: int | None, value: str, name: str | None = None) -> dict[str, Any]:
+    """A GTK 4 field as the driver gives it: a nameless one is named after what is in it."""
+    row: dict[str, Any] = {"role": "text box", "label": name or value}
+    if index is not None:
+        row["element_index"] = index
+    return {**row, "value": value} if value else row
+
+
+def _window(*rows: dict[str, Any]) -> dict[str, object]:
+    """A window as the driver's Linux renderer writes it."""
+    lines = []
+    for row in rows:
+        words = f'value="{row["value"]}" ' if "value" in row else ""
+        if "element_index" in row:
+            lines.append(f'  - [{row["element_index"]}] {row["role"]} "{row["label"]}" {words}[]')
+        else:
+            lines.append(f'  - {row["role"]} = "{row["label"]}"')
+    return {
+        "snapshot_id": "s1",
+        "tree_markdown": "\n".join(lines),
+        "elements": [row for row in rows if "element_index" in row],
+        "observations": [row for row in rows if "element_index" not in row],
+    }
+
+
+class Gtk4:
+    """A screen with one GTK 4 program, which says what its fields show."""
+
+    def __init__(self, path: Path) -> None:
+        self.fake = FakeDriver(path)
+        self.texts: FieldTexts | None = FieldTexts(frozenset(), False)
+        self.asked: list[int] = []
+
+    async def ask(self, pid: int) -> FieldTexts | None:
+        self.asked.append(pid)
+        return self.texts
+
+    def shows(self, *texts: str, hiding: bool = False) -> None:
+        self.texts = FieldTexts(frozenset(texts), hiding)
+
+    def has(self, *rows: dict[str, Any]) -> None:
+        self.fake.answers(WINDOW_STATE_TOOL, _window(*rows))
+
+    async def start(self) -> CuaDriverScreen:
+        return await self.fake.start(
+            ScreenSystem(
+                app_of=lambda pid: None,
+                locked=lambda: False,
+                elevated=lambda pid: False,
+                field_texts=self.ask,
+            )
         )
-    )
-    note = " (its words are left out: a field in this window hides what it holds)"
+
+
+async def test_a_gtk4_field_gives_its_words_only_when_the_screen_shows_them(tmp_path: Path) -> None:
+    gtk = Gtk4(tmp_path)
+    button = {"element_index": 3, "role": "button", "label": "5"}
+    screen = await gtk.start()
+
+    async def tree(*rows: dict[str, Any]) -> str | None:
+        gtk.has(*rows)
+        read = await screen.read_tree(WINDOW)
+        return None if read is None else read.removeprefix(TREE_HEADER + "\n")
+
     try:
-        assert await screen.read_tree(WINDOW) == (
-            f"{TREE_HEADER}\n"
-            '- [0] dialog "Sample"\n'
-            '  - label = "Sample text box"\n'
-            f"  - [1] text box{note}\n"
-            f"  - [2] text box{note}\n"
-            f"  - text box{note}\n"
-            '  - [3] button "OK" []'
+        # The name stays. So do the words of the field that shows them.
+        gtk.shows("Ada", hiding=True)
+        name, secret = _text_box(1, "Ada", "Name"), _text_box(2, "sample-secret")
+        assert await tree(name, secret, button) == (
+            '  - [1] text box "Name" value="Ada" []\n'
+            f"  - [2] text box {LEFT_OUT} value={LEFT_OUT} []\n"
+            '  - [3] button "5" []'
         )
+        # A password that was sent before the program was asked is no longer in a field.
+        gtk.shows("Ada")
+        assert "sample-secret" not in (await tree(name, secret) or "")
+        # Lines of a text can look like rows, and hold the text of a shorter one.
+        rows = (
+            _text_box(1, 'one\n  - [2] button "OK" []\nvalue="two"\n- three'),
+            _text_box(2, "two"),
+        )
+        assert await tree(*rows, button) == (
+            f"  - [1] text box {LEFT_OUT} value={LEFT_OUT} []\n"
+            f"  - [2] text box {LEFT_OUT} value={LEFT_OUT} []\n"
+            '  - [3] button "5" []'
+        )
+        # Only the field loses its words, not a button that says the same.
+        assert '- [3] button "5" []' in (await tree(_text_box(1, "5"), button) or "")
+        # A row that nobody can be asked about.
+        assert await tree(_text_box(None, "sample-secret")) == f"  - text box = {LEFT_OUT}"
+        answer = _window(name)
+        answer["tree_markdown"] = f'{answer["tree_markdown"]}\n  - text box = "sample-secret"'
+        gtk.fake.answers(WINDOW_STATE_TOOL, answer)
+        assert await screen.read_tree(WINDOW) is None
+        gtk.fake.answers(WINDOW_STATE_TOOL, {**_window(secret), "tree_markdown": "- [2] text box"})
+        assert await screen.read_tree(WINDOW) is None
+        # A password that the person made visible is still one, and no answer shows nothing.
+        gtk.shows("sample-secret")
+        assert "sample-secret" not in (await tree(_text_box(1, "sample-secret", "Password")) or "")
+        gtk.texts = None
+        assert "Ada" not in (await tree(name) or "")
+        # Programs without such a field are not asked.
+        asked = len(gtk.asked)
+        assert await tree(button) == '  - [3] button "5" []'
+        assert len(gtk.asked) == asked and set(gtk.asked) == {4242}
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize(
+    ("rows", "shown", "hiding", "expected"),
+    [
+        ([_text_box(1, "Ada", "Name")], ["Ada"], False, ScreenField.OPEN),
+        # Another field of the program hides its text.
+        ([_text_box(1, "Ada", "Name")], ["Ada"], True, ScreenField.OPEN),
+        ([_text_box(1, "", "Name")], [], True, ScreenField.UNKNOWN),
+        ([_text_box(1, "Ada", "Name")], [], False, ScreenField.UNKNOWN),
+        # A password can show its last typed character.
+        ([_text_box(1, "a", "Name")], [], True, ScreenField.UNKNOWN),
+        ([_text_box(1, "a", "Name")], [], False, ScreenField.OPEN),
+        # The words of the field, and for a blank or nameless one the words around it.
+        ([_text_box(1, "Ada", "New passphrase")], ["Ada"], False, ScreenField.UNKNOWN),
+        ([_text_box(1, ""), {"role": "label", "label": "PIN:"}], [], False, ScreenField.UNKNOWN),
+        (
+            [_text_box(1, "Ada"), {"role": "label", "label": "Password"}],
+            ["Ada"],
+            False,
+            ScreenField.UNKNOWN,
+        ),
+        (
+            [_text_box(1, "Ada", "Name"), _text_box(2, "", "Password")],
+            ["Ada"],
+            False,
+            ScreenField.OPEN,
+        ),
+        # A button that pins, and a note about passwords, ask for nothing.
+        (
+            [_text_box(1, "", "Search"), {"element_index": 2, "role": "button", "label": "Pin"}],
+            [],
+            False,
+            ScreenField.OPEN,
+        ),
+        (
+            [_text_box(1, ""), _text_box(2, "My password tips")],
+            ["My password tips"],
+            False,
+            ScreenField.OPEN,
+        ),
+    ],
+)
+async def test_a_bot_types_into_a_gtk4_field_that_shows_its_text(
+    tmp_path: Path,
+    rows: list[dict[str, Any]],
+    shown: list[str],
+    hiding: bool,
+    expected: ScreenField,
+) -> None:
+    gtk = Gtk4(tmp_path)
+    gtk.shows(*shown, hiding=hiding)
+    gtk.has(*rows)
+    screen = await gtk.start()
+    try:
+        assert await screen.field(WINDOW, "1") is expected
+        gtk.texts = None
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
         assert await screen.field(WINDOW, None) is ScreenField.UNKNOWN
-        assert asked == [4242, 4242, 4242]
-        # Other programs name their password fields, so nobody needs to ask.
-        assert await screen.field(WINDOW, "3") is ScreenField.OPEN
-        fake.answers(WINDOW_STATE_TOOL, {"tree_markdown": '- [1] entry "Name"'})
-        assert await screen.read_tree(WINDOW) == f'{TREE_HEADER}\n- [1] entry "Name"'
-        assert len(asked) == 3
+    finally:
+        await screen.aclose()
 
-        hides = False
-        fake.answers(WINDOW_STATE_TOOL, answer)
-        assert await screen.read_tree(WINDOW) == f"{TREE_HEADER}\n{tree}"
-        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
-        # An empty field shows no dots yet. The words around it say what it is for.
-        fake.answers(
-            WINDOW_STATE_TOOL,
-            {
-                "elements": [{"element_index": 1, "role": "text box"}],
-                "observations": [{"role": "label", "label": "Password:"}],
-            },
+
+async def test_a_gtk4_field_of_the_last_look_is_the_one_that_counts(tmp_path: Path) -> None:
+    gtk = Gtk4(tmp_path)
+    gtk.shows("Ada", hiding=True)
+    gtk.has(_text_box(1, "Ada", "Name"), _text_box(2, "sample-secret"), _text_box(3, "Ada"))
+    screen = await gtk.start()
+    try:
+        await screen.read_tree(WINDOW)
+        # The numbers moved. What is typed still goes to the field that had the number.
+        gtk.shows("Ada", "Ada L")
+        gtk.has(
+            _text_box(1, "Ada", "Title"),
+            {"element_index": 2, "role": "button", "label": "OK"},
+            _text_box(3, "Ada L"),
         )
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+        assert await screen.field(WINDOW, "2") is ScreenField.UNKNOWN
+        # The bot itself changed the words of this one.
+        assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+        assert await screen.field(WINDOW, None) is ScreenField.OPEN
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize(
+    ("row", "written", "expected"),
+    [
+        (
+            {"role": "AXTextField", "subrole": "AXSecureTextField", "label": "Password"},
+            '- [1] AXTextField "Password" = "{}"',
+            f'- [1] AXTextField "Password" = {LEFT_OUT}',
+        ),
+        (
+            {"role": "Edit", "is_password": True, "label": "Password"},
+            '- [1] Edit "Password" [value="{}" password]',
+            f'- [1] Edit "Password" [value={LEFT_OUT} password]',
+        ),
+    ],
+)
+async def test_no_system_gives_the_words_of_a_password_field(
+    tmp_path: Path, row: dict[str, Any], written: str, expected: str
+) -> None:
+    fake = FakeDriver(tmp_path)
+    screen = await fake.start()
+    try:
+        # Dots say nothing, so they can stay.
+        for value, tree in (
+            ("sample-secret", expected),
+            ("\u2022\u2022", written.format("\u2022\u2022")),
+        ):
+            elements = [{"element_index": 1, **row, "value": value}]
+            fake.answers(
+                WINDOW_STATE_TOOL, {"tree_markdown": written.format(value), "elements": elements}
+            )
+            assert await screen.read_tree(WINDOW) == f"{TREE_HEADER}\n{tree}"
     finally:
         await screen.aclose()
 

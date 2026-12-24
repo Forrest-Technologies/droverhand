@@ -27,7 +27,7 @@ from drover.desktop_screen.checks import (
     ScreenProbes,
     current_version,
 )
-from drover.desktop_screen.driver_screen import ScreenSystem
+from drover.desktop_screen.driver_screen import FieldTexts, ScreenSystem
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
 
 
@@ -536,47 +536,80 @@ def _children_body(*names: str) -> bytes:
 _FIELD = ("org.a11y.atspi.Accessible", "org.a11y.atspi.Text", "org.a11y.atspi.EditableText")
 
 
-def _hides_text(*replies: bytes | Exception) -> tuple[bool, FakeBus]:
+def _field_texts(*replies: bytes | Exception) -> tuple[FieldTexts | None, FakeBus]:
     session = FakeBus([_dbus_string("unix:path=/run/sample/at-spi")])
     bus = FakeBus(list(replies))
     opener = FakeOpener([session, bus])
-    hidden = posix_host.linux_hides_text(20, open_bus=opener)
+    texts = posix_host.linux_field_texts(20, open_bus=opener)
     assert opener.calls[1][2] == {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/sample/at-spi"}
     assert session.closed and bus.closed
-    return hidden, bus
+    return texts, bus
 
 
-def test_linux_finds_the_fields_that_gtk4_hides() -> None:
+def test_linux_tells_which_field_texts_gtk4_shows(monkeypatch: pytest.MonkeyPatch) -> None:
     gone = posix_host._DBusError("org.freedesktop.DBus.Error.NameHasNoOwner")
-    shown = _items_body(("/label", 29, ()), ("/name", 61, _FIELD), ("/empty", 61, _FIELD))
-
-    def text(held: str, drawn: str) -> list[bytes]:
-        return [struct.pack("<I", ord(held)), _dbus_string(drawn) + b"\0" * 11]
-
-    empty = struct.pack("<I", 0)
     found = [_children_body(":1.5"), struct.pack("<I", 20)]
 
-    # What a field holds is what it draws, and an empty one says nothing.
-    hidden, bus = _hides_text(*found, shown, *text("A", "A"), empty)
-    assert hidden is False and not bus.replies
+    def fields(*texts: tuple[str, str], role: int = 61) -> tuple[set[str], bool] | None:
+        items = _items_body(
+            ("/label", 29, ()), *((f"/{n}", role, _FIELD) for n in range(len(texts)))
+        )
+        replies = [
+            _dbus_string(word) + b"\0" * 11
+            for held, drawn in texts
+            for word in (held, drawn)[: 1 + bool(held)]
+        ]
+        read, bus = _field_texts(*found, items, *replies)
+        assert not bus.replies
+        return None if read is None else (set(read.shown), read.hiding)
+
+    items = _items_body(("/label", 29, ()), ("/name", 61, _FIELD))
+    _, bus = _field_texts(*found, items, _dbus_string("Ada"), _dbus_string("Ada"))
     assert [(call[0], call[1], call[3]) for call in bus.calls] == [
         ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", "GetChildren"),
         ("org.freedesktop.DBus", "/org/freedesktop/DBus", "GetConnectionUnixProcessID"),
         (":1.5", "/org/a11y/atspi/cache", "GetItems"),
-        (":1.5", "/name", "GetCharacterAtOffset"),
+        (":1.5", "/name", "GetText"),
         (":1.5", "/name", "GetStringAtOffset"),
-        (":1.5", "/empty", "GetCharacterAtOffset"),
     ]
-    # Dots, and a field that GTK itself calls a password.
-    assert _hides_text(*found, shown, *text("A", "•"))[0] is True
-    assert _hides_text(*found, _items_body(("/label", 29, ()), ("/p", 40, _FIELD)))[0] is True
+    assert fields(("Ada", "Ada"), ("", "")) == ({"Ada"}, False)
+    # A text of several paragraphs is drawn one by one, and a long one is not read to its end.
+    assert fields(("one\ntwo", "one"), ("a" * 4096, "a" * 5000)) == (
+        {"one\ntwo", "a" * 4096},
+        False,
+    )
+    # Dots, also where a password starts with one or its last character still shows.
+    assert fields(("Ada", "Ada"), ("secret", "\u2022" * 6)) == ({"Ada"}, True)
+    assert fields(("\u2022secret", "\u2022" * 7)) == (set(), True)
+    assert fields(("secret", "\u2022" * 5 + "t")) == (set(), True)
+    # These would look the same in a field that hides them.
+    assert fields(("s", "s"), ("\u2022\u2022", "\u2022\u2022")) == (set(), False)
+    # The same words in a field that shows them do not make a password known.
+    assert fields(("Ada", "Ada"), ("Ada", "\u2022" * 3)) == (set(), True)
+    # A field that GTK itself calls a password, also when the person made it visible.
+    assert fields(("Ada", "Ada"), role=40) == (set(), True)
+
     # A program that does not answer, one that is not there, and an answer of another kind.
-    assert _hides_text(*found, gone)[0] is True
-    assert _hides_text(_children_body(":1.5"), struct.pack("<I", 21))[0] is True
-    assert _hides_text(_children_body(":1.5"), gone)[0] is True
-    assert _hides_text(*found, shown[:-4])[0] is True
-    assert _hides_text(*found, struct.pack("<II", 4, 0) + b"\0" * 4)[0] is True
-    assert posix_host.linux_hides_text(20, open_bus=FakeOpener([OSError("no bus")])) is True
+    assert _field_texts(*found, gone)[0] is None
+    assert _field_texts(_children_body(":1.5"), struct.pack("<I", 21))[0] is None
+    assert _field_texts(_children_body(":1.5"), gone)[0] is None
+    assert _field_texts(*found, items[:-4])[0] is None
+    assert _field_texts(*found, struct.pack("<II", 4, 0) + b"\0" * 4)[0] is None
+    assert posix_host.linux_field_texts(20, open_bus=FakeOpener([OSError("no bus")])) is None
+    # Too many fields, and too much time.
+    monkeypatch.setattr(posix_host, "_MAX_FIELDS", 0)
+    assert _field_texts(*found, items)[0] is None
+    monkeypatch.undo()
+    monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", -1.0)
+    assert _field_texts(*found, items, _dbus_string("Ada"), _dbus_string("Ada"))[0] is None
+
+
+def test_a_bus_message_that_is_too_long_is_not_read() -> None:
+    near, far = socket.socketpair()
+    with near, far:
+        far.sendall(b"l\2\1\1" + struct.pack("<III", 0xFFFFFFF0, 1, 16))
+        with pytest.raises(posix_host._DBusError, match="too long"):
+            posix_host._Bus(near, 1.0).call("a.b", "/", "a.b", "Get")
 
 
 async def test_linux_accessibility_states_and_turn_on_through_the_session_bus() -> None:

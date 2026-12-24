@@ -707,6 +707,35 @@ async def test_a_stop_that_comes_with_the_background_answer_keeps_the_foreground
     assert [call.foreground for call in screen.actions] == [False]
 
 
+@pytest.mark.parametrize(
+    ("after", "sentence"),
+    [
+        (ScreenField.SECURE, SECURE_FIELD_SENTENCE),
+        (ScreenField.UNKNOWN, UNKNOWN_FIELD_SENTENCE),
+    ],
+)
+async def test_typing_in_the_foreground_asks_again_where_the_text_lands(
+    after: ScreenField, sentence: str
+) -> None:
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    # The keyboard moves to another field while the background attempt runs.
+    def moved(call: Any) -> None:
+        if call.name == "type":
+            screen.has_keyboard = after
+
+    screen.on_action = moved
+
+    stopped = await jobs.do("screen_type", _type("sample-text"), CALLER)
+
+    assert (_note(stopped), _code(stopped)) == (sentence, REFUSAL_NEEDS_PERSON)
+    assert [call.foreground for call in screen.actions] == [False]
+
+
 async def test_no_foreground_click_starts_after_a_pause_at_any_moment() -> None:
     """The pause comes in each turn of the loop between the background answer and the next click."""
     clicked = 0
