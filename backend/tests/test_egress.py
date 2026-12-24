@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from typing import cast
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -221,9 +222,16 @@ async def test_quota_slow_drain_and_failure_peers_are_bounded() -> None:
     with pytest.raises(TimeoutError):
         await proxy._drain(cast("asyncio.StreamWriter", _Writer(drain=asyncio.Event())))
 
-    for number in range(5000):
-        proxy._failed(f"peer-{number}")
-    assert len(proxy._failures) == 4096
+    with patch("drover.egress.proxy.time") as clock:
+        clock.time.return_value = 59
+        for number in range(5000):
+            proxy._failed(f"peer-{number}")
+        assert len(proxy._failures) == 4096
+        assert list(proxy._failures) == [f"peer-{number}" for number in range(904, 5000)]
+
+        clock.time.return_value = 60
+        proxy._failed("new-peer")
+        assert list(proxy._failures) == ["new-peer"]
 
 
 def test_allowlist_is_boundary_safe_and_ports_are_enforced() -> None:
