@@ -128,7 +128,7 @@ The Linux app has its own lockfile under [ADR 0065](../adr/0065-linux-gets-a-nat
 | `basalt-core`, `basalt-gtk` 0.2.17 | MIT | The Linux host of React Native. It contains Monocypher (BSD-2-Clause). `client/linux/patches/basalt-gtk.patch` corrects a crash, a field that lost its text and texts that ended at a line break; remove each part when a release has that fix |
 | Hermes 260318099.0.5 | MIT, with parts under other terms | JavaScript engine, compiled from source. See [Linux preview](#linux-preview). |
 | CPython 3.13.18 from `python-build-standalone` 20261215, `aiohttp` and its dependencies, `pillow` | As for the [Mac desktop helper](#mac-desktop-helper-clientdesktop), and zlib | Desktop control, at the versions in `backend/uv.lock` |
-| GTK 4, GLib, Pango, libsoup 3, libsecret and other system libraries | LGPL-2.1-or-later and others | Linked dynamically from the person's system. The packages do not contain them |
+| GTK 4, GLib, Pango, libsoup 3, libsecret, ICU and other system libraries | LGPL-2.1-or-later, Unicode-3.0 for ICU, and others | Linked dynamically from the person's system. The packages do not contain them |
 | `metro` 0.87.4, `typescript` 5.9.3, `yarn` 1.22.22 and their packages | MIT, Apache-2.0, BSD, ISC, BlueOak-1.0.0, 0BSD, and for `caniuse-lite` CC-BY-4.0 | Development-only. Basalt's setup script wants `yarn` and would otherwise fetch it. See [Linux preview](#linux-preview). |
 
 ## Android companion (`companion/android`)

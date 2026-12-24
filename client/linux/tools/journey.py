@@ -221,6 +221,8 @@ class Journey:
 
         self.press("*Sample Planner*", "button")
         self.find("*northern trail is closed*")
+        # Without Intl the engine ignores how a date is asked for.
+        self.find("December 18, 2026")
         self.type("Message*", "A message from\nthe Linux app")
         self.picture("04-composer")
         xdotool("key", "Return")

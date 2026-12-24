@@ -1,4 +1,5 @@
 import { AppRegistry, NativeEventEmitter } from 'react-native'
+import './src/linuxText'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'

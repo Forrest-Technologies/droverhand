@@ -29,3 +29,40 @@ test('a component that opens a dialog leaves the focus in it to the dialog', () 
     }
     for (const name of ['About.tsx', 'MessagePanel.tsx']) assert.match(read(name), /<WhenDrawn run=\{\w+\} after=/)
 })
+
+test('numbers and letters on Linux read as the engine of the other apps writes them', async () => {
+    const theirs = Number.prototype.toLocaleString
+    const { toLocaleLowerCase, toLocaleUpperCase } = String.prototype
+    try {
+        const { numberText } = await import('../src/linuxText.ts')
+        const digits = [
+            undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 },
+            { minimumFractionDigits: 2, maximumFractionDigits: 6 }, { minimumFractionDigits: 2, maximumFractionDigits: 8 },
+        ]
+        for (const value of [0, 7, 999, 1000, 12_345, 1_234_567, -1234, 0.5, 1.25, 1234.5678, 0.000_123, 0.000_000_04, 2 ** 53]) {
+            for (const options of digits) assert.equal(numberText(value, options), theirs.call(value, 'en-US', options))
+        }
+        assert.equal((1234).toLocaleString(), '1,234')
+        assert.equal(numberText(NaN), 'NaN')
+        assert.equal('ÄPFEL'.toLocaleLowerCase() + 'straße'.toLocaleUpperCase(), 'äpfelSTRASSE')
+    } finally {
+        Number.prototype.toLocaleString = theirs
+        Object.assign(String.prototype, { toLocaleLowerCase, toLocaleUpperCase })
+    }
+})
+
+test('the shared code asks the engine only for what the engine on Linux has', () => {
+    // The engine there has no other part of Intl than these two, and linuxText.ts knows no other options.
+    const files = readdirSync(new URL('../src/', import.meta.url), { recursive: true })
+        .filter((name) => /\.tsx?$/.test(name) && !/\.(windows|web|native|ios|android|macos)\.tsx?$/.test(name))
+    let asked = 0
+    for (const name of files) {
+        for (const [, part] of read(name).matchAll(/\bIntl\.(\w+)/g)) {
+            asked++
+            assert.match(part, /^(?:Collator|DateTimeFormat)$/, name)
+        }
+        assert.doesNotMatch(read(name), /formatToParts|style: '(?:currency|percent|unit)'|notation: '|maximumSignificantDigits/, name)
+    }
+    assert.ok(asked >= 4)
+    assert.match(readFileSync(new URL('../index.linux.js', import.meta.url), 'utf8'), /import '\.\/src\/linuxText'\nimport App /)
+})

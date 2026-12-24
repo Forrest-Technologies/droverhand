@@ -13,7 +13,7 @@ A native app for x64 and ARM64. It draws the shared screens in `client/src` with
 | `notices/` | The native components the app contains, and their terms |
 | `tools/` | Sources, notices and the checks that CI runs |
 | `patches/` | The corrections to Basalt that `build.sh` puts in before it compiles |
-| `sources.json` | The commit of every C++ source that is compiled into the app |
+| `sources.json` | The commit of every C++ source that is compiled into the app, and the build options that are turned on in it |
 | `../index.linux.js` | The entry point that binds the native modules to the shared client |
 
 ## Build
@@ -94,6 +94,7 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 - A bot has to look again when a GTK 4 field changed since its last look, and when a field shortens or changes what is typed.
 - Some GTK 4 fields keep the cursor in front of new text and do not let it be moved. There a bot types at most 32 characters at a time, and has to press End before the next ones.
 - In a program that is not made with GTK 4, text for a field that takes none, such as a read-only one, goes to the field that has the keyboard. The driver does not say that it will.
+- Numbers are written the English way, such as 1,234.5, in every language. The engine formats only dates by the language of the system.
 - A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.
 - Files cannot be dropped on the window or pasted into a message yet. Use the attach button.

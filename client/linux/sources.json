@@ -21,7 +21,8 @@
     "repository": "https://github.com/facebook/hermes",
     "commit": "9a115f15785851f4ff2747ebb090ddd066fc8ad2",
     "version": "hermes-v260318099.0.5",
-    "keep": { ".": "." }
+    "keep": { ".": "." },
+    "turn_on": ["HERMES_ENABLE_INTL"]
   },
   "nlohmann_json": {
     "repository": "https://github.com/nlohmann/json",

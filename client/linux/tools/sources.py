@@ -50,10 +50,13 @@ def git(folder: Path, *arguments: str) -> str:
 
 def fetch(name: str, source: dict, folder: Path) -> None:
     target = folder / name
-    stamp = target / ".commit"
-    if stamp.is_file() and stamp.read_text(encoding="utf8") == source["commit"]:
+    stamp = target / ".source"
+    pin = json.dumps(source, sort_keys=True)
+    if stamp.is_file() and stamp.read_text(encoding="utf8") == pin:
         return
-    shutil.rmtree(target, ignore_errors=True)
+    # bootstrap.sh keeps an engine that is built, also when it came from other sources.
+    for old in (target, folder / f"{name}-build"):
+        shutil.rmtree(old, ignore_errors=True)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         work = Path(tmp) / "checkout"
         work.mkdir()
@@ -71,11 +74,22 @@ def fetch(name: str, source: dict, folder: Path) -> None:
         for path, place in source["keep"].items():
             (done / place).parent.mkdir(exist_ok=True)
             (work / path).rename(done / place)
+        turn_on(done / "CMakeLists.txt", source.get("turn_on", []))
         # bootstrap.sh looks for this file.
         (done / ".version").write_text(source["version"] + "\n", encoding="utf8")
-        (done / ".commit").write_text(source["commit"], encoding="utf8")
+        (done / ".source").write_text(pin, encoding="utf8")
         done.rename(target)
     print(f"{name} {source['version']} at {source['commit']}")
+
+
+def turn_on(script: Path, options: list[str]) -> None:
+    """Changes the default of a build option, because bootstrap.sh passes no options on."""
+    for option in options:
+        text = script.read_text(encoding="utf8")
+        off = f"set({option} OFF CACHE BOOL"
+        if text.count(off) != 1:
+            raise SystemExit(f"{script} has no option {option} that is off.")
+        script.write_text(text.replace(off, f"set({option} ON CACHE BOOL"), encoding="utf8")
 
 
 def main() -> None:
