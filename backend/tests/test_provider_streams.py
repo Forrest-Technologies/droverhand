@@ -325,15 +325,30 @@ async def test_a_line_longer_than_this_servers_limit_is_refused(provider: str) -
 _MIB = 1024 * 1024
 
 
-class _Answer:
-    """An answer whose bytes have all arrived, in the pieces given."""
+class _Arriving:
+    """A body read one piece at a time. aiohttp's own reader hands on everything that has
+    arrived as one piece, so pieces fed to it beforehand are never read apart."""
 
     def __init__(self, pieces: Iterable[bytes]) -> None:
-        loop = asyncio.get_running_loop()
-        self.content = aiohttp.StreamReader(BaseProtocol(loop), limit=2**30, loop=loop)
-        for piece in pieces:
-            self.content.feed_data(piece)
-        self.content.feed_eof()
+        self._pieces = pieces
+
+    async def iter_any(self) -> AsyncIterator[bytes]:
+        for piece in self._pieces:
+            yield piece
+
+
+class _Answer:
+    def __init__(self, pieces: Iterable[bytes]) -> None:
+        self.content = _Arriving(pieces)
+
+
+def _arrived(answer: bytes) -> aiohttp.StreamReader:
+    """The whole answer in aiohttp's own reader, to compare with how it reads lines."""
+    loop = asyncio.get_running_loop()
+    reader = aiohttp.StreamReader(BaseProtocol(loop), limit=2**30, loop=loop)
+    reader.feed_data(answer)
+    reader.feed_eof()
+    return reader
 
 
 async def _lines(pieces: Iterable[bytes]) -> list[bytes]:
@@ -356,7 +371,7 @@ async def _lines(pieces: Iterable[bytes]) -> list[bytes]:
     ids=["empty", "newline", "blank", "crlf", "cut", "characters", "controls", "limit", "last"],
 )
 async def test_lines_are_the_same_however_the_answer_arrives(answer: bytes) -> None:
-    whole = _Answer([answer]).content
+    whole = _arrived(answer)
     expected = []
     while line := await whole.readline(max_line_length=_MIB):
         expected.append(line)
