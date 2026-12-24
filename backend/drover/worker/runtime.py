@@ -39,7 +39,7 @@ from drover.models.catalog import project
 from drover.models.connections import SIGN_IN_KINDS, uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
-from drover.providers import ProviderClientFactory
+from drover.providers import OutboundConnections, ProviderClientFactory
 from drover.providers.openai_compatible import ProviderTooLong
 from drover.push.jobs import PushQueue
 from drover.redaction import Secrets, redact_json
@@ -281,6 +281,8 @@ class Runtime:
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
         self.options = RunOptions()
+        # The model calls of every run borrow these. Without them each run opens its own.
+        self.connections: OutboundConnections | None = None
         self.suggestions = RuleSuggestions(pool, policy, vault)
         self.summaries = ConversationSummarizer(pool, vault, policy)
 
@@ -658,7 +660,7 @@ class Runtime:
             self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets
         )
         provider = (
-            ProviderClientFactory.create(config)
+            ProviderClientFactory.create(config, self.connections)
             if config
             else await signed_in(
                 load_signed_in_provider(
@@ -670,6 +672,7 @@ class Runtime:
                     row["id"],
                     row["chosen_model"],
                     revealed=secrets.remember,
+                    connections=self.connections,
                 ),
                 row["name"],
             )

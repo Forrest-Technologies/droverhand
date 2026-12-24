@@ -27,7 +27,7 @@ from drover.accounts.credentials import hash_password
 from drover.agents.renewing import authentication_rejection
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
-from drover.providers import ProviderError
+from drover.providers import OpenAICompatibleChatClient, OutboundConnections, ProviderError
 from drover.providers.failures import from_status
 from drover.providers.transport import SecureTransport
 from drover.signins import protocols
@@ -107,6 +107,15 @@ async def test_signed_in_provider_is_private_encrypted_and_removable(
         app_pool, vault, DEFAULT, space, user, connection, "model-test"
     )
     await client.aclose()
+    # A worker's clients borrow its connections, a person's own sign-in too.
+    connections = OutboundConnections()
+    client = await load_signed_in_provider(
+        app_pool, vault, DEFAULT, space, user, connection, "model-test", connections=connections
+    )
+    assert isinstance(client, OpenAICompatibleChatClient)
+    assert client._transport._session.connector is connections.guarded_connector(False)
+    await client.aclose()
+    await connections.aclose()
     with pytest.raises(ProviderError):
         await load_signed_in_provider(
             app_pool, vault, DEFAULT, space, other, connection, "model-test"

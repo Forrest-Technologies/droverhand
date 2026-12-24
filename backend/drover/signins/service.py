@@ -28,7 +28,7 @@ from drover.providers import (
 from drover.providers.failures import ProviderFailure
 from drover.providers.fixed import plan_default_effort
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
-from drover.providers.transport import SecureTransport
+from drover.providers.transport import OutboundConnections, SecureTransport
 from drover.signins.protocols import (
     OAuthTokens,
     PollPending,
@@ -484,8 +484,10 @@ async def load_signed_in_provider(
     connection_id: UUID,
     model: str,
     revealed: Callable[[str], None] | None = None,
+    connections: OutboundConnections | None = None,
 ) -> OpenAICompatibleChatClient | OpenAIResponsesClient | ClaudeRunnerClient:
-    """The person's signed-in client for one run.
+    """The person's signed-in client for one run. It borrows ``connections`` when a process shares
+    them; a renewal of the sign-in always opens its own.
 
     ``revealed`` is handed the access token, and each token renewed for the client after it, so
     the run removes them wherever they show (RenewingChatClient's revealed, Redactor.Remember).
@@ -566,7 +568,9 @@ async def load_signed_in_provider(
         await token.ready()
         current = token.tokens
     transport = partial(
-        SecureTransport, model_stream_seconds=policy.limit("MaxModelStreamMinutes") * 60
+        SecureTransport,
+        model_stream_seconds=policy.limit("MaxModelStreamMinutes") * 60,
+        connections=connections,
     )
     if kind == "openrouter_signin":
         return RenewingCompatibleClient(

@@ -9,6 +9,7 @@ from copy import copy
 from dataclasses import dataclass
 from typing import Self
 from urllib.parse import SplitResult, urlsplit
+from weakref import WeakSet
 
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
@@ -24,6 +25,9 @@ _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
 # A model may think in silence for minutes. How long it may write in all is a deployment's rule.
 _STREAM_CONNECT_SECONDS = 15
 _STREAM_SILENCE_SECONDS = 300
+# How long a shared connection is kept for the next call. Load balancers commonly close one that was
+# idle for 60 seconds, and a call sent as they do fails, so it is given up well before.
+_SHARED_IDLE_SECONDS = 45
 
 
 class OutboundBlockedError(ConnectionError):
@@ -69,8 +73,48 @@ class JsonResponse:
     body: object
 
 
+class OutboundConnections:
+    """Connections that many transports of one process take turns on, so that a call does not pay
+    for a TCP and a TLS handshake each time.
+
+    Only idle connections are shared. A key, a header and a cookie belong to a request or to the
+    transport that sends it, never to a connection. A connection already open passes no address
+    check when it is used again, so those opened where private addresses are allowed are kept
+    apart from those opened where they are not.
+    """
+
+    def __init__(self) -> None:
+        self._connectors: dict[bool, aiohttp.TCPConnector] = {}
+        self._closed = False
+
+    def guarded_connector(self, allow_private_network: bool) -> aiohttp.TCPConnector:
+        """The connector for one address rule. ``aclose`` closes it; its users never do."""
+        if self._closed:
+            raise RuntimeError("The process is stopping and opens no more connections.")
+        connector = self._connectors.get(allow_private_network)
+        if connector is None:
+            # No limit of its own: a call waiting for another space's to end would time out. What
+            # bounds the calls is how many runs the process takes at once.
+            connector = self._connectors[allow_private_network] = guarded_connector(
+                allow_private_network,
+                limit=0,
+                ttl_dns_cache=300,
+                keepalive_timeout=_SHARED_IDLE_SECONDS,
+            )
+        return connector
+
+    async def aclose(self) -> None:
+        self._closed = True
+        for connector in self._connectors.values():
+            await connector.close()
+
+
 class SecureTransport:
-    """No-proxy, no-cookie, no-redirect transport with checked DNS resolution."""
+    """No-proxy, no-cookie, no-redirect transport with checked DNS resolution.
+
+    With ``connections`` it borrows them and leaves them open when it closes, except those of
+    answers not read to their end.
+    """
 
     def __init__(
         self,
@@ -80,6 +124,7 @@ class SecureTransport:
         timeout_seconds: float = 120,
         max_json_bytes: int = 8 * 1024 * 1024,
         model_stream_seconds: float = 30 * 60,
+        connections: OutboundConnections | None = None,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
@@ -87,11 +132,18 @@ class SecureTransport:
         self._max_json_bytes = max_json_bytes
         self._model_stream_seconds = model_stream_seconds
         self._stream_timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        self._answers: WeakSet[aiohttp.ClientResponse] = WeakSet()
+        noting = aiohttp.TraceConfig()
+        noting.on_request_end.append(self._note_answer)
         self._session = aiohttp.ClientSession(
-            connector=guarded_connector(allow_private_network, ttl_dns_cache=300),
+            connector=connections.guarded_connector(allow_private_network)
+            if connections
+            else guarded_connector(allow_private_network, ttl_dns_cache=300),
+            connector_owner=connections is None,
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=self._stream_timeout,
             trust_env=False,
+            trace_configs=[noting],
         )
 
     def for_model_stream(self) -> Self:
@@ -203,7 +255,19 @@ class SecureTransport:
         ).geturl()
 
     async def aclose(self) -> None:
+        # A session that owns its connector closes every connection. One that borrows it would leave
+        # an answer nobody reads any more running. Closing one read to its end does nothing.
+        for answer in tuple(self._answers):
+            answer.close()
         await self._session.close()
+
+    async def _note_answer(
+        self,
+        _session: aiohttp.ClientSession,
+        _context: object,
+        ended: aiohttp.TraceRequestEndParams,
+    ) -> None:
+        self._answers.add(ended.response)
 
     async def __aenter__(self) -> Self:
         return self
@@ -218,6 +282,7 @@ def guarded_connector(
     limit: int = 100,
     limit_per_host: int = 0,
     ttl_dns_cache: int = 10,
+    keepalive_timeout: float = 15,
 ) -> aiohttp.TCPConnector:
     """Build the one connector every outbound client uses.
 
@@ -235,6 +300,7 @@ def guarded_connector(
         ttl_dns_cache=ttl_dns_cache,
         limit=limit,
         limit_per_host=limit_per_host,
+        keepalive_timeout=keepalive_timeout,
     )
 
 
