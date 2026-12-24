@@ -2,7 +2,7 @@
 // It consumes the opt-in static web build. This is not part of npm test,
 // npm run check, or a shipping workflow.
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
@@ -85,6 +85,7 @@ async function main() {
         headless: true,
         args: speechProof ? ['--use-fake-device-for-media-stream', '--mute-audio'] : [],
     })
+    if (process.argv.includes('--first-run')) return checkSetup(origin, fixture, password)
     const context = await owned.browser.newContext({
         viewport: { width: 1280, height: 800 },
         colorScheme: 'dark',
@@ -139,6 +140,9 @@ async function main() {
     await checkTypingSpace(page, page.getByLabel('Password'), signIn, 240)
     await page.setViewportSize({ width: 1280, height: 800 })
     await signIn.press('Enter')
+    const later = page.getByRole('button', { name: 'Maybe later', exact: true })
+    await later.press('Enter', { timeout: 15000 })
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     // Inbox excerpts can contain the same words. Require the actual message.
     const transcript = page.getByTestId('chat-history')
@@ -161,6 +165,9 @@ async function main() {
         'The sample bot name must fit in the narrow chat header.',
     )
     await send.click()
+    await later.click({ timeout: 15000 })
+    assert.equal(await page.evaluate(() => localStorage.getItem('drover.notificationOffer')), 'dismissed')
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await transcript.getByText(sampleReply).waitFor({ timeout: 15000 })
     await transcript.getByText(sampleHello).waitFor()
     await checkLayouts(page, composer)
@@ -218,11 +225,18 @@ async function main() {
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
+    await checkSetup(origin, fixture, password)
+}
+
+async function checkSetup(origin, fixture, password) {
     fixture.state.signedIn = false
     fixture.state.messages = []
+    fixture.state.spaceId = randomUUID()
+    fixture.state.botId = randomUUID()
+    fixture.state.threadId = randomUUID()
     fixture.state.setupCode = randomBytes(12).toString('hex')
     await checkFirstRun(owned.browser, origin, { checkLayouts, checkTypingSpace }, {
-        sampleName, sampleEmail, sampleBot, password, setupCode: fixture.state.setupCode,
+        sampleName, sampleEmail, sampleBot, sampleReply, password, setupCode: fixture.state.setupCode, botId: fixture.state.botId,
     })
 }
 
@@ -277,13 +291,13 @@ async function checkLayouts(page, field) {
 }
 
 async function sampleServer(password) {
-    const spaceId = 'space-sample-1844'
-    const botId = 'bot-sample-1844'
-    const threadId = 'thread-sample-1844'
     const userId = 'user-sample-1844'
     const antiforgery = randomBytes(24).toString('base64url')
     const sessionCookie = randomBytes(24).toString('base64url')
     const state = {
+        spaceId: 'space-sample-1844',
+        botId: 'bot-sample-1844',
+        threadId: 'thread-sample-1844',
         signedIn: false,
         messages: [
             message('msg-sample-1844-1', 'assistant', sampleHistory, '2026-12-19T11:00:00Z', 1),
@@ -301,9 +315,9 @@ async function sampleServer(password) {
             if (fixture.serve(request, response, url.pathname)) return
             await handleApi(request, response, url, {
                 password,
-                spaceId,
-                botId,
-                threadId,
+                spaceId: state.spaceId,
+                botId: state.botId,
+                threadId: state.threadId,
                 userId,
                 antiforgery,
                 sessionCookie,

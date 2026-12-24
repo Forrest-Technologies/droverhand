@@ -3,13 +3,16 @@ import React, { useMemo, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { nameLimit } from './botDefinition'
 import { CreateBotError } from './botDefinitionHandlers'
+import { SandboxGrantError, type StagedGrants } from './botSandbox'
 import { useBackAction } from './bridge'
 import type { ModelInfo } from './catalog'
 import { failure, type Bot, type Connection, type Request, type Thread } from './client'
 import Connections from './Connections'
 import { useOptions } from './EditorChoices'
+import { firstComputer } from './firstComputer'
 import { modelChoices } from './modelChoice'
 import ModelPicker from './ModelPicker'
+import type { Sandbox } from './SandboxAccess'
 import { layout, useTheme } from './theme'
 import { Button, Face, Input, Problem, T, s } from './ui'
 
@@ -17,7 +20,7 @@ type Props = {
     request: Request
     space: string
     later: () => void
-    started: (crew: Bot[], thread: Thread) => void
+    started: (crew: Bot[], thread: Thread, computer: boolean) => void
 }
 
 function instructions(name: string) {
@@ -40,6 +43,10 @@ export default function FirstBot({ request, space, later, started }: Props) {
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
     const [bot, setBot] = useState<string>()
+    const [computer, setComputer] = useState<boolean>()
+    const [remaining, setRemaining] = useState<StagedGrants>()
+    const sandbox = useOptions<Sandbox>(request, 'sandbox', bot && computer === undefined ? { bot } : null)
+    const offer = sandbox.data && firstComputer(sandbox.data)
     const key = useRef<string>(undefined)
     const pending = useRef(false)
     const valid = !!name.trim() && !!model.trim()
@@ -59,36 +66,72 @@ export default function FirstBot({ request, space, later, started }: Props) {
         pending.current = true
         setBusy(true)
         setError('')
-        let id = bot
         try {
-            if (!id) {
-                key.current ??= await request<string>('newBot')
-                const made = await request<{ summary: { id: string } }>('makeBot', {
-                    key: key.current,
-                    name: name.trim(),
-                    instructions: instructions(name.trim()),
-                    connection: connection.id,
-                    model: model.trim(),
-                    parent: null,
-                })
-                id = made.summary.id
-                setBot(id)
-            }
-            const [crew, thread] = await Promise.all([
-                request<Bot[]>('bots'),
-                request<Thread>('open', { bot: id }),
-            ])
-            started(crew, thread)
+            key.current ??= await request<string>('newBot')
+            const made = await request<{ summary: { id: string } }>('makeBot', {
+                key: key.current,
+                name: name.trim(),
+                instructions: instructions(name.trim()),
+                connection: connection.id,
+                model: model.trim(),
+                parent: null,
+            })
+            setBot(made.summary.id)
         } catch (error) {
-            // A definition read can fail after creation. Never create again to retry opening chat.
+            // A definition read can fail after creation. The computer step reads it again.
             if (error instanceof CreateBotError) {
                 key.current = error.requestId ?? undefined
-                if (error.botId) {
-                    id = error.botId
-                    setBot(id)
-                }
+                if (error.botId) return setBot(error.botId)
             }
-            setError(id ? 'Your bot was saved. Try opening the chat again.' : failure(error))
+            setError(failure(error))
+        } finally {
+            pending.current = false
+            setBusy(false)
+        }
+    }
+
+    async function turnOnComputer() {
+        if (!bot || !offer?.command || !sandbox.data || pending.current) return
+        pending.current = true
+        setBusy(true)
+        setError('')
+        try {
+            if (remaining) await request('retrySandboxGrants', { bot, remaining })
+            else await request('saveSandbox', {
+                bot,
+                saved: sandbox.data.definition.saved,
+                sandboxPolicy: 'private',
+                network: 'off',
+                desktop: false,
+                stagedGrants: { [offer.command]: 'ask' },
+            })
+        } catch (error) {
+            if (error instanceof SandboxGrantError) {
+                setRemaining(error.remaining)
+                setError('Computer settings saved. Try again to let your bot ask to run commands.')
+            } else setError(failure(error))
+            return
+        } finally {
+            pending.current = false
+            setBusy(false)
+        }
+        await openChat(true)
+    }
+
+    async function openChat(enabled: boolean) {
+        if (!bot || pending.current) return
+        pending.current = true
+        setComputer(enabled)
+        setBusy(true)
+        setError('')
+        try {
+            const [crew, thread] = await Promise.all([
+                request<Bot[]>('bots'),
+                request<Thread>('open', { bot }),
+            ])
+            started(crew, thread, enabled)
+        } catch {
+            setError('Your bot was saved. Try opening the chat again.')
         } finally {
             pending.current = false
             setBusy(false)
@@ -121,11 +164,52 @@ export default function FirstBot({ request, space, later, started }: Props) {
             contentContainerStyle={[s.page, s.entry]}
         >
             <Face size={layout.crewPortrait} />
-            <T kind="title">{bot ? 'Open your first chat' : 'Create your first bot'}</T>
-            {bot ? (
-                <T one>{name.trim()}</T>
+            {bot && computer === undefined ? (
+                <>
+                    <T kind="title">{offer?.command ? 'Give your bot a computer?' : 'Your bot is ready'}</T>
+                    <T one>{name.trim()}</T>
+                    {sandbox.loading ? <Pending>Checking computer access…</Pending> : sandbox.notice}
+                    {offer?.notice && (offer.retry
+                        ? <Problem text={offer.notice} retry={sandbox.refresh} />
+                        : <T>{offer.notice}</T>)}
+                    {offer?.command && (
+                        <T>
+                            Your bot can run commands on a private computer after you approve them.
+                            It starts on first use with no internet access or desktop.
+                        </T>
+                    )}
+                    {!!error && <Problem text={error} />}
+                    {offer?.command && (
+                        <Button
+                            primary
+                            title={busy ? 'Setting up…' : remaining ? 'Retry command access' : 'Turn on computer'}
+                            disabled={busy}
+                            press={turnOnComputer}
+                        />
+                    )}
+                    <Button
+                        primary={!offer?.command}
+                        title={offer?.command && !remaining ? 'Continue without a computer' : 'Open chat'}
+                        disabled={busy}
+                        press={() => openChat(false)}
+                    />
+                </>
+            ) : bot ? (
+                <>
+                    <T kind="title">Open your first chat</T>
+                    <T one>{name.trim()}</T>
+                    {!!error && <Problem text={error} />}
+                    <Button
+                        primary
+                        title={busy ? 'Opening chat…' : 'Open chat'}
+                        disabled={busy}
+                        press={() => openChat(!!computer)}
+                    />
+                    <Button title="Go to chats" disabled={busy} press={back} />
+                </>
             ) : (
                 <>
+                    <T kind="title">Create your first bot</T>
                     <T>This bot leads your crew. Bots it creates appear beneath it.</T>
                     <View style={s.group}>
                         <T kind="name">Bot name</T>
@@ -153,17 +237,12 @@ export default function FirstBot({ request, space, later, started }: Props) {
                         />
                         <T kind="sub" one>From {connection.name}</T>
                     </View>
+                    {!!error && <Problem text={error} />}
+                    <Button primary title={busy ? 'Creating bot…' : 'Create bot'} disabled={busy || !valid} press={start} />
+                    <Button title="Change connection" disabled={busy} press={back} />
                 </>
             )}
-            {!!error && <Problem text={error} />}
             {busy && <Pending />}
-            <Button
-                primary
-                title={bot ? (busy ? 'Opening chat…' : 'Open chat') : (busy ? 'Creating bot…' : 'Create bot')}
-                disabled={busy || !valid}
-                press={start}
-            />
-            <Button title={bot ? 'Go to chats' : 'Change connection'} disabled={busy} press={back} />
         </ScrollView>
     )
 }

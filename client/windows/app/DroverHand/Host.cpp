@@ -623,17 +623,25 @@ void Host::SetLightTheme(bool light) {
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat) {
+void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat, const std::string &portrait) {
     const HWND front = GetForegroundWindow();
     DWORD process = 0;
     GetWindowThreadProcessId(front, &process);
     // A closed window can still be the one in front.
     if (!hidden_ && (urgent ? front == window_ : process == GetCurrentProcessId())) return;
     if (!chat.empty()) noticed_.insert(std::move(chat));
-    ShowIcon(NIF_INFO, title, body);
+    HICON head = nullptr;
+    if (!portrait.empty()) {
+        if (auto png = FromBase64(portrait); png && !png->empty()) {
+            head = CreateIconFromResourceEx(png->data(), static_cast<DWORD>(png->size()), TRUE, 0x00030000,
+                                            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+        }
+    }
+    ShowIcon(NIF_INFO, title, body, head);
+    if (head) DestroyIcon(head);
 }
 
-void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {
+void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait) {
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);
     icon.hWnd = window_;
@@ -642,7 +650,7 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | extra;
     icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP));
     icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
-    icon.hBalloonIcon = icon.hIcon;
+    icon.hBalloonIcon = portrait ? portrait : icon.hIcon;
     wcsncpy_s(icon.szTip, sharing_ ? L"DroverHand: bots can use this computer" : L"DroverHand", _TRUNCATE);
     wcsncpy_s(icon.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(icon.szInfo, body.c_str(), _TRUNCATE);

@@ -50,7 +50,7 @@ class ExpoPushChannelProtocol(Protocol):
     @property
     def kind(self) -> str: ...
 
-    async def send(self, token: str) -> ExpoPushSendResult: ...
+    async def send(self, token: str, reference: str | None = None) -> ExpoPushSendResult: ...
 
     async def read_receipts(self, ticket_ids: Sequence[str]) -> list[ExpoPushReceipt]: ...
 
@@ -81,7 +81,7 @@ class ExpoPushChannel:
     def __init__(self, post: ExpoPost | None = None) -> None:
         self._post_fn = post
 
-    async def send(self, token: str) -> ExpoPushSendResult:
+    async def send(self, token: str, reference: str | None = None) -> ExpoPushSendResult:
         if not is_well_formed_expo_token(token):
             return ExpoPushSendResult(PushOutcome.SUBSCRIPTION_GONE, None)
         body: Mapping[str, object] = {
@@ -90,7 +90,8 @@ class ExpoPushChannel:
             "body": ALERT_BODY,
             "sound": "default",
             "priority": "high",
-            "data": {"kind": "wake"},
+            "data": {"kind": "wake", **({"reference": reference} if reference else {})},
+            **({"mutableContent": True} if reference else {}),
         }
         try:
             status, content = await self._post(SEND_ADDRESS, body)

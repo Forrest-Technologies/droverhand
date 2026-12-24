@@ -117,10 +117,15 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
         return @{};
     }
     id data = userInfo[@"data"];
+    if (![data isKindOfClass:NSDictionary.class]) data = userInfo[@"body"];
     NSDictionary *payload = [data isKindOfClass:[NSDictionary class]] ? data : userInfo;
     id kind = payload[@"kind"];
     if (![kind isKindOfClass:[NSString class]] || [(NSString *)kind length] == 0) {
         return @{};
+    }
+    id reference = payload[@"reference"];
+    if ([kind isEqual:@"wake"] && [reference isKindOfClass:NSString.class] && [reference length] <= 512) {
+        return @{@"kind" : kind, @"reference" : reference};
     }
     return @{@"kind" : kind};
 }
@@ -133,12 +138,23 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
     (void)center;
-    if ([notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
-        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
-        return;
-    }
-    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound |
-                      UNNotificationPresentationOptionList);
+    (void)notification;
+#if TARGET_OS_MACCATALYST
+    // Catalyst can still be running with another app in front.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            completionHandler(UNNotificationPresentationOptionNone);
+            return;
+        }
+        UNNotificationPresentationOptions options = UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList;
+        if (![notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
+            options |= UNNotificationPresentationOptionSound;
+        }
+        completionHandler(options);
+    });
+#else
+    completionHandler(UNNotificationPresentationOptionNone);
+#endif
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center

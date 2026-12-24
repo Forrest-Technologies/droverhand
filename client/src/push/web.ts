@@ -1,3 +1,4 @@
+import { newUuid } from '../uuid.ts'
 import { isUuid } from '../chatCards.ts'
 import { ApiError } from '../http.ts'
 import type { PushOwner } from './store.ts'
@@ -176,6 +177,21 @@ export function createWebPush(options: WebPushOptions) {
         }
         await host.consent.rememberEndpoint(owner, subscription.endpoint)
         await host.consent.remember(owner)
+        trackFocus(owner, subscription.endpoint)
+    }
+
+    let stopFocus: (() => void) | undefined
+    const tab = newUuid()
+    let pending = Promise.resolve()
+    function trackFocus(owner: PushOwner, endpoint: string) {
+        stopFocus?.()
+        stopFocus = host.watchFocus?.(active => {
+            // Preserve focus/blur order even if a request is slow.
+            pending = pending.then(async () => {
+                requireOwner(owner)
+                await options.session.request('POST', `/api/push/device/focus?tab=${tab}&active=${active}`, { endpoint })
+            }).catch(() => {})
+        })
     }
 
     async function forgetServer(endpoint: string): Promise<void> {
@@ -195,6 +211,8 @@ export function createWebPush(options: WebPushOptions) {
         if (endpoint && ownerNow()?.origin === owner.origin && ownerNow()?.userId === owner.userId) {
             await forgetServer(endpoint)
         }
+        stopFocus?.()
+        stopFocus = undefined
         if (subscription) await subscription.unsubscribe().catch(() => false)
         await host.consent.forget(owner)
     }
@@ -292,6 +310,8 @@ export function createWebPush(options: WebPushOptions) {
          */
         leave(): Promise<void> {
             prepared = null
+            stopFocus?.()
+            stopFocus = undefined
             return run(async () => {
                 const owner = ownerNow()
                 try {
@@ -335,6 +355,8 @@ export function createWebPush(options: WebPushOptions) {
         const previous = await host.consent.endpoint(owner)
         const subscription = await subscribe(registration, key)
         if ((await host.consent.endpoint(owner)) === subscription.endpoint && (await serverOn(owner))) {
+            requireOwner(owner)
+            trackFocus(owner, subscription.endpoint)
             return stateNow()
         }
         await register(owner, subscription, previous && previous !== subscription.endpoint ? previous : null)

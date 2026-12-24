@@ -66,6 +66,9 @@ cp "$apple_root/Info.production.plist" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms:0 string $platform" "$app/Info.plist"
 
 objects=()
+if [[ -n ${DROVER_APPLE_NOTIFICATION_PROFILE:-} || ${DROVER_APPLE_NOTIFICATION_SERVICE:-} == true ]]; then
+  "$apple_root/NotificationService/build.sh" "$app" "$sdkname" "$target"
+fi
 if [[ -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
   "$apple_root/RunStatus/build.sh" "$app" "$obj" "$sdkname" "$target"
   sources+=("$apple_root/RunStatus/DroverRunStatus.mm")

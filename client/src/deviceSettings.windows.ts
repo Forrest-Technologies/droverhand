@@ -6,6 +6,8 @@ import { windowsModule } from './windowsNative'
 const native = windowsModule<{
     appBuild(): Promise<{ version: string; build: string }>
     thirdPartyNotices(): Promise<string>
+    secureGet(key: string): Promise<string | null>
+    secureSet(key: string, value: string): Promise<void>
     zoomStep(): number
 }>('Drover')
 
@@ -41,4 +43,22 @@ export function useWorkspaceZoom() {
         return () => sub.remove()
     }, [])
     return zoom
+}
+
+// Windows already shows local alerts while the app is open.
+export const notificationOffers = undefined
+
+function contentKey(address: string, user: string) {
+    return 'drover.notificationContent.' + JSON.stringify([address, user])
+}
+
+export const backgroundPreviews = true
+
+export const notificationContent = {
+    async read(address: string, user: string): Promise<unknown> {
+        return native.secureGet(contentKey(address, user))
+    },
+    async save(address: string, user: string, level: string) {
+        await native.secureSet(contentKey(address, user), level)
+    },
 }

@@ -25,35 +25,41 @@ const labels = {
 type Panel = keyof typeof labels
 const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
 
-export default function Preferences(props: Props & { crew?: () => void }) {
-    const { panel: selected, choose: open } = useSettings()
-    const panel = selected && selected in labels ? selected as Panel : undefined
+export function PersonalPreferences({ request, space, crew }: {
+    request: Request
+    space: string
+    crew?: () => void
+}) {
+    const { choose } = useSettings()
     return (
         <>
-            <Row
-                title={labels.replyStyle}
-                detail="Your account across all spaces"
-                press={() => open('replyStyle')}
-            />
-            <AboutYouSettings request={props.request} space={props.space} />
-            <Row title={labels.instructions} detail={props.space} press={() => open('instructions')} />
-            <BotDefaultsSettings request={props.request} manage={props.manage} space={props.space} />
-            {props.manage && <SpaceRules request={props.request} space={props.space} />}
-            <Row
-                title={labels.approvals}
-                detail={'Tool requests in ' + props.space}
-                press={() => open('approvals')}
-            />
-            <Row
-                title={labels.voiceOptions}
-                detail="Dictation, read aloud, calls and avatars"
-                press={() => open('voiceOptions')}
-            />
-            <Notifications request={props.request} crew={props.crew} />
-            {panel && <Editor {...props} panel={panel} close={() => open(undefined)} />}
+            <Row title={labels.replyStyle} detail="Your account across all spaces" press={() => choose('replyStyle')} />
+            <AboutYouSettings request={request} space={space} />
+            <Notifications request={request} crew={crew} />
         </>
     )
 }
+
+export function SpacePreferences({ request, manage, space }: Omit<Props, 'connections'>) {
+    const { choose } = useSettings()
+    return (
+        <>
+            <BotDefaultsSettings {...{ request, manage, space }} />
+            <Row title={labels.instructions} detail="Instructions for all bots" press={() => choose('instructions')} />
+            {manage && <SpaceRules {...{ request, space }} />}
+            <Row title={labels.approvals} detail="When tools need permission" press={() => choose('approvals')} />
+            <Row title={labels.voiceOptions} detail="Dictation, read aloud, calls and avatars"
+                press={() => choose('voiceOptions')} />
+        </>
+    )
+}
+
+export function PreferenceEditor(props: Props) {
+    const { panel, choose } = useSettings()
+    if (!panel || !(panel in labels)) return null
+    return <Editor {...props} panel={panel as Panel} close={() => choose()} />
+}
+
 export function Editor(props: Props & { panel: Panel; close: () => void }) {
     if (props.panel === 'voiceOptions') return <SpaceVoice {...props} />
     return <SettingsEditor {...props} />

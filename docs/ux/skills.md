@@ -15,7 +15,9 @@ A person can write a skill, approve one that a bot proposed, or import one. Noth
 | A reply in which a bot proposes a skill | The proposal card, in place of the ordinary approval |
 | Runs, then `Waiting for me` | The same card for the same request |
 | A line in a conversation after a review | The card opens under the line with `Review` |
-| Connections, then Skills, `Import skill` | The import |
+| `Skills` in the sidebar, or on phones in the composer or Crew | The space’s library. From a conversation, the back arrow returns to that chat |
+| Bot editor, `Skills`, then `Manage skills` | The same library |
+| Skills, then `Import skill` | The import |
 | Connections, then Extensions, an extension's `Add to Skills` | The review of that one skill |
 | Bot editor, `Memory and initiative` | When a review starts |
 

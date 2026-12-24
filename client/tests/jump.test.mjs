@@ -21,6 +21,7 @@ test('Jump ranks whole names, word prefixes and substrings, with newer chats fir
     assert.deepEqual(matching('RiVer survey'), [])
     assert.deepEqual(matching('bank'), ['River Shore'])
     assert.deepEqual(matching('daRk theme'), ['Appearance'])
+    assert.deepEqual(rows.filter(row => row.title === 'Skills').map(row => row.place), [{ kind: 'screen', tab: 'Skills' }])
     assert.deepEqual(matching('passw'), ['Change password'])
 })
 

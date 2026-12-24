@@ -59,10 +59,14 @@ APP_NAME = "DroverHand.app"
 PROFILE_NAME = "embedded.mobileprovision"
 
 
-def signing_entitlements(profile: dict, *, push: bool) -> dict:
+NOTICE_ID = RELEASE_IDENTITY + ".NotificationService"
+NOTICE = Path("PlugIns/NotificationService.appex")
+
+
+def signing_entitlements(profile: dict, *, push: bool, identity: str = RELEASE_IDENTITY) -> dict:
     """Return the only entitlements this profile may sign, or stop."""
     granted = profile["Entitlements"]
-    app_id = profile_app_id(profile, identity=RELEASE_IDENTITY, key="application-identifier", platform_name="iOS")
+    app_id = profile_app_id(profile, identity=identity, key="application-identifier", platform_name="iOS")
     if "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices"):
         fail("Provisioning profile must be an App Store Connect profile, not ad hoc or enterprise.")
     if granted.get("get-task-allow") is not False:
@@ -84,6 +88,17 @@ def signing_entitlements(profile: dict, *, push: bool) -> dict:
     return entitlements
 
 
+def notification_entitlements(profile: dict, host: dict) -> dict:
+    require_matching_teams(host, profile)
+    entitlements = signing_entitlements(profile, push=False, identity=NOTICE_ID)
+    group = host["Entitlements"]["application-identifier"]
+    groups = profile["Entitlements"]["keychain-access-groups"]
+    if group not in groups and f"{host['ApplicationIdentifierPrefix'][0]}.*" not in groups:
+        fail("The notification service requires the host Keychain group.")
+    entitlements["keychain-access-groups"] = [group]
+    return entitlements
+
+
 # App contents
 
 
@@ -92,7 +107,7 @@ def build_version(binary: Path) -> str:
 
 
 def inspect_code(app: Path) -> tuple[list[Path], Path | None]:
-    """Allow the app, its three frameworks, and an optional RunWidget. Returns frameworks and widget."""
+    """Allow the app, its three frameworks, and optional extensions. Returns frameworks and widget."""
     if any(path.is_symlink() for path in app.rglob("*")):
         fail("The iOS app must not contain symbolic links.")
     frameworks = [app / "Frameworks" / name for name in REQUIRED_FRAMEWORKS]
@@ -101,10 +116,21 @@ def inspect_code(app: Path) -> tuple[list[Path], Path | None]:
     expected = {app / EXECUTABLE} | {path / path.stem for path in frameworks}
     if widget is not None:
         expected.add(widget / "RunWidget")
-        plugins = app / "PlugIns"
-        if set(plugins.iterdir()) != {widget}:
-            fail("The iOS app has unexpected items in PlugIns.")
-    elif (app / "PlugIns").exists():
+    plugins = app / "PlugIns"
+    extensions = {widget} if widget else set()
+    notice = app / NOTICE
+    if notice.is_dir():
+        bundle = load_plist(notice / "Info.plist")
+        if (bundle.get("CFBundleIdentifier") != NOTICE_ID or bundle.get("CFBundleExecutable") != "NotificationService"
+                or bundle.get("CFBundlePackageType") != "XPC!"
+                or any(bundle.get(k) != info[k] for k in ("CFBundleVersion", "CFBundleShortVersionString"))
+                or bundle.get("NSExtension") != {"NSExtensionPointIdentifier": "com.apple.usernotifications.service",
+                                                 "NSExtensionPrincipalClass": "DroverNotificationService"}
+                or not os.access(notice / "NotificationService", os.X_OK)):
+            fail("Invalid notification service extension.")
+        expected.add(notice / "NotificationService")
+        extensions.add(notice)
+    if plugins.exists() and (not extensions or set(plugins.iterdir()) != extensions):
         fail("The iOS app has unexpected items in PlugIns.")
     found = set(nested_macho_files(app))
     if found != expected:
@@ -117,7 +143,7 @@ def inspect_code(app: Path) -> tuple[list[Path], Path | None]:
         if macho_arches(binary) != ["arm64"]:
             fail(f"{name} must contain only arm64.")
         platform = parse_vtool_platform(build_version(binary))
-        if widget is not None and binary == widget / "RunWidget":
+        if binary.parent in extensions:
             if platform not in {"IOS", "IOSEXTENSION"}:
                 fail(f"{name} is not built for iOS devices.")
         elif platform != "IOS":
@@ -167,10 +193,10 @@ def stamp(app: Path) -> None:
     )
     path = app / "Info.plist"
     path.write_bytes(plistlib.dumps({**load_plist(path), **keys}, fmt=plistlib.FMT_XML))
-    widget = widget_bundle(app)
-    if widget.is_dir():
-        widget_info = widget / "Info.plist"
-        widget_info.write_bytes(plistlib.dumps({**load_plist(widget_info), **keys}, fmt=plistlib.FMT_XML))
+    for extension in (widget_bundle(app), app / NOTICE):
+        if extension.is_dir():
+            path = extension / "Info.plist"
+            path.write_bytes(plistlib.dumps({**load_plist(path), **keys}, fmt=plistlib.FMT_XML))
 
 
 def prepare(
@@ -196,6 +222,13 @@ def prepare(
         fail("The push configuration names a different provisioning profile.")
     entitlements = signing_entitlements(profile, push=push.configured)
     require_identity(identity, keychain, profile, "Apple Distribution")
+    notice_path = os.environ.get("DROVER_APPLE_NOTIFICATION_PROFILE")
+    if bool(notice_path) != (app / NOTICE).is_dir():
+        fail("Package the notification service and supply DROVER_APPLE_NOTIFICATION_PROFILE together.")
+    if notice_path:
+        notice = decode_profile(Path(notice_path))
+        require_identity(identity, keychain, notice, "Apple Distribution")
+        entitlements_out.with_name("notification.plist").write_bytes(plistlib.dumps(notification_entitlements(notice, profile)))
     widget_profile_path = profile_path_from_env()
     if widget is None:
         if widget_profile_path is not None:
@@ -260,6 +293,12 @@ def check(ipa: Path) -> None:
             fail("DroverExpoProjectId must be an Expo project UUID.")
         profile = decode_profile(app / PROFILE_NAME)
         expected_profiles = [app / PROFILE_NAME]
+        if (app / NOTICE).is_dir():
+            path = app / NOTICE / PROFILE_NAME
+            expected_profiles.append(path)
+            service = decode_profile(path)
+            require_signature(app / NOTICE, identifier=NOTICE_ID, profile=service,
+                              entitlements=notification_entitlements(service, profile))
         widget_profile = None
         if widget is not None:
             widget_profile_path = widget / PROFILE_NAME

@@ -27,6 +27,7 @@ type Props = {
     manage: boolean
     request: Request
     back: () => void
+    backTitle: string
     edit: () => void
     git: () => void
 }
@@ -106,7 +107,7 @@ export default function SandboxConsole(props: Props) {
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                <Button title={screen ? 'Back to console' : 'Back to crew'} icon="‹" press={close} />
+                <Button title={screen ? 'Back to console' : props.backTitle} icon="‹" press={close} />
                 <Face bot={bot} />
                 <View style={s.fill}>
                     <T kind="chatName">{title}</T>
