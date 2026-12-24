@@ -99,6 +99,25 @@ _SIDE_CHATS = _thread_query(
 )
 
 
+# What stands beside the messages of a page ($2) of a thread ($1): one row for each parent in $3,
+# or for none when $4, whose message has several versions, or one row with no version. Every row
+# says whether the page has a reaction, a rule suggested to its reader ($5) or outreach to them,
+# which most pages have none of, and whether an earlier message than $6 exists.
+_BESIDE = """
+SELECT beside.*, line.parent_id, line.versions
+FROM (SELECT EXISTS(SELECT 1 FROM message_reactions WHERE message_id=ANY($2::uuid[])) reacted,
+             EXISTS(SELECT 1 FROM rule_suggestions
+                    WHERE message_id=ANY($2::uuid[]) AND user_id=$5) suggested,
+             EXISTS(SELECT 1 FROM initiative_outreach
+                    WHERE message_id=ANY($2::uuid[]) AND audience_user_id=$5) reached_out,
+             EXISTS(SELECT 1 FROM messages
+                    WHERE thread_id=$1 AND position<$6::int AND shelved_at IS NULL) earlier) beside
+LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
+             FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
+              AND (parent_id=ANY($3::uuid[]) OR ($4 AND parent_id IS NULL))
+            GROUP BY parent_id HAVING count(*)>1) line ON true
+"""
+
 # How far back a page looks for the person's message that opens it.
 _WINDOW = 200
 
@@ -502,6 +521,7 @@ class Threads:
         limit: int | None = None,
     ) -> tuple[list[dict[str, object]], bool]:
         from drover.threads.activity import reactions
+        from drover.threads.outreach import attach
 
         async with self.scope.begin() as work:
             db = work.connection
@@ -561,31 +581,29 @@ class Threads:
             # A message is only ever in a thread its reader can see, so only an empty page asks.
             if not rows and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
                 raise Problem(404)
-            if not rows or not rows[0]["position"] or not start:
+            if not rows:
+                return [], False
+            if not rows[0]["position"] or not start:
                 earlier = False
-            elif earlier is None:
-                earlier = bool(
-                    await db.fetchval(
-                        "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL LIMIT 1",
-                        thread,
-                        start,
-                    )
-                )
-            counts = await reactions(work, [r["id"] for r in rows], self.user)
-            parents = [r["parent_id"] for r in rows if r["parent_id"]]
-            siblings = await db.fetch(
-                """SELECT parent_id,array_agg(id ORDER BY created_at,id) AS versions
-                FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
-                AND (parent_id=ANY($2::uuid[]) OR ($3 AND parent_id IS NULL))
-                GROUP BY parent_id HAVING count(*)>1""",
+            ids = [r["id"] for r in rows]
+            placed = [r["parent_id"] for r in rows if r["position"] is not None]
+            beside = await db.fetch(
+                _BESIDE,
                 thread,
-                parents,
-                any(not r["parent_id"] for r in rows),
+                ids,
+                [parent for parent in placed if parent],
+                None in placed,
+                self.user,
+                start if earlier is None else None,
             )
-            versions = {s["parent_id"]: s["versions"] for s in siblings}
-            from drover.threads.outreach import attach
-
-            suggestions = await suggestion_briefs(work, [row["id"] for row in rows], self.user)
+            any_of = beside[0]
+            if earlier is None:
+                earlier = any_of["earlier"]
+            versions = {line["parent_id"]: line["versions"] for line in beside if line["versions"]}
+            counts = await reactions(work, ids, self.user) if any_of["reacted"] else {}
+            suggestions = (
+                await suggestion_briefs(work, ids, self.user) if any_of["suggested"] else {}
+            )
             rendered = [
                 message_view(r)
                 | {
@@ -596,7 +614,8 @@ class Threads:
                 }
                 for r in rows
             ]
-            await attach(db, rendered, self.user)
+            if any_of["reached_out"]:
+                await attach(db, rendered, self.user)
             return rendered, earlier
 
     async def seen(self, thread: UUID) -> None:

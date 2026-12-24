@@ -108,18 +108,20 @@ async def test_a_page_of_messages(
     async with aclosing(client):
         assert (await client.post(path, json={"text": "Hello"})).status_code == 202
         await _get(client, sent, f"{path}/page")
-    _were(
-        sent,
-        *_SIGNED_IN,
-        _OPENED,
-        "SELECT role,position FROM messages",  # where the page starts
-        "AS steerable_run_id",  # the page's messages
-        "FROM message_reactions",
-        "AS versions",
-        "FROM rule_suggestions",
-        "FROM initiative_outreach",
-        "ROLLBACK;",
-    )
+        page = (
+            *_SIGNED_IN,
+            _OPENED,
+            "SELECT role,position FROM messages",  # where the page starts
+            "AS steerable_run_id",  # the page's messages
+            "AS versions",  # with which of the things below the page has any of
+        )
+        _were(sent, *page, "ROLLBACK;")
+
+        # Each thing beside a message is read only for a page that has one.
+        message = (await client.get(path)).json()[0]["id"]
+        assert (await client.put(f"{path}/{message}/reactions/love")).status_code == 200
+        await _get(client, sent, f"{path}/page")
+        _were(sent, *page, "FROM message_reactions WHERE message_id=ANY", "ROLLBACK;")
 
 
 async def test_posting_a_message(

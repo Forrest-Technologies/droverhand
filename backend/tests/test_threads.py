@@ -14,6 +14,11 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.files import FileSettings
+from drover.http import Problem
+from drover.rules.suggestions import briefs as suggestion_briefs
+from drover.threads.activity import reactions
+from drover.threads.outreach import attach
+from drover.threads.service import Threads, message_view
 
 
 async def test_durable_send(
@@ -915,5 +920,326 @@ async def test_a_page_of_a_long_thread_says_whether_more_came_before(
         assert await page(f"limit=1&before={ids[100]}") == (1, 99, False)
         assert await page(f"from={ids[2]}") == (2, 450, True)
         assert await page(f"from={ids[1]}") == (1, 450, False)
+    finally:
+        await client.aclose()
+
+
+async def _window_before(
+    self: Threads,
+    thread: UUID,
+    before: UUID | None = None,
+    from_id: UUID | None = None,
+    around: UUID | None = None,
+    limit: int | None = None,
+) -> tuple[list[dict[str, object]], bool]:
+    """Threads._window as it was when it read each thing beside the messages in a statement of its
+    own (kept to prove the responses did not change by one byte)."""
+    async with self.scope.begin() as work:
+        db = work.connection
+        cursor = before or from_id or around
+        end = start = position = None
+        earlier: bool | None = None
+        if cursor:
+            position = await db.fetchval(
+                "SELECT position FROM messages WHERE thread_id=$1 AND id=$2 AND shelved_at IS NULL",
+                thread,
+                cursor,
+            )
+            if position is None:
+                raise Problem(404)
+        if before:
+            end = position
+        if from_id:
+            start = position
+        elif limit:
+            window = await db.fetch(
+                """SELECT role,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
+                 AND shelved_at IS NULL AND ($2::int IS NULL OR position<$2) AND ($3::int IS NULL OR position<=$3)
+                 ORDER BY position DESC LIMIT $4""",
+                thread,
+                end,
+                position if around else None,
+                200,
+            )
+            reached = 0 if around else limit - 1
+            if len(window) > reached:
+                start = next(
+                    (r["position"] for r in window[reached:] if r["role"] == "user"),
+                    window[-1]["position"],
+                )
+                earlier = window[-1]["position"] < start or None
+            if len(window) < 200:
+                earlier = bool(earlier)
+        rows = await db.fetch(
+            """SELECT m.*,r.principal_user_id,
+              CASE WHEN m.author_user_id=sys.current_user_id() AND m.role='user'
+                AND m.position IS NULL AND m.run_id IS NULL AND m.schedule_id IS NULL
+                AND m.mark IS NULL AND NOT m.withheld AND m.deleted_at IS NULL AND NOT m.steers
+              THEN (SELECT active.id FROM runs active WHERE active.thread_id=$1
+                AND active.parent_run_id IS NULL AND active.cancel_requested_at IS NULL
+                AND active.principal_user_id=sys.current_user_id()
+                AND active.status IN ('queued','waiting','running') ORDER BY active.id LIMIT 1)
+              END AS steerable_run_id
+           FROM messages m LEFT JOIN runs r ON m.run_id=r.id
+           WHERE m.thread_id=$1 AND m.shelved_at IS NULL AND
+             ((m.position IS NULL AND $2::int IS NULL) OR (m.position>=coalesce($3::int,0) AND ($2 IS NULL OR m.position<$2)))
+           ORDER BY m.position NULLS LAST,m.created_at,m.id""",
+            thread,
+            end,
+            start,
+        )
+        if not rows and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
+            raise Problem(404)
+        if not rows or not rows[0]["position"] or not start:
+            earlier = False
+        elif earlier is None:
+            earlier = bool(
+                await db.fetchval(
+                    "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL LIMIT 1",
+                    thread,
+                    start,
+                )
+            )
+        counts = await reactions(work, [r["id"] for r in rows], self.user)
+        parents = [r["parent_id"] for r in rows if r["parent_id"]]
+        siblings = await db.fetch(
+            """SELECT parent_id,array_agg(id ORDER BY created_at,id) AS versions
+            FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
+            AND (parent_id=ANY($2::uuid[]) OR ($3 AND parent_id IS NULL))
+            GROUP BY parent_id HAVING count(*)>1""",
+            thread,
+            parents,
+            any(not r["parent_id"] for r in rows),
+        )
+        versions = {s["parent_id"]: s["versions"] for s in siblings}
+        suggestions = await suggestion_briefs(work, [row["id"] for row in rows], self.user)
+        rendered = [
+            message_view(r)
+            | {
+                "reactions": counts.get(r["id"], []),
+                "steerableRunId": r["steerable_run_id"],
+                "versions": versions.get(r["parent_id"]) if r["position"] is not None else None,
+                "suggestion": suggestions.get(r["id"]),
+            }
+            for r in rows
+        ]
+        await attach(db, rendered, self.user)
+        return rendered, earlier
+
+
+async def test_a_page_answers_byte_for_byte_as_when_each_thing_beside_it_had_a_statement(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    client, account, space, bot, path = await _ready(database, app_pool, tmp_path)
+    user, thread = account.user_id, UUID(path.split("/")[-2])
+    old, empty, stranger, nothing = uuid4(), uuid4(), uuid4(), uuid4()
+    noon = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    suffix = " It waits for your approval, and nothing is sent until you approve it."
+
+    async def add(
+        at: int | None,
+        parent: UUID | None,
+        *,
+        where: UUID = thread,
+        text: str = "",
+        shelved: bool = False,
+        deleted: bool = False,
+        minutes: int = 0,
+        withheld: bool = False,
+    ) -> UUID:
+        message = uuid4()
+        mine = at is None or at % 7 == 1
+        await database.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                 author_user_id,author_bot_id,parts,parent_id,shelved_at,deleted_at,created_at,
+                 withheld,edited_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+                 jsonb_build_array(jsonb_build_object('type','text','text',$9::text)),
+                 $10,$11,$12,$13,$14,$15)""",
+            message,
+            space,
+            user,
+            where,
+            at,
+            "user" if mine else "assistant",
+            user if mine else None,
+            None if mine else bot,
+            text or f"Sample {at}",
+            parent,
+            noon if shelved or deleted else None,
+            noon if deleted else None,
+            noon + timedelta(minutes=(at or 1000) + minutes),
+            withheld,
+            noon if minutes and not shelved else None,
+        )
+        return message
+
+    # The line a person reads, with the versions an edit or a second answer left beside it.
+    line: dict[int, UUID] = {}
+    shelved: list[UUID] = []
+    for at in range(1, 231):
+        parent = line.get(at - 1)
+        if at in (1, 5, 9, 120, 215, 230):
+            shelved.append(await add(at, parent, shelved=True))
+        if at in (1, 9, 215):
+            shelved.append(await add(at, parent, shelved=True))
+        if at in (9, 40, 200):
+            # A removed version does not count: at 40 and 200 it leaves only one.
+            await add(at, parent, deleted=True)
+        line[at] = await add(
+            at,
+            parent,
+            minutes=5 if at in (1, 5, 9, 120, 215, 230) else 0,
+            text=f"A draft.{suffix}" if at == 226 else "",
+        )
+    waiting = [await add(None, None), await add(None, None, withheld=True, minutes=1)]
+
+    # An old conversation whose messages name no parent, and one with no message.
+    for other in (old, empty):
+        await database.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,
+                 last_activity_at) VALUES ($1,$2,$3,$4,$3,'chat',now())""",
+            other,
+            space,
+            user,
+            bot,
+        )
+    for at in range(1, 13):
+        await add(at, None, where=old)
+
+    run = uuid4()
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+             depth,status,tainted,attempt,last_event_seq)
+           VALUES ($1,$2,$3,$4,$5,'message',$1,0,'running',false,1,3)""",
+        run,
+        space,
+        thread,
+        bot,
+        user,
+    )
+    for at, by, key in (
+        (3, user, "love"),
+        (3, None, "love"),
+        (3, None, "good"),
+        (120, user, "question"),
+        (227, None, "laugh"),
+    ):
+        await database.execute(
+            """INSERT INTO message_reactions(id,space_id,audience_user_id,thread_id,message_id,
+                 reactor_user_id,reactor_bot_id,key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)""",
+            uuid4(),
+            space,
+            user,
+            thread,
+            line[at],
+            by,
+            None if by else bot,
+            key,
+        )
+    await database.execute(
+        """INSERT INTO users(id,user_name,normalized_user_name,email,normalized_email,
+             email_confirmed,phone_number_confirmed,two_factor_enabled,lockout_enabled,
+             access_failed_count)
+           VALUES ($1,'other','OTHER','other@example.test','OTHER@EXAMPLE.TEST',true,false,false,
+             false,0)""",
+        stranger,
+    )
+    for at, whose, status, minute in (
+        (8, user, "declined", 0),
+        (8, user, "added", 1),
+        (15, stranger, "declined", 0),
+        (225, user, "waiting", 0),
+    ):
+        await database.execute(
+            """INSERT INTO rule_suggestions(id,space_id,audience_user_id,thread_id,message_id,
+                 bot_id,user_id,statement,statement_key,checkpoint,effect,status,created_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,repeat('a',64),'before_reply','ask',$9,$10)""",
+            uuid4(),
+            space,
+            user,
+            thread,
+            line[at],
+            bot,
+            whose,
+            f"Always ask ({status}).",
+            status,
+            noon + timedelta(minutes=minute),
+        )
+    tool, call = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,description,input_schema,definition_hash,
+             sensitivity,state,first_seen_at,last_seen_at)
+           VALUES ($1,$2,'builtin','mail.send','','{}','h','write','available',now(),now())""",
+        tool,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+             tool_definition_hash,arguments,model_call_id,status,is_error)
+           VALUES ($1,$2,$3,$4,$5,$6,'mail.send','h','{"to":"a"}','call-1','pending_approval',false)""",
+        call,
+        space,
+        user,
+        run,
+        thread,
+        tool,
+    )
+    for at, kind, ref in ((10, "idea", None), (226, "draft_ready", f"tool-call:{call}")):
+        await database.execute(
+            """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,kind,text,ref,
+                 fingerprint,state,message_id,draft_thread_id,run_id)
+               VALUES ($1,$2,$3,$4,$5::varchar,'Sample',$6,$5::varchar,'sent',$7,$8,$9)""",
+            uuid4(),
+            space,
+            bot,
+            user,
+            kind,
+            ref,
+            line[at],
+            thread if ref else None,
+            run if ref else None,
+        )
+
+    async def answers() -> list[tuple[str, int, bytes]]:
+        asked = [path, *(f"{path}/page?limit={limit}" for limit in (1, 3, 50, 200))]
+        for at in (1, 2, 6, 9, 10, 41, 121, 201, 202, 216, 230):
+            asked += [f"{path}/page?limit=3&{way}={line[at]}" for way in ("before", "around")]
+            asked.append(f"{path}/page?from={line[at]}")
+        # Not on the line any more, not on it yet, and not in this conversation at all.
+        asked += [f"{path}/page?from={message}" for message in (shelved[0], waiting[0], nothing)]
+        for other in (old, empty, nothing):
+            elsewhere = path.replace(str(thread), str(other))
+            asked += [elsewhere, f"{elsewhere}/page?limit=1", f"{elsewhere}/page?limit=5"]
+        found = []
+        for target in asked:
+            answer = await client.get(target)
+            found.append((target, answer.status_code, answer.content))
+        return found
+
+    try:
+        after = await answers()
+        with monkeypatch.context() as patch:
+            patch.setattr(Threads, "_window", _window_before)
+            before = await answers()
+        assert after == before
+
+        # What is compared does hold each of the things a page shows beside its messages.
+        whole = (await client.get(path)).json()
+        assert len(whole) == 232
+        assert [m["position"] for m in whole if m["versions"]] == [1, 5, 9, 120, 215, 230]
+        assert [m["position"] for m in whole if m["reactions"]] == [3, 120, 227]
+        assert [m["position"] for m in whole if m["suggestion"]] == [8, 225]
+        assert whole[7]["suggestion"]["status"] == "added"
+        assert [m["position"] for m in whole if m["outreach"]] == [10, 226]
+        assert whole[225]["outreach"]["approval"]["state"] == "pending"
+        assert whole[225]["parts"][0]["text"] == "A draft."
+        assert [m["steerableRunId"] for m in whole[230:]] == [str(run), None]
+        assert {status for _, status, _ in after} == {200, 404}
     finally:
         await client.aclose()
