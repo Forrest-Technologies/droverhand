@@ -292,7 +292,7 @@ try {
             Find '1 folder could not be opened*' | Out-Null
             Save-Screen 'knowledge-import'
             Press 'Import 3 pages' 'Button'
-            Wait-Server 'imported 3 sample-review'
+            Wait-Server 'imported 3 pages'
             Find 'Imported 3 pages*' | Out-Null
         } finally {
             # A failure here must not hide the one before it.

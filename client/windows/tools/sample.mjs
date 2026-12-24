@@ -280,15 +280,16 @@ const server = http.createServer(async (request, response) => {
         if (place === 'changes') return reply({ changes: [], older: null })
         if (place === 'import-file/review') {
             const { files } = await read(request)
-            console.log(`reviewed ${files.map((file) => `${file.path}=${file.text}`).sort().join(' ')}`)
+            console.log(`reviewed ${JSON.stringify(files.map((file) => `${file.path}=${file.text}`).sort().join(' '))}`)
             return reply({
                 reviewed: 'sample-review', otherFiles: 0, problem: null,
                 pages: files.map(({ path, text }) => ({ path: path.replace(/\.md$/, ''), title: text, text, cut: false, change: 'new', problem: null })),
             })
         }
         if (place === 'import-file') {
+            if (searchParams.get('reviewed') !== 'sample-review') return reply({ detail: 'This import is not what you reviewed. Review it again.' }, 409)
             const { files } = await read(request)
-            console.log(`imported ${files.length} ${searchParams.get('reviewed')}`)
+            console.log(`imported ${files.length} pages`)
             return reply({ created: files.length, replaced: 0, leftOut: 0, changeId: null })
         }
     }
