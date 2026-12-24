@@ -83,6 +83,8 @@ The Chromium rendering proof is a separate local check. It consumes this static 
 node client/browser/run.mjs
 ```
 
+Run `node client/browser/run.mjs --first-run` to exercise just account setup, connecting a model, creating the lead bot, the optional computer and sending an edited starter job through a sample reply. The same check runs in the full suite.
+
 Run `node client/browser/run.mjs --front-office` for the same suite with the loopback account set to Front Office. Each independent fixture keeps its own saved preferences. Set `DROVER_PROOF_DIR` for rich reply captures and `DROVER_CHARACTER_SHOTS` for the editor and character round trip.
 
 The proof also exercises the Message actions keyboard and context menu, Crew’s tool grants, tool discovery and space-wide review, stale writes, project and status refresh, and PDF page turns. The fixtures hold responses to inspect pending decisions and recovery. The page counter accepts touch in addition to the existing page buttons. Those touch checks run with both motion preferences in the browser.

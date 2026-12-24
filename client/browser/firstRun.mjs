@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 export async function checkFirstRun(browser, origin, { checkLayouts, checkTypingSpace }, sample) {
-    const { sampleName, sampleEmail, sampleBot, password, setupCode } = sample
+    const { sampleName, sampleEmail, sampleBot, sampleReply, password, setupCode, botId } = sample
     const context = await browser.newContext({ viewport: { width: 360, height: 800 }, colorScheme: 'dark' })
     const page = await context.newPage()
     page.setDefaultTimeout(5000)
@@ -27,8 +27,18 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
     let cancelled = false
     let connected = false
     let bot
+    let available = true
+    let optionsRead = 0
     let creates = 0
     let opens = 0
+    let saves = 0
+    let grants = 0
+    let sent = 0
+    const checking = Promise.withResolvers()
+    const command = {
+        toolId: randomUUID(), name: 'sandbox.run', title: 'Run a command', source: 'builtin',
+        sensitivity: 'write', grant: 'off', ceiling: 'allow', state: 'available',
+    }
     await page.route('**/api/**', async (route) => {
         const req = route.request()
         const url = new URL(req.url())
@@ -68,15 +78,41 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
             assert.equal(body.model, model.model)
             assert.equal(body.parentBotId, null)
             assert.ok(body.instructions.startsWith(`You are ${sampleBot}, the lead`))
-            bot = { ...body, id: 'bot-sample-1844', handle: 'sample-bot-1844', status: 'active' }
+            bot = { ...body, id: botId, handle: 'sample-bot-1844', status: 'active' }
             return reply(bot, 201)
         }
         if (!bot && (path === '/bots' || path === '/threads')) return reply([])
-        if (bot && path === `/bots/${bot.id}/definition`) return reply({
-            ...bot, avatar: {}, descriptionForBots: '', depth: 0, runLimits: {}, buildLimits: {},
-            modelSettings: { webSearch: 'off' }, memorySettings: { compaction: 'summarization' },
-            sandboxPolicy: 'none', sandboxSettings: { network: 'off', allowedHosts: [] }, sandboxSharedWith: [],
-        })
+        if (bot && path === `/bots/${bot.id}/definition`) {
+            if (req.method() === 'PUT') {
+                const body = req.postDataJSON()
+                assert.equal(body.sandboxPolicy, 'private')
+                assert.equal(body.sandboxSettings, null) // Network and desktop stay off.
+                saves++
+            }
+            return reply({
+                ...bot, avatar: {}, descriptionForBots: '', depth: 0, runLimits: {}, buildLimits: {},
+                modelSettings: { webSearch: 'off' }, memorySettings: { compaction: 'summarization' },
+                sandboxPolicy: saves ? 'private' : 'none', sandboxSettings: { network: 'off', allowedHosts: [] },
+                sandboxSharedWith: [],
+            })
+        }
+        if (path === `/bots/${botId}/sandbox/options`) {
+            await checking.promise
+            if (++optionsRead === 1) return reply({}, 503)
+            return reply({ available, openNetwork: true, desktop: true, maxIdleMinutes: 60 })
+        }
+        if (path === `/bots/${botId}/tools`) return reply([command])
+        if (path === `/bots/${botId}/tools/${command.toolId}`) {
+            assert.equal(req.method(), 'PUT')
+            assert.deepEqual(req.postDataJSON(), { grant: 'ask' })
+            assert.equal(saves, 1)
+            if (++grants === 1) return reply({}, 503)
+            command.grant = 'ask'
+            return reply(command)
+        }
+        if (path === `/bots/${botId}/dreams`) return reply({ dreams: [] })
+        if (path.endsWith('/skill-proposals')) return reply({ proposals: [] })
+        if (path.endsWith('/messages') && req.method() === 'POST') sent++
         if (bot && path === `/bots/${bot.id}/main-thread` && ++opens === 1) return reply({}, 503)
         return route.continue()
     })
@@ -177,15 +213,78 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
     await field('Search models').fill(model.displayName)
     await button(new RegExp('^' + model.displayName)).click()
     await button('Create bot').press('Enter')
+    await page.getByText('Checking computer access…').waitFor()
+    assert.equal(await button('Turn on computer').count(), 0)
+    checking.resolve()
+    await page.getByRole('alert').getByRole('button', { name: 'Try again' }).click()
+    const computer = page.getByText('Give your bot a computer?')
+    await button('Turn on computer').waitFor()
+    await checkLayouts(page, computer)
+    assert.deepEqual([saves, grants, opens], [0, 0, 0])
+    await button('Turn on computer').press('Enter')
+    await page.getByRole('alert').getByText(/Computer settings saved/).waitFor()
+    await checkLayouts(page, computer)
+    await button('Retry command access').click()
+    await page.getByRole('alert').getByText(/Try opening the chat again/).waitFor()
     await button('Open chat').waitFor()
     await button('Open chat').click()
     const composer = field(`Message ${sampleBot}`)
     await composer.waitFor()
     await checkLayouts(page, composer)
+    const job = button('Check installed tools')
+    await job.waitFor()
+    await composer.fill('My own draft')
+    assert.equal(await job.count(), 0)
+    await composer.fill('')
+    await job.press('Enter')
+    assert.ok(await composer.evaluate(node => node === document.activeElement))
+    assert.match(await composer.inputValue(), /^Check which tools are installed/)
+    assert.equal(sent, 0)
+    await composer.press('ControlOrMeta+End')
+    await page.keyboard.type(' Keep it short.')
+    const edited = await composer.inputValue()
+    assert.ok(edited.endsWith(' Keep it short.'))
+    await button('Send').click()
+    const history = page.getByTestId('chat-history')
+    await history.getByText(sampleReply).waitFor()
+    await history.getByText(edited).waitFor()
+    assert.equal(await job.count(), 0)
+    assert.equal(sent, 1)
+    assert.equal(saves, 1)
+    assert.equal(grants, 2)
     assert.equal(creates, 1)
     assert.equal(opens, 2)
+    await page.setViewportSize({ width: 360, height: 800 })
+    await button('Back to chats').press('Enter')
     const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
     for (const secret of [setupCode, password, apiKey]) assert.ok(!stored.includes(secret))
+    // Start over with a tested connection. Skipping and an absent provider both lead to chat.
+    saves = 0
+    command.grant = 'off'
+    await page.route('**/messages/page*', route => route.fulfill({ json: { messages: [], hasEarlier: false } }))
+    for (const provider of [true, false]) {
+        bot = undefined
+        available = provider
+        await reloadScreen(page, origin, '/chats')
+        await button('Set up your first bot').press('Enter')
+        await page.getByText(connection.name, { exact: true }).click()
+        await button('Use this connection').click()
+        await field('Bot name').fill(sampleBot)
+        await button('Create bot').click()
+        if (provider) {
+            await button('Continue without a computer').click()
+            await button('Plan my day').waitFor()
+        } else {
+            await page.getByText(/no computer provider/).waitFor()
+            assert.equal(await button('Turn on computer').count(), 0)
+            await button('Open chat').press('Enter')
+            await button('Plan my day').click()
+            assert.match(await composer.inputValue(), /^Help me plan my day/)
+        }
+        assert.deepEqual([saves, grants, sent], [0, 2, 1])
+        await button('Back to chats').click()
+    }
+
     // A restored member in an empty space cannot manage connections or create a bot.
     bot = undefined
     await page.route('**/api/session', async (route) => {

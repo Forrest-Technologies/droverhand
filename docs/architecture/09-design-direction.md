@@ -421,7 +421,11 @@ Every run whose conversation this person can see, newest first, filterable by bo
 
 ### 5. Setup and Status
 
-Setup is three steps with one decision each: create your account, connect a model (base address and key, with a "test" button that reports the result in plain words), create your first bot. Status is a single page of rows, each green, amber, or red with a sentence: database, migrations, each model connection, each tool connection, sandbox provider, push, background workers, key ring backup.
+Create an account, connect and test a model, then name the lead bot. An owner or admin can leave setup and return from empty Chats. Once the bot exists, offer a private computer if the server and space permit one. Turning it on leaves the network and desktop off and sets only the command tool to ask for approval. The computer starts on first use. Keep existing settings and permissions intact. If the computer is unavailable or saving fails, the person can still open chat.
+
+In the first empty conversation, offer one job. Check installed tools if the person just enabled the computer, or plan the day otherwise. Choosing the job fills an empty draft for review. Only Send starts a run.
+
+Status is a single page of rows, each green, amber, or red with a sentence: database, migrations, each model connection, each tool connection, sandbox provider, push, background workers, key ring backup.
 
 ## Accessibility
 
