@@ -49,6 +49,30 @@ class TenantContext:
             raise ValueError("Tenant space and user identifiers must not be empty.")
 
 
+def _written(value: UUID | None) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, UUID):
+        raise TypeError("A tenant identifier must be a UUID.")
+    return str(UUID(int=value.int))
+
+
+def _identity(context: TenantContext) -> str:
+    """The statement that sets the tenant until the transaction ends, with its values in the text.
+
+    Everywhere else a value is a parameter. Here it cannot be: PostgreSQL takes several statements
+    in one message only without parameters, and this one travels with BEGIN. The invariant that
+    makes it safe is that nothing a caller wrote reaches the text. Each value is a UUID object, or
+    refused, and is written from its 128-bit number: 36 characters of hex digits and dashes, or
+    nothing. Never add a value of another type.
+    """
+    space, user = _written(context.space_id), _written(context.user_id)
+    return (
+        f"SELECT set_config('drover.space_id', '{space}', true), "
+        f"set_config('drover.user_id', '{user}', true)"
+    )
+
+
 def tenant_scope_is_open() -> bool:
     return _open_scopes.get() > 0
 
@@ -96,19 +120,17 @@ class TenantWork:
 
     async def __aenter__(self) -> Self:
         try:
+            identity = _identity(self._context)
             self._connection = await self._pool.acquire()
-            # A pool opened by DatabasePool hands out ScopedConnection; any other has no such step.
-            reset_at_end = getattr(self._connection, "reset_at_transaction_end", None)
-            if reset_at_end is not None:
-                reset_at_end()
             self._transaction = self._connection.transaction()
-            await self._transaction.start()
-            await self._connection.execute(
-                "SELECT set_config('drover.space_id', $1, true), "
-                "set_config('drover.user_id', $2, true)",
-                str(self._context.space_id) if self._context.space_id is not None else "",
-                str(self._context.user_id) if self._context.user_id is not None else "",
-            )
+            # A pool opened by DatabasePool hands out ScopedConnection, which sets the identity in
+            # the message that begins the transaction. Any other connection takes a second one.
+            start_scope = getattr(self._connection, "start_scope", None)
+            if start_scope is not None:
+                await start_scope(self._transaction, identity)
+            else:
+                await self._transaction.start()
+                await self._connection.execute(identity)
             return self
         except BaseException:
             await _without_masking(self._release_after_failed_entry())
