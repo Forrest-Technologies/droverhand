@@ -13,7 +13,7 @@ export function isChatPreferenceKey(key: string) {
 }
 
 function isShortcut(value: unknown): value is ChatPreferences['shortcut'] {
-    return value === 'Enter' || value === 'Modified' || value === 'Button'
+    return value === 'Enter' || value === 'Plain' || value === 'Modified' || value === 'Button'
 }
 
 const layouts = new Set(['Theme', 'Bubbles', 'Document'])

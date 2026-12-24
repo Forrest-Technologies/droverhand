@@ -362,11 +362,17 @@ bool Host::ByKeyboard() const {
 
 void Host::HoldKeys(std::set<int> keys) {
     held_ = std::move(keys);
+    heldText_ = !held_.empty();
     typed_.clear();
     // A question or a menu of Windows can open meanwhile, and keeps its own keys.
     const HWND focus = GetFocus();
     // Another app can be in front. Then the window the next key arrives in is the one.
     heldIn_ = focus ? GetAncestor(focus, GA_ROOT) : nullptr;
+}
+
+void Host::ClaimKeys(std::set<int> keys) {
+    HoldKeys(std::move(keys));
+    heldText_ = false;
 }
 
 bool Host::OnHeldKey(const MSG &message) {
@@ -384,6 +390,13 @@ bool Host::OnHeldKey(const MSG &message) {
         if (key & kAlt) altUsed_ = true;
         return true;
     };
+    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
+    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
+    if (!heldText_) {
+        // An input method that is composing gets its keys as VK_PROCESSKEY, so they are never claimed.
+        if (message.message != WM_KEYDOWN || !held_.contains(key) || down(VK_LWIN, 1) || down(VK_RWIN, 1)) return false;
+        return send(key | (message.lParam & (1 << 30) ? kRepeat : 0));
+    }
     if (message.message == WM_SYSCHAR) {
         if (message.wParam < L' ' || message.wParam == 0x7F || message.wParam > 0xFF) return false;
         return send(static_cast<int>(message.wParam) | kAlt | kCharacter);
@@ -404,8 +417,6 @@ bool Host::OnHeldKey(const MSG &message) {
         return true;
     }
     if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN) return false;
-    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
-    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
     if (key == ('V' | kControl)) {
         const std::string text = winrt::to_string(ClipboardText(window_));
         const std::lock_guard lock(gate_);
@@ -423,7 +434,7 @@ bool Host::OnKey(WPARAM key, bool main) {
         return true;
     case VK_OEM_MINUS:
         // Ctrl+_ is undo in many programs of a terminal.
-        if (!held_.empty() && GetKeyState(VK_SHIFT) < 0) return false;
+        if (heldText_ && GetKeyState(VK_SHIFT) < 0) return false;
         [[fallthrough]];
     case VK_SUBTRACT:
         SetZoom(zoom_ - 1);

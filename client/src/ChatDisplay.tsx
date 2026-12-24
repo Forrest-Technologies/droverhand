@@ -167,13 +167,16 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                                 <View style={s.group}>
                                     {group('Send shortcut', 'shortcut', {
                                         Enter: 'Enter',
+                                        Plain: 'Enter, and Ctrl or Cmd + Enter for a new line',
                                         Modified: 'Ctrl or Cmd + Enter',
                                         Button: 'Send button only',
                                     })}
                                     <T kind="sub">
                                         {value.shortcut === 'Enter'
                                             ? 'Use Shift + Enter for a new line.'
-                                            : 'Enter starts a new line.'}
+                                            : value.shortcut === 'Plain'
+                                                ? 'Shift + Enter also starts a new line.'
+                                                : 'Enter starts a new line.'}
                                     </T>
                                 </View>
                             )}

@@ -38,7 +38,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard and the message field |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
@@ -71,7 +71,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 [windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
-`tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
+`tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, sending and starting a line with Enter, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
 
 These scripts use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change three settings of the whole computer, one of them the time zone.
 
@@ -108,6 +108,7 @@ Check each one when the package is updated, and remove it when the release no lo
 | `Face`, `LiveAvatar.windows.tsx` and `LiveSandboxScreen.tsx` in `client/src` | An image keeps the size of its first picture. |
 | `LiveRegion.js` | A change in a live region is never announced. |
 | `client/src/TextField.windows.tsx` | Esc has another name than on the other platforms. |
+| `client/src/TextField.windows.tsx` | A text field with several lines acts on Enter and the arrows without reporting them, also when they are in `keyDownEvents`. Shift+Enter leaves a vertical tab in its text. |
 | `client/src/confirm.windows.ts` | In an alert, Enter confirms the action and Esc does nothing. |
 | `client/src/screenKeys.windows.ts` | A text field acts on Ctrl+C, the arrows and other keys without reporting them, and reports its first change twice. |
 | `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before any view hears of it. |
