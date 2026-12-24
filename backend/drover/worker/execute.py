@@ -4,7 +4,8 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+import traceback
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import asdict, dataclass, field, replace
 from uuid import UUID, uuid4
 
@@ -78,6 +79,18 @@ type AfterComplete = Callable[[Claim], Awaitable[None]]
 type Clock = Callable[[], float]
 
 _LOG = logging.getLogger(__name__)
+
+# The database was away, restarting, out of room, or chose this transaction to give way. The same
+# work can succeed on the run's next attempt. Any other refusal is a statement that never will.
+_DATABASE_AWAY = (
+    asyncpg.PostgresConnectionError,
+    asyncpg.InterfaceError,
+    asyncpg.OperatorInterventionError,
+    asyncpg.InsufficientResourcesError,
+    asyncpg.TransactionRollbackError,
+    asyncpg.LockNotAvailableError,
+)
+_INTERNAL = ("internal", "The run failed unexpectedly. The server log has the details.")
 
 
 class StagedSession(PostgresSessionStore):
@@ -397,7 +410,7 @@ class Runner:
         watch = LeaseWatch(self.pool, claim, self.options, self.clock)
         # The run's step outlives a stop, so the end closes it as RunSession.CloseOpenWork does.
         step = Step()
-        task = asyncio.create_task(self._execute(claim, step))
+        task = asyncio.create_task(self._execute_or_fail(claim, step))
         try:
             while not task.done():
                 tick = asyncio.ensure_future(self.sleep(self.options.watch_interval))
@@ -446,6 +459,27 @@ class Runner:
                 claim.run,
                 type(error).__name__,
             )
+
+    async def _execute_or_fail(self, claim: Claim, step: Step) -> None:
+        """Execute the run, and fail it at once on an error nothing in it expected.
+
+        Left alone, such a run would be claimed again when its lease lapses, pay for the model
+        again and meet the same error. A lost lease and a database that was away leave the run
+        to its lease. So does an ``OSError`` here: it comes from opening or ending the run, and
+        both only talk to the database.
+        """
+        try:
+            await self._execute(claim, step)
+        except (LeaseLost, OSError):
+            raise
+        except Exception as error:
+            if _database_was_away(error):
+                raise
+            refused = _provider_refusal(error)
+            if refused is None:
+                _LOG.error("Run %s failed on an unexpected error\n%s", claim.run, _stack(error))
+                refused = Refused(*_INTERNAL)
+            await self._refuse(claim, step, refused)
 
     async def _execute(self, claim: Claim, step: Step) -> None:
         async with claim.begin(self.pool) as work:
@@ -568,6 +602,8 @@ class Runner:
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError) as error:
+            if _database_was_away(error):
+                raise
             # A refusal is the run's error alone: its status reason stays empty.
             await self._refuse(claim, step, _refusal(error))
 
@@ -980,6 +1016,33 @@ def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
     return joined
 
 
+def _causes(error: BaseException) -> Iterator[BaseException]:
+    """The error and what led to it, nearest first."""
+    seen: BaseException | None = error
+    for _ in range(8):
+        if seen is None:
+            return
+        yield seen
+        seen = seen.__cause__ or seen.__context__
+
+
+def _database_was_away(error: BaseException) -> bool:
+    # A value asyncpg cannot send is an InterfaceError and a ValueError: a fault of the caller.
+    return any(
+        isinstance(seen, _DATABASE_AWAY) and not isinstance(seen, ValueError)
+        for seen in _causes(error)
+    )
+
+
+def _stack(error: BaseException) -> str:
+    """Where the error and its causes were raised, without their messages: an error nothing
+    expected may quote a secret."""
+    return "caused by\n".join(
+        f"{type(seen).__name__}\n{''.join(traceback.format_tb(seen.__traceback__))}"
+        for seen in _causes(error)
+    )
+
+
 def _refusal(error: BaseException) -> Refused:
     """RunExecutor.WhyItStopped: the failure in the run's terms, and what the log keeps.
 
@@ -989,10 +1052,16 @@ def _refusal(error: BaseException) -> Refused:
     told the run failed unexpectedly (``RunError("internal")``), never that their model
     connection is missing.
     """
-    seen: BaseException | None = error
-    for _ in range(8):
-        if seen is None:
-            break
+    refused = _provider_refusal(error)
+    if refused is None:
+        _LOG.error("Run failed unexpectedly", exc_info=error)
+        refused = Refused(*_INTERNAL)
+    return refused
+
+
+def _provider_refusal(error: BaseException) -> Refused | None:
+    """What a model provider or its connection said, when that is what led to the error."""
+    for seen in _causes(error):
         if isinstance(seen, ProviderFailure):
             _LOG.warning(
                 "Run failed at the model provider: %s (HTTP %s) %s",
@@ -1004,6 +1073,4 @@ def _refusal(error: BaseException) -> Refused:
         if isinstance(seen, ProviderError):
             message = str(seen).strip()
             return Refused("model_unavailable", message or MODEL_UNAVAILABLE[1])
-        seen = seen.__cause__ or seen.__context__
-    _LOG.error("Run failed unexpectedly", exc_info=error)
-    return Refused("internal", "The run failed unexpectedly. The server log has the details.")
+    return None

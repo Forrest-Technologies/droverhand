@@ -210,7 +210,9 @@ Every write an execution makes is fenced by its claim: the worker name and the a
 
 A run that cannot even be loaded (its model key unreadable, say) does not loop: an unreadable key fails the run at once with `model_unavailable`, and any other load failure still honours a cancel request and fails the run when it is out of attempts.
 
-A failure during a run that no adapter named is this server's own: it is logged with its stack and fails the run as `internal`, "The run failed unexpectedly. The server log has the details." A model connection is reported missing only when it is, or when the server has no adapter for its kind.
+A failure during a run that no adapter named is this server's own: it is logged with its stack and fails the run as `internal`, "The run failed unexpectedly. The server log has the details." A model connection is reported missing only when it is, or when the server has no adapter for its kind. The run is not tried again by itself: it would pay for the model again and meet the same error.
+
+The Python worker holds to this for every kind of error, also one raised while the run is being opened. An error of a kind the runner does not expect is logged with its type and stack and without its message, which may quote a secret. Three things leave the run `running`, to be claimed again when its lease lapses: a lost lease, a database that was away (a lost or refused connection, a shutdown, no room, a deadlock or a lock not given), and a network error while the run is opened or ended. A statement the database refuses for any other reason fails the run.
 
 A server that shuts down cleanly releases the leases of the runs it was executing, so the next server takes them over at once. That still counts as an attempt.
 

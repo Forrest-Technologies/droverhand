@@ -7,7 +7,9 @@ a deadline that only a failure reaches; nothing passes by sleeping.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
@@ -24,6 +26,7 @@ from drover.agents.events import AgentEvent, RunFinished, TextDelta
 from drover.data import DatabasePool
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
 from drover.worker import dispatch
+from drover.worker import execute as execute_module
 from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
 from drover.worker.host import periodic, supervised
@@ -431,14 +434,18 @@ async def test_a_failed_claim_is_logged_and_retried_after_the_retry_delay(
     assert "synthetic-secret" not in caplog.text
 
 
-async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
+async def test_a_run_that_fails_unexpectedly_fails_at_once_and_does_not_end_the_dispatcher(
     database: asyncpg.Connection, app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
 ) -> None:
     seed = await seed_runs(database, 2)
+    executed: list[UUID] = []
+    private = secrets.token_hex(16)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        executed.append(claim.run)
         if claim.run == seed.runs[0]:
-            raise KeyError("token=synthetic-secret")
+            yield TextDelta("Partial", None)
+            raise KeyError(private)
         yield RunFinished("completed")
 
     runner = Runner(
@@ -448,21 +455,96 @@ async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
         task = asyncio.create_task(Dispatcher(app_pool, runner).run())
         try:
 
-            async def second_completed() -> bool:
-                status = await database.fetchval(
-                    "SELECT status FROM runs WHERE id=$1", seed.runs[1]
-                )
-                # Either run may be claimed first; wait for both to have been executed.
-                return bool(status == "completed") and "did not handle" in caplog.text
+            async def both_ended() -> bool:
+                return sorted(await statuses(database)) == ["completed", "failed"]
 
             async with asyncio.timeout(DEADLINE):
-                await settled(second_completed)
+                await settled(both_ended)
         finally:
             await stop(task)
-    # The run keeps its lease until it expires; the next claim takes it over as another attempt.
-    assert await database.fetchval("SELECT status FROM runs WHERE id=$1", seed.runs[0]) == "running"
-    assert "an error the runner did not handle (KeyError)" in caplog.text
-    assert "synthetic-secret" not in caplog.text
+    row = await database.fetchrow(
+        "SELECT status,status_reason,error,attempt,lease_owner FROM runs WHERE id=$1", seed.runs[0]
+    )
+    assert row and (row["status"], row["status_reason"]) == ("failed", None)
+    assert (row["attempt"], row["lease_owner"]) == (0, None)
+    message = "The run failed unexpectedly. The server log has the details."
+    assert json.loads(row["error"]) == {"code": "internal", "message": message}
+    found = await events(database, seed.runs[0])
+    assert [kind for kind, _ in found][-2:] == ["step.discarded", "run.failed"]
+    assert found[-1][1]["error"] == {"kind": "internal", "message": message}
+    assert sorted(executed) == sorted(seed.runs), "neither run is executed again"
+    assert "KeyError" in caplog.text
+    assert "in execute" in caplog.text, "the log says where it happened"
+    assert private not in caplog.text
+    assert private not in json.dumps(found)
+
+
+async def test_an_unexpected_error_as_a_run_opens_fails_it_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await seed_runs(database)
+
+    async def broken(*_: object, **__: object) -> int:
+        raise TypeError("a bug in this server")
+
+    monkeypatch.setattr(execute_module, "place", broken)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    assert await statuses(database) == ["failed"]
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.failed"]
+
+
+def _wrapped(error: Exception, cause: Exception) -> Exception:
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        asyncpg.ConnectionDoesNotExistError("connection was closed in the middle of operation"),
+        asyncpg.InterfaceError("connection is closed"),
+        asyncpg.AdminShutdownError("terminating connection"),
+        asyncpg.TooManyConnectionsError("too many clients"),
+        asyncpg.DeadlockDetectedError("deadlock detected"),
+        _wrapped(LookupError(), asyncpg.ConnectionDoesNotExistError("connection was closed")),
+        _wrapped(RuntimeError(), asyncpg.ConnectionDoesNotExistError("connection was closed")),
+    ],
+    ids=lambda failure: type(failure).__name__,
+)
+async def test_a_database_that_is_away_for_a_moment_leaves_the_run_to_its_lease(
+    database: asyncpg.Connection, app_pool: DatabasePool, failure: Exception
+) -> None:
+    seed = await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        raise failure
+        yield
+
+    with pytest.raises(type(failure)):
+        await Runner(app_pool, stores_replies(execute)).run_one()
+
+    row = await database.fetchrow("SELECT status,lease_owner FROM runs WHERE id=$1", seed.runs[0])
+    assert row and row["status"] == "running" and row["lease_owner"] is not None
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
+
+
+async def test_a_statement_the_database_refuses_fails_the_run_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        async with claim.begin(app_pool) as work:
+            await work.connection.fetchval("SELECT missing FROM runs")
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    assert await statuses(database) == ["failed"]
 
 
 async def test_a_run_that_ends_while_its_lease_is_read_is_still_followed_up(
