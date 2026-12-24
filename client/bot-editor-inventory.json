@@ -1740,6 +1740,116 @@
       "slice": "S1"
     },
     {
+      "id": "memory.service",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Use the memory service for this bot",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "memoryService" },
+        { "schema": "MemorySettingsBody", "property": "useMemoryService" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [],
+      "serverSources": [
+        "backend/drover/bots/service.py"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": [
+          "client/src/MemoryServiceSwitch.tsx",
+          "client/src/memoryService.ts"
+        ]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "true",
+        "narrowingChain": "Shown only when the server has a memory service and memory is on.",
+        "lockedBy": null,
+        "effectiveValueRule": "Off sends nothing to the service and recalls nothing from it. The answer also says whether the last call worked."
+      },
+      "validation": "Boolean; omitted in PUT preserves the stored value.",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.search_limits",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Most results and characters of a search by meaning",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "maxSearchResults" },
+        { "schema": "MemorySettingsBody", "property": "maxSearchCharacters" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [],
+      "serverSources": [
+        "backend/drover/bots/service.py"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": [
+          "client/src/MemoryLimits.tsx",
+          "client/src/memoryLimitsDraft.ts"
+        ]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses the deployment policy)",
+        "narrowingChain": "A bot value can only narrow the deployment and space limits.",
+        "lockedBy": "DeploymentPolicy memory search limits",
+        "effectiveValueRule": "The lowest of the bot, space and deployment values counts."
+      },
+      "validation": "Optional positive integers.",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.skill_review",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Quiet minutes and messages before a skill review",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "skillReviewMinutes" },
+        { "schema": "MemorySettingsBody", "property": "skillReviewTurns" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [],
+      "serverSources": [
+        "backend/drover/bots/service.py"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": [
+          "client/src/SkillReviewSettings.tsx"
+        ]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses the server defaults)",
+        "narrowingChain": "Reviews also need the space setting that lets bots propose skills.",
+        "lockedBy": "Space setting for skill proposals",
+        "effectiveValueRule": "Both the quiet time and the number of messages must be reached."
+      },
+      "validation": "Optional integers: 1 to 1,440 minutes, 1 to 200 messages.",
+      "slice": "S5"
+    },
+    {
       "id": "routines.crud_and_run_once",
       "section": "routines",
       "category": "primary_field",

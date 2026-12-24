@@ -318,6 +318,8 @@ On wider panes, Projects, bot records and Connections share section navigation b
 
 Settings, Connections and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
 
+The Memory list has two groups: the notes a person writes once for every bot of theirs, and the notes of this bot. A ring beside the model shows how full the bot's context was on the last run, without a number, and opens what filled it. The summary sits closed in the conversation's settings, because the server writes it only where somebody reads it. [What a person's bots remember](../ux/memory.md) and [the model picker](../ux/model-picker.md) have the states and words.
+
 #### Earlier design notes and proposed capabilities
 
 The remaining notes in this section describe earlier designs and proposals, including [rooms](../adr/0019-rooms-are-the-leads-conversation.md). The shared workspace above governs current layout and navigation.

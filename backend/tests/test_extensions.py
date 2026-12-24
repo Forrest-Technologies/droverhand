@@ -8,6 +8,8 @@ import httpx
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from cryptography.fernet import Fernet
+from skill_packages import DOCUMENT
+from test_run_shaping_postgres import _world
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
@@ -138,3 +140,66 @@ async def test_extensions(database: asyncpg.Connection, app_pool: DatabasePool) 
             )
             == 2
         )
+
+
+async def test_a_skill_part_joins_the_library_only_after_its_review(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        path, skills = world.prefix + "/extensions", world.prefix + "/skills"
+        other = DOCUMENT.replace("export-report", "send-report")
+        server = [
+            {
+                "kind": "mcp_connection",
+                "name": "Demo",
+                "url": "https://tools.example.test/mcp",
+                "auth": "none",
+            }
+        ]
+        parts = [{"kind": "skill", "document": text} for text in (DOCUMENT, other)]
+        package = {
+            "version": 2,
+            "name": "Demo",
+            "id": "demo.skills",
+            # Skills do not count as tool servers: one server beside two of them is one server.
+            "contents": [*server, *parts],
+        }
+        for contents in (
+            [*server, *server],
+            [parts[0], parts[0]],
+            [{"kind": "skill", "document": "No front matter"}],
+        ):
+            broken = {"package": json.dumps(package | {"contents": contents})}
+            assert (await world.client.post(path + "/preview", json=broken)).status_code == 400
+        body = {"package": json.dumps(package)}
+        offered = [
+            {"name": "export-report", "description": "Export the report."},
+            {"name": "send-report", "description": "Export the report."},
+        ]
+        preview = await world.client.post(path + "/preview", json=body)
+        assert preview.json()["parts"]["skills"] == offered
+
+        installed = await world.client.post(path, json=body)
+
+        assert installed.status_code == 201, installed.text
+        assert installed.json()["parts"]["skills"] == offered
+        assert (await world.client.get(skills)).json()["skills"] == []
+        source = {"extensionId": installed.json()["id"], "part": 1}
+        review = (await world.client.post(skills + "/import/review", json=source)).json()
+        assert [skill["name"] for skill in review["skills"]] == ["send-report"]
+        assert (await world.client.get(skills)).json()["skills"] == []
+        kept = await world.client.post(
+            skills + "/import", json=source | {"reviewed": review["reviewed"]}
+        )
+        assert kept.status_code == 200, kept.text
+        [skill] = kept.json()["skills"]
+        assert (skill["document"], skill["trusted"]) == (other, False)
+        assert skill["origin"]["cameFrom"] == "Demo"
+        missing = await world.client.post(skills + "/import/review", json=source | {"part": 2})
+        assert missing.status_code in {400, 404}, missing.text
+
+        assert (await world.client.delete(installed.headers["location"])).status_code == 204
+        left = (await world.client.get(skills)).json()["skills"]
+        assert [one["name"] for one in left] == ["send-report"]
+        gone = await world.client.post(skills + "/import/review", json=source)
+        assert gone.status_code == 404

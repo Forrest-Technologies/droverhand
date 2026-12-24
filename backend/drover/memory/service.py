@@ -11,7 +11,14 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
-from drover.memory.contracts import MemoryNoteOrigin, MemoryNoteResponse, PlanEntryBody
+from drover.memory.contracts import (
+    BotMemoryNote,
+    BotMemoryResponse,
+    MemoryNoteOrigin,
+    MemoryNoteResponse,
+    PlanEntryBody,
+)
+from drover.memory.given import Note, given
 
 _NOTE_LOCK_SEED = 0x44524F5645520005
 _PLAN_LOCK_SEED = 0x44524F564552544E
@@ -54,6 +61,9 @@ class RemovedNote:
 
 
 def flatten(text: str) -> str:
+    if text.isprintable():
+        # Nearly every note: its only white space is spaces, and it has no control characters.
+        return " ".join(text.split())
     flat: list[str] = []
     space = False
     for character in text:
@@ -67,8 +77,36 @@ def flatten(text: str) -> str:
     return "".join(flat)
 
 
+def quoted(text: str) -> str:
+    """Text on one line, in quotes, with any quote or backslash in it escaped, so nothing in it can
+    pass for the end of the quote, another line, or what a person said."""
+    return '"' + flatten(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _text_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
+
+
+def validate_text(text: str, limit: int) -> None:
+    """Refuse a note, already on one line, that says nothing or is longer than one may be."""
+    if not text:
+        raise MemoryProblem(400, "Write the note first.")
+    length = _text_length(text)
+    if length > limit:
+        raise MemoryProblem(
+            400,
+            f"A note may hold at most {limit} characters, and this one has {length}. "
+            "Keep one fact to a note, in fewer words.",
+        )
+
+
+def validate_total(used: int, adding: int, limit: int) -> None:
+    if used + adding > limit:
+        raise MemoryProblem(
+            400,
+            f"The notes hold {used} of the {limit} characters they may hold, and this note "
+            f"needs {adding}. Shorten or remove a note first.",
+        )
 
 
 def _json_object(raw: str) -> dict[str, object]:
@@ -100,6 +138,16 @@ def _row_note(row: asyncpg.Record, origin: MemoryNoteOrigin | None = None) -> Me
         writtenBy="person" if row["written_by_bot_id"] is None else "bot",
         changedAt=row["updated_at"],
         origin=origin,
+    )
+
+
+def _origin(row: asyncpg.Record) -> MemoryNoteOrigin | None:
+    if row["open_is_main"] is None:
+        return None
+    return MemoryNoteOrigin(
+        threadId=row["source_thread_id"],
+        messageId=row["source_message_id"],
+        isMain=row["open_is_main"],
     )
 
 
@@ -137,27 +185,37 @@ class MemoryPlans:
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
 
-    async def list_memory(
-        self, access: Access, bot_id: UUID
-    ) -> tuple[bool, bool, list[MemoryNoteResponse]] | None:
+    async def list_memory(self, access: Access, bot_id: UUID) -> BotMemoryResponse | None:
         async with self._scope(access).begin() as work:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            rows = await self._notes(work.connection, bot_id, access.user_id)
-            origins = await self._origins(work.connection, rows, access.user_id)
+            # Newest change first, with the conversation a note came from while it is still open.
+            rows = await work.connection.fetch(
+                """
+                SELECT n.*,t.is_main AS open_is_main FROM memories n
+                LEFT JOIN threads t ON t.id=n.source_thread_id AND t.audience_user_id=$2
+                    AND t.archived_at IS NULL AND n.source_message_id IS NOT NULL
+                WHERE n.bot_id=$1 AND n.audience_user_id=$2
+                ORDER BY n.updated_at DESC,n.id DESC
+                """,
+                bot_id,
+                access.user_id,
+            )
             _, total, enabled = self._limits(bot["memory_settings"])
             await work.commit()
         used = sum(_text_length(cast(str, row["text"])) for row in rows)
-        newest = sorted(
-            rows,
-            key=lambda row: (row["updated_at"], cast(UUID, row["id"]).int),
-            reverse=True,
-        )
-        return (
-            enabled,
-            used * 10 >= total * 9,
-            [_row_note(row, origins.get(cast(UUID, row["id"]))) for row in newest],
+        notes = (Note(row["id"], row["text"], row["updated_at"].timestamp()) for row in rows)
+        fits = given(notes, total) if enabled else frozenset()
+        return BotMemoryResponse(
+            enabled=enabled,
+            nearlyFull=used * 10 >= total * 9,
+            givenCharacters=sum(_text_length(row["text"]) for row in rows if row["id"] in fits),
+            allowanceCharacters=total,
+            notes=[
+                BotMemoryNote(**dict(_row_note(row, _origin(row))), given=row["id"] in fits)
+                for row in rows
+            ],
         )
 
     async def add_note(self, access: Access, bot_id: UUID, text: str) -> MemoryNoteResponse | None:
@@ -170,7 +228,7 @@ class MemoryPlans:
             self._validate_note(clean, note_limit, cast(str, bot["name"]), enabled)
             await self._lock(work.connection, bot_id, access.user_id, _NOTE_LOCK_SEED)
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, _text_length(clean), total_limit)
+            validate_total(used, _text_length(clean), total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -203,12 +261,11 @@ class MemoryPlans:
             before = await self._note(work.connection, bot_id, access.user_id, note_id)
             if before is None:
                 return None
-            used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(
-                used - _text_length(cast(str, before["text"])),
-                _text_length(clean),
-                total_limit,
-            )
+            old_length = _text_length(cast(str, before["text"]))
+            # A note that gets shorter is always taken, also while the notes are over a lowered limit.
+            if _text_length(clean) > old_length:
+                used = await self._used(work.connection, bot_id, access.user_id)
+                validate_total(used - old_length, _text_length(clean), total_limit)
             if before["tainted"]:
                 row = await work.connection.fetchrow(
                     "UPDATE memories SET text=$1,updated_at=now() WHERE id=$2 RETURNING *",
@@ -276,7 +333,7 @@ class MemoryPlans:
                     f"{removed_length}, so it cannot be put back.",
                 )
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, removed_length, total_limit)
+            validate_total(used, removed_length, total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -375,9 +432,10 @@ class MemoryPlans:
             old_list, index, old = found
             old_text = old.get("text")
             old_length = _text_length(old_text) if isinstance(old_text, str) else 0
-            self._validate_plan_total(
-                self._plan_used(content) - old_length, _text_length(clean), total_limit
-            )
+            if _text_length(clean) > old_length:
+                self._validate_plan_total(
+                    self._plan_used(content) - old_length, _text_length(clean), total_limit
+                )
             old_due = self._read_due(old.get("due"))
             tainted = old.get("tainted") is True
             entry = PlanEntryBody(
@@ -451,31 +509,6 @@ class MemoryPlans:
             user_id,
         )
 
-    async def _origins(
-        self, connection: DbConnection, rows: list[asyncpg.Record], user_id: UUID
-    ) -> dict[UUID, MemoryNoteOrigin]:
-        thread_ids = list({row["source_thread_id"] for row in rows if row["source_thread_id"]})
-        if not thread_ids:
-            return {}
-        threads = await connection.fetch(
-            """
-            SELECT id,is_main FROM threads
-            WHERE id=ANY($1::uuid[]) AND audience_user_id=$2 AND archived_at IS NULL
-            """,
-            thread_ids,
-            user_id,
-        )
-        visible = {row["id"]: row["is_main"] for row in threads}
-        return {
-            row["id"]: MemoryNoteOrigin(
-                threadId=row["source_thread_id"],
-                messageId=row["source_message_id"],
-                isMain=visible[row["source_thread_id"]],
-            )
-            for row in rows
-            if row["source_thread_id"] in visible and row["source_message_id"] is not None
-        }
-
     @staticmethod
     async def _used(connection: DbConnection, bot_id: UUID, user_id: UUID) -> int:
         rows = await connection.fetch(
@@ -489,24 +522,7 @@ class MemoryPlans:
     def _validate_note(text: str, limit: int, bot_name: str, enabled: bool) -> None:
         if not enabled:
             raise MemoryProblem(400, f"Memory is off for {bot_name}, so it keeps no notes.")
-        if not text:
-            raise MemoryProblem(400, "Write the note first.")
-        length = _text_length(text)
-        if length > limit:
-            raise MemoryProblem(
-                400,
-                f"A note may hold at most {limit} characters, and this one has {length}. "
-                "Keep one fact to a note, in fewer words.",
-            )
-
-    @staticmethod
-    def _validate_total(used: int, adding: int, limit: int) -> None:
-        if used + adding > limit:
-            raise MemoryProblem(
-                400,
-                f"The notes hold {used} of the {limit} characters they may hold, and this note "
-                f"needs {adding}. Shorten or remove a note first.",
-            )
+        validate_text(text, limit)
 
     @staticmethod
     def _validate_plan_text(text: str, limit: int) -> None:

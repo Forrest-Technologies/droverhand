@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { View } from 'react-native'
 import { prepareAnswer, type AgentCard, type CardAnswer, type Draft, type Question } from './agentCards'
+import { FoundWords, Marked } from './findMarks'
+import { cardPart } from './findText'
 import ReplyLinks from './ReplyLinks'
 import { cardLayout as layout, useTheme } from './theme'
 import { Button, Input, s, T } from './ui'
@@ -36,24 +38,28 @@ type Controls = {
     send?: (answer: CardAnswer) => void
 }
 
-export default function AgentCardView({ card, ...controls }: Controls & { card: AgentCard }) {
+type PartOf = (...place: (string | number)[]) => string | undefined
+
+/** `index` is the card's place in its message, for find. A live card is not searched yet. */
+export default function AgentCardView({ card, index, ...controls }: Controls & { card: AgentCard; index?: number }) {
     const c = useTheme()
     const { content } = card
     const divider = { borderTopWidth: layout.line, borderColor: c.line, paddingTop: layout.space }
     const [width, resize] = useState(0)
-    if (content.kind === 'fallback') return <T select>{card.title}</T>
+    const part: PartOf = (...place) => index === undefined ? undefined : cardPart(index, ...place)
+    if (content.kind === 'fallback') return <FoundWords select part={part('title')} text={card.title} />
     const states = content.kind === 'board' ? content.states : content.kind === 'checklist' ? content.items : []
     const grid = content.kind === 'table' && width >= content.columns.length * layout.fieldWidth
     return (
         <View style={[s.panel, { backgroundColor: c.panel }]}>
-            <T kind="name" select>{card.title}</T>
-            {!!card.text && <T select>{card.text}</T>}
+            <FoundWords kind="name" select part={part('title')} text={card.title} />
+            {!!card.text && <FoundWords select part={part('text')} text={card.text} />}
             {content.kind === 'board' && (
                 <View style={wrap}>
                     {content.figures.map((item, i) => (
                         <View key={i} style={column}>
-                            <T kind="sub" select>{item.label}</T>
-                            <T kind="title" select>{item.value}</T>
+                            <FoundWords kind="sub" select part={part('figure', i, 'label')} text={item.label} />
+                            <FoundWords kind="title" select part={part('figure', i, 'value')} text={item.value ?? ''} />
                             {!!item.state && <Status state={item.state} />}
                         </View>
                     ))}
@@ -61,15 +67,15 @@ export default function AgentCardView({ card, ...controls }: Controls & { card: 
             )}
             {states.map((item, i) => (
                 <View key={i} style={[wrap, divider]}>
-                    <View style={column}><T select>{item.label}</T></View>
+                    <View style={column}><FoundWords select part={part('state', i)} text={item.label} /></View>
                     <Status state={item.state} />
                 </View>
             ))}
             {content.kind === 'board' && content.rows.map((item, i) => (
                 <View key={i} style={divider}>
                     <View style={wrap}>
-                        <View style={column}><T select>{item.label}</T></View>
-                        {!!item.value && <T kind="name" select>{item.value}</T>}
+                        <View style={column}><FoundWords select part={part('row', i, 'label')} text={item.label} /></View>
+                        {!!item.value && <FoundWords kind="name" select part={part('row', i, 'value')} text={item.value} />}
                     </View>
                     {!!item.link && <ReplyLinks links={[item.link]} />}
                 </View>
@@ -79,7 +85,9 @@ export default function AgentCardView({ card, ...controls }: Controls & { card: 
                     {grid && (
                         <View style={s.row}>
                             {content.columns.map((label, i) => (
-                                <View key={i} style={s.fill}><T kind="sub">{label}</T></View>
+                                <View key={i} style={s.fill}>
+                                    <FoundWords kind="sub" part={part('column', i)} text={label} />
+                                </View>
                             ))}
                         </View>
                     )}
@@ -88,8 +96,8 @@ export default function AgentCardView({ card, ...controls }: Controls & { card: 
                             {cells.map((cell, i) => (
                                 <View key={i} style={grid ? s.fill : undefined}
                                     accessible accessibilityLabel={content.columns[i] + ', ' + (cell || 'Empty')}>
-                                    {!grid && <T kind="sub">{content.columns[i]}</T>}
-                                    <T select>{cell || '—'}</T>
+                                    {!grid && <FoundWords kind="sub" part={part('column', i)} text={content.columns[i]} />}
+                                    {cell ? <FoundWords select part={part('cell', index, i)} text={cell} /> : <T>—</T>}
                                 </View>
                             ))}
                         </View>
@@ -97,13 +105,13 @@ export default function AgentCardView({ card, ...controls }: Controls & { card: 
                 </View>
             )}
             {(content.kind === 'form' || content.kind === 'choices' || content.kind === 'replies') &&
-                <Answer key={JSON.stringify(card)} {...controls} question={content} call={card.toolCallId} />}
+                <Answer key={JSON.stringify(card)} {...controls} question={content} call={card.toolCallId} part={part} />}
         </View>
     )
 }
 
-function Answer({ question, call, send, disabled, sending, locked, error }: Controls & {
-    question: Question; call: string
+function Answer({ question, call, part, send, disabled, sending, locked, error }: Controls & {
+    question: Question; call: string; part: PartOf
 }) {
     const c = useTheme()
     const [draft, setDraft] = useState<Draft>({ selected: [], fields: new Map() })
@@ -114,12 +122,15 @@ function Answer({ question, call, send, disabled, sending, locked, error }: Cont
     }
     if (locked || !send) return (
         <View style={s.group}>
-            <T select>{question.kind === 'form' ? question.fields.map(f => f.label).join('\n') :
-                question.options.join('\n')}</T>
+            <T select>
+                {(question.kind === 'form' ? question.fields.map(f => f.label) : question.options).map((text, i) => (
+                    <React.Fragment key={i}>{i > 0 && '\n'}<Marked part={part('option', i)} text={text} /></React.Fragment>
+                ))}
+            </T>
             <T kind="sub">{locked ?? 'Read only'}</T>
         </View>
     )
-    function option(title: string, active: boolean, press: () => void, multiple = false) {
+    function option(title: string, active: boolean, press: () => void, multiple = false, place?: string) {
         const color = active ? c.intent : c.edge
         return (
             <Button key={title} title={'Choose ' + title} active={active} disabled={disabled} press={press}
@@ -129,7 +140,7 @@ function Answer({ question, call, send, disabled, sending, locked, error }: Cont
                     {active && <View style={{ width: layout.space, height: layout.space,
                         borderRadius: multiple ? 0 : layout.radius, backgroundColor: color }} />}
                 </View>
-                <View style={s.fill}><T>{title}</T></View>
+                <View style={s.fill}><FoundWords part={place} text={title} /></View>
             </Button>
         )
     }
@@ -139,7 +150,7 @@ function Answer({ question, call, send, disabled, sending, locked, error }: Cont
             {question.kind === 'form' ? (
                 <>
                     <T kind="sub">Your answers will appear in this chat. Keep private details out.</T>
-                    {question.fields.map(field => {
+                    {question.fields.map((field, i) => {
                         const { name, label, type, min, max } = field
                         const input = draft.fields.get(name)
                         const set = (value: string, other = false) =>
@@ -149,7 +160,8 @@ function Answer({ question, call, send, disabled, sending, locked, error }: Cont
                         const hint = type === 'date' ? 'YYYY-MM-DD' : bounds
                         return (
                             <View key={name} style={s.group}>
-                                <T kind="name">{label}{field.required ? ' (required)' : ''}</T>
+                                <FoundWords kind="name" part={part('option', i)} text={label}
+                                    after={field.required ? ' (required)' : undefined} />
                                 {!!hint && <T kind="sub">{hint}</T>}
                                 {field.options?.map(value => option(value,
                                     !input?.other && input?.value === value, () => set(!input?.other && input?.value === value ? '' : value)))}
@@ -172,7 +184,7 @@ function Answer({ question, call, send, disabled, sending, locked, error }: Cont
                         return option(value, selected, () => {
                             if (!question.multiple) update({ selected: [index], other: undefined })
                             else update({ selected: selected ? draft.selected.filter(i => i !== index) : [...draft.selected, index] })
-                        }, question.multiple)
+                        }, question.multiple, part('option', index))
                     })}
                     {question.kind === 'choices' && option(customLabel(question.options), draft.other != null,
                         () => update({ other: draft.other == null ? '' : undefined,

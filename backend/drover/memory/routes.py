@@ -67,8 +67,7 @@ def memory_routes(
         found = await service.list_memory(await access(request, space_id), bot_id)
         if found is None:
             raise Problem(404)
-        enabled, nearly_full, notes = found
-        return BotMemoryResponse(enabled=enabled, nearlyFull=nearly_full, notes=notes)
+        return found
 
     @router.post("/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201)
     async def add_note(

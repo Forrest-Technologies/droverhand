@@ -41,6 +41,7 @@ export type StatusRow = {
     state: StatusRowState
     summary: string
     checkedAt: string | null
+    guide?: 'search-by-meaning'
 }
 
 /** Safe projection of StatusReport (GET /api/spaces/{spaceId}/status). */
@@ -184,6 +185,7 @@ function readStatusRow(value: unknown): StatusRow {
         state: state as StatusRowState,
         summary,
         checkedAt,
+        ...(record.guide === 'search-by-meaning' ? { guide: record.guide } : {}),
     }
 }
 

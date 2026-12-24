@@ -14,12 +14,14 @@ from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.bots.service import Bots
 from drover.data import DatabasePool, TenantWork
+from drover.memory import dreams
 from drover.policy import Policy
 from drover.redaction import redact
 from drover.schedules import initiative as initiative_words
 from drover.schedules.contracts import BotScheduleBody
 from drover.schedules.outreach import Delivery, announce, feedback_words, pass_ended
 from drover.schedules.service import Access, ScheduleProblem, Schedules
+from drover.skills import reviews as skill_reviews
 from drover.threads.handoff import dotnet_json_string
 from drover.timestamps import format_offset
 
@@ -344,6 +346,17 @@ async def settle_end(
             return RunEnding(discard_reply=True)
         await db.execute("UPDATE threads SET archived_at=NULL WHERE id=$1", thread)
         return RunEnding(discard_reply=silent)
+    if run["trigger"] == "initiative" and await db.fetchval(
+        "SELECT reviews_thread_id IS NOT NULL FROM threads WHERE id=$1", thread
+    ):
+        # The answer of a skill review is for the server. What it proposes waits for the person.
+        await skill_reviews.settle(work, policy, run, thread, status, reply)
+        return RunEnding(discard_reply=True)
+    if run["trigger"] == "initiative" and await dreams.settle(
+        work, policy, run, thread, status, reply
+    ):
+        # Nor is the answer of a dream shown. What it proposes is a row of its own.
+        return RunEnding(discard_reply=True)
     if run["trigger"] != "initiative" or status not in {
         "completed",
         "waiting",

@@ -19,6 +19,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [React to a message](../capabilities.md#chatreactions) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Side chats: create, fork, move and delete](../capabilities.md#chatside-chats) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Inbox and message search](../capabilities.md#chatinbox-search) | Implemented | Implemented | Implemented | Implemented | Running server |
+| [Find in a conversation](../capabilities.md#chatfind) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Summary, clear context and restore it](../capabilities.md#chatcontext-summary) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Export a conversation as Markdown or JSON](../capabilities.md#chatexport) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | Implemented | Implemented | Implemented | Implemented | Offline tests |
@@ -55,6 +56,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Grant tools, set approvals and review changed tools](../capabilities.md#botstools) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Write, test and switch rules for a bot](../capabilities.md#botsrules) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Write skills and give them to bots](../capabilities.md#botsskills) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Knowledge bases of linked pages](../capabilities.md#botsknowledge) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

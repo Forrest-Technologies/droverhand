@@ -112,6 +112,7 @@ The planned **Conversation** group on the Settings screen (#600) will also hold 
 | `drover.conversation.status-line.model` | Settings, Conversation, under the switch above, shown when it is on | `Switch`: `Model` | On |
 | `drover.conversation.status-line.time` | the same | `Switch`: `Time and model calls` | On |
 | `drover.conversation.status-line.usage` | the same | `Switch`: `Tokens and cost` | On |
+| `contextRing`, with the other chat choices of the device | Settings, Chat on this device | `Switch`: `Show how full the context is` ([memory.md](memory.md#what-fills-the-context-1312)) | On |
 | `drover.conversation.work` | Settings, Conversation | `Select`: `A bot's work in the conversation`, with `One line per reply`, `Every step`, `Nothing` | `One line per reply` |
 | `drover.conversation.times` | Settings, Conversation | `Switch`: `Show the time on messages` | Off |
 

@@ -9,7 +9,10 @@ import {
 } from './botModel'
 import type { ModelSettings, ScreenReader } from './botDefinition'
 import { Button, SettingSwitch, T, s } from './ui'
+import type { Request } from './client'
 import { Choices } from './EditorChoices'
+import { readerRows } from './modelChoice'
+import ModelPicker from './ModelPicker'
 import { useTheme } from './theme'
 
 export type Tuning = Partial<Pick<ModelSettings, 'reasoningEffort' | 'structuredOutput' | 'webSearch'>> & {
@@ -17,6 +20,7 @@ export type Tuning = Partial<Pick<ModelSettings, 'reasoningEffort' | 'structured
 }
 
 export default function ModelEditor({
+    request,
     projection,
     context,
     reset,
@@ -24,6 +28,7 @@ export default function ModelEditor({
     disabled,
     retry,
 }: {
+    request: Request
     projection: ModelProjection
     context: ModelContext
     reset: (connection: string, model: string) => void
@@ -111,11 +116,10 @@ export default function ModelEditor({
                                   : screenReader.hint}
                         </T>
                         {screenReader.options.length > 1 && (
-                            <Choices
-                                title="Screen reader"
-                                items={screenReader.options.map((option) =>
-                                    option.value ? option : { ...option, label: 'Use this bot’s model' },
-                                )}
+                            <ModelPicker
+                                label="Screen reader"
+                                request={request}
+                                rows={readerRows(screenReader.options, context.readers)}
                                 value={screenReader.valueKey}
                                 disabled={disabled}
                                 choose={(value) => change({ screenReader: readReaderValue(value) })}

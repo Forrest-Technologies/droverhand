@@ -39,8 +39,11 @@ from drover.files import FileSettings, PreviewGrants, file_routes, preview_route
 from drover.git import git_routes
 from drover.git.command import GitCommands
 from drover.http import Boundary, Problem, problem_reply
+from drover.knowledge.routes import knowledge_routes
 from drover.mcp import mcp_routes
-from drover.memory import memory_routes
+from drover.meaning.routes import meaning_routes
+from drover.memory import memory_routes, shared_memory_routes
+from drover.memory.dream_routes import dream_routes
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
@@ -62,10 +65,14 @@ from drover.sandboxes.terminal_routes import sandbox_terminal_routes
 from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
+from drover.skills.decisions import skill_decision_routes
+from drover.skills.import_routes import skill_import_routes
+from drover.skills.review_answers import skill_review_routes
 from drover.skills.routes import skill_routes
 from drover.spaces import space_routes
 from drover.status import SchedulerStatus, status_routes
 from drover.threads.activity import activity_routes
+from drover.threads.context_meter import context_meter_routes
 from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
 from drover.threads.versions import version_routes
@@ -177,6 +184,7 @@ def create_app(
         max_call_bytes=policy.limit("MaxCallBodyBytes")
         if policy.enabled("AllowCallRoutines")
         else 0,
+        max_import_characters=policy.limit("MaxMemoryImportCharacters"),
         preview_origin=files.preview_origin,
         proxies=proxies,
         limits=limits,
@@ -307,7 +315,10 @@ def create_app(
     app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider))
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
-    app.include_router(skill_routes(auth, pool, policy))
+    app.include_router(skill_routes(auth, pool, policy, files))
+    app.include_router(skill_decision_routes(auth, pool, policy))
+    app.include_router(skill_import_routes(auth, pool, policy, files))
+    app.include_router(skill_review_routes(auth, pool, policy))
     app.include_router(activity_routes(auth, pool, policy))
     app.include_router(git_routes(auth, pool, vault, policy))
     if vault is not None and voice is not None and realtime is not None:
@@ -325,6 +336,7 @@ def create_app(
         )
     if vault is not None:
         app.include_router(extension_routes(auth, pool, vault, policy))
+        app.include_router(context_meter_routes(auth, pool, policy, vault))
         app.include_router(
             mcp_routes(auth, pool, vault, policy, public_base_url=os.getenv("DROVER_PUBLIC_URL"))
         )
@@ -343,6 +355,10 @@ def create_app(
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
     app.include_router(memory_routes(auth, pool, tickets, policy))
+    app.include_router(shared_memory_routes(auth, pool, policy))
+    app.include_router(dream_routes(auth, pool, policy))
+    app.include_router(meaning_routes(auth, pool, policy))
+    app.include_router(knowledge_routes(auth, pool, policy, files))
     app.include_router(usage_routes(auth, pool))
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))

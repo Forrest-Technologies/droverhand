@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { handleBotEditor } from '../src/botEditorHandlers.ts'
 import { handleCatalogSettings } from '../src/catalogSettingsHandlers.ts'
 import { readModelCatalogEntry, StaleModelCatalogSettings } from '../src/catalogSettings.ts'
-import { canReset, catalogFavorites, modelChange, modelDraft, visibleModels } from '../src/modelCatalog.ts'
+import { canReset, catalogFavorites, embeddingsHelp, modelChange, modelDraft } from '../src/modelCatalog.ts'
+import { favoritesFirst, findModels, modelChoices } from '../src/modelChoice.ts'
 
 const connection = randomUUID()
 const model = 'sample/research'
@@ -32,10 +33,12 @@ test('model favorites match the connection and model, and feature searches prese
     const second = { ...first, model: 'second', displayName: 'Sample second' }
     const favorites = catalogFavorites({ models }, connection)
     assert.equal(catalogFavorites({ models }, other).get(model), false)
-    assert.deepEqual(visibleModels([second, first], ' Tool CALLS ', favorites, false), [first, second])
-    assert.deepEqual(visibleModels([second, first], 'second', favorites, true), [])
-    assert.deepEqual(visibleModels([second, first], 'sample/', favorites, true), [first])
-    assert.deepEqual(visibleModels([second, first], 'researcher', new Map(), false), [first])
+    const visible = (query, liked = favorites) =>
+        findModels(favoritesFirst(modelChoices([second, first]), liked), query).map(row => row.model)
+    assert.deepEqual(visible(' Tool CALLS '), [first.model, second.model])
+    assert.deepEqual(visible('second'), [second.model])
+    assert.deepEqual(visible('sample/'), [first.model])
+    assert.deepEqual(visible('researcher', new Map()), [first.model])
 })
 
 test('catalog detail keeps full settings only for the requested model and rejects a vanished row', async () => {
@@ -68,6 +71,33 @@ test('draft shows only overrides and can clear one without freezing provider val
     prices.pricing.cachedInputPerMillion = '0.001'
     assert.deepEqual(modelChange(entry, prices, true).args.pricing,
         { inputPerMillion: '', cachedInputPerMillion: '0.001', currency: 'EUR' })
+})
+
+test('Makes embeddings says where the text goes, is sent only when ticked, and is cleared by leaving it out', async () => {
+    assert.equal(embeddingsHelp,
+        'Turns on search by meaning. The text of this space’s messages, notes and knowledge pages is sent to this connection.')
+    const entry = sample()
+    assert.equal(entry.capabilities.embeddings, false)
+    const draft = modelDraft(entry)
+    assert.equal(draft.capabilities.embeddings, null)
+    draft.capabilities.embeddings = true
+    const change = modelChange(entry, draft, true)
+    assert.deepEqual(change, { action: 'setModelSettings', args: { capabilities: { embeddings: true } } })
+    let stored = entry
+    const bodies = []
+    const http = { spaceId: randomUUID(), async request(method, path, body) {
+        if (method === 'PUT') bodies.push(body)
+        return { status: 200, value: method === 'GET' ? [stored] : stored }
+    } }
+    const save = capabilities => handleCatalogSettings(http, 'setModelSettings', { connectionId: connection, model, capabilities })
+    await save(change.args.capabilities)
+    assert.equal(bodies[0].capabilities.embeddings, true)
+    // Another setting keeps the tick: a request without it would take it away.
+    stored = { ...entry, capabilities: { ...entry.capabilities, embeddings: true }, operatorSet: [...entry.operatorSet, 'embeddings'] }
+    await save({ maxOutputSize: 2048 })
+    assert.equal(bodies[1].capabilities.embeddings, true)
+    await save({ embeddings: null })
+    assert.equal('embeddings' in bodies[2].capabilities, false)
 })
 
 test('compatible vision distinguishes provider default from forced off, voice edits stay partial', () => {

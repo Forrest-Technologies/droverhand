@@ -205,7 +205,7 @@ export default function ModelDetail({
                         <View style={[s.row, { flexWrap: 'wrap', alignItems: 'flex-start' }]}>
                             <View style={[s.panel, column, { backgroundColor: c.panel }]}>
                                 {heading('Capabilities', 'capabilities')}
-                                {modelAbilityOverrideFields.map((key) => {
+                                {modelAbilityOverrideFields.filter(key => key !== 'embeddings' || compatible).map((key) => {
                                     const value = entry.capabilities[key]
                                     return (
                                         <Fact

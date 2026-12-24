@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { skillActions } from '../src/skillHandlers.ts'
-import { botsWith, removalWarning, skillCount, skillName, skillNeeds, skillsOn } from '../src/skills.ts'
+import {
+    botsWith, fileSize, importedLine, keysNeeded, originLine, removalWarning, skillCount, skillName, skillNeeds, skillsOn,
+} from '../src/skills.ts'
 import { readScreen } from '../src/screenRoutes.ts'
 
 const ids = {
@@ -22,6 +24,11 @@ const detail = {
     updatedAt: '2026-12-22T10:00:00Z',
 }
 const summary = { id: ids.skill, name: fields.name, description: fields.description }
+// What a server from before imports and proposals leaves out: a person here wrote every skill.
+const written = {
+    trusted: true, missingKeys: [],
+    origin: { source: 'person', bot: null, person: null, at: null, cameFrom: null, commit: null },
+}
 
 function problem(status, title) {
     return Response.json({ status, title }, { status, headers: { 'content-type': 'application/problem+json' } })
@@ -75,9 +82,11 @@ test('each action sends one request with only its own fields', async () => {
         [`DELETE ${onBot}/${ids.skill}`]: () => new Response(null, { status: 204 }),
     })
     assert.deepEqual(await request('skills', scope),
-        { skills: [{ ...summary, botCount: 1 }], maxCharacters: 20000, maxSkills: null })
-    assert.deepEqual(await request('skill', { ...scope, skill: ids.skill }), detail)
-    assert.deepEqual(await request('botSkills', { ...scope, bot: ids.bot }), { skills: [summary], maxSkills: 20 })
+        { skills: [{ ...summary, ...written, botCount: 1 }], maxCharacters: 20000, maxSkills: null,
+            botsMayPropose: false, botsMayProposeAllowed: false })
+    assert.deepEqual(await request('skill', { ...scope, skill: ids.skill }), { ...detail, ...written, files: [] })
+    assert.deepEqual(await request('botSkills', { ...scope, bot: ids.bot }),
+        { skills: [{ ...summary, trusted: true, missingKeys: [], missingTools: [] }], maxSkills: 20 })
     await request('createSkill', { ...scope, ...fields, source: 'other' })
     await request('updateSkill', { ...scope, ...fields, skill: ids.skill })
     await request('removeSkill', { ...scope, skill: ids.skill })
@@ -175,4 +184,38 @@ test('counts and the removal warning read as sentences', () => {
 
 test('the Skills screen has its own address', () => {
     assert.deepEqual(readScreen('/connections/skills'), { tab: 'Connections', section: 'Skills' })
+})
+
+test('the library says where a skill came from, how far it is trusted and which keys it lacks', async () => {
+    const at = '2026-12-22T10:00:00Z'
+    const origin = { source: 'import', bot: null, person: 'Ada', at, cameFrom: 'github.com/acme/skills',
+        url: 'https://github.com/acme/skills', commit: 'a'.repeat(40) }
+    const { request, calls } = await signedIn({
+        [`GET ${root}`]: () => Response.json({ skills: [{ ...summary, botCount: 0, trusted: false, origin, missingKeys: ['REPORT_KEY'] }],
+            maxCharacters: null, maxSkills: null, botsMayPropose: false, botsMayProposeAllowed: true }),
+        [`PUT ${root}/bot-proposals`]: () => Response.json({ enabled: true }),
+    })
+    const library = await request('skills', scope)
+    const [kept] = library.skills
+    assert.equal(kept.trusted, false)
+    assert.equal(kept.origin.url, undefined, 'an address from outside is never handed to a screen as a link')
+    assert.equal(originLine(kept.origin), 'From github.com/acme/skills')
+    assert.equal(importedLine(kept.origin), 'Imported by Ada on Dec 22, 2026')
+    assert.equal(keysNeeded(kept.missingKeys), 'Needs REPORT_KEY')
+    assert.deepEqual([library.botsMayPropose, library.botsMayProposeAllowed], [false, true])
+    assert.equal(await request('letBotsPropose', { ...scope, on: true }), null)
+    assert.deepEqual(calls.at(-1), [`PUT ${root}/bot-proposals`, { enabled: true }])
+    await assert.rejects(request('letBotsPropose', scope), /Choose whether/)
+})
+
+test('a proposed skill names the bot and the person who approved it', () => {
+    const origin = { source: 'bot', bot: 'Scout', person: 'Ada', at: '2026-12-22T10:00:00Z', cameFrom: null, commit: null }
+    assert.equal(originLine(origin), 'Proposed by Scout, approved by Ada on Dec 22, 2026')
+    assert.equal(originLine({ ...origin, bot: null, person: null, at: null }), 'Proposed by a bot, approved by a former member')
+    assert.equal(originLine({ ...origin, source: 'person' }), undefined)
+    assert.equal(keysNeeded([]), undefined)
+})
+
+test('file sizes read as words', () => {
+    assert.deepEqual([1, 812, 1229, 20480, 3 * 1024 * 1024].map(fileSize), ['1 byte', '812 bytes', '1.2 KB', '20 KB', '3 MB'])
 })

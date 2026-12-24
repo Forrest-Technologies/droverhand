@@ -629,7 +629,7 @@ async def read_result(arguments: Mapping[str, object], load: LoadResult) -> Tool
 # ----------------------------------------------------------------------------------- skills
 
 # The whole SKILL.md of a skill that is on for the run's bot now, or None.
-type LoadSkill = Callable[[str], Awaitable[str | None]]
+type LoadSkill = Callable[[str], Awaitable[ToolOutcome | None]]
 
 
 def lookup_title(name: str, arguments: object) -> str:
@@ -642,10 +642,11 @@ def lookup_title(name: str, arguments: object) -> str:
 
 
 async def load_skill(arguments: Mapping[str, object], load: LoadSkill) -> ToolOutcome:
-    """skill_load: a skill as it is stored. A name that does not exist and one that is not on for
-    this bot get the same answer, so the answer tells nothing about the space's other skills."""
+    """skill_load: a skill as it is stored, in quotes when no person here wrote it. A name that does
+    not exist and one that is not on for this bot get the same answer, so the answer tells nothing
+    about the space's other skills."""
     name = (_text(arguments.get("name")) or "").strip().removeprefix("@")
-    document = await load(name)
-    if document is None:
+    found = await load(name)
+    if found is None:
         return refusal("You have no skill with that name. Use a name from your list of skills.")
-    return ToolOutcome(document)
+    return found

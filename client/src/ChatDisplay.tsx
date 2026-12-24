@@ -10,7 +10,7 @@ import { keyboardShortcuts, syncShortcut } from './deviceSettings'
 export function useChatDisplay(request: Request) {
     const keyboard = keyboardShortcuts()
     // Do not submit plain Return before the saved choice has loaded.
-    const [value, set] = useState<ChatPreferences>({ ...defaults, shortcut: 'Button', statusBar: false })
+    const [value, set] = useState<ChatPreferences>({ ...defaults, shortcut: 'Button', statusBar: false, contextRing: false })
     useEffect(() => {
         syncShortcut(value.shortcut)
     }, [value.shortcut])
@@ -59,7 +59,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
     ReturnType<typeof useChatDisplay> & { sidebar?: boolean }) {
     const [visible, open] = useState(false),
         c = useTheme()
-    function group<K extends Exclude<keyof ChatPreferences, 'statusBar'>>(
+    function group<K extends Exclude<keyof ChatPreferences, 'statusBar' | 'contextRing'>>(
         name: string,
         key: K,
         choices: Record<ChatPreferences[K], string>,
@@ -145,6 +145,18 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                                     value={value.statusBar}
                                     disabled={saving}
                                     onValueChange={(next) => select('statusBar', next)}
+                                />
+                            </View>
+                            <View style={s.row}>
+                                <View style={s.fill}>
+                                    <T kind="name">Show how full the context is</T>
+                                    <T kind="sub">Show a ring beside the model while the size of its context is known.</T>
+                                </View>
+                                <SettingSwitch
+                                    accessibilityLabel="Show how full the context is"
+                                    value={value.contextRing}
+                                    disabled={saving}
+                                    onValueChange={(next) => select('contextRing', next)}
                                 />
                             </View>
                             {group('Long replies', 'scrolling', {

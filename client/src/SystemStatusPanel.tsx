@@ -1,11 +1,14 @@
 import { Pending } from './Feedback'
 import React, { useState } from 'react'
 import { View } from 'react-native'
+import { openExternal } from './bridge'
 import type { Request } from './client'
 import type { PolicyStatus, StatusReport, StatusRow } from './systemStatus'
 import { useOptions } from './EditorChoices'
 import { useTheme } from './theme'
-import { Button, Input, T, s } from './ui'
+import { Button, Input, Problem, T, s } from './ui'
+
+const guides = 'https://github.com/Forrest-Technologies/droverhand/blob/develop/docs/self-hosting.md#'
 
 export default function SystemStatus({ request, manage }: { request: Request; manage: boolean }) {
     const policy = useOptions<PolicyStatus>(request, 'policyStatus', {})
@@ -45,6 +48,7 @@ function Checks({ title, rows }: { title: string; rows: StatusRow[] }) {
     const c = useTheme()
     const labels = { ok: 'OK', warning: 'Warning', problem: 'Problem', off: 'Off' }
     const colors = { ok: c.success, warning: c.warning, problem: c.error, off: c.sub }
+    const [failed, fail] = useState(false)
     return (
         <>
             <T kind="chatName">{title}</T>
@@ -57,6 +61,14 @@ function Checks({ title, rows }: { title: string; rows: StatusRow[] }) {
                     </View>
                     <T>{row.summary}</T>
                     {row.checkedAt && <T kind="sub">Checked {new Date(row.checkedAt).toLocaleString()}</T>}
+                    {row.guide && <Button title={'Open the guide: ' + row.name}
+                        style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} press={() => {
+                            fail(false)
+                            openExternal(guides + row.guide).catch(() => fail(true))
+                        }}>
+                        <T kind="name" color={c.intent}>Open the guide</T>
+                    </Button>}
+                    {row.guide && failed && <Problem text="The guide could not be opened. Try again." />}
                 </View>
             ))}
         </>

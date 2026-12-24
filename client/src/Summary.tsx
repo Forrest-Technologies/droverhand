@@ -6,6 +6,7 @@ import { Problem, T, s } from './ui'
 import { useTheme } from './theme'
 
 type Data = { text?: string; messagesCovered: number; updatedAt?: string; serverWrites: boolean }
+/** What a long conversation was shortened to. It is asked for when a person opens it, and never before. */
 export function Summary({ thread, request }: { thread: string; request: Request }) {
     const [data, set] = useState<Data>(),
         [error, setError] = useState(''),
@@ -27,7 +28,6 @@ export function Summary({ thread, request }: { thread: string; request: Request 
     }, [thread, request, retry])
     return (
         <View style={[s.panel, { backgroundColor: c.panel }]}>
-            <T kind="name">Conversation summary</T>
             {error ? (
                 <Problem text={error} retry={() => again(retry + 1)} />
             ) : !data ? (
@@ -43,7 +43,10 @@ export function Summary({ thread, request }: { thread: string; request: Request 
                             )}
                         </>
                     ) : data.serverWrites ? (
-                        <T kind="sub">No summary yet.</T>
+                        <T kind="sub">
+                            No summary yet. DroverHand writes one when this conversation is long enough to need it,
+                            and rewrites it as the conversation goes on.
+                        </T>
                     ) : null}
                     {!data.serverWrites && <T kind="sub">This server has turned off new summaries.</T>}
                 </>

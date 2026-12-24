@@ -70,6 +70,14 @@ class Problem(Exception):
     title: str = ""
 
 
+def import_too_long(characters: int) -> Problem:
+    """What a text brought in as notes is refused with, whoever finds it too long."""
+    return Problem(
+        413,
+        f"This text is too long. This server takes at most {characters:,} characters at once.",
+    )
+
+
 BAD_REQUEST_TYPE = "https://tools.ietf.org/html/rfc9110#section-15.5.1"
 
 _PROBLEM_TYPES = {
@@ -95,6 +103,13 @@ def problem_reply(request: Request, error: Exception) -> Response:
     )
 
 
+def _declared_length(headers: Headers) -> int:
+    """How long a request says its body is, or 0 when it does not say."""
+    declared = headers.get("content-length", "")
+    number = declared.isascii() and declared.isdecimal() and len(declared) < 20
+    return int(declared) if number else 0
+
+
 class Boundary:
     def __init__(
         self,
@@ -103,6 +118,7 @@ class Boundary:
         max_voice_bytes: int = 25 * 1024 * 1024,
         max_file_bytes: int = 25 * 1024 * 1024,
         max_call_bytes: int = 1024 * 1024,
+        max_import_characters: int = 200_000,
         preview_origin: str | None = None,
         proxies: TrustedProxies | None = None,
         limits: RateLimits | None = None,
@@ -112,6 +128,7 @@ class Boundary:
         self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
         self._max_call_bytes = min(max_call_bytes, 16 * 1024 * 1024)
+        self._max_import_characters = max_import_characters
         self._preview = urlsplit(preview_origin) if preview_origin else None
         # The client frames previews from their own site, and nothing else, as the previous server.
         frames = f"{self._preview.scheme}://{self._preview.netloc}" if self._preview else "'none'"
@@ -243,7 +260,7 @@ class Boundary:
                 await Response(status_code=429)(scope, receive, respond)
                 return
         if scope["method"] == "POST" and re.fullmatch(
-            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture)",
+            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture|(?:skills|knowledge/[a-fA-F0-9-]{32,36})/import-file(?:/review)?)",
             scope["path"],
         ):
             length = headers_in.get("content-length")
@@ -299,7 +316,9 @@ class Boundary:
             limit = 2 * 1024 * 1024 + (((4 * 1024 * 1024 + 2) // 3) * 4) + 1024
         elif re.fullmatch(r"/api/spaces/[^/]+/git/accounts/[^/]+/access", scope["path"]):
             limit = 4 * 1024 * 1024
-        elif re.fullmatch(r"/api/spaces/[^/]+/git/(?:sign-in|token|accounts)", scope["path"]):
+        elif re.fullmatch(
+            r"/api/spaces/[^/]+/(?:git/(?:sign-in|token|accounts)|searches/recent)", scope["path"]
+        ):
             limit = 4 * 1024
         if re.fullmatch(
             r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
@@ -318,6 +337,16 @@ class Boundary:
             r"/api/spaces/[^/]+/(?:decision-model|voice|phone-connections)(?:/.*)?", scope["path"]
         ):
             limit = 65536
+        too_large = Response(status_code=404 if public_call else 413)
+        if re.fullmatch(r"/api/spaces/[^/]+/me/memory/import/propose", scope["path"]):
+            # A character is at most three bytes for each unit it is counted as.
+            limit = 3 * self._max_import_characters
+            too_large = problem_reply(Request(scope), import_too_long(self._max_import_characters))
+            if _declared_length(headers_in) > limit:
+                await too_large(scope, receive, respond)
+                return
+        elif re.fullmatch(r"/api/spaces/[^/]+/me/memory/import/save", scope["path"]):
+            limit = max(limit, 6 * self._max_import_characters)
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             body = bytearray()
             try:
@@ -328,9 +357,7 @@ class Boundary:
                             return
                         part = message.get("body", b"")
                         if len(body) + len(part) > limit:
-                            await Response(status_code=404 if public_call else 413)(
-                                scope, receive, respond
-                            )
+                            await too_large(scope, receive, respond)
                             return
                         body.extend(part)
                         if not message.get("more_body"):

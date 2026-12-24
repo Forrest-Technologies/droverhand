@@ -2,52 +2,30 @@
 // Set DROVER_SKILL_SHOTS to a directory to capture every state.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { shellFiles } from './build.mjs'
-import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
+import { within } from './findHost.mjs'
+import { chromiumPath, loadPlaywright } from './playwright.mjs'
+import { everySize, skillHost } from './skillHost.mjs'
+import { checkSkillImport } from './skillImport.mjs'
+import { checkSkillProposals } from './skillProposals.mjs'
 
-export async function checkSkills(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url))) {
-    const policy = await contentSecurityPolicy()
-    await Promise.all([360, 1280].flatMap(width => ['dark', 'light'].map(async colorScheme => {
-        const context = await browser.newContext({
-            colorScheme, viewport: { width, height: 800 }, hasTouch: width === 360, reducedMotion: 'reduce',
-        })
-        try {
-            await exercise(await context.newPage(), width, colorScheme, out, policy)
-        } finally {
-            await context.close()
-        }
-    })))
+export async function checkSkills(browser, out) {
+    await within(420, 'The skill check', async () => {
+        await everySize(browser, exercise, out)
+        await checkSkillImport(browser, out)
+        await checkSkillProposals(browser, out)
+    })
 }
 
-async function exercise(page, width, theme, out, policy) {
-    page.setDefaultTimeout(8000)
-    const origin = 'https://sample.example.test'
-    const errors = []
-    const writes = []
-    const space = { id: randomUUID(), role: 'owner', kind: 'team', name: 'Sample team', slug: 'sample' }
-    const user = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample owner', spaces: [space] }
-    const connection = randomUUID()
-    const bot = {
-        id: randomUUID(), name: 'Sample scout', handle: 'sample-scout', status: 'active', model: 'sample-planner',
-        instructions: 'Report trail conditions.', descriptionForBots: 'Checks trail reports', modelConnectionId: connection,
-        avatar: { liveFace: false }, modelSettings: { webSearch: 'off' }, memorySettings: { compaction: 'summarization' },
-        sandboxPolicy: 'none', sandboxSettings: { network: 'off', allowedHosts: [] }, sandboxSharedWith: [],
-        depth: 0, buildLimits: {}, runLimits: { maxSteps: 20 },
-    }
-    const other = { ...bot, id: randomUUID(), name: 'Sample archivist with a long name', handle: 'sample-archivist' }
-    const thread = { id: randomUUID(), botId: bot.id, isMain: true, title: bot.name, lastActivityAt: '2026-12-22T12:00:00Z' }
-    const base = '/api/spaces/' + space.id
+async function exercise(page, size) {
+    const { width } = size
     const skills = []
-    const on = new Map([[bot.id, new Set()], [other.id, new Set()]])
-    const messages = []
+    const on = new Map()
     const loading = Promise.withResolvers()
     let failing = true
     let refuse = ''
     let maxSkills = null
     let maxCharacters = 20000
-    page.on('pageerror', error => errors.push(error.message))
     const brief = ({ id, name, description }) => ({ id, name, description })
     const botsWith = id => [...on].filter(([, ids]) => ids.has(id)).map(([owner]) => owner)
     const detail = skill => ({ ...skill, botIds: botsWith(skill.id), updatedAt: '2026-12-22T12:00:00Z',
@@ -79,86 +57,25 @@ async function exercise(page, width, theme, out, policy) {
             return [null, 204]
         }
     }
-    await page.route('**/*', async route => {
-        const request = route.request()
-        const url = new URL(request.url())
-        const name = url.pathname
-        if (url.origin !== origin) {
-            errors.push('Unexpected origin')
-            return route.abort()
-        }
-        if (request.isNavigationRequest() || shellFiles.includes(name.slice(1))) return route.fulfill({
-            path: path.join(out, request.isNavigationRequest() ? 'index.html' : name.slice(1)),
-            headers: { 'Content-Security-Policy': policy },
-        })
-        const reply = (json, status = 200) => status === 204 ? route.fulfill({ status }) : route.fulfill({ json, status })
-        if (name === '/api/antiforgery') return route.fulfill({
-            status: 204, headers: { 'Set-Cookie': 'XSRF-TOKEN=' + randomUUID() + '; Path=/; SameSite=Strict' },
-        })
-        if (name === '/api/session') return reply(user)
-        if (name === '/api/setup') return reply({}, 404)
-        if (name === '/api/account/appearance') return reply({
-            themeId: 'front-office', mode: 'system', accent: 'theme', liveness: 'trail-ticker',
-        })
-        if (!name.startsWith(base + '/')) return reply({}, 503)
-        const endpoint = name.slice(base.length)
-        const method = request.method()
-        const body = method === 'GET' || !request.postData() ? undefined : request.postDataJSON()
-        if (method !== 'GET' && !endpoint.endsWith('/seen')) writes.push({ method, endpoint, body })
+    const host = await skillHost(page, size, async ({ endpoint, method, body }) => {
         if (endpoint === '/skills' && method === 'GET' && failing) {
             await loading.promise
             failing = false
-            return reply({}, 503)
+            return [{}, 503]
         }
-        if (endpoint.endsWith('/download')) return route.fulfill({ contentType: 'application/zip',
-            headers: { 'content-disposition': 'attachment; filename="export-report.zip"' }, body: Buffer.from('PK') })
-        const answered = answer(endpoint, method, body)
-        if (answered) return reply(...answered)
-        if (endpoint === '/bots') return reply([bot, other])
-        if (endpoint === '/bots/' + bot.id + '/definition') return reply(bot)
-        if (endpoint === '/threads') return reply([thread])
-        if (endpoint === '/threads/' + thread.id) return reply(thread)
-        if (endpoint === '/threads/' + thread.id + '/messages/page') return reply({ hasEarlier: false, messages })
+        if (endpoint.endsWith('/download')) return { contentType: 'application/zip',
+            headers: { 'content-disposition': 'attachment; filename="export-report.zip"' }, body: Buffer.from('PK') }
         if (endpoint === '/threads/' + thread.id + '/messages') {
-            if (refuse) return reply({ title: refuse }, 400)
+            if (refuse) return [{ title: refuse }, 400]
             messages.push({ id: randomUUID(), threadId: thread.id, role: 'user', authorUserId: user.userId, runId: randomUUID(),
                 createdAt: new Date().toISOString(), position: messages.length + 1, parts: split(body, skills) })
-            return reply({ message: messages.at(-1), run: { id: messages.at(-1).runId, threadId: thread.id } }, 202)
+            return [{ message: messages.at(-1), run: { id: messages.at(-1).runId, threadId: thread.id } }, 202]
         }
-        if (endpoint === '/stream' || endpoint.endsWith('/events')) return route.fulfill({
-            contentType: 'text/event-stream', body: ': sample\n\n' })
-        if (endpoint === '/voice/options') return reply({ listen: { sources: [] }, speak: { sources: [] }, live: { sources: [] }, limits: {} })
-        if (endpoint === '/model-connections') return reply([{ id: connection, name: 'Sample connection', status: 'ready', kind: 'sample', hasKey: false }])
-        if (endpoint === '/approvals') return reply({ level: 'ask', inForce: 'ask', locked: false, available: ['ask'] })
-        if (endpoint === '/bot-defaults') return reply({ defaults: {
-            memoryEnabled: false, memoryChangeable: true, sandboxChangeable: true, limitsChangeable: true,
-        } })
-        if (endpoint.endsWith('/limits/options')) return reply({ maxSteps: 40 })
-        return reply([])
+        return answer(endpoint, method, body)
     })
-    const narrow = width === 360
-    const button = name => page.getByRole('button', { name, exact: typeof name === 'string' })
-    const act = name => narrow ? button(name).tap() : button(name).click()
-    const key = name => button(name).press('Enter')
-    const text = words => page.getByText(words, { exact: true })
-    const field = name => page.getByLabel(name, { exact: true })
+    const { origin, space, user, bot, other, thread, messages, errors, narrow, button, text, field, act, key, capture, last } = host
+    on.set(bot.id, new Set()).set(other.id, new Set())
     const focused = locator => locator.evaluate(node => node === document.activeElement)
-    async function capture(state) {
-        // An inline link in a sentence is as tall as its line. Every other control is a full target.
-        const small = await page.evaluate(() => {
-            const wide = document.documentElement.scrollWidth > innerWidth ? ['sideways scroll'] : []
-            return [...wide, ...[...document.querySelectorAll('[role=button],[role=option],[role=switch],input,textarea')]
-                .filter(node => {
-                    const box = node.getBoundingClientRect()
-                    return box.width && (box.left < -1 || box.right > innerWidth + 1 || box.height < 44)
-                }).map(node => node.getAttribute('aria-label'))]
-        })
-        assert.deepEqual(small, [], state + ' at ' + width)
-        if (process.env.DROVER_SKILL_SHOTS) await page.screenshot({
-            path: path.join(process.env.DROVER_SKILL_SHOTS, `${state}-${width}-${theme}.png`),
-        })
-    }
-    const last = () => writes.at(-1)
     try {
         // The library: loading, failed, empty, then a skill written with the keyboard.
         await page.goto(origin + '/connections/skills')
@@ -395,10 +312,7 @@ async function exercise(page, width, theme, out, policy) {
         await capture('member-reading')
         assert.deepEqual(errors, [])
     } catch (error) {
-        console.error(width, theme, new URL(page.url()).pathname, errors, (await page.locator('body').innerText()).slice(0, 900))
-        if (process.env.DROVER_SKILL_SHOTS) await page.screenshot({
-            path: path.join(process.env.DROVER_SKILL_SHOTS, `failed-${width}-${theme}.png`) })
-        throw error
+        await host.failed(error)
     }
 }
 

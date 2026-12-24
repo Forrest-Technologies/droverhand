@@ -133,6 +133,7 @@ function wireParts(overrides = {}) {
                 locked: false,
             },
         ],
+        skills: [{ name: 'close-a-ticket', description: 'Close a ticket with a summary.', extraSkillField: 'ignored' }],
         extraPartsField: 'ignored',
         ...overrides,
     }
@@ -168,6 +169,7 @@ const projectedParts = {
             locked: false,
         },
     ],
+    skills: [{ name: 'close-a-ticket', description: 'Close a ticket with a summary.' }],
 }
 
 function wirePreview(overrides = {}) {
@@ -770,6 +772,13 @@ test('untrusted extension input stays inert and rejects malformed, oversized, or
             }),
         ],
         ['empty contents', JSON.stringify(samplePackageObject({ settings: [], contents: [] }))],
+        ['a skill with no words', JSON.stringify(samplePackageObject({ contents: [{ kind: 'skill', document: ' ' }] }))],
+        ['a skill with an unknown field', JSON.stringify(samplePackageObject({
+            contents: [{ kind: 'skill', document: 'Words.', script: 'x' }],
+        }))],
+        ['too many skills', JSON.stringify(samplePackageObject({
+            contents: Array.from({ length: 21 }, () => ({ kind: 'skill', document: 'Words.' })),
+        }))],
     ]
     for (const [label, payload] of badInputs) {
         assert.throws(

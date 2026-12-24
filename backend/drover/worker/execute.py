@@ -5,12 +5,13 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi.encoders import jsonable_encoder
 
+from drover.agents.context import ContextUse
 from drover.agents.events import (
     AgentEvent,
     ApprovalRequested,
@@ -123,6 +124,8 @@ class Step:
     last: tuple[UUID, list[dict[str, object]]] | None = None
     # The model call's usage, recorded with its reply.
     usage: UsageRecorded | None = None
+    # What filled the last model call's context, stored as the run ends.
+    context: ContextUse | None = None
 
     def begin(self) -> dict[str, object] | None:
         """The step's step.started, the first time it is asked for."""
@@ -410,6 +413,11 @@ class Runner:
                     # is held by nobody.
                     break
                 if not lease.held:
+                    # The run's own last commit gives the lease up too. A run that ended while its
+                    # row was read is done in a moment, and is still remembered and summarized.
+                    await asyncio.wait({task}, timeout=self.options.watch_interval)
+                    if task.done():
+                        break
                     raise LeaseLost()
                 if lease.cancel_requested:
                     await _stop(task)
@@ -591,6 +599,7 @@ class Runner:
         if step.usage is not None:
             await self._flush_usage(claim, step)
         step.usage = event
+        step.context = event.context or step.context
 
     async def _flush_usage(self, claim: Claim, step: Step) -> None:
         if step.usage is None:
@@ -929,11 +938,13 @@ class Runner:
             await work.connection.execute(
                 """UPDATE runs SET status=$2::text,status_reason=$3,error=$4,lease_owner=NULL,
                    lease_expires_at=NULL,finished_at=CASE WHEN $2='waiting' THEN NULL ELSE now() END,
-                   waiting_since=CASE WHEN $2='waiting' THEN now() END WHERE id=$1""",
+                   waiting_since=CASE WHEN $2='waiting' THEN now() END,
+                   context_use=coalesce($5::jsonb,context_use) WHERE id=$1""",
                 claim.run,
                 status,
                 reason,
                 json.dumps(error) if error else None,
+                json.dumps(asdict(step.context)) if step and step.context else None,
             )
             await work.connection.execute(
                 "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread

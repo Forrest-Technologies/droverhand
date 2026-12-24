@@ -35,6 +35,10 @@ export function browserHistory(browser: Browser) {
         if (replace) history.replaceState({ step }, '', path)
         else if (path !== location.pathname) history.pushState({ step: ++step }, '', path)
     }
+    /** For a screen that shows one thing by its own name. The next address gives the title back. */
+    function name(title: string) {
+        document.title = title + ' – DroverHand'
+    }
     write(current(), true)
     function listen(guard: (accept: () => void) => void, arrive: (path: string) => void) {
         let restoring = false
@@ -74,7 +78,7 @@ export function browserHistory(browser: Browser) {
         browser.addEventListener('popstate', pop)
         return () => browser.removeEventListener('popstate', pop)
     }
-    return { current, write, listen, link }
+    return { current, write, listen, link, name }
 }
 
 export let addresses: ReturnType<typeof browserHistory> | undefined

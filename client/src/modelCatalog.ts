@@ -1,4 +1,3 @@
-import { filterCatalog, type ModelInfo } from './catalog.ts'
 import {
     modelAbilityOverrideFields,
     modelPriceOverrideFields,
@@ -19,12 +18,6 @@ export function catalogFavorites(space: SpaceModelChoicesView | undefined, conne
     )
 }
 
-export function visibleModels(items: ModelInfo[], query: string, favorites: Map<string, boolean>, only: boolean) {
-    const matches = filterCatalog(items, query)
-    const first = matches.filter((item) => favorites.get(item.model))
-    return only ? first : first.concat(matches.filter((item) => !favorites.get(item.model)))
-}
-
 export const abilityLabels = {
     contextSize: 'Context length',
     maxOutputSize: 'Maximum output',
@@ -34,7 +27,10 @@ export const abilityLabels = {
     reasoningEfforts: 'Effort levels',
     structuredOutput: 'Structured output',
     imageGeneration: 'Image generation',
+    embeddings: 'Makes embeddings',
 }
+export const embeddingsHelp =
+    'Turns on search by meaning. The text of this space’s messages, notes and knowledge pages is sent to this connection.'
 export const priceLabels = {
     inputPerMillion: 'Input',
     outputPerMillion: 'Output',

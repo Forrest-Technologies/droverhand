@@ -22,11 +22,11 @@ function loadAudit() {
     return JSON.parse(match[1])
 }
 
-test('inventory still has 74 unique ids and the original baseline commit', () => {
-    assert.equal(inventory.entries.length, 74)
+test('inventory has 77 unique ids and the original baseline commit', () => {
+    assert.equal(inventory.entries.length, 77)
     assert.equal(inventory.baselineCommit, '2d9283c7')
     const ids = inventory.entries.map((entry) => entry.id)
-    assert.equal(new Set(ids).size, 74)
+    assert.equal(new Set(ids).size, 77)
 })
 
 test('audit covers every inventory id once and totals match the counted statuses', () => {
@@ -63,7 +63,7 @@ test('audit covers every inventory id once and totals match the counted statuses
     const inventoryIds = inventory.entries.map((entry) => entry.id)
     const auditIds = audit.entries.map((entry) => entry.id)
     assert.deepEqual(auditIds, inventoryIds, 'Audit register must list every inventory id in inventory order')
-    assert.equal(new Set(auditIds).size, 74)
+    assert.equal(new Set(auditIds).size, 77)
 
     const counted = {
         entries: audit.entries.length,
@@ -134,14 +134,14 @@ test('audit covers every inventory id once and totals match the counted statuses
     assert.deepEqual(counted, audit.totals)
     assert.equal(
         counted.editable + counted.partial + counted.preserved + counted.pilot_only + counted.missing,
-        74,
+        77,
     )
-    assert.match(auditDoc, /\| `editable` \| 66 \|/)
+    assert.match(auditDoc, /\| `editable` \| 69 \|/)
     assert.match(auditDoc, /\| `partial` \| 1 \|/)
     assert.match(auditDoc, /\| `preserved` \| 3 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 0 \|/)
     assert.match(auditDoc, /\| `missing` \| 4 \|/)
-    assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
+    assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*77\*\* \|/)
 })
 
 test('every inventory OpenAPI operation is still present on the current server contract', () => {

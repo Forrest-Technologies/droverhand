@@ -80,6 +80,18 @@ class MemorySettingsBody(WireModel):
     maxNoteCharacters: int | None = None
     maxNotesCharacters: int | None = None
     compactAtPercent: int | None = None
+    useMemoryService: bool = True
+    maxSearchResults: int | None = None
+    maxSearchCharacters: int | None = None
+    skillReviewMinutes: int | None = None
+    skillReviewTurns: int | None = None
+
+
+class MemoryServiceBody(WireModel):
+    """The memory service this server uses, by the name people see, and whether it answers."""
+
+    name: str
+    working: bool
 
 
 class ScreenReaderBody(WireModel):
@@ -143,6 +155,7 @@ class BotDetail(BotFields):
     descriptionForBots: str
     modelSettings: ModelSettingsBody
     memorySettings: MemorySettingsBody
+    memoryService: MemoryServiceBody | None
     sandboxPolicy: str
     sandboxSettings: SandboxSettingsBody
     sandboxSharedWith: list[WireUuid]

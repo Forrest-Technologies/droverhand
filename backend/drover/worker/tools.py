@@ -33,7 +33,10 @@ from drover.data import DatabasePool, TenantWork, storable
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
+from drover.knowledge import tools as knowledge
 from drover.mcp import McpAuthorizationError
+from drover.meaning import search as meaning
+from drover.meaning.index import EXTENSION
 from drover.policy import DEFAULT, Policy
 from drover.redaction import redact, redact_json
 from drover.rules.runtime import RuleRuntime, RuleSet
@@ -50,11 +53,13 @@ from drover.sandboxes import (
     sandbox_tools,
 )
 from drover.schedules.initiative import Gate, find_gate
+from drover.skills import proposals
+from drover.skills.service import MAY_PROPOSE, RUN_SCRIPT
 from drover.threads.handoff import dotnet_json, find_note
 from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import search_tools
-from drover.worker import delegation
+from drover.worker import delegation, imported_skills
 from drover.worker.browser_pilot import browser_schema_for
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
@@ -81,6 +86,7 @@ ENABLED = (
     | {"crew.add", "crew.change", "crew.remove"}
     | ROUTINES
     | set(RULE_TOOL_NAMES)
+    | knowledge.NAMES
     | {
         "conversation.search",
         "conversation.show",
@@ -92,8 +98,13 @@ ENABLED = (
         "plan.update",
     }
 )
-_CATALOG = {t.name: t for t in builtins() if t.name in ENABLED}
-_SANDBOX_MODEL_NAMES = frozenset(name.replace(".", "_") for name in ALL_SANDBOX_NAMES)
+# A skill proposal is held here and answered by its own handler (drover.skills.decisions), so it
+# is offered and is not in the names the general decision takes.
+_CATALOG = {t.name: t for t in builtins() if t.name in ENABLED | proposals.NAMES}
+_PROPOSALS = frozenset(name.replace(".", "_") for name in proposals.NAMES)
+_SANDBOX_MODEL_NAMES = frozenset(
+    name.replace(".", "_") for name in (*ALL_SANDBOX_NAMES, RUN_SCRIPT)
+)
 # RunOptions.MaxToolOutputCharacters: what one call's output may add to the run's log.
 MAX_TOOL_OUTPUT_CHARACTERS = 200_000
 
@@ -152,7 +163,7 @@ _SHOWN_BY: Mapping[str, tuple[str, ...]] = {
     "local.scroll": ("local_look",),
     "local.open": ("local_windows", "local_look"),
 }
-_CARD_MODEL_NAME = "conversation_show"
+_CARD_MODEL_NAMES = frozenset({"conversation_show", meaning.MODEL_NAME}) | knowledge.MODEL_NAMES
 
 # RunExecutor.LoadRun: the answers an execution hands over. ReadLastApprovalRequests: the
 # approval requests the run last went to wait on, those between its last two run.waiting events,
@@ -197,8 +208,12 @@ def preview(value: JsonValue, secrets: Sequence[str], model_name: str | None = N
     writes it, redacted by the run (its key or sign-in tokens and every token shape), then cut
     to 500 UTF-16 units. A card is sent whole: it is already bounded, and a client cannot draw
     a card from half of its JSON."""
+    if model_name == meaning.MODEL_NAME:
+        value = cast("JsonValue", meaning.card(value))
+    elif model_name in knowledge.MODEL_NAMES:
+        value = cast("JsonValue", knowledge.card(value))
     text = redact(value if isinstance(value, str) else dotnet_json(value), secrets)
-    if model_name == _CARD_MODEL_NAME or len(text) <= PREVIEW_LENGTH // 2:
+    if model_name in _CARD_MODEL_NAMES or len(text) <= PREVIEW_LENGTH // 2:
         return text
     # .NET cuts UTF-16 units. The first 500 characters hold at least 500 units.
     units = text[:PREVIEW_LENGTH].encode("utf-16-le", "surrogatepass")
@@ -327,10 +342,13 @@ class Governor:
         if run["cancel_requested_at"]:
             return {}
         level = await bot_limit(work, c.bot, self.policy)
-        if run["trigger"] == "schedule" and await work.connection.fetchval(
-            "SELECT origin='daily_review' FROM threads WHERE id=$1", c.thread
+        if run["trigger"] in {"schedule", "initiative"} and await work.connection.fetchval(
+            """SELECT origin='daily_review' OR reviews_thread_id IS NOT NULL
+                 OR EXISTS(SELECT FROM dreams WHERE thread_id=$1) FROM threads WHERE id=$1""",
+            c.thread,
         ):
-            # RunExecutor: a daily review is given no tools (reviewsConversation).
+            # RunExecutor: a daily review is given no tools (reviewsConversation), nor is a skill
+            # review or a dream.
             return {}
         gate = None
         if run["trigger"] == "initiative":
@@ -338,11 +356,13 @@ class Governor:
             if gate is None:
                 return {}
         rows = await work.connection.fetch(
-            """SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
+            f"""SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
             o.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
                 WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
+            (SELECT settings->$5='true'::jsonb FROM spaces WHERE id=$6) AS proposals,
+            ({EXTENSION} AND EXISTS(SELECT 1 FROM memory_indexes WHERE space_id=$6)) AS by_meaning,
             NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
                 WHERE a.descendant_bot_id=b.id AND x.tool_id=g.tool_id AND x.review_state<>'current') AS reviewed
             FROM effective_grants($1) g
@@ -363,11 +383,13 @@ class Governor:
             JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
             JOIN threads h ON h.id=$3 AND h.bot_id=b.id
             WHERE t.name=ANY($4::text[]) AND t.source_kind='builtin' AND t.state='available'
-            AND g.effect IN ('ask','allow') ORDER BY t.name""",
+            AND g.effect IN ('ask','allow') ORDER BY t.name""",  # noqa: S608 - fixed text.
             c.bot,
             c.user,
             c.thread,
             list(self.catalog),
+            MAY_PROPOSE,
+            c.space,
         )
         self.browser_names = ()
         self.browser_pilot_ready = False
@@ -386,6 +408,9 @@ class Governor:
             for rule in rules.rules
         )
         grants = {}
+        asks_for_commands = any(
+            row["name"] == "sandbox.run" and row["effect"] == "ask" for row in rows
+        )
         for row in rows:
             tool = self.catalog[row["name"]]
             if tool.name in ALL_SANDBOX_NAMES and (
@@ -406,6 +431,17 @@ class Governor:
                 "admin",
                 "owner",
             }:
+                continue
+            if tool.name in proposals.NAMES and not (
+                # A planning pass has no person to read the text with.
+                gate is None
+                and row["proposals"]
+                and self.policy.enabled("AllowBotsProposingSkills")
+            ):
+                continue
+            if tool.name == meaning.NAME and not (
+                row["by_meaning"] and self.policy.enabled("AllowMemorySearch")
+            ):
                 continue
             if tool.name == "image.create" and not self.policy.enabled("AllowImageGeneration"):
                 continue
@@ -439,6 +475,9 @@ class Governor:
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
             ):
+                current = "ask"
+            if tool.name == RUN_SCRIPT and asks_for_commands:
+                # A script is a command, so it never runs with less asking than a command does.
                 current = "ask"
             later = False
             if gate is not None:
@@ -555,6 +594,8 @@ class Governor:
         if request.run_id != str(self.claim.run) or not 0 < len(request.call_id) <= 200:
             return denied
         args = dict(request.arguments)
+        if self._answered(request) is not None:
+            return ToolCallDecision("run")
         async with self.claim.begin(self.pool) as work:
             grant = (await self.grants(work)).get(request.tool_name)
             if not grant or str(grant.id) != request.tool_id:
@@ -590,6 +631,14 @@ class Governor:
                 )
                 self.scores[request.call_id] = (grant.model_name, encoded, live.rules, scores)
             return self._asked(request, verdict, grant)
+
+    def _answered(self, request: ToolCallRequest) -> ToolOutcome | None:
+        """The result of a proposal a person approved. The skill was saved with the answer, so
+        nothing is left to run, whatever changed since."""
+        if request.approved and request.tool_name in _PROPOSALS:
+            settled = self.settled.get(request.call_id)
+            return ToolOutcome(*settled) if settled is not None else None
+        return None
 
     def _asked(
         self, request: ToolCallRequest, decision: ToolCallDecision, grant: Grant | None = None
@@ -667,6 +716,9 @@ class Governor:
         if call in self.claim.calls.completed:
             return
         self.claim.calls.completed.add(call)
+        if held is not None:
+            # The framework would tell the model that a person rejected the call.
+            self.settled[call] = ({"error": reason}, True)
         c = self.claim
         grant = self.offered.get(model_name)
         arguments = self.refused_arguments.pop(call, {})
@@ -755,6 +807,36 @@ class Governor:
         decision: RuleDecision | None,
     ) -> ToolCallDecision:
         verdict = self.verdict(decision)
+        if (
+            grant.tool.name in proposals.NAMES
+            and not grant.remote_name
+            and verdict.verdict == "run"
+        ):
+            refusal = await proposals.refusal(
+                work,
+                self.policy,
+                self.claim.space,
+                self.claim.user,
+                self.claim.bot,
+                grant.tool.name,
+                request.arguments if verdict.arguments is None else verdict.arguments,
+            )
+            return verdict if refusal is None else ToolCallDecision("refuse", refusal, {})
+        if (
+            grant.tool.name in imported_skills.NAMES
+            and not grant.remote_name
+            and verdict.verdict == "run"
+        ):
+            # Nobody is asked about a file that is not there, or a script that cannot run.
+            found = await imported_skills.find(
+                work,
+                self.claim,
+                GovernedSandbox(self.sandbox) if self.sandbox else None,
+                grant.tool.name,
+                request.arguments if verdict.arguments is None else verdict.arguments,
+            )
+            if isinstance(found, str):
+                return ToolCallDecision("refuse", found, {})
         if (
             grant.later
             and grant.effect == "allow"
@@ -970,6 +1052,8 @@ class Governor:
         refused = ToolOutcome({"error": "This call is not authorized."}, True)
         if request.run_id != str(c.run):
             return refused
+        if (answered := self._answered(request)) is not None:
+            return answered
         async with c.begin(self.pool) as work:
             await work.connection.fetchval(
                 "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
@@ -1194,7 +1278,7 @@ class Governor:
                     work, self.pool, c, self.policy, grant.tool.name, dict(request.arguments)
                 )
             elif grant.tool.name.startswith("plan."):
-                result = await plan(work, c, self.policy, request, source)
+                result = await plan(work, c, self.policy, request, source, self.secrets)
             elif grant.tool.name in ROUTINES:
                 result = await routine(
                     work,
@@ -1211,7 +1295,9 @@ class Governor:
                 data = await handler.call(grant.tool.name, dict(request.arguments))
                 result = ToolOutcome(cast("JsonValue", data))
             elif grant.tool.name in NAMES:
-                result = await notes(work, c, self.policy, request, source)
+                result = await notes(work, c, self.policy, request, source, self.secrets)
+            elif grant.tool.name in knowledge.NAMES:
+                result = await knowledge.use(work, c, self.policy, request, source, self.secrets)
             else:
                 raise ValueError("Unsupported tool")
             outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)

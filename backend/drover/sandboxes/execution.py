@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from drover.catalog import Builtin
 from drover.data import TenantWork
@@ -35,6 +35,17 @@ _MAX_LIST_ENTRIES = 1000
 _NEW_SANDBOX = (
     "This is a new sandbox: the one this bot used before was replaced, and its files with it."
 )
+# Unpacks a skill's folder afresh and runs one script of it. Every name and argument arrives as
+# an argument of its own, so none of them is ever read as shell text.
+_RUN_SCRIPT = """folder="/tmp/drover-skills/$1" archive="$2" script="/tmp/drover-skills/$1/$3"; shift 3
+rm -rf -- "$folder" && mkdir -p -- "$folder" && tar -xzf "$archive" -C "$folder" || exit 125
+rm -f -- "$archive"
+case "$script" in
+  *.py) exec python3 "$script" "$@" ;;
+  *.sh | *.bash) exec bash "$script" "$@" ;;
+  *.js | *.mjs | *.cjs) exec node "$script" "$@" ;;
+  *) chmod +x "$script" && exec "$script" "$@" ;;
+esac"""
 # A file's text is bounded by the server's file limit, which the runtime checks in bytes.
 _MAX_TEXT = 2_147_483_647
 
@@ -80,6 +91,17 @@ class SandboxSharedFile:
     name: str
     content: bytes = field(repr=False)
     caption: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxScript:
+    """One script of a skill, with the skill's whole folder as a gzipped tar."""
+
+    folder: str
+    archive: bytes = field(repr=False)
+    path: str
+    arguments: tuple[str, ...] = field(repr=False)
+    timeout_seconds: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +237,93 @@ class GovernedSandbox:
             settings.get("network", "off") != "off",
             self._broker.git.granted(self._broker.vault, context.space_id, item["git"]),
         )
+
+    async def script_refusal(self, work: TenantWork, run_id: UUID) -> str | None:
+        """Why the run's bot cannot run a skill's script, in a sentence, or None. A script needs
+        all that a command needs: a sandbox and a current grant for ``sandbox.run``."""
+        commands = [
+            tool
+            for tool in sandbox_tools(self._broker.provider, self._broker.policy)
+            if tool.name == "sandbox.run"
+        ]
+        if not commands:
+            return "This server has no sandbox, so no script can run."
+        row = await work.connection.fetchrow(
+            """SELECT b.sandbox_policy<>'none' AS has_sandbox,
+                      (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
+                       OR (s.kind='personal' AND
+                         (SELECT count(*)=1 FROM memberships one WHERE one.space_id=s.id)))
+                        AS audience_covers,
+                      EXISTS (
+                        SELECT 1 FROM effective_grants(b.id) g JOIN tools t ON t.id=g.tool_id
+                        WHERE t.source_kind='builtin' AND t.name=$2 AND t.definition_hash=$3
+                          AND t.state='available' AND t.reviewed_definition IS NULL
+                          AND g.effect IN ('ask','allow')
+                          AND NOT EXISTS (
+                            SELECT 1 FROM tool_grants review
+                            JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
+                             AND ancestor.space_id=review.space_id
+                            WHERE ancestor.descendant_bot_id=b.id AND review.tool_id=t.id
+                              AND review.review_state<>'current')) AS may_run
+                 FROM runs r JOIN bots b ON b.id=r.bot_id AND b.status='active'
+                 JOIN threads h ON h.id=r.thread_id JOIN spaces s ON s.id=r.space_id
+                WHERE r.id=$1""",
+            run_id,
+            commands[0].name,
+            commands[0].definitionHash,
+        )
+        if row is None or not row["has_sandbox"]:
+            return "This bot has no sandbox, so it cannot run a skill's scripts."
+        if not row["may_run"]:
+            return (
+                "This bot may not run commands in its sandbox, so it cannot run a skill's scripts. "
+                "An owner or admin can give it the tool Run a command."
+            )
+        if not row["audience_covers"]:
+            return (
+                "This conversation is private and the bot's sandbox is shared with the space, so "
+                "no script can run from here."
+            )
+        return None
+
+    async def check_screen_free(self, work: TenantWork, run_id: UUID, call_id: UUID) -> None:
+        """Refuses a script while a person has the sandbox's screen, as every sandbox call is."""
+        if await _screen_held(work, run_id, call_id) or await held_for_bot(work, run_id):
+            raise SandboxAuthorizationError("A person has control of this screen.")
+
+    async def run_script(
+        self,
+        context: SandboxRunContext,
+        script: SandboxScript,
+        on_output: OnOutput | None = None,
+        secrets: Sequence[str] = (),
+    ) -> SandboxInvocationResult:
+        """Copy a skill's folder into the bot's sandbox and run one script of it there, as a
+        command runs, but without the bot's git credentials: the script is outside code."""
+        runtime = self._broker.for_run(context.space_id, context.user_id)
+        delivered = self._broker.git.delivered(context.space_id, context.bot_id)
+        archive = f"/tmp/drover-skill-{uuid4().hex}.tar.gz"  # noqa: S108 - inside the sandbox.
+        try:
+            new = await runtime.write_file(
+                context.bot_id, archive, script.archive, sandbox_file_bytes(self._broker.policy)
+            )
+            command = Command(
+                "/bin/bash",
+                ("-l", "-c", _RUN_SCRIPT, "skill", script.folder, archive, script.path)
+                + script.arguments,
+                script.timeout_seconds,
+            )
+            result = await runtime.execute(
+                context.bot_id, command, on_output=on_output, secrets=secrets, also=delivered
+            )
+        except (HeldForBot, SandboxBusy, SandboxFileRefusal) as told:
+            return SandboxInvocationResult({"error": str(told)}, True)
+        except (SandboxRefusal, ValueError):
+            return SandboxInvocationResult(
+                {"error": "The sandbox could not complete this call."}, True
+            )
+        done = _command_result(_scrubbed(result, delivered), taints_reads=True)
+        return replace(done, result=_noted(done.result, new), taints_run=True)
 
     async def bind_pending_hold(
         self,

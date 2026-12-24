@@ -1,11 +1,14 @@
 import { Pending } from './Feedback'
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
-import { modelLimit, nameLimit } from './botDefinition'
+import { nameLimit } from './botDefinition'
 import { CreateBotError } from './botDefinitionHandlers'
 import { useBackAction } from './bridge'
+import type { ModelInfo } from './catalog'
 import { failure, type Bot, type Connection, type Request, type Thread } from './client'
 import Connections from './Connections'
+import { useOptions } from './EditorChoices'
+import { modelChoices } from './modelChoice'
 import ModelPicker from './ModelPicker'
 import { layout, useTheme } from './theme'
 import { Button, Face, Input, Problem, T, s } from './ui'
@@ -32,7 +35,8 @@ export default function FirstBot({ request, space, later, started }: Props) {
     const [connection, setConnection] = useState<Connection>()
     const [name, setName] = useState('')
     const [model, setModel] = useState('')
-    const [picking, pick] = useState(false)
+    const catalog = useOptions<ModelInfo[]>(request, 'catalog', connection ? { connection: connection.id } : null)
+    const models = useMemo(() => modelChoices(catalog.data ?? []), [catalog.data])
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
     const [bot, setBot] = useState<string>()
@@ -42,8 +46,7 @@ export default function FirstBot({ request, space, later, started }: Props) {
 
     function back() {
         if (pending.current) return
-        if (picking) pick(false)
-        else if (!connection || bot) later()
+        if (!connection || bot) later()
         else {
             setConnection(undefined)
             setError('')
@@ -112,19 +115,6 @@ export default function FirstBot({ request, space, later, started }: Props) {
                 />
             </View>
         )
-    if (picking)
-        return (
-            <ModelPicker
-                request={request}
-                connection={connection.id}
-                model={model}
-                close={back}
-                choose={(value) => {
-                    setModel(value)
-                    pick(false)
-                }}
-            />
-        )
     return (
         <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -149,25 +139,19 @@ export default function FirstBot({ request, space, later, started }: Props) {
                         />
                     </View>
                     <View style={s.group}>
-                        <View style={s.row}>
-                            <View style={s.fill}>
-                                <T kind="name">Model identifier</T>
-                                <T kind="sub" one>{connection.name}</T>
-                            </View>
-                            <Button title="Choose model" disabled={busy} press={() => pick(true)} />
-                        </View>
-                        <Input
-                            label="Model identifier"
-                            placeholder=""
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            maxLength={modelLimit}
-                            value={model}
-                            onChangeText={setModel}
-                            editable={!busy}
-                            returnKeyType="go"
-                            onSubmitEditing={start}
+                        <ModelPicker
+                            label="Model"
+                            typed
+                            rows={models}
+                            value={model || undefined}
+                            loading={catalog.loading}
+                            notice={catalog.notice}
+                            disabled={busy}
+                            request={request}
+                            connection={connection.id}
+                            choose={setModel}
                         />
+                        <T kind="sub" one>From {connection.name}</T>
                     </View>
                 </>
             )}

@@ -237,6 +237,7 @@ export function createSession(options: ClientOptions) {
         hold = false,
         pin = false,
         headers?: Record<string, string>,
+        wait = timeoutMs,
     ): Promise<HttpResult> {
         const stamp = hold ? holdNow() : null
         const bearer = anonymous ? null : await authorization(current)
@@ -254,7 +255,7 @@ export function createSession(options: ClientOptions) {
             antiforgery,
             credentials: options.mode === 'browser' ? 'include' : 'omit',
             fetch: fetchImpl,
-            timeoutMs,
+            timeoutMs: wait,
             headers: allowedHeaders(headers),
         })
         if (!pin) changed(current)
@@ -681,10 +682,10 @@ export function createSession(options: ClientOptions) {
             checkHold(stamp)
             return opened
         },
-        request(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
+        request(method: string, path: string, body?: unknown, headers?: Record<string, string>, wait?: number) {
             const current = origin
             if (!current) return Promise.reject(new Error('Choose a server first.'))
-            return raw(method, current, path, body, false, false, true, false, headers)
+            return raw(method, current, path, body, false, false, true, false, headers, wait)
         },
     }
 }

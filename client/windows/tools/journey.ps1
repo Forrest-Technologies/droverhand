@@ -67,7 +67,7 @@ try {
     Save-Picture '06-narrow'
     Set-Width 1180
     Press 'Settings' 'Button'
-    foreach ($dialog in ('Change password*', 'Keep password', 'password'), ('About*', 'Close About', 'about')) {
+    foreach ($dialog in ('Change password*', 'Keep password', 'password'), ('About', 'Close About', 'about')) {
         $open, $close, $name = $dialog
         Press $open 'Button'
         Find $close 'Button' | Out-Null

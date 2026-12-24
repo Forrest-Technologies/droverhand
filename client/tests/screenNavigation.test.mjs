@@ -3,12 +3,22 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { browserHistory } from '../src/browserHistory.ts'
 import {
-    chatPath, connections, crewPath, linkedChat, readScreen, recordsPath, settingsPath, tabs,
+    chatPath, connections, crewPath, knowledgePath, linkedChat, projectPath, readScreen, recordsPath, settingsPath, tabs,
 } from '../src/screenRoutes.ts'
 
 const bot = randomUUID()
 const thread = randomUUID()
 const project = randomUUID()
+
+test('a project file has an address, and anything else in its place opens nothing', () => {
+    const file = randomUUID()
+    assert.equal(projectPath(project), '/projects/' + project)
+    assert.equal(projectPath(project, file), '/projects/' + project + '/files/' + file)
+    assert.deepEqual(readScreen(projectPath(project, file)), { tab: 'Projects', project, file })
+    assert.equal(projectPath(project, '../settings'), '/projects/' + project)
+    for (const end of ['/files', '/files/map.pdf', '/files/' + file + '/more', '/file/' + file])
+        assert.equal(readScreen('/projects/' + project + end), undefined)
+})
 
 test('workspace addresses and legacy bookmarks choose the same screen', () => {
     for (const tab of tabs) assert.equal(readScreen('/' + tab.toLowerCase()).tab, tab)
@@ -36,6 +46,17 @@ test('workspace addresses and legacy bookmarks choose the same screen', () => {
     assert.equal(readScreen('/talk/' + bot + '/side/new').create, true)
     for (const path of ['/', '/sign-in', '/setup', '/setup/model', '/setup/bot'])
         assert.equal(readScreen(path).tab, 'Chats')
+})
+
+test('a knowledge page has one address, and an address that names no page opens nothing', () => {
+    const base = randomUUID(), page = randomUUID()
+    for (const place of [{}, { base }, { base, page }])
+        assert.deepEqual(readScreen(knowledgePath(place)), { tab: 'Knowledge', ...place })
+    assert.equal(knowledgePath({ base, page }), `/knowledge/${base}/${page}`)
+    assert.equal(knowledgePath({ base: 'private text', page }), '/knowledge')
+    assert.equal(knowledgePath({ base, page: 'private text' }), '/knowledge/' + base)
+    for (const path of [`/knowledge/${base}/not-an-id`, `/knowledge/${base}/${page}/edit`, '/knowledge/private text', '/knowledge?query=plan'])
+        assert.equal(readScreen(path), undefined, path)
 })
 
 test('links cannot supply an origin, a space, content, credentials or unvalidated IDs', () => {

@@ -7,7 +7,7 @@ import {
     modelPriceOverrideFields,
     reasoningEffortLevels,
 } from './catalogSettings'
-import { abilityLabels, modelChange, modelDraft, priceLabels, voiceLabels } from './modelCatalog'
+import { abilityLabels, embeddingsHelp, modelChange, modelDraft, priceLabels, voiceLabels } from './modelCatalog'
 import { Button, Input, Problem, SettingSwitch, T, s } from './ui'
 import { useTheme } from './theme'
 
@@ -63,6 +63,7 @@ export default function ModelSettingsForm({
                 <T>
                     Restore provider capabilities and pricing for {entry.displayName} across this space? Voice
                     settings and favorites stay as they are.
+                    {entry.operatorSet.includes('embeddings') && ' This model stops making embeddings.'}
                 </T>
             ) : section === 'voice' ? (
                 <>
@@ -208,6 +209,22 @@ export default function ModelSettingsForm({
                                 ))}
                             </View>
                         </>
+                    )}
+                    {compatible && (
+                        <View>
+                            <View style={s.row}>
+                                <View style={s.fill}><T>{abilityLabels.embeddings}</T></View>
+                                <SettingSwitch
+                                    accessibilityLabel={abilityLabels.embeddings}
+                                    disabled={busy}
+                                    value={capabilities.embeddings === true}
+                                    onValueChange={(on) => update({
+                                        ...draft, capabilities: { ...capabilities, embeddings: on || null },
+                                    })}
+                                />
+                            </View>
+                            <T kind="sub">{embeddingsHelp}</T>
+                        </View>
                     )}
                 </>
             )}

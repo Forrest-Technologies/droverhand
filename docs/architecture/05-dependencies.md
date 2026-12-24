@@ -60,6 +60,7 @@ Locked with `uv` for CPython 3.13. `backend/checks/licenses.py` checks every loc
 | `fastapi`, `starlette`, `uvicorn`, `websockets` | MIT / BSD-3-Clause | HTTP, SSE, and WebSocket server |
 | `pydantic`, `pydantic-core` | MIT | Wire models and request validation |
 | `asyncpg` | Apache-2.0 | PostgreSQL driver (`TenantScope` + parameterized SQL) |
+| `pgvector` 0.8.2 (in the PostgreSQL image `compose.yaml` pins; not a Python package) | PostgreSQL | The distance between two vectors, for [search by meaning](02-data-model.md#search-by-meaning). Optional: the server also runs on a database without it. The query is written by hand and the vectors go in and out as `real[]`, so no client package is needed |
 | `agent-framework-core` | MIT | Microsoft Agent Framework for Python (confined to `drover/agents`) |
 | `aiohttp`, `httpx`, `httpcore`, `h11`, `yarl`, `multidict` | Apache-2.0 / BSD-3-Clause / MIT | Guarded outbound HTTP and provider adapters |
 | `cryptography`, `pyopenssl`, `cffi` | Apache-2.0 / BSD-3-Clause / MIT | Vault encryption, Web Push (RFC 8291/8292), DTLS/SRTP |
@@ -68,6 +69,8 @@ Locked with `uv` for CPython 3.13. `backend/checks/licenses.py` checks every loc
 | `pillow` | MIT-CMU | Bounded image previews and avatar JPEG encoding |
 | `pypdf` | BSD-3-Clause | Bounded PDF text extraction |
 | `regex`, `pyyaml`, `python-dotenv`, `msgspec`, `dnspython`, `opentelemetry-api` | Apache-2.0 / MIT / BSD / ISC | Text segmentation, config, DNS guard, telemetry |
+
+`drover/providers` turns a model connection into a chat client (`ProviderClientFactory`), a picture generator (`images.py`) or an embedder (`embeddings.py`). Each has its own conformance suite, and no vendor package is needed for any of them: the compatible wire is spoken over `aiohttp`.
 
 ## Client dependencies (`client/package-lock.json`)
 

@@ -182,7 +182,10 @@ test('every bot-configuration endpoint in contracts/openapi/v1.json is covered b
 
     // Conversation, file-exchange, and usage routes under /bots/{botId} are outside bot settings.
     const nonSettingsBotPaths = new Set([
+        // What a bot proposes overnight and the pages it keeps are content. The register has them as bots.initiative and bots.knowledge.
+        '/api/spaces/{spaceId}/bots/{botId}/dreams',
         '/api/spaces/{spaceId}/bots/{botId}/files',
+        '/api/spaces/{spaceId}/bots/{botId}/knowledge',
         '/api/spaces/{spaceId}/bots/{botId}/main-thread',
         '/api/spaces/{spaceId}/bots/{botId}/side-chats',
         // Skills arrived after this dated audit. The migration register records them as bots.skills.

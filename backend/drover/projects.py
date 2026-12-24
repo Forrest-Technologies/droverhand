@@ -22,6 +22,8 @@ class ProjectChange(BaseModel):
     description: str | None = None
     instructions: str | None = None
     botIds: list[UUID] | None = None
+    # Left out, the project keeps its knowledge base. Null takes it away.
+    knowledgeBaseId: UUID | None = None
 
 
 class Membership(BaseModel):
@@ -35,6 +37,7 @@ def view(row: asyncpg.Record) -> dict[str, object]:
         "description": row["description"],
         "instructions": row["instructions"],
         "botIds": row["bot_ids"] or None,
+        "knowledgeBaseId": row["knowledge_base_id"],
         "createdAt": format_offset(row["created_at"]),
         "updatedAt": format_offset(row["updated_at"]),
     }
@@ -46,6 +49,7 @@ def snapshot(row: asyncpg.Record | None) -> dict[str, object] | None:
     return {
         "name": row["name"],
         "botIds": list(map(str, row["bot_ids"])),
+        "knowledgeBaseId": str(row["knowledge_base_id"]) if row["knowledge_base_id"] else None,
         "descriptionSha256": digest(row["description"]),
         "instructionsLength": units(row["instructions"]),
         "instructionsSha256": digest(row["instructions"]),
@@ -190,6 +194,13 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
                 if old
                 else []
             )
+            base = (
+                body.knowledgeBaseId
+                if "knowledgeBaseId" in body.model_fields_set
+                else old["knowledge_base_id"]
+                if old
+                else None
+            )
             if not name or units(name) > 200:
                 raise Problem(400, "Give the project a name of up to 200 characters.")
             if units(description) > 500:
@@ -200,34 +211,41 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
                 raise Problem(400, "Choose bots that are still in this space.")
             if units(instructions) > 32000:
                 raise Problem(400, "Keep the instructions under 32000 characters.")
-            if old and (name, description, instructions, bots) == (
+            if body.knowledgeBaseId and not await db.fetchval(
+                "SELECT true FROM knowledge_bases WHERE id=$1 FOR KEY SHARE", base
+            ):
+                raise Problem(400, "Choose a knowledge base that is still in this space.")
+            if old and (name, description, instructions, bots, base) == (
                 old["name"],
                 old["description"],
                 old["instructions"],
                 old["bot_ids"],
+                old["knowledge_base_id"],
             ):
                 return view(old)
             if project is None:
                 project = uuid7()
                 new = await db.fetchrow(
-                    """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids)
-                  VALUES($1,$2,$3,$4,$5,$6) RETURNING *""",
+                    """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids,
+                  knowledge_base_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *""",
                     project,
                     space,
                     name,
                     description,
                     instructions,
                     bots,
+                    base,
                 )
             else:
                 new = await db.fetchrow(
                     """UPDATE projects SET name=$2,description=$3,instructions=$4,bot_ids=$5,
-                    updated_at=now() WHERE id=$1 RETURNING *""",
+                    knowledge_base_id=$6,updated_at=now() WHERE id=$1 RETURNING *""",
                     project,
                     name,
                     description,
                     instructions,
                     bots,
+                    base,
                 )
             if not new:
                 raise Problem(409)

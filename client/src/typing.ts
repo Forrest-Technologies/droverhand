@@ -30,6 +30,7 @@ export function sendGesture(key: Key, shortcut: SendShortcut = 'Modified') {
 export type ChatPreferences = {
     shortcut: SendShortcut
     statusBar: boolean
+    contextRing: boolean
     busy: WhileWorking
     scrolling: 'PauseAtStart' | 'FollowLatest'
     sidebar: 'Narrow' | 'Regular' | 'Roomy'
@@ -40,6 +41,7 @@ export type ChatPreferences = {
 export const defaults: ChatPreferences = {
     shortcut: 'Enter',
     statusBar: true,
+    contextRing: true,
     busy: 'queue',
     scrolling: 'PauseAtStart',
     width: 'Standard',
