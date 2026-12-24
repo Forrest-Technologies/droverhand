@@ -127,18 +127,21 @@ class Journey:
 
     def click(self, item: Any) -> None:
         left, top, width, height = bounds(item)
-        if top < 0 or top + height > HEIGHT:
-            # Focus brings it into view, as with the Tab key.
-            item.get_component_iface().grab_focus()
-            time.sleep(0.5)
+        end = time.monotonic() + 20
+        while top < 0 or top + height > HEIGHT:
+            if time.monotonic() > end:
+                raise SystemExit(f"'{label(item)}' did not come into view.")
+            # GTK 4 shows a control to nobody who asks, so the wheel does it, as for a person.
+            self.click_at(left + width // 2, HEIGHT // 2, "4" if top < 0 else "5")
+            time.sleep(0.2)
             left, top, width, height = bounds(item)
         self.click_at(left + width // 2, top + height // 2)
 
-    def click_at(self, x: int, y: int) -> None:
+    def click_at(self, x: int, y: int, button: str = "1") -> None:
         # In the window. xdotool counts the title bar twice when it says where the window is.
         xdotool("mousemove", "--window", self.window, str(x), str(y))
         time.sleep(0.1)
-        xdotool("click", "1")
+        xdotool("click", button)
 
     def type(self, name: str, text: str, *, shows: str = "") -> None:
         """Types into a field with the keyboard. Shift+Enter starts a new line."""
