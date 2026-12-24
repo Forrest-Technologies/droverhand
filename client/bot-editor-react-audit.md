@@ -4,6 +4,8 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 Reconciled 2026-12-20 against Wave 38 develop `e499b2c`. That pass reads the merged Settings screens, waiting-run controls and registered actions. It does not credit later waves. Space rules and bot defaults have screens. Waiting runs can take over a sandbox snapshot, send input and answer a secret card. Wave 38 lacked a standalone sandbox console.
 
+Three settings were added after that pass, with the memory work of #2009: `memory.service`, `memory.search_limits` and `memory.skill_review`. The totals below include them. They were checked in Chromium against sample data, not on a device.
+
 **Original verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The rollback `index.js` entry still uses `pilotRequest`.
 
 ### Wave 41 branch verification
@@ -39,21 +41,21 @@ The [routine delivery sample](browser/routineDeliveries.mjs) exercises the contr
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 66 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 69 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `partial` | 1 | A current React screen does part of the job. The rest is still absent. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 4 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
-| **Total** | **74** | Every inventory ID is classified once. |
+| **Total** | **77** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
 
 | Reach | Count |
 | --- | ---: |
-| Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 70 |
-| All required TypeScript actions registered | 72 |
-| Reachable on a live `createApiTransport` host | 66 |
+| Server OpenAPI operation still present | 77 |
+| Current React screen present (`yes` or `partial`) | 73 |
+| All required TypeScript actions registered | 75 |
+| Reachable on a live `createApiTransport` host | 69 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -61,7 +63,7 @@ The same entries also track the evidence for each layer.
 
 1. **Screen.** `App.tsx` mounts Crew, Tools, Preferences, Chat/Options, SideChats/BotRecords, and ProjectView. A control counts only if that tree renders it.
 2. **TypeScript actions.** `client/src/actions.ts` `implementedActions` is the live-host allow-list. An action that exists only on `pilotRequest` is not registered.
-3. **Server.** Each inventory OpenAPI operation was checked against `contracts/openapi/v1.json` and the matching endpoint maps. All 74 entries still have their listed operations.
+3. **Server.** Each inventory OpenAPI operation was checked against `contracts/openapi/v1.json` and the matching endpoint maps. All 77 entries have their listed operations.
 4. **Preservation.** `updateRequest` in `client/src/botDefinition.ts` sends `null` for an unchanged nested object, and `BotViews.ToEdit` keeps the stored object when the request field is `null`. When a nested object does change, merge helpers copy unedited siblings (`fallbacks`, note limits, sandbox size, `maxJudgedChecks`, retired `sheetFileId`).
 
 Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallbacks` or `UseSpaceFallbacks`. `BotViews.Read` still turns a null fallback list into `[]`. That native wipe is unchanged. The shared TypeScript save does not repeat it.
@@ -112,6 +114,9 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `memory.compaction_threshold` | editable | yes | yes | yes | Default, percent or token count with a model estimate when context size is known. |
 | `memory.keep_recent_messages` | editable | yes | yes | yes | Compaction can keep zero recent messages or return to the default. |
 | `memory.note_character_limits` | editable | yes | yes | yes | Memory and initiative shows per-note and per-person character counts when personal memory is on. |
+| `memory.service` | editable | yes | yes | yes | Memory and initiative has a switch for the memory service and says when it does not answer. Added after the audit. |
+| `memory.search_limits` | editable | yes | yes | yes | Memory and initiative sets the most results and characters of a search by meaning. Added after the audit. |
+| `memory.skill_review` | editable | yes | yes | yes | Memory and initiative sets the quiet minutes and messages before a skill review. Added after the audit. |
 | `routines.crud_and_run_once` | editable | partial | yes | yes | Create time schedules off, check cron and zone, edit owned prompts and schedules, confirm run once and removal. Existing incoming routines retain their trigger and setup. |
 | `routines.call_secret_and_options` | editable | yes | yes | yes | Create off, copy or discard the one-time secret and confirm creator-only replacement. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
@@ -235,16 +240,16 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "inventoryBaseline": "2d9283c7",
   "deviceVerification": true,
   "totals": {
-    "entries": 74,
-    "editable": 66,
+    "entries": 77,
+    "editable": 69,
     "partial": 1,
     "preserved": 3,
     "pilot_only": 0,
     "missing": 4,
-    "serverPresent": 74,
-    "screenPresent": 70,
-    "tsComplete": 72,
-    "liveReachable": 66
+    "serverPresent": 77,
+    "screenPresent": 73,
+    "tsComplete": 75,
+    "liveReachable": 69
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -289,6 +294,9 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"memory.compaction_threshold","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.keep_recent_messages","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.note_character_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.service","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.search_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.skill_review","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"routines.crud_and_run_once","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine","checkRoutine","timeZones","myRoutines","routineOptions"]},
     {"id":"routines.call_secret_and_options","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["routineOptions","myRoutines","createRoutine","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
