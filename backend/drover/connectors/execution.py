@@ -90,6 +90,14 @@ NO_QUEUE = (
     "This phone does not support job kind 'screen_queue'.",
     "This connector does not do screen_queue jobs. Update the connector on this computer.",
 )
+_OLD_COMPUTER = (
+    "Update DroverHand on this computer to drag, hold keys during a click or use a menu."
+)
+# How long the button is down on the way from one place to another.
+_DRAG_MS = 500
+# What makes a click more than a click. Only a step of a queue can say it: a computer that is asked
+# in the ordinary way and does not know one of these would do a plain click instead.
+_MORE_THAN_A_CLICK = frozenset({"toElement", "toX", "toY", "holding", "menu"})
 # What a computer answers when an action broke off. Its input may have reached the screen by then.
 _BROKE_OFF = "The screen could not do that."
 # What a bot may say to each screen tool. A job holds nothing else: `steps` in a click would run
@@ -158,11 +166,23 @@ class ConnectorExecution:
         if isinstance(computer, str):
             return self._error(computer)
         request = self._request(call, computer)
-        step = self._step(call, computer.platform) if call.shows_screen else None
+        step: dict[str, object] | None = None
+        more = call.tool_name == "local.click" and not _MORE_THAN_A_CLICK.isdisjoint(call.arguments)
+        if more:
+            asked = _more_than_a_click(call.arguments, computer.platform)
+            if isinstance(asked, str):
+                return self._error(asked, computer.name)
+            step = asked
+        elif call.shows_screen:
+            step = self._step(call, computer.platform)
         if step is not None:
-            shown = await self._act(call, computer, step)
+            # A bot without leave to read gets the action done, and nothing is pictured for it.
+            seen = call if call.shows_screen else replace(call, shows_picture=False)
+            shown = await self._act(seen, computer, step)
             if shown is not None:
-                return shown
+                return shown if call.shows_screen else without_screen(shown)
+            if more:
+                return self._error(_OLD_COMPUTER, computer.name)
         running = 0.0
         if call.tool_name in _COMMANDS:
             # A command may run longer than any other call is waited for.
@@ -292,7 +312,8 @@ class ConnectorExecution:
         """Does one action and reads its window in the same trip, or None when nothing was done
         because the computer does not know how."""
         window = call.arguments["window"]
-        picture = "x" in step or "y" in step
+        # Reading a window forgets its last picture, so a bot that goes by one gets the next.
+        picture = call.shows_picture and not {"x", "toX"}.isdisjoint(call.arguments)
         settle = _SETTLE_MS
         if computer.platform == "android":
             settle = _ANDROID_SIGHT_SETTLE_MS if picture else _ANDROID_SETTLE_MS
@@ -610,6 +631,37 @@ def without_screen(outcome: ToolOutcome) -> ToolOutcome:
     if isinstance(tab, dict):
         kept["result"] = {key: item for key, item in tab.items() if key != "page"}
     return replace(outcome, result=kept, picture=None)
+
+
+def _more_than_a_click(given: Mapping[str, object], platform: str) -> dict[str, object] | str:
+    """The step of a drag, a click with keys held, or a menu item, or why there is none."""
+    places = {key: given[key] for key in ("element", "x", "y") if given.get(key) is not None}
+    ends = {
+        key: given[name]
+        for key, name in (("element", "toElement"), ("x", "toX"), ("y", "toY"))
+        if given.get(name) is not None
+    }
+    holding, menu = given.get("holding"), given.get("menu")
+    if sum((bool(ends), holding is not None, menu is not None)) != 1:
+        return "Give one of a place to drag to, keys to hold, or a menu item."
+    plain = given.get("button") in (None, "left") and not given.get("double")
+    if menu is not None:
+        if places or not plain:
+            return "A menu item needs no place, button or double click."
+        return {"do": "menu", "path": menu}
+    if holding is not None:
+        if not plain:
+            return "A click with keys held is one click of the left button."
+        if platform == "android":
+            return "A phone has no keys to hold during a click."
+        return {"do": "click_holding", **places, "keys": holding}
+    if not plain or not places:
+        return "A drag goes from element, or x and y, to toElement, or toX and toY."
+    stroke: dict[str, object] = {"points": [places, ends], "ms": _DRAG_MS}
+    if platform == "android":
+        # A phone picks a thing up when the finger first rests on it.
+        stroke["holdMs"] = 650
+    return {"do": "touch", "strokes": [stroke]}
 
 
 def _is_home(given: Mapping[str, object], platform: str) -> bool:

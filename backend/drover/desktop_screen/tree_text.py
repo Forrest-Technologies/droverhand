@@ -10,7 +10,7 @@ from typing import Final
 
 from drover.desktop_screen.sentences import TREE_CUT_LINE
 
-_DESKTOP_ID: Final = re.compile(r"^(?:-\s*)?\[([0-9]{1,6})\]")
+_DESKTOP_ID: Final = re.compile(r"^(?:-\s*)?\[(t?[0-9]{1,6})\]")
 _PHONE_ID: Final = re.compile(r"\[(e[0-9]{1,6})\](?:\s+at\s+[0-9]{1,5},[0-9]{1,5})?$")
 
 
@@ -56,6 +56,8 @@ class ScreenTreeText:
             and folded in words.casefold()
             and (not control or _is_control(words, text))
         ]
+        # A label often says the same as the control next to it, and the control is what is meant.
+        fits = [fit for fit in fits if not fit[1].startswith("t")] or fits
         if len(fits) > 1:
             whole = [fit for fit in fits if _whole_words(fit[0], text)]
             if whole:

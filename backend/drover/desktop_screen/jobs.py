@@ -25,11 +25,13 @@ from drover.connectors.clipboard_text import looks_secret
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen.allowed_apps import AllowedApps
 from drover.desktop_screen.constants import (
+    HELD_KEYS,
     KEY_NAMES,
     MAX_APP_NAME_CHARACTERS,
     MAX_CLIPBOARD_CHARACTERS,
     MAX_KEYS_AT_ONCE,
     MAX_LINK_CHARACTERS,
+    MAX_MENU_NAMES,
     MAX_NAVIGATION_PRESSES,
     MAX_PICTURE_BYTES,
     MAX_PICTURE_SIDE,
@@ -44,12 +46,15 @@ from drover.desktop_screen.constants import (
     MAX_TREE_SEARCH_CHARACTERS,
     MAX_TYPED_CHARACTERS,
     MAX_WATCH_CHARACTERS,
+    MIN_MENU_NAMES,
     MIN_PICTURE_SIDE,
     QUEUE_ACTIONS,
     QUEUE_AMBIGUOUS,
     QUEUE_CLICK,
+    QUEUE_CLICK_HOLDING,
     QUEUE_DONE,
     QUEUE_KEY,
+    QUEUE_MENU,
     QUEUE_REFUSED,
     QUEUE_SCROLL,
     QUEUE_TIMEOUT,
@@ -234,6 +239,7 @@ class _QueueStepSpec:
     twice: bool = False
     text: str | None = None
     keys: list[str] | None = None
+    path: list[str] | None = None
     direction: str | None = None
     amount: int | None = None
     ms: int | None = None
@@ -312,6 +318,10 @@ def _is_id(value: str | None) -> bool:
         and len(value) <= 256
         and not any(_is_control(character) for character in value)
     )
+
+
+def _is_cut(tree: str) -> bool:
+    return len(tree) > MAX_TREE_CHARACTERS or msg.TREE_CUT_LINE in tree
 
 
 def _chunks(text: str) -> list[str]:
@@ -618,6 +628,7 @@ def _parse_step(raw: object) -> _QueueStepSpec:
         twice=_bool(raw, "twice"),
         text=_opt_str(raw, "text"),
         keys=_opt_str_list(raw, "keys"),
+        path=_opt_str_list(raw, "path"),
         direction=_opt_str(raw, "direction"),
         amount=_opt_int(raw, "amount"),
         ms=_opt_int(raw, "ms"),
@@ -1219,15 +1230,20 @@ class ScreenJobs:
         tree = await self._screen.read_tree(window)
         if tree is None or not tree.strip():
             return _error(msg.NO_TREE_SENTENCE, REFUSAL_NO_TREE)
-        truncated = len(tree) > MAX_TREE_CHARACTERS or msg.TREE_CUT_LINE in tree
-        text = self._cut(tree) or ""
-        if find is not None:
-            text = "\n".join(
-                line
-                for line in text.splitlines()
-                if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
-            )
-        return _ok({"tree": text, "truncated": truncated})
+        found = None if find is None else self._found(tree, find)
+        if find is not None and not found and _is_cut(tree):
+            tree = await self._screen.read_whole_tree(window) or tree
+            found = self._found(tree, find)
+        return _ok(
+            {"tree": self._cut(tree) if found is None else found, "truncated": _is_cut(tree)}
+        )
+
+    def _found(self, tree: str, find: str) -> str:
+        return "\n".join(
+            line
+            for line in (self._cut(tree) or "").splitlines()
+            if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
+        )
 
     def _look(self, job: _LookJob) -> _Checked:
         if job.tree_only is not False or job.find is not None:
@@ -1311,6 +1327,41 @@ class ScreenJobs:
 
         return _Checked(work=work, app=listed)
 
+    def _click_holding(self, window: str, step: _QueueStepSpec, element: str | None) -> _Checked:
+        keys = step.keys or []
+        if not keys or len(set(keys)) != len(keys) or not HELD_KEYS.issuperset(keys):
+            return _Checked(refusal=msg.HELD_KEYS_SENTENCE)
+        refusal = self._window_refusal(window) or self._target_refusal(
+            window, element, step.x, step.y, required=True
+        )
+        if refusal is not None:
+            return _Checked(refusal=refusal)
+        target = ScreenTarget(element, step.x, step.y)
+        return self._acts(
+            window,
+            lambda foreground: self._screen.click_holding(window, target, keys, foreground),
+        )
+
+    def _menu(self, window: str, path: list[str]) -> _Checked:
+        if not MIN_MENU_NAMES <= len(path) <= MAX_MENU_NAMES or any(
+            not name.strip()
+            or len(name) > MAX_WATCH_CHARACTERS
+            or any(_is_control(character) for character in name)
+            for name in path
+        ):
+            return _Checked(refusal=msg.MENU_PATH_SENTENCE)
+        if self.choices.refuse_keys and self._limits.refuses_menu(path):
+            return _Checked(refusal=msg.REFUSED_MENU_SENTENCE)
+        refusal = self._window_refusal(window)
+        if refusal is not None:
+            return _Checked(refusal=refusal)
+        return self._acts(
+            window, lambda foreground: self._screen.choose_menu(window, path, foreground)
+        )
+
+    def _acts(self, window: str, step: Callable[[bool], Awaitable[ScreenAct]]) -> _Checked:
+        return _Checked(work=lambda: self._act(window, [step]), app=self._listed(window))
+
     def _type(self, job: _TypeJob) -> _Checked:
         if job.window is None:
             return _Checked(refusal=msg.INCOMPLETE_SENTENCE)
@@ -1331,6 +1382,10 @@ class ScreenJobs:
         ]
 
         async def work() -> LocalJobOutcome:
+            if element is not None and self._screen.takes_value(window, element):
+                return await self._act(
+                    window, [lambda _: self._screen.set_value(window, element, text)], app=listed
+                )
             return await self._act(
                 window,
                 steps,
@@ -1728,6 +1783,10 @@ class ScreenJobs:
                     y=step.y,
                 )
             )
+        if do == QUEUE_CLICK_HOLDING:
+            return self._click_holding(window, step, element)
+        if do == QUEUE_MENU:
+            return self._menu(window, step.path or [])
         if do == QUEUE_TOUCH:
             return self._touch(window, step.strokes or (), found)
         return self._idle(window, step.ms or 0)
@@ -1848,7 +1907,7 @@ class ScreenJobs:
                     end.note,
                     end.reason,
                     tree=None if tree is None or not tree.strip() else self._cut(tree),
-                    truncated=tree is not None and len(tree) > MAX_TREE_CHARACTERS,
+                    truncated=tree is not None and _is_cut(tree),
                 )
             )
         except _ClosedError:

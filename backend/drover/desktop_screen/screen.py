@@ -26,7 +26,10 @@ from drover.desktop_screen.models import (
     ScreenWindow,
 )
 from drover.desktop_screen.sentences import (
+    DRIVER_NOT_DONE_SENTENCE,
     NO_CLIPBOARD_SENTENCE,
+    NO_HELD_KEYS_SENTENCE,
+    NO_MENU_SENTENCE,
     NO_TOUCH_SENTENCE,
     NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE,
 )
@@ -47,6 +50,8 @@ class Screen(Protocol):
 
     async def read_tree(self, window: str) -> str | None: ...
 
+    async def read_whole_tree(self, window: str) -> str | None: ...
+
     async def field(self, window: str, element: str | None) -> ScreenField: ...
 
     async def click(
@@ -57,6 +62,18 @@ class Screen(Protocol):
         twice: bool,
         foreground: bool,
     ) -> ScreenAct: ...
+
+    async def click_holding(
+        self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
+    ) -> ScreenAct: ...
+
+    async def choose_menu(
+        self, window: str, path: Sequence[str], foreground: bool
+    ) -> ScreenAct: ...
+
+    def takes_value(self, window: str, element: str) -> bool: ...
+
+    async def set_value(self, window: str, element: str, value: str) -> ScreenAct: ...
 
     async def type_text(
         self, window: str, element: str | None, text: str, foreground: bool
@@ -101,6 +118,29 @@ class ScreenBase:
         del window
         raise ConnectorRefusedError("This screen needs a picture. Use local_look without treeOnly.")
 
+    async def read_whole_tree(self, window: str) -> str | None:
+        """The tree without the limits that keep an ordinary read of a large window short."""
+        return await self.read_tree(window)
+
+    async def click_holding(
+        self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
+    ) -> ScreenAct:
+        del window, target, keys, foreground
+        raise ConnectorRefusedError(NO_HELD_KEYS_SENTENCE)
+
+    async def choose_menu(self, window: str, path: Sequence[str], foreground: bool) -> ScreenAct:
+        del window, path, foreground
+        raise ConnectorRefusedError(NO_MENU_SENTENCE)
+
+    def takes_value(self, window: str, element: str) -> bool:
+        """Whether the element takes one of its choices or a number instead of typed text."""
+        del window, element
+        return False
+
+    async def set_value(self, window: str, element: str, value: str) -> ScreenAct:
+        del window, element, value
+        raise ConnectorRefusedError(DRIVER_NOT_DONE_SENTENCE)
+
     async def touch(
         self, window: str, strokes: Sequence[ScreenStroke], foreground: bool
     ) -> ScreenAct:
@@ -117,9 +157,7 @@ class ScreenBase:
 
     async def open(self, app: ScreenWindow, link: str | None) -> ScreenAct:
         del app, link
-        raise ConnectorRefusedError(
-            "The screen did not do that. Look at the window again, then try once more."
-        )
+        raise ConnectorRefusedError(DRIVER_NOT_DONE_SENTENCE)
 
     async def read_clipboard(self) -> str | None:
         raise ConnectorRefusedError(NO_CLIPBOARD_SENTENCE)
