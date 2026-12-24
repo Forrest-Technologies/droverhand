@@ -203,7 +203,9 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
             return wide ? menu.right <= content.left : menu.bottom <= content.top
         }, { button: await button('Decision model').elementHandle(), status: await text('Ready').elementHandle(),
             wide: width === 1280 }, { timeout: 5000 })
-        // The Skills destination belongs to the wide rail, which updates on the same resize.
+        // The sidebar can update a frame after the section pane. Wait for its
+        // other desktop-only destination before counting Skills.
+        await button('Knowledge').waitFor({ state: width === 1280 ? 'visible' : 'detached' })
         assert.equal(await button('Skills').count(), width === 1280 ? 1 : 0)
         const menu = await button('Decision model').boundingBox()
         const content = await text('Ready').boundingBox()
