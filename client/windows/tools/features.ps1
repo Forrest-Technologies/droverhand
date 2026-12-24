@@ -648,15 +648,28 @@ try {
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         Find '*northern trail is closed*' | Out-Null
 
-        # With notifications on, the button in the taskbar shows that a bot works. Only the picture can tell.
+        # With notifications on, the button in the taskbar shows that a bot works. Only its pixels can tell.
         $replies = @(Select-String -Path $serverLog -Pattern 'reply streamed').Count
         Enter 'Message*' 'long'
+        # The first click can bring the window to the front, which changes its button too.
+        Click (Find 'Message*' 'Edit')
+        Start-Sleep -Seconds 1
+        $quiet = Read-Taskbar
+        Start-Sleep -Seconds 1
+        $idle = Measure-Change $quiet (Read-Taskbar)
         Click (Find 'Send' 'Button')
         Start-Sleep -Seconds 2
+        # The bar moves, so one moment can miss it.
+        $most = (1..4 | ForEach-Object { Measure-Change $quiet (Read-Taskbar); Start-Sleep -Milliseconds 300 } | Measure-Object -Maximum).Maximum
         Save-Screen 'run-status'
         Wait-For 'the reply to end' { @(Select-String -Path $serverLog -Pattern 'reply streamed').Count -gt $replies } | Out-Null
         Start-Sleep -Seconds 1
+        $left = Measure-Change $quiet (Read-Taskbar)
         Save-Screen 'run-status-ended'
+        "taskbar pixels changed: $idle before, $most while the bot worked, $left after it" | Out-Host
+        if ($idle -ge 8) { throw 'The taskbar changed before the bot worked.' }
+        if ($most -lt 8) { throw 'The taskbar did not show that a bot works.' }
+        if ($left -ge 8) { throw 'The taskbar still shows work after the reply.' }
     }
 
     Check 'the app starts and ends beside the clock' {
@@ -667,7 +680,8 @@ try {
         $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
         if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
-        # The icon's menu.
+        # The icon's menu. The message field takes Enter for itself, but not from an open menu.
+        Click (Find 'Message*' 'Edit')
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B) | Out-Null
         Wait-For 'the menu' { [Drover.Native]::IsWindowVisible([Drover.Native]::FindWindowW('#32768', $null)) } | Out-Null
         Save-Screen 'menu'

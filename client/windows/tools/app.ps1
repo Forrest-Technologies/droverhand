@@ -124,6 +124,28 @@ function Save-Screen([string]$Name) {
     $bitmap.Dispose()
 }
 
+# The pixels of the taskbar without its clock and the icons beside it, below a window that reaches over its edge.
+function Read-Taskbar {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen
+    $area = [Drawing.Rectangle]::FromLTRB(0, $screen.WorkingArea.Bottom + 14, $screen.Bounds.Right - 240, $screen.Bounds.Bottom)
+    $bitmap = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $data = $bitmap.LockBits([Drawing.Rectangle]::new([Drawing.Point]::Empty, $area.Size), 'ReadOnly', 'Format32bppRgb')
+    $pixels = [int[]]::new($area.Width * $area.Height)
+    [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $pixels, 0, $pixels.Length)
+    $bitmap.UnlockBits($data)
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    , $pixels
+}
+
+function Measure-Change([int[]]$Before, [int[]]$After) {
+    $changed = 0
+    for ($at = 0; $at -lt $Before.Length; $at++) { if ($Before[$at] -ne $After[$at]) { $changed++ } }
+    $changed
+}
+
 # How many colors a control shows inside its focus ring. One means that a person sees nothing there.
 function Measure-Colors($Element) {
     $area = $Element.Current.BoundingRectangle

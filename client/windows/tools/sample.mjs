@@ -329,7 +329,7 @@ const server = http.createServer(async (request, response) => {
         return
     }
     const run = pathname.match(/\/runs\/([^/]+)(\/events)?$/)
-    if (run) return run[2] ? answer(run[1], response) : reply({ id: run[1], status: runs.get(run[1]) ?? 'completed', lastEventSeq: 0 })
+    if (run) return run[2] ? answer(run[1], response) : reply({ id: run[1], botId: bots[0].id, status: runs.get(run[1]) ?? 'completed', lastEventSeq: 0 })
     for (const thread of threads) {
         if (pathname.endsWith(thread.id) || pathname.endsWith(`${thread.botId}/main-thread`)) return reply(thread)
     }

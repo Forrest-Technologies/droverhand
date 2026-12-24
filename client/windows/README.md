@@ -42,7 +42,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
-| `DroverRunStatus` | A quiet taskbar state while a run works or waits |
+| `DroverRunStatus` | A quiet taskbar state while a run works or waits, with notifications on |
 | `DroverDesktop` | Starts and ends desktop control |
 
 Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is off by default, because an error can hold conversation content.

@@ -164,11 +164,20 @@ export type DroverClientOptions = ClientOptions & {
     call?: CallHostFactory
     /** Optional native active-run surface. Omit to read `DroverRunStatus` when the host provides it. */
     runStatus?: RunStatusNative | null
+    /** For an app that keeps running and shows its own notifications, so it has no push registration. */
+    ownAlerts?: OwnAlerts
     /** Device live-screen socket. Browser uses the page WebSocket and its cookies. */
     liveScreenConnect?: LiveScreenConnect
     liveScreenSocket?: LiveScreenSocketNative
     /** Authenticated device socket for a sandbox terminal. Omit to discover `DroverSocket`. */
     terminalNative?: SandboxTerminalNative | null
+}
+
+export type OwnAlerts = {
+    /** Whether the person turned notifications on. */
+    on(): boolean
+    /** Calls back after that choice changed. */
+    changes(listener: () => void): void
 }
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
@@ -192,6 +201,7 @@ export function createDroverClient(options: DroverClientOptions) {
             options.runStatus === undefined ? readRunStatusNative() : usableRunStatusNative(options.runStatus),
         async consented() {
             try {
+                if (options.ownAlerts) return options.ownAlerts.on()
                 if (unifiedPush && (await unifiedPush.consented())) return (await unifiedPush.state()).status === 'on'
                 if (!push) return false
                 return (await push.state()).status === 'on'
@@ -219,6 +229,7 @@ export function createDroverClient(options: DroverClientOptions) {
             return setting.notifies
         },
     })
+    options.ownAlerts?.changes(() => void runStatus.consentChanged())
     const local = createLocalStore(options.store)
     const drafts = createConversationDraft({
         read: (scope, kind, stamp) => local.read(scope, kind, stamp),
@@ -1038,6 +1049,8 @@ export function createDroverClient(options: DroverClientOptions) {
             let release = () => {}
             let reported = live.status
             void runStatus.attach(runId)
+            // A resumed watch only reports the next change. Mobile keeps its notice, but here another chat may have taken its place.
+            if (options.ownAlerts) void runStatus.observe(runId, live.status)
             const emit = () => onActivity(activityOf(live))
             const report = () => {
                 if (session.generation !== generation || live.status === reported) return
@@ -1108,7 +1121,11 @@ export function createDroverClient(options: DroverClientOptions) {
                     signal,
                     sleep: options.sleep,
                     idleMs: options.idleMs,
-                    onSignal,
+                    onSignal(next) {
+                        // Without push, nothing else says what became of a run after its chat was left.
+                        if (options.ownAlerts && next.runId) void runStatus.signalled(next.runId, next.kind)
+                        onSignal(next)
+                    },
                     async open(streamSignal) {
                         release()
                         const opened = await session.openStream(spacePath('/stream'), null, streamSignal)

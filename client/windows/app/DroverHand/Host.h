@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shobjidl.h>
 
 namespace drover {
 
@@ -102,6 +103,7 @@ private:
     void Raise();
     void Hide();
     void ShowMenu();
+    void PaintRun();
     void RestorePlace();
     void SavePlace() const;
     void ReportState();
@@ -114,6 +116,9 @@ private:
 
     HWND window_ = nullptr;
     UINT taskbarCreated_ = 0;
+    UINT buttonCreated_ = 0;
+    /** What the button in the taskbar says about runs. */
+    TBPFLAG run_ = TBPF_NOPROGRESS;
     bool notice_ = false;
     bool measuring_ = false;
     bool sharing_ = false;
