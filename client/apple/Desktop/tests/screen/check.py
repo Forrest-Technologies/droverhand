@@ -103,11 +103,12 @@ async def use(check: Check) -> None:
         "type in a field", "Name Ada", do="type", element=check.named("(Name)"), text="Ada"
     )
     await check.step("type on where the keyboard is", "Name Ada L", do="type", text=" L")
+    notes = check.named("(Notes)")
     await check.step(
         "type in a text view",
         "Notes one/two",
         do="type",
-        element=check.named("(Notes)"),
+        element=notes,
         text="one\ntwo",
     )
     secret = check.named("(Secret)")
@@ -116,7 +117,7 @@ async def use(check: Check) -> None:
         "type a long text",
         f"Notes one/two{long}",
         do="type",
-        element=check.named("(Notes)"),
+        element=notes,
         text=long,
     )
     await check.step(
