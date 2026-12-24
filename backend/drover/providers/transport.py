@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import socket
+from copy import copy
 from dataclasses import dataclass
 from typing import Self
 from urllib.parse import SplitResult, urlsplit
@@ -20,6 +21,8 @@ _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
 # A last label of digits or 0x-hex makes the platform resolver read the whole
 # host as an IPv4 address in one of its legacy forms.
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
+# A model may write for as long as it has something to write, and may think in silence for minutes.
+_STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15, sock_read=300)
 
 
 class OutboundBlockedError(ConnectionError):
@@ -80,12 +83,23 @@ class SecureTransport:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
         self._base = _validate_base_url(base_url, allow_private_network)
         self._max_json_bytes = max_json_bytes
+        self._stream_timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._session = aiohttp.ClientSession(
             connector=guarded_connector(allow_private_network, ttl_dns_cache=300),
             cookie_jar=aiohttp.DummyCookieJar(),
-            timeout=aiohttp.ClientTimeout(total=timeout_seconds),
+            timeout=self._stream_timeout,
             trust_env=False,
         )
+
+    def for_model_stream(self) -> Self:
+        """The same connections, for an answer read while a model writes it.
+
+        What ``stream`` opens has no limit on the whole. It has one on connecting and one on
+        silence. Closing either transport closes both.
+        """
+        streaming = copy(self)
+        streaming._stream_timeout = _STREAM_TIMEOUT
+        return streaming
 
     async def request_json(
         self,
@@ -147,6 +161,7 @@ class SecureTransport:
             headers=headers,
             json=body,
             allow_redirects=False,
+            timeout=self._stream_timeout,
         )
 
     def stream_form(

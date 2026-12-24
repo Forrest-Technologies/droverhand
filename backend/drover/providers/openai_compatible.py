@@ -21,6 +21,7 @@ from agent_framework import (
     normalize_tools,
 )
 from agent_framework.observability import ChatTelemetryLayer
+from aiohttp.http_exceptions import LineTooLong
 
 from drover.providers.failures import (
     NO_RETRIES,
@@ -103,9 +104,17 @@ class OpenAICompatibleChatClient(
     def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
         return compatible_failure(status, body, headers, compatible_retry_after(headers))
 
-    def _send(self, method: str, path: str, body: object | None, *, retry: bool = True) -> Any:
+    def _send(
+        self,
+        method: str,
+        path: str,
+        body: object | None,
+        *,
+        retry: bool = True,
+        stream: bool = False,
+    ) -> Any:
         return respond(
-            self._transport,
+            self._transport.for_model_stream() if stream else self._transport,
             method,
             path,
             headers=self._headers(),
@@ -162,7 +171,6 @@ class OpenAICompatibleChatClient(
         # this port keeps refusing an answer cut off before [DONE], which tests/test_providers_openai_compatible.py
         # requires, so a cut-off answer is never taken as whole.
         tool_calls: dict[int, dict[str, str]] = {}
-        total_bytes = 0
         done = False
         body = _request_body(
             self._model,
@@ -172,11 +180,8 @@ class OpenAICompatibleChatClient(
             close_tool_objects=self._close_tool_objects,
         )
         try:
-            async with self._send("POST", "/chat/completions", body) as response:
-                async for line in response.content:
-                    total_bytes += len(line)
-                    if len(line) > 1024 * 1024 or total_bytes > 16 * 1024 * 1024:
-                        raise from_limit("answer")
+            async with self._send("POST", "/chat/completions", body, stream=True) as response:
+                async for line in answer_lines(response):
                     text = line.decode("utf-8").strip()
                     if not text.startswith("data:"):
                         continue
@@ -265,6 +270,23 @@ class OpenAICompatibleChatClient(
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
+
+
+async def answer_lines(response: aiohttp.ClientResponse) -> AsyncIterator[bytes]:
+    """A streamed answer's lines, each at most 1 MiB and together at most 16 MiB."""
+    total = 0
+    while True:
+        try:
+            # Without a limit of its own, aiohttp refuses a line over twice its read buffer.
+            line = await response.content.readline(max_line_length=1024 * 1024)
+        except LineTooLong:
+            raise from_limit("answer") from None
+        if not line:
+            return
+        total += len(line)
+        if total > 16 * 1024 * 1024:
+            raise from_limit("answer")
+        yield line
 
 
 def _request_body(

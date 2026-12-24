@@ -631,7 +631,7 @@ async def load_signed_in_provider(
         if not profile:
             raise ProviderError("The Claude sign-in has ended.")
         return ClaudeRunnerClient(
-            SecureTransport(settings[0], allow_private_network=True),
+            SecureTransport(settings[0], allow_private_network=True).for_model_stream(),
             profile,
             model,
             settings[1],
