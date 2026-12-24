@@ -1,4 +1,4 @@
-import { Inspector } from './ScreenNavigation'
+import { Inspector, WhenDrawn } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, SafeAreaView, ScrollView, View } from 'react-native'
 import { movesFocus } from './Feedback'
@@ -39,11 +39,11 @@ function AboutScreen({ close }: { close: () => void }) {
         return () => { active = false }
     }, [attempt])
     const wasReading = useRef(false)
-    React.useLayoutEffect(() => {
-        // Restore focus before a subsequent key press can land on another control.
+    function restoreFocus() {
+        // Before a subsequent key press can land on another control.
         if (movesFocus && wasReading.current && !reading) opener.current?.focus()
         wasReading.current = reading
-    }, [reading])
+    }
     function leave() {
         if (reading) read(false)
         else close()
@@ -92,6 +92,7 @@ function AboutScreen({ close }: { close: () => void }) {
                         </View>
                     </ScrollView>
                 )}
+                <WhenDrawn run={restoreFocus} after={[reading]} />
             </SafeAreaView>
         </Inspector>
     )

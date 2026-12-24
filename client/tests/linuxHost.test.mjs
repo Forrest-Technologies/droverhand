@@ -17,3 +17,15 @@ test('a Linux dialog, which is drawn elsewhere, gets every context of the place 
     }
     assert.match(read('App.tsx'), /<Workspace [^\n]*\n\s*<DialogShade \/>\n\s*<\/SafeAreaView>/)
 })
+
+test('a component that opens a dialog leaves the focus in it to the dialog', () => {
+    // An effect of its own runs before a Linux dialog is drawn, so it finds no control yet.
+    const effect = /Effect\(\(\) => \{(?:(?!\n {4}\}).)*?(?:focusControl\(|\.focus\()/s
+    assert.match('    React.useLayoutEffect(() => {\n        focusControl(back.current)\n    }, [])', effect)
+    for (const name of readdirSync(new URL('../src/', import.meta.url)).filter((name) => name.endsWith('.tsx'))) {
+        for (const component of read(name).split('\n}\n')) {
+            if (/<(?:Inspector|ScreenModal|Modal)\b/.test(component)) assert.doesNotMatch(component, effect, name)
+        }
+    }
+    for (const name of ['About.tsx', 'MessagePanel.tsx']) assert.match(read(name), /<WhenDrawn run=\{\w+\} after=/)
+})
