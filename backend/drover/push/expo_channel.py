@@ -142,8 +142,12 @@ class ExpoPushChannel:
                 async with session.post(
                     address, data=raw, headers=headers, allow_redirects=False
                 ) as reply:
-                    data = await reply.content.read(MAX_ANSWER_BYTES + 1)
-                    return reply.status, data
+                    data = bytearray()
+                    async for chunk in reply.content.iter_chunked(MAX_ANSWER_BYTES):
+                        data.extend(chunk)
+                        if len(data) > MAX_ANSWER_BYTES:
+                            break
+                    return reply.status, bytes(data)
 
 
 def _read_json(content: bytes) -> dict[str, object] | None:

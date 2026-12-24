@@ -454,7 +454,7 @@ async def _answer_parts(
     """A failed answer's status, error code, Should-Retry and Retry-After, read once."""
     code: str | None = None
     try:
-        root = json.loads(await response.content.read(_MAX_ERROR))
+        root = json.loads(await _read_up_to(response, _MAX_ERROR))
         if isinstance(root, dict):
             found = root.get("error_code")
             found = found if isinstance(found, str) else root.get("code")
@@ -1722,12 +1722,22 @@ class E2BSandboxProvider:
     # endregion
 
 
+async def _read_up_to(response: aiohttp.ClientResponse, limit: int) -> bytes:
+    """The whole body, or only enough of a longer one to show that it is over ``limit``."""
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        body.extend(chunk)
+        if len(body) > limit:
+            break
+    return bytes(body)
+
+
 async def _read_json(response: aiohttp.ClientResponse) -> Any:
     length = response.content_length
     if length is not None and length > _MAX_CONTROL_ANSWER:
         raise _malformed()
     try:
-        body = await response.content.read(_MAX_CONTROL_ANSWER + 1)
+        body = await _read_up_to(response, _MAX_CONTROL_ANSWER)
     except (aiohttp.ClientError, asyncio.IncompleteReadError) as failure:
         raise _transport(failure) or _unreachable() from failure
     if len(body) > _MAX_CONTROL_ANSWER:

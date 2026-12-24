@@ -298,9 +298,11 @@ class GitHubHost:
                 failure = _status_failure(response.status, by_token)
                 if failure is not None:
                     raise failure
-                body = await response.content.read(_MAX_ANSWER + 1)
-                if len(body) > _MAX_ANSWER:
-                    raise _malformed()
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    body.extend(chunk)
+                    if len(body) > _MAX_ANSWER:
+                        raise _malformed()
         except (aiohttp.ClientError, TimeoutError) as error:
             raise GitHostError(_UNREACHABLE, failure=GitHostFailure.UNAVAILABLE) from error
         try:
