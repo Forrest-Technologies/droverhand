@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 from uuid import UUID, uuid4
 
@@ -28,7 +28,7 @@ from drover.agents.governance import ChildWaiting, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.catalog import model_name, stored_names
-from drover.data import DatabasePool, TenantWork
+from drover.data import DatabasePool, TenantWork, causes, database_was_away
 from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
@@ -80,16 +80,6 @@ type Clock = Callable[[], float]
 
 _LOG = logging.getLogger(__name__)
 
-# The database was away, restarting, out of room, or chose this transaction to give way. The same
-# work can succeed on the run's next attempt. Any other refusal is a statement that never will.
-_DATABASE_AWAY = (
-    asyncpg.PostgresConnectionError,
-    asyncpg.InterfaceError,
-    asyncpg.OperatorInterventionError,
-    asyncpg.InsufficientResourcesError,
-    asyncpg.TransactionRollbackError,
-    asyncpg.LockNotAvailableError,
-)
 _INTERNAL = ("internal", "The run failed unexpectedly. The server log has the details.")
 
 
@@ -464,16 +454,17 @@ class Runner:
         """Execute the run, and fail it at once on an error nothing in it expected.
 
         Left alone, such a run would be claimed again when its lease lapses, pay for the model
-        again and meet the same error. A lost lease and a database that was away leave the run
-        to its lease. So does an ``OSError`` here: it comes from opening or ending the run, and
-        both only talk to the database.
+        again and meet the same error. A lost lease leaves the run to its lease, and so does a
+        database that was away or did not answer in time (``database_was_away``): the run's end
+        could not be written either. A network error of anything else fails the run. A worker
+        that is stopping writes nothing: ``run`` releases the lease.
         """
         try:
             await self._execute(claim, step)
-        except (LeaseLost, OSError):
+        except LeaseLost:
             raise
         except Exception as error:
-            if _database_was_away(error):
+            if _stopping() or database_was_away(error):
                 raise
             refused = _provider_refusal(error)
             if refused is None:
@@ -602,7 +593,7 @@ class Runner:
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError) as error:
-            if _database_was_away(error):
+            if _stopping() or database_was_away(error):
                 raise
             # A refusal is the run's error alone: its status reason stays empty.
             await self._refuse(claim, step, _refusal(error))
@@ -1016,22 +1007,10 @@ def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
     return joined
 
 
-def _causes(error: BaseException) -> Iterator[BaseException]:
-    """The error and what led to it, nearest first."""
-    seen: BaseException | None = error
-    for _ in range(8):
-        if seen is None:
-            return
-        yield seen
-        seen = seen.__cause__ or seen.__context__
-
-
-def _database_was_away(error: BaseException) -> bool:
-    # A value asyncpg cannot send is an InterfaceError and a ValueError: a fault of the caller.
-    return any(
-        isinstance(seen, _DATABASE_AWAY) and not isinstance(seen, ValueError)
-        for seen in _causes(error)
-    )
+def _stopping() -> bool:
+    """Whether this task is being cancelled, so an error in it may be only its cleanup's."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 def _stack(error: BaseException) -> str:
@@ -1039,7 +1018,7 @@ def _stack(error: BaseException) -> str:
     expected may quote a secret."""
     return "caused by\n".join(
         f"{type(seen).__name__}\n{''.join(traceback.format_tb(seen.__traceback__))}"
-        for seen in _causes(error)
+        for seen in causes(error)
     )
 
 
@@ -1061,7 +1040,7 @@ def _refusal(error: BaseException) -> Refused:
 
 def _provider_refusal(error: BaseException) -> Refused | None:
     """What a model provider or its connection said, when that is what led to the error."""
-    for seen in _causes(error):
+    for seen in causes(error):
         if isinstance(seen, ProviderFailure):
             _LOG.warning(
                 "Run failed at the model provider: %s (HTTP %s) %s",

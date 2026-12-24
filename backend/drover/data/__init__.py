@@ -7,6 +7,7 @@ from drover.data.migrations import (
     migration_readiness_problem,
     read_migration_state,
 )
+from drover.data.outages import causes, database_was_away
 from drover.data.pool import DatabasePool
 from drover.data.roles import (
     APPLICATION_ROLE,
@@ -34,6 +35,8 @@ __all__ = [
     "TenantScopeError",
     "TenantWork",
     "UnsafeDatabaseRoleError",
+    "causes",
+    "database_was_away",
     "inspect_database_role",
     "migration_readiness_problem",
     "read_migration_state",

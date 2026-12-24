@@ -48,20 +48,22 @@ async def settled(condition: Callable[[], Awaitable[bool]]) -> None:
         await asyncio.sleep(0.01)
 
 
-async def second_pool(database: asyncpg.Connection) -> asyncpg.Pool:
+async def second_pool(
+    database: asyncpg.Connection, size: int = 8, command_timeout: float | None = None
+) -> asyncpg.Pool:
     """Another process's pool on the same database."""
     name = str(await database.fetchval("SELECT current_database()"))
 
     async def connect(*args: object, **kwargs: object) -> asyncpg.Connection:
-        return await connect_test_database(name)
+        return await connect_test_database(name, command_timeout=command_timeout)
 
     async def setup(connection: asyncpg.pool.PoolConnectionProxy) -> None:
         await connection.execute("SET ROLE drover_app")
 
-    return await asyncpg.create_pool(connect=connect, setup=setup, min_size=1, max_size=8)
+    return await asyncpg.create_pool(connect=connect, setup=setup, min_size=1, max_size=size)
 
 
-async def stop(task: asyncio.Task[None]) -> None:
+async def stop(task: asyncio.Task[Any]) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -479,6 +481,50 @@ async def test_a_run_that_fails_unexpectedly_fails_at_once_and_does_not_end_the_
     assert private not in json.dumps(found)
 
 
+async def test_a_run_left_to_its_lease_does_not_end_the_dispatcher(
+    database: asyncpg.Connection, app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed = await seed_runs(database)
+    executed: list[UUID] = []
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        executed.append(claim.run)
+        if claim.run == seed.runs[0]:
+            raise asyncpg.InterfaceError("cannot perform operation: connection is closed")
+        yield RunFinished("completed")
+
+    runner = Runner(
+        app_pool, stores_replies(execute), options=RunOptions(workers=1, poll_interval=0.02)
+    )
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(Dispatcher(app_pool, runner).run())
+        try:
+
+            async def left() -> bool:
+                return "did not handle (InterfaceError)" in caplog.text
+
+            async with asyncio.timeout(DEADLINE):
+                await settled(left)
+                later = await queue_run(database, seed)
+
+                async def completed() -> bool:
+                    status = await database.fetchval("SELECT status FROM runs WHERE id=$1", later)
+                    return bool(status == "completed")
+
+                await settled(completed)
+            assert not task.done()
+        finally:
+            await stop(task)
+    row = await database.fetchrow(
+        "SELECT status,lease_owner,lease_expires_at>now() AS leased FROM runs WHERE id=$1",
+        seed.runs[0],
+    )
+    assert row and row["status"] == "running"
+    assert row["lease_owner"] is not None and row["leased"]
+    assert executed == [seed.runs[0], later]
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
+
+
 async def test_an_unexpected_error_as_a_run_opens_fails_it_at_once(
     database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -530,6 +576,162 @@ async def test_a_database_that_is_away_for_a_moment_leaves_the_run_to_its_lease(
 
     row = await database.fetchrow("SELECT status,lease_owner FROM runs WHERE id=$1", seed.runs[0])
     assert row and row["status"] == "running" and row["lease_owner"] is not None
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
+
+
+async def test_a_migration_under_a_running_worker_leaves_the_run_to_its_next_attempt(
+    database: asyncpg.Connection,
+) -> None:
+    seed = await seed_runs(database)
+    # One connection, so the statement that ends the run is one it already knows.
+    pool = DatabasePool(await second_pool(database, 1))
+    migrated = False
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        nonlocal migrated
+        del claim
+        if not migrated:
+            await database.execute("ALTER TABLE runs ADD COLUMN probe integer")
+            migrated = True
+        yield RunFinished("completed")
+
+    try:
+        runner = Runner(pool, stores_replies(execute))
+        with pytest.raises(asyncpg.InvalidCachedStatementError):
+            await runner.run_one()
+        assert await statuses(database) == ["running"]
+
+        await database.execute("UPDATE runs SET lease_expires_at=now()-interval '1 second'")
+        assert await runner.run_one()
+    finally:
+        await pool.close()
+    assert await statuses(database) == ["completed"]
+    assert await database.fetchval("SELECT attempt FROM runs WHERE id=$1", seed.runs[0]) == 1
+
+
+async def test_a_database_too_slow_to_end_a_run_leaves_it_to_its_lease(
+    database: asyncpg.Connection,
+) -> None:
+    seed = await seed_runs(database)
+    pool = DatabasePool(await second_pool(database, command_timeout=0.5))
+    held = database.transaction()
+    letting_go: list[asyncio.Task[None]] = []
+
+    async def let_go() -> None:
+        """Give the row up once the statement that waited for it has timed out, so that whatever
+        the runner writes next is not held back."""
+        for waiting in (True, False):
+
+            async def seen(expected: bool = waiting) -> bool:
+                found = await database.fetchval(
+                    """SELECT EXISTS(SELECT 1 FROM pg_locks
+                       WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"""
+                )
+                return bool(found == expected)
+
+            await settled(seen)
+        await held.rollback()
+
+    async def said(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Paid for.", None)
+        yield RunFinished("completed")
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        async for event in stores_replies(said)(claim):
+            if isinstance(event, RunFinished):
+                # The reply is stored. Whatever ends the run waits for this row.
+                await held.start()
+                await database.execute("SELECT 1 FROM runs WHERE id=$1 FOR UPDATE", claim.run)
+                letting_go.append(asyncio.create_task(let_go()))
+            yield event
+
+    try:
+        with pytest.raises(TimeoutError):
+            await Runner(pool, execute).run_one()
+        async with asyncio.timeout(DEADLINE):
+            await asyncio.gather(*letting_go)
+    finally:
+        await pool.close()
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
+    assert row and (row["status"], row["error"]) == ("running", None)
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == [
+        "run.started",
+        "step.started",
+        "message.delta",
+    ]
+
+
+async def test_a_network_error_of_anything_but_the_database_fails_the_run_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        raise ConnectionResetError("a tool server went away")
+        yield
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    assert await statuses(database) == ["failed"]
+
+
+async def test_a_statement_given_too_few_values_fails_the_run_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        async with claim.begin(app_pool) as work:
+            await work.connection.fetchval("SELECT $1::int + $2::int", 1)
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    assert await statuses(database) == ["failed"]
+
+
+async def test_a_database_error_that_was_dealt_with_does_not_excuse_the_error_after_it(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        try:
+            raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+        except asyncpg.PostgresConnectionError:
+            raise KeyError("a bug in this server") from None
+        yield
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    assert await statuses(database) == ["failed"]
+
+
+@pytest.mark.parametrize("failure", [KeyError("cleanup"), RuntimeError("cleanup")], ids=repr)
+async def test_a_worker_that_stops_releases_a_run_whose_cleanup_fails(
+    database: asyncpg.Connection, app_pool: DatabasePool, failure: Exception
+) -> None:
+    seed = await seed_runs(database)
+    started = asyncio.Event()
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            raise failure
+        yield
+
+    task = asyncio.create_task(Runner(app_pool, stores_replies(execute)).run_one())
+    async with asyncio.timeout(DEADLINE):
+        await started.wait()
+        await stop(task)
+
+    row = await database.fetchrow(
+        "SELECT status,lease_expires_at<now() AS released FROM runs WHERE id=$1", seed.runs[0]
+    )
+    assert row and row["status"] == "running" and row["released"]
     assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
 
 
