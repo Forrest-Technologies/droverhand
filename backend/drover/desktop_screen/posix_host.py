@@ -23,7 +23,8 @@ import threading
 import time
 import unicodedata
 import urllib.parse
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -1083,6 +1084,11 @@ class _Reader:
         self.align(4)
         return self.boolean()
 
+    def variant_number(self) -> int:
+        if self.signature() != "i":
+            raise _DBusError("A D-Bus property is not a number.")
+        return self.u32()
+
     def reference(self) -> tuple[str, str]:
         self.align(8)
         return self.string(), self.string()
@@ -1212,9 +1218,13 @@ class _SocketLike(Protocol):
     def close(self) -> None: ...
 
 
-def _recv_exact(sock: _SocketLike, size: int) -> bytes:
+def _recv_exact(sock: _SocketLike, size: int, ends: float) -> bytes:
     data = bytearray()
     while len(data) < size:
+        left = ends - time.monotonic()
+        if left <= 0:
+            raise _DBusError("The message bus took too long.")
+        sock.settimeout(left)
         chunk = sock.recv(size - len(data))
         if not chunk:
             raise _DBusError("The message bus closed the connection.")
@@ -1222,12 +1232,10 @@ def _recv_exact(sock: _SocketLike, size: int) -> bytes:
     return bytes(data)
 
 
-def _recv_line(sock: _SocketLike) -> bytes:
+def _recv_line(sock: _SocketLike, ends: float) -> bytes:
     data = bytearray()
     while len(data) < 4096:
-        chunk = sock.recv(1)
-        if not chunk:
-            raise _DBusError("The message bus closed the connection during authentication.")
+        chunk = _recv_exact(sock, 1, ends)
         if chunk == b"\n":
             return bytes(data)
         data.extend(chunk)
@@ -1235,6 +1243,7 @@ def _recv_line(sock: _SocketLike) -> bytes:
 
 
 def _authenticate(sock: _SocketLike, timeout: float) -> None:
+    ends = time.monotonic() + timeout
     sock.settimeout(timeout)
     sock.sendall(b"\0")
     uid = _os_uid("getuid")
@@ -1242,7 +1251,7 @@ def _authenticate(sock: _SocketLike, timeout: float) -> None:
         raise _DBusError("The user id is unavailable for D-Bus authentication.")
     identity = str(uid).encode("ascii").hex().encode("ascii")
     sock.sendall(b"AUTH EXTERNAL " + identity + b"\r\n")
-    line = _recv_line(sock)
+    line = _recv_line(sock, ends)
     if not line.startswith(b"OK "):
         raise _DBusError("The message bus refused authentication.")
     sock.sendall(b"BEGIN\r\n")
@@ -1270,10 +1279,12 @@ class _Bus:
             serial = self._serial
             raw = _encode_method_call(serial, request)
             try:
+                # All parts of the answer, and what comes before it, share this time.
+                ends = time.monotonic() + self._timeout
                 self._sock.settimeout(self._timeout)
                 self._sock.sendall(raw)
                 while True:
-                    frame = self._receive()
+                    frame = self._receive(ends)
                     if frame.reply_serial != serial:
                         continue
                     if frame.kind == 3:
@@ -1283,17 +1294,17 @@ class _Bus:
             except OSError as error:
                 raise _DBusError("The message bus transport failed.") from error
 
-    def _receive(self) -> _Frame:
-        head = _recv_exact(self._sock, 12)
+    def _receive(self, ends: float) -> _Frame:
+        head = _recv_exact(self._sock, 12, ends)
         order = "<" if head[0:1] == b"l" else ">"
         body_len = int(struct.unpack_from(order + "I", head, 4)[0])
-        tail = _recv_exact(self._sock, 4)
+        tail = _recv_exact(self._sock, 4, ends)
         fields_len = int(struct.unpack_from(order + "I", tail, 0)[0])
         if body_len + fields_len > _MAX_REPLY_BYTES:
             raise _DBusError("A D-Bus message is too long.")
         remaining = fields_len + ((-fields_len) % 8)
-        fields = _recv_exact(self._sock, remaining)
-        body = _recv_exact(self._sock, body_len)
+        fields = _recv_exact(self._sock, remaining, ends)
+        body = _recv_exact(self._sock, body_len, ends)
         return _decode_frame(head + tail + fields + body)
 
     def close(self) -> None:
@@ -1485,6 +1496,10 @@ def _process_of(bus: LinuxBus, name: str) -> int | None:
     return _Reader(body).u32()
 
 
+# For each field, where its caret is and how many characters it holds.
+type _Carets = dict[tuple[str, str], tuple[int, int]]
+
+
 def _held_and_drawn(bus: LinuxBus, program: str, path: str) -> tuple[str, str]:
     held = _Reader(
         bus.call(program, path, _ATSPI_TEXT, "GetText", "ii", _body_numbers(0, _FIELD_CHARACTERS))
@@ -1497,16 +1512,17 @@ def _held_and_drawn(bus: LinuxBus, program: str, path: str) -> tuple[str, str]:
     return held, drawn
 
 
-def _read_field_texts(bus: LinuxBus, pid: int, ends: float) -> FieldTexts | None:
-    def in_time() -> None:
-        if time.monotonic() > ends:
-            raise _DBusError("The program took too long.")
+def _in_time(ends: float) -> None:
+    if time.monotonic() > ends:
+        raise _DBusError("The program took too long.")
 
+
+def _fields_of(bus: LinuxBus, pid: int, ends: float) -> list[tuple[str, _Accessible]]:
     root = _Reader(bus.call(_ATSPI_REGISTRY, _ATSPI_ROOT, _ATSPI_ACCESSIBLE, "GetChildren"))
     fields: list[tuple[str, _Accessible]] = []
     found = False
     for program in sorted({name for name, _ in root.items(root.reference)}):
-        in_time()
+        _in_time(ends)
         if _process_of(bus, program) != pid:
             continue
         found = True
@@ -1517,40 +1533,72 @@ def _read_field_texts(bus: LinuxBus, pid: int, ends: float) -> FieldTexts | None
             if {_ATSPI_TEXT, _ATSPI_EDITABLE} <= set(item.interfaces)
         ]
     if not found or len(fields) > _MAX_FIELDS:
-        return None
+        raise _DBusError("The program is not there or has too many fields.")
+    return fields
+
+
+def _read_field_texts(bus: LinuxBus, pid: int, ends: float) -> FieldTexts:
     shown: set[str] = set()
     hidden: set[str] = set()
     hiding = False
-    for program, item in fields:
-        in_time()
+    for program, item in _fields_of(bus, pid, ends):
+        _in_time(ends)
         held, drawn = _held_and_drawn(bus, program, item.path)
         first = _PARAGRAPH_END.split(held, maxsplit=1)[0]
         same = drawn[:_FIELD_CHARACTERS] in (held, first)
         if item.role == _ATSPI_PASSWORD_ROLE or not same:
             hiding = True
             hidden.add(held)
-        elif len(held) > 1 and not set(held) <= MASKS:
-            # GTK can show the last typed character of a password, and one can consist of the
-            # character that hides it. Neither proves anything.
+        elif sum(character not in MASKS for character in held) > 1:
+            # GTK can show the last typed character of a password, and the others can be the
+            # character that hides them. So a text with one other character proves nothing.
             shown.add(held)
+    _in_time(ends)
     return FieldTexts(frozenset(shown - hidden), hiding)
 
 
-def linux_field_texts(
-    pid: int,
-    *,
-    env: Mapping[str, str] | None = None,
-    logger: logging.Logger | None = None,
-    open_bus: BusOpener | None = None,
-    timeout: float = _BUS_LIMIT_SECONDS,
-) -> FieldTexts | None:
-    """The texts that the fields of a GTK 4 program hold and show. None when nobody can tell.
+def _caret_and_length(bus: LinuxBus, program: str, path: str) -> tuple[int, int]:
+    def number(name: str) -> int:
+        body = _body_strings(_ATSPI_TEXT, name)
+        return _Reader(bus.call(program, path, _PROPERTIES, "Get", "ss", body)).variant_number()
 
-    GTK 4 gives a field that shows dots the same role name as any other, and gives its real text
-    to every program that asks. The driver passes both on.
-    """
+    return number("CaretOffset"), number("CharacterCount")
+
+
+def _read_carets(bus: LinuxBus, pid: int, ends: float) -> _Carets:
+    carets: _Carets = {}
+    for program, item in _fields_of(bus, pid, ends):
+        _in_time(ends)
+        carets[program, item.path] = _caret_and_length(bus, program, item.path)
+    return carets
+
+
+def _move_caret(bus: LinuxBus, before: _Carets, characters: int, ends: float) -> None:
+    grown: list[tuple[str, str, int]] = []
+    for (program, path), (caret, length) in before.items():
+        _in_time(ends)
+        try:
+            now, longer = _caret_and_length(bus, program, path)
+        except _DBusError:
+            # The program can take a field away for what was typed in it.
+            continue
+        if now == caret and 0 < longer - length <= characters:
+            grown.append((program, path, caret + longer - length))
+    if len(grown) == 1:
+        program, path, caret = grown[0]
+        bus.call(program, path, _ATSPI_TEXT, "SetCaretOffset", "i", _body_numbers(caret))
+
+
+def _ask_accessibility[Answer](
+    ask: Callable[[LinuxBus, float], Answer],
+    env: Mapping[str, str] | None,
+    logger: logging.Logger | None,
+    open_bus: BusOpener | None,
+) -> Answer | None:
+    """What the accessibility service answers in time. None when it does not."""
     log = logger or _LOGGER
     opener = open_bus or _open_bus
+    timeout = _BUS_LIMIT_SECONDS
     ends = time.monotonic() + _FIELDS_LIMIT_SECONDS
     try:
         session = opener("session", timeout, env)
@@ -1561,15 +1609,61 @@ def linux_field_texts(
         address = _Reader(body).string()
         bus = opener("session", timeout, {"DBUS_SESSION_BUS_ADDRESS": address})
         try:
-            return _read_field_texts(bus, pid, ends)
+            return ask(bus, ends)
         finally:
             _close_quietly(bus, log)
     except Exception as error:  # noqa: BLE001 - fail closed: without an answer no text is shown
-        log.debug(
-            "The accessibility service did not say what the fields show (%s).",
-            type(error).__name__,
-        )
+        log.debug("The accessibility service gave no answer (%s).", type(error).__name__)
         return None
+
+
+def linux_field_texts(
+    pid: int,
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+) -> FieldTexts | None:
+    """The texts that the fields of a GTK 4 program hold and show. None when nobody can tell.
+
+    GTK 4 gives a field that shows dots the same role name as any other, and gives its real text
+    to every program that asks. The driver passes both on.
+    """
+    return _ask_accessibility(
+        lambda bus, ends: _read_field_texts(bus, pid, ends), env, logger, open_bus
+    )
+
+
+@asynccontextmanager
+async def linux_typing(
+    pid: int,
+    characters: int,
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+) -> AsyncIterator[None]:
+    """Moves the caret of a GTK 4 field behind the text that is typed meanwhile.
+
+    The driver inserts text at the caret, and a line of text in GTK 4 leaves the caret in front of
+    it. What a bot typed next would land before what it typed first.
+    """
+    before = await asyncio.to_thread(
+        _ask_accessibility,
+        lambda bus, ends: _read_carets(bus, pid, ends),
+        env,
+        logger,
+        open_bus,
+    )
+    yield
+    if before:
+        await asyncio.to_thread(
+            _ask_accessibility,
+            lambda bus, ends: _move_caret(bus, before, characters, ends),
+            env,
+            logger,
+            open_bus,
+        )
 
 
 def linux_probes(
@@ -1618,6 +1712,9 @@ def linux_screen_system(
         locked=locked,
         elevated=lambda pid: linux_is_elevated(pid, api=backend),
         field_texts=field_texts,
+        typing=lambda pid, characters: linux_typing(
+            pid, characters, env=env, logger=logger, open_bus=open_bus
+        ),
     )
 
 

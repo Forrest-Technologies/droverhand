@@ -16,6 +16,7 @@ import threading
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -104,11 +105,24 @@ _KEYS_THE_DRIVER_LACKS = frozenset({"caps_lock", "menu"})
 _LOGGER = logging.getLogger(__name__)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # Only Windows has a flag for a password field. macOS and Linux name the kind of field.
-_PASSWORD_ROLES = frozenset({"axsecuretextfield", "password text"})
+_LINUX_SECURE_ROLE = "password text"
+_PASSWORD_ROLES = frozenset({"axsecuretextfield", _LINUX_SECURE_ROLE})
 # GTK 4's name for every field of text, also for one that shows dots.
 _GTK4_FIELD_ROLE = "text box"
 _GTK4_FIELD_ROW = re.compile(
     rf"^\s*- (?:\[\d+\] )?{_GTK4_FIELD_ROLE}\b", re.IGNORECASE | re.MULTILINE
+)
+# What takes text on Linux. For anything else the driver looks for a field by itself.
+_LINUX_TEXT_ROLES = frozenset(
+    {
+        _GTK4_FIELD_ROLE,
+        _LINUX_SECURE_ROLE,
+        "text",
+        "entry",
+        "spin button",
+        "combo box",
+        "terminal",
+    }
 )
 _LEFT_OUT = "(left out: this computer cannot tell that the screen shows these words)"
 # What systems draw for a hidden character.
@@ -146,6 +160,7 @@ class FieldTexts:
 
 
 FieldTextsFn = Callable[[int], Awaitable[FieldTexts | None]]
+TypingFn = Callable[[int, int], AbstractAsyncContextManager[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,8 +171,10 @@ class ScreenSystem:
     as_png: Callable[[bytes, int], ScreenCapture | None] | None = None
     opening: DesktopOpening | None = None
     as_jpeg: Callable[[bytes, int, int], ScreenCapture | None] | None = None
-    # Asks a GTK 4 program which text it shows. None is no answer. Only Linux has these programs.
+    # Only Linux has GTK 4 programs. The first asks one which text it shows; None is no answer.
+    # The second surrounds the typing of so many characters in one.
     field_texts: FieldTextsFn | None = None
+    typing: TypingFn | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -222,6 +239,8 @@ class CuaDriverScreen(ScreenBase):
         self._on_end = on_end
         self._gate = threading.Lock()
         self._looks: dict[str, _Look] = {}
+        # The windows that had a GTK 4 field when it was last asked where text lands.
+        self._gtk4: set[str] = set()
         self._scales: dict[str, float] = {}
         self._resolved: dict[str, DesktopProgram] = {}
         self._closed = False
@@ -309,17 +328,25 @@ class CuaDriverScreen(ScreenBase):
             and len(elements) <= MAX_ELEMENTS
         )
         read = elements[:MAX_ELEMENTS]
-        if element is None:
-            if not whole or any(_is_password(item) for item in read):
-                return ScreenField.UNKNOWN
-            aimed = read
-        else:
+        texts = await self._field_texts(target.pid, read)
+        with self._gate:
+            if any(_is_gtk4_field(item) for item in read):
+                self._gtk4.add(window)
+            else:
+                self._gtk4.discard(window)
+        aimed = read
+        if element is not None:
             aimed = [item for item in read if DriverAnswer.number(item, "element_index") == index]
             # Another element has that number now, so this read says nothing about the old one.
-            if not aimed or (seen is not None and _kind(aimed[0]) != seen.kind):
+            if len(aimed) != 1 or (seen is not None and _kind(aimed[0]) != seen.kind):
                 return ScreenField.UNKNOWN
-            aimed = aimed[:1]
-        texts = await self._field_texts(target.pid, aimed)
+        if element is None or (self._on_linux and not _takes_text(aimed[0])):
+            # The text lands in the field that has the keyboard, and the driver does not say which.
+            if not whole or (texts is not None and texts.hiding) or any(map(_is_password, read)):
+                return ScreenField.UNKNOWN
+            aimed = read
+        if self._on_linux and any(_is_unreadable(item) for item in aimed):
+            return ScreenField.UNKNOWN
         fields = [_field(item, data, texts) for item in aimed]
         return next((field for field in fields if field is not ScreenField.OPEN), ScreenField.OPEN)
 
@@ -348,7 +375,12 @@ class CuaDriverScreen(ScreenBase):
         arguments["text"] = text
         if foreground:
             arguments["delivery_mode"] = _delivery(True)
-        return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+        with self._gate:
+            surround = self._system.typing if window in self._gtk4 else None
+        pid = self._target(window).pid
+        async with nullcontext() if surround is None else surround(pid, len(text)):
+            answer = await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS)
+        return _came(answer, foreground)
 
     async def key(self, window: str, keys: Sequence[str], foreground: bool) -> ScreenAct:
         if any(key in _KEYS_THE_DRIVER_LACKS for key in keys):
@@ -460,6 +492,10 @@ class CuaDriverScreen(ScreenBase):
             raise DriverFailedError("The screen driver is not running.")
         return await self._driver.call(tool, arguments, limit)
 
+    @property
+    def _on_linux(self) -> bool:
+        return self._system.field_texts is not None
+
     async def _field_texts(self, pid: int, rows: list[object]) -> FieldTexts | None:
         ask = self._system.field_texts
         if ask is None or not any(_is_gtk4_field(row) for row in rows):
@@ -529,7 +565,10 @@ class CuaDriverScreen(ScreenBase):
         data = answer.data()
         rows = _all_rows(data)
         texts = await self._field_texts(target.pid, rows)
-        tree = _without_secrets(DriverAnswer.text(data, "tree_markdown"), rows, texts)
+        tree = DriverAnswer.text(data, "tree_markdown")
+        if tree is not None and self._on_linux and not _is_all_known(tree, rows):
+            tree = None
+        tree = _without_secrets(tree, rows, texts)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
@@ -655,12 +694,21 @@ def _all_rows(data: dict[str, object] | None) -> list[object]:
     return [*_rows(data.get("elements")), *_rows(data.get("observations"))]
 
 
+def _takes_text(row: object) -> bool:
+    return (DriverAnswer.text(row, "role") or "").strip().casefold() in _LINUX_TEXT_ROLES
+
+
+def _is_unreadable(row: object) -> bool:
+    """The Linux driver leaves the kind of an element out when it could not read it."""
+    role, words = DriverAnswer.text(row, "role"), DriverAnswer.text(row, "value")
+    return bool(words) and not (role or "").strip()
+
+
 def _name(row: object) -> str | None:
-    """The driver names a field without a name after what is in it. That is not its name."""
+    """The driver names a nameless field after what is in it, and an empty one by its description."""
     label = DriverAnswer.text(row, "label")
-    if _is_gtk4_field(row) and label == DriverAnswer.text(row, "value"):
-        return None
-    return label
+    named_after = [DriverAnswer.text(row, name) for name in ("value", "description")]
+    return None if _is_gtk4_field(row) and label in named_after else label
 
 
 def _kind(element: object) -> tuple[str, str | None]:
@@ -691,10 +739,13 @@ def _field(row: object, data: dict[str, object], texts: FieldTexts | None) -> Sc
     blank = len(words) <= 1
     if texts is None or _asks_for_a_secret(row) or not (blank or _shows_its_words(row, texts)):
         return ScreenField.UNKNOWN
+    rows = _all_rows(data)
     # A blank field gives no sign that it will show dots, so the words around it decide.
-    if (blank or _name(row) is None) and any(_asks_for_a_secret(item) for item in _all_rows(data)):
+    if (blank or _name(row) is None) and any(_asks_for_a_secret(item) for item in rows):
         return ScreenField.UNKNOWN
-    return ScreenField.UNKNOWN if blank and texts.hiding else ScreenField.OPEN
+    # Where a field hides its text, one that looks like another can be that field a moment later.
+    alone = _name(row) is not None and sum(_kind(item) == _kind(row) for item in rows) == 1
+    return ScreenField.UNKNOWN if texts.hiding and (blank or not alone) else ScreenField.OPEN
 
 
 def _seen(data: dict[str, object], texts: FieldTexts | None) -> dict[int, _Seen]:
@@ -702,24 +753,44 @@ def _seen(data: dict[str, object], texts: FieldTexts | None) -> dict[int, _Seen]
     for item in _rows(data.get("elements"))[:MAX_ELEMENTS]:
         index = DriverAnswer.number(item, "element_index")
         if index is not None:
-            seen[index] = _Seen(_kind(item), _field(item, data, texts))
+            twice = index in seen
+            field = ScreenField.UNKNOWN if twice else _field(item, data, texts)
+            seen[index] = _Seen(_kind(item), field)
     return seen
+
+
+def _is_all_known(tree: str, rows: list[object]) -> bool:
+    """Whether the rows say of each field in the tree which kind it is and what it holds."""
+    if any(_is_unreadable(row) for row in rows):
+        return False
+    for row in rows:
+        for text in (DriverAnswer.text(row, name) for name in ("value", "label", "description")):
+            # The lines of a text can look like rows.
+            if text is not None and "\n" in text:
+                tree = tree.replace(text, "")
+    return len(_GTK4_FIELD_ROW.findall(tree)) <= sum(_is_gtk4_field(row) for row in rows)
 
 
 def _without_secrets(tree: str | None, rows: list[object], texts: FieldTexts | None) -> str | None:
     """The tree without what password fields hold. None when that cannot be told."""
     if tree is None:
         return None
-    if len(_GTK4_FIELD_ROW.findall(tree)) > sum(_is_gtk4_field(row) for row in rows):
-        return None
     secrets: set[tuple[str, str]] = set()
     for row in rows:
-        words = DriverAnswer.text(row, "value") or ""
+        words, role = DriverAnswer.text(row, "value") or "", DriverAnswer.text(row, "role") or ""
         # Most systems give the dots of a password field, which say nothing.
         if (_is_password(row) and not set(words) <= MASKS) or (
             _is_gtk4_field(row) and not _shows_its_words(row, texts)
         ):
-            secrets.add((words, DriverAnswer.text(row, "role") or ""))
+            secrets.add((words, role))
+        # The Linux driver gives what a password field holds only as the name of a nameless one.
+        label = DriverAnswer.text(row, "label") or ""
+        if (
+            role.strip().casefold() == _LINUX_SECURE_ROLE
+            and label != DriverAnswer.text(row, "description")
+            and not set(label) <= MASKS
+        ):
+            secrets.add((label, role))
     # A longer text can hold what looks like the row of a shorter one, so it goes first.
     for words, role in sorted(secrets, key=lambda secret: len(secret[0]), reverse=True):
         # The value of a field, and the name that the driver gives a nameless one.

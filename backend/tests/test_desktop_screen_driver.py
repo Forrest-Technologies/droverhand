@@ -15,6 +15,7 @@ import logging
 import sys
 import zipfile
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -828,6 +829,9 @@ def _window(*rows: dict[str, Any]) -> dict[str, object]:
     }
 
 
+_BUTTON = {"element_index": 1, "role": "button", "label": "OK"}
+
+
 class Gtk4:
     """A screen with one GTK 4 program, which says what its fields show."""
 
@@ -835,10 +839,18 @@ class Gtk4:
         self.fake = FakeDriver(path)
         self.texts: FieldTexts | None = FieldTexts(frozenset(), False)
         self.asked: list[int] = []
+        self.typed: list[tuple[int, int]] = []
 
     async def ask(self, pid: int) -> FieldTexts | None:
         self.asked.append(pid)
         return self.texts
+
+    @asynccontextmanager
+    async def typing(self, pid: int, characters: int) -> AsyncIterator[None]:
+        before = len(self.fake.calls())
+        yield
+        assert len(self.fake.calls()) == before + 1
+        self.typed.append((pid, characters))
 
     def shows(self, *texts: str, hiding: bool = False) -> None:
         self.texts = FieldTexts(frozenset(texts), hiding)
@@ -853,6 +865,7 @@ class Gtk4:
                 locked=lambda: False,
                 elevated=lambda pid: False,
                 field_texts=self.ask,
+                typing=self.typing,
             )
         )
 
@@ -951,6 +964,27 @@ async def test_a_gtk4_field_gives_its_words_only_when_the_screen_shows_them(tmp_
             False,
             ScreenField.OPEN,
         ),
+        # Where a field hides its text, one that looks like another can be that field soon.
+        ([_text_box(1, "Ada")], ["Ada"], True, ScreenField.UNKNOWN),
+        (
+            [_text_box(1, "Ada", "Name"), _text_box(2, "Eve", "Name")],
+            ["Ada", "Eve"],
+            True,
+            ScreenField.UNKNOWN,
+        ),
+        # Two elements with one number: nobody can tell where the text goes.
+        (
+            [_text_box(1, "Ada", "Name"), _text_box(1, "Eve", "City")],
+            ["Ada", "Eve"],
+            False,
+            ScreenField.UNKNOWN,
+        ),
+        # The driver could not read what this is.
+        ([{**_text_box(1, "Ada"), "role": ""}], ["Ada"], False, ScreenField.UNKNOWN),
+        # The driver types into the field that has the keyboard when a button is aimed at.
+        ([_BUTTON, _text_box(2, "Ada", "Name")], ["Ada"], False, ScreenField.OPEN),
+        ([_BUTTON, _text_box(2, "Ada", "Name")], ["Ada"], True, ScreenField.UNKNOWN),
+        ([_BUTTON, _text_box(2, "Ada", "Name")], [], False, ScreenField.UNKNOWN),
     ],
 )
 async def test_a_bot_types_into_a_gtk4_field_that_shows_its_text(
@@ -973,9 +1007,75 @@ async def test_a_bot_types_into_a_gtk4_field_that_shows_its_text(
         await screen.aclose()
 
 
+async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> None:
+    gtk = Gtk4(tmp_path)
+    # The driver names an empty field after its description, and later after its text.
+    gtk.has({**_text_box(1, "", "Type a city"), "description": "Type a city"})
+    gtk.fake.answers(TYPE_TOOL, {"effect": "confirmed"})
+    screen = await gtk.start()
+    try:
+        await screen.read_tree(WINDOW)
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        assert await screen.type_text(WINDOW, "1", "Lon", False) is ScreenAct.DONE
+        gtk.shows("Lon")
+        gtk.has({**_text_box(1, "Lon"), "description": "Type a city"})
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        assert await screen.type_text(WINDOW, "1", "don", False) is ScreenAct.DONE
+        assert gtk.typed == [(4242, 3), (4242, 3)]
+        # Other programs move the caret themselves.
+        gtk.has({"element_index": 1, "role": "entry", "label": "City"})
+        await screen.read_tree(WINDOW)
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        assert await screen.type_text(WINDOW, "1", "London", False) is ScreenAct.DONE
+        assert len(gtk.typed) == 2
+    finally:
+        await screen.aclose()
+
+
+async def test_a_linux_password_field_keeps_what_it_holds(tmp_path: Path) -> None:
+    gtk = Gtk4(tmp_path)
+    field = {"element_index": 2, "role": "password text"}
+    screen = await gtk.start()
+    try:
+        # The driver never gives the words as a value, but names a nameless field after them.
+        for name, expected in (("sample-secret", LEFT_OUT), ("\u2022\u2022", '"\u2022\u2022"')):
+            gtk.has(_BUTTON, {**field, "label": name})
+            assert await screen.read_tree(WINDOW) == (
+                f'{TREE_HEADER}\n  - [1] button "OK" []\n  - [2] password text {expected} []'
+            )
+        gtk.has({"role": "password text", "label": "sample-secret"})
+        assert await screen.read_tree(WINDOW) == f"{TREE_HEADER}\n  - password text = {LEFT_OUT}"
+        # Text that is aimed at a button could land in it. In a field of its own it cannot.
+        entry = {"element_index": 3, "role": "entry", "label": "Name"}
+        gtk.has(_BUTTON, {**field, "label": "Password"}, entry)
+        assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+        assert await screen.field(WINDOW, "2") is ScreenField.SECURE
+        assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+        # What could not be read can be a password field.
+        gtk.has(_BUTTON, {"element_index": 2, "role": "", "label": "x", "value": "sample-secret"})
+        assert await screen.read_tree(WINDOW) is None
+        assert await screen.field(WINDOW, None) is ScreenField.UNKNOWN
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize("on_linux", [False, True])
+async def test_lines_of_a_text_are_not_taken_for_fields(tmp_path: Path, on_linux: bool) -> None:
+    gtk = Gtk4(tmp_path)
+    screen = await (gtk.start() if on_linux else gtk.fake.start())
+    row = {"element_index": 1, "role": "text", "label": "Notes", "value": "To do:\n- text box"}
+    gtk.has(row)
+    try:
+        assert await screen.read_tree(WINDOW) == (
+            f'{TREE_HEADER}\n  - [1] text "Notes" value="To do:\n- text box" []'
+        )
+    finally:
+        await screen.aclose()
+
+
 async def test_a_gtk4_field_of_the_last_look_is_the_one_that_counts(tmp_path: Path) -> None:
     gtk = Gtk4(tmp_path)
-    gtk.shows("Ada", hiding=True)
+    gtk.shows("Ada")
     gtk.has(_text_box(1, "Ada", "Name"), _text_box(2, "sample-secret"), _text_box(3, "Ada"))
     screen = await gtk.start()
     try:

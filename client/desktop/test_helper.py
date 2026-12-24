@@ -481,13 +481,14 @@ async def check_control(app: Program, server: Server) -> None:
         window, _ = await find_field(server, "Sample")
         go_to("Person")
         steps = [
-            {"do": "type", "text": " Lovelace"},
+            # Longer than what is typed at once. GTK 4 leaves the caret in front of typed text.
+            {"do": "type", "text": " Lovelace wrote the first program, in 1843"},
             {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
         ]
         queued = await server.ask("screen_queue", window=window, steps=steps)
         assert queued["ran"] == 2 and queued["stop"] == "done", queued
         printed = await asyncio.wait_for(sample.stdout.read(), 10)
-        assert printed.decode().strip() == "Ada Lovelace", printed
+        assert printed.decode().strip() == "Ada" + steps[0]["text"], printed
         await check_password_field(server)
     finally:
         await end_all(sample, person)

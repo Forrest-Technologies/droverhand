@@ -13,10 +13,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -583,7 +584,8 @@ def test_linux_tells_which_field_texts_gtk4_shows(monkeypatch: pytest.MonkeyPatc
     assert fields(("\u2022secret", "\u2022" * 7)) == (set(), True)
     assert fields(("secret", "\u2022" * 5 + "t")) == (set(), True)
     # These would look the same in a field that hides them.
-    assert fields(("s", "s"), ("\u2022\u2022", "\u2022\u2022")) == (set(), False)
+    alike = ("s", "\u2022\u2022", "\u2022\u2022x", "x\u25cf\u25cf")
+    assert fields(*((text, text) for text in alike)) == (set(), False)
     # The same words in a field that shows them do not make a password known.
     assert fields(("Ada", "Ada"), ("Ada", "\u2022" * 3)) == (set(), True)
     # A field that GTK itself calls a password, also when the person made it visible.
@@ -602,6 +604,99 @@ def test_linux_tells_which_field_texts_gtk4_shows(monkeypatch: pytest.MonkeyPatc
     monkeypatch.undo()
     monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", -1.0)
     assert _field_texts(*found, items, _dbus_string("Ada"), _dbus_string("Ada"))[0] is None
+
+
+def test_a_late_answer_of_the_last_field_does_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    items = _items_body(("/name", 61, _FIELD))
+    replies: list[bytes | Exception] = [
+        _children_body(":1.5"),
+        struct.pack("<I", 20),
+        items,
+        *[_dbus_string("Ada")] * 2,
+    ]
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    class Slow(FakeBus):
+        def call(self, *words: Any, **more: Any) -> bytes:
+            now[0] += 3 if words[3] == "GetStringAtOffset" else 0.8
+            return super().call(*words, **more)
+
+    session = FakeBus([_dbus_string("unix:path=/run/sample/at-spi")])
+    opener = FakeOpener([session, Slow(replies)])
+    assert posix_host.linux_field_texts(20, open_bus=opener) is None
+
+
+def test_a_bus_that_sends_other_messages_does_not_get_more_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    class Slow(FakeSocket):
+        def recv(self, size: int) -> bytes:
+            now[0] += 0.4
+            return super().recv(size)
+
+    sock = Slow(_frame_bytes(4, 50, b"", signature="s") * 50)
+    with pytest.raises(posix_host._DBusError, match="too long"):
+        _bus_for_test(sock).call("a.b", "/", "a.b", "Get")
+    assert now[0] < 2
+
+
+def _variant_number(value: int) -> bytes:
+    return b"\x01i\x00\x00" + struct.pack("<I", value)
+
+
+@pytest.mark.parametrize(
+    ("after", "moved"),
+    [
+        # GTK 4 leaves the caret in front of the text. All of it, or what a short field takes.
+        ([(3, 12), (0, 4)], ("/a", 12)),
+        ([(3, 7), (0, 4)], ("/a", 7)),
+        # The field moved the caret itself, as one with several lines does.
+        ([(12, 12), (0, 4)], None),
+        # Nothing was typed, more than was typed, or two fields changed.
+        ([(3, 3), (0, 4)], None),
+        ([(3, 13), (0, 4)], None),
+        ([(3, 12), (0, 5)], None),
+        # The other field went away.
+        ([(3, 12), None], ("/a", 12)),
+    ],
+)
+async def test_what_a_bot_types_next_in_a_gtk4_field_comes_after_what_it_typed(
+    after: list[tuple[int, int] | None], moved: tuple[str, int] | None
+) -> None:
+    def opened(*replies: bytes | Exception) -> tuple[FakeBus, FakeBus]:
+        return FakeBus([_dbus_string("unix:path=/run/sample/at-spi")]), FakeBus(list(replies))
+
+    def carets(places: list[tuple[int, int] | None]) -> list[bytes | Exception]:
+        gone = posix_host._DBusError("org.freedesktop.DBus.Error.UnknownObject")
+        return [
+            reply
+            for place in places
+            for reply in ([gone] if place is None else [_variant_number(n) for n in place])
+        ]
+
+    items = _items_body(("/a", 61, _FIELD), ("/b", 61, _FIELD), ("/label", 29, ()))
+    found = [_children_body(":1.5"), struct.pack("<I", 20), items]
+    first, second = (
+        opened(*found, *carets([(3, 3), (0, 4)])),
+        opened(*carets(after), _bool_body(True)),
+    )
+    opener = FakeOpener([*first, *second])
+    async with posix_host.linux_typing(20, 9, open_bus=opener):
+        assert not first[1].replies and len(opener.calls) == 2
+    calls = [call for call in second[1].calls if call[3] == "SetCaretOffset"]
+    expected = [] if moved is None else [(moved[0], struct.pack("<I", moved[1]))]
+    assert [(call[1], call[5]) for call in calls] == expected
+
+
+async def test_a_program_that_does_not_answer_is_typed_into_all_the_same() -> None:
+    opener = FakeOpener([OSError("no bus")])
+    async with posix_host.linux_typing(20, 9, open_bus=opener):
+        typed = True
+    assert typed and len(opener.calls) == 1
 
 
 def test_a_bus_message_that_is_too_long_is_not_read() -> None:
@@ -801,7 +896,9 @@ def test_bus_call_matches_replies_and_raises_errors() -> None:
         _dbus_string("value"),
     )
     assert body == _bool_body(True)
-    assert sock.timeouts == [1.5]
+    # Every part of the answer gets what is left of one time.
+    assert sock.timeouts[0] == 1.5
+    assert all(0 < (left or 0) <= 1.5 for left in sock.timeouts)
     sent = posix_host._decode_frame(bytes(sock.sent))
     assert sent.kind == 1 and sent.signature == "s"
     assert sent.body == _dbus_string("value")
