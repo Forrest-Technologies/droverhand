@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
+import aiohttp
 import asyncpg
 import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
+from aiohttp.base_protocol import BaseProtocol
 
 from drover.data import DatabasePool
 from drover.policy import DEFAULT, Policy
@@ -29,6 +32,7 @@ from drover.providers import (
     transport,
 )
 from drover.providers.failures import ProviderFailure
+from drover.providers.openai_compatible import answer_lines
 from drover.providers.transport import SecureTransport
 from drover.signins.protocols import OAuthTokens
 from drover.signins.runner import ClaudeRunnerClient
@@ -316,3 +320,75 @@ async def test_a_line_longer_than_this_servers_limit_is_refused(provider: str) -
             await _read(client)
     assert raised.value.kind == "rejected"
     assert "larger than this server accepts" in raised.value.message
+
+
+_MIB = 1024 * 1024
+
+
+class _Answer:
+    """An answer whose bytes have all arrived, in the pieces given."""
+
+    def __init__(self, pieces: Iterable[bytes]) -> None:
+        loop = asyncio.get_running_loop()
+        self.content = aiohttp.StreamReader(BaseProtocol(loop), limit=2**30, loop=loop)
+        for piece in pieces:
+            self.content.feed_data(piece)
+        self.content.feed_eof()
+
+
+async def _lines(pieces: Iterable[bytes]) -> list[bytes]:
+    return [line async for line in answer_lines(cast("Any", _Answer(pieces)))]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"",
+        b"\n",
+        b"\n\n\r\n",
+        b"data: one\r\n\r\ndata: two\n",
+        b"data: one\ndata: no newline at the end",
+        "data: né \U0001f600\n\ndata: \u2028 is no line end\n".encode(),
+        b"a\rb\x0bc\x85\n",
+        b"x" * (_MIB - 1) + b"\nnext\n",
+        b"x" * _MIB,
+    ],
+    ids=["empty", "newline", "blank", "crlf", "cut", "characters", "controls", "limit", "last"],
+)
+async def test_lines_are_the_same_however_the_answer_arrives(answer: bytes) -> None:
+    whole = _Answer([answer]).content
+    expected = []
+    while line := await whole.readline(max_line_length=_MIB):
+        expected.append(line)
+    assert b"".join(expected) == answer
+
+    for size in (1, 2, 3, 7, 4096) if len(answer) < 1000 else (4093, 65536, len(answer)):
+        pieces = [answer[at : at + size] for at in range(0, len(answer), size)]
+        assert await _lines(pieces) == expected
+
+
+@pytest.mark.parametrize("ending", [b"\n", b""], ids=["ended", "open"])
+@pytest.mark.parametrize("size", [4096, 2 * _MIB])
+async def test_the_lines_before_one_that_is_too_long_are_read(size: int, ending: bytes) -> None:
+    answer = b"data: first\n" + b"x" * (_MIB + 1 - len(ending)) + ending
+    read = []
+    with pytest.raises(ProviderFailure, match="larger than this server accepts"):
+        async for line in answer_lines(
+            cast("Any", _Answer(answer[at : at + size] for at in range(0, len(answer), size)))
+        ):
+            read.append(line)
+    assert read == [b"data: first\n"]
+
+
+async def test_a_long_line_that_arrives_byte_by_byte_costs_little() -> None:
+    line = b"x" * (_MIB // 2) + b"\n"
+    pieces = [line[at : at + 1] for at in range(len(line))]
+    answer = _Answer(pieces)
+
+    before = time.process_time()
+    read = [found async for found in answer_lines(cast("Any", answer))]
+    spent = time.process_time() - before
+
+    assert read == [line]
+    # Joining the line anew for every byte takes ten seconds and more.
+    assert spent < 3

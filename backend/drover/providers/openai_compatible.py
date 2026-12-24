@@ -21,7 +21,6 @@ from agent_framework import (
     normalize_tools,
 )
 from agent_framework.observability import ChatTelemetryLayer
-from aiohttp.http_exceptions import LineTooLong
 
 from drover.providers.failures import (
     NO_RETRIES,
@@ -273,20 +272,31 @@ class OpenAICompatibleChatClient(
 
 
 async def answer_lines(response: aiohttp.ClientResponse) -> AsyncIterator[bytes]:
-    """A streamed answer's lines, each at most 1 MiB and together at most 16 MiB."""
+    """A streamed answer's lines, each at most 1 MiB and together at most 16 MiB, with their ends.
+
+    The last line may have none. aiohttp's own ``readline`` joins a line anew for every piece it
+    arrives in, which holds the event loop for seconds when a long line comes in small ones.
+    """
     total = 0
-    while True:
-        try:
-            # Without a limit of its own, aiohttp refuses a line over twice its read buffer.
-            line = await response.content.readline(max_line_length=1024 * 1024)
-        except LineTooLong:
-            raise from_limit("answer") from None
-        if not line:
-            return
-        total += len(line)
-        if total > 16 * 1024 * 1024:
-            raise from_limit("answer")
-        yield line
+    pending = bytearray()
+    async for piece in response.content.iter_any():
+        searched, start = len(pending), 0
+        pending += piece
+        while end := pending.find(b"\n", max(searched, start)) + 1:
+            total = _within_limits(end - start, total)
+            yield bytes(pending[start:end])
+            start = end
+        del pending[:start]
+        _within_limits(len(pending), total)
+    if pending:
+        yield bytes(pending)
+
+
+def _within_limits(line: int, total: int) -> int:
+    """The answer's length with this line, or a refusal when the line or the answer is too long."""
+    if line > 1024 * 1024 or total + line > 16 * 1024 * 1024:
+        raise from_limit("answer")
+    return total + line
 
 
 def _request_body(
