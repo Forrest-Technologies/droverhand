@@ -167,6 +167,22 @@ try {
         Push-Keys 0x1B
         Wait-Gone 'Close find'
         Wait-Focus 'Message*'
+        # Each of two open searches hears its own Escape, also from another field than the message field.
+        Push-Keys 0x11, 0x10, 0x46
+        Wait-Focus 'Search messages'
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        Wait-Focus 'Search messages'
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Click (Find 'Search messages' 'Edit')
+        Wait-Focus 'Search messages'
+        Push-Keys 0x1B
+        Wait-Gone 'Close search'
+        Press 'Close find' 'Button'
+        Wait-Gone 'Close find'
     }
 
     Check 'arrow keys move through what the search found' {
@@ -232,6 +248,17 @@ try {
             Wait-Gone 'Leave without saving?'
             Find 'Save page' 'Button' | Out-Null
             Start-Sleep -Seconds 1
+            # The person stays, and the field still takes letters and the keys of the editor.
+            Push-Keys 0x58
+            Wait-For 'the letter in the title' {
+                (Find 'Title' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -match 'x'
+            } | Out-Null
+            Push-Keys 0x11, 0x0D
+            Wait-Server 'page saved ".*x.*"'
+            Find 'Page saved.' | Out-Null
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Not kept'
+            Click (Find 'Title' 'Edit')
             Push-Keys 0x1B
             Press 'Discard changes' 'Button'
             Wait-Gone 'Save page'
@@ -242,10 +269,12 @@ try {
             $north, $south = (Find 'Northern trail, links to 1 page*' 'Button'), (Find 'Southern loop, links to 0 pages*' 'Button')
             Start-Sleep -Seconds 1
             $apart = Measure-Distance $north $south
-            $a, $b = $north.Current.BoundingRectangle, $south.Current.BoundingRectangle
-            Move-Mouse (($a.X + $a.Right + $b.X + $b.Right) / 4) (($a.Y + $a.Bottom + $b.Y + $b.Bottom) / 4)
+            $a = $north.Current.BoundingRectangle
+            Move-Mouse (($a.X + $a.Right) / 2) (($a.Y + $a.Bottom) / 2)
             Turn-Wheel 1
             Wait-For 'the drawing to grow' { (Measure-Distance $north $south) -gt $apart * 1.2 } | Out-Null
+            $moved = [Math]::Max([Math]::Abs($north.Current.BoundingRectangle.X - $a.X), [Math]::Abs($north.Current.BoundingRectangle.Y - $a.Y))
+            if ($moved -gt 12) { throw "The page under the mouse moved by $moved." }
             Save-Screen 'knowledge-links'
             Turn-Wheel -1
             Wait-For 'the drawing to shrink' { (Measure-Distance $north $south) -lt $apart * 1.1 } | Out-Null
@@ -257,16 +286,26 @@ try {
             [IO.File]::WriteAllText("$($folder.Parent.FullName)\first.md", 'First')
             [IO.File]::WriteAllText("$($folder.Parent.FullName)\picture.png", 'not a page')
             [IO.File]::WriteAllText("$folder\second.md", 'Second')
+            # Longer than Windows takes without a prefix.
+            $deep = "\\?\$folder\$('a' * 120)\$('b' * 120)"
+            [IO.Directory]::CreateDirectory($deep) | Out-Null
+            [IO.File]::WriteAllText("$deep\deep.md", 'Deep')
+            $closed = New-Item (Join-Path $folder.Parent.FullName 'closed') -ItemType Directory -Force
+            icacls $closed.FullName /deny '*S-1-1-0:(RX)' | Out-Null
             Press 'Knowledge base actions' 'Button'
             Press 'Import pages' 'Button'
             Press 'Choose folder' 'Button'
             Answer-Dialog '1152' $folder.Parent.FullName
-            Wait-Server 'reviewed .*first\.md=First .*sub/second\.md=Second'
+            Wait-Server 'reviewed .*first\.md=First .*deep\.md=Deep .*sub/second\.md=Second'
+            Find '1 folder could not be opened*' | Out-Null
             Save-Screen 'knowledge-import'
-            Press 'Import 2 pages' 'Button'
-            Wait-Server 'imported 2 sample-review'
-            Find 'Imported 2 pages*' | Out-Null
-        } finally { Press 'Show sidebar' 'Button' }
+            Press 'Import 3 pages' 'Button'
+            Wait-Server 'imported 3 sample-review'
+            Find 'Imported 3 pages*' | Out-Null
+        } finally {
+            # A failure here must not hide the one before it.
+            try { Press 'Show sidebar' 'Button' } catch { "The sidebar stayed closed: $_" }
+        }
     }
 
     Check 'the offered skill is announced' {

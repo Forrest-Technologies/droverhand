@@ -31,8 +31,10 @@ export default function LinkDrawing({ graph, selected, openPage, create }: Props
     const set = (next: Shown) => move({ drawing, view: next })
     const zoom = (factor: number, at: Place = middle) => set(zoomed(view, factor, at, k.smallest, k.largest))
 
-    const wheel = React.useEffectEvent((up: boolean, at: Place) => zoom(up ? k.zoom : 1 / k.zoom, at))
-    useEffect(() => box.current ? watchDrawing(box.current, { wheel: (up, at) => wheel(up, at) }) : undefined, [])
+    const wheel = React.useEffectEvent((notches: number, at: Place) => zoom(k.zoom ** notches, at))
+    // Windows makes the view after React has run the first effects. Once it has a size, it is there.
+    const laid = size.width > 0
+    useEffect(() => laid && box.current ? watchDrawing(box.current, { wheel: (notches, at) => wheel(notches, at) }) : undefined, [laid])
 
     const held = useRef<{ view: Shown; x: number; y: number; apart: number }>(undefined)
     function drag(fingers: readonly { pageX: number; pageY: number }[]) {

@@ -6,7 +6,7 @@ import { activityTime } from './chatIndex'
 import type { Bot, Request, Thread } from './client'
 import { recentKey, type ConversationSearch as Search, type SearchView } from './conversationSearch'
 import { focusControl } from './Feedback'
-import { speak, tooltip } from './findPlatform'
+import { keepEscape, speak, tooltip } from './findPlatform'
 import { markedWords } from './knowledge'
 import { Heading } from './KnowledgePieces'
 import { bytes } from './project'
@@ -54,6 +54,7 @@ export default function MessageSearch(props: Props) {
     const wanted = useRef<'field' | 'opener'>(undefined)
     const leaving = useRef(false)
     const toEnd = useRef(false)
+    const keeping = useRef<() => void>(undefined)
     const [typing, setTyping] = useState(false)
     const idle = view.phase === 'idle'
     const found = useMemo(() => idle ? [] : resultRows(view, bots, threads), [view, bots, threads, idle])
@@ -88,6 +89,12 @@ export default function MessageSearch(props: Props) {
         leaving.current = false
     }
     useBackAction(view.open, close)
+
+    function keep(inside: boolean) {
+        keeping.current?.()
+        keeping.current = inside && view.open ? keepEscape() : undefined
+    }
+    useEffect(() => () => keeping.current?.(), [])
 
     function moveTo(at: number) {
         if (at < 0) field.current?.focus()
@@ -200,7 +207,7 @@ export default function MessageSearch(props: Props) {
 
     const taken = view.open && (!idle || view.panel || !!rows.length || !!view.recentProblem || !!filterChips(view.filters).length)
     return (
-        <View ref={whole} style={[s.fill, { gap: layout.small }]} {...(Platform.OS === 'web' ? {
+        <View ref={whole} onFocus={() => keep(true)} onBlur={() => keep(false)} style={[s.fill, { gap: layout.small }]} {...(Platform.OS === 'web' ? {
             // A list that floats over the search closes on its own Escape.
             onKeyDown: (event: Press) => {
                 const { currentTarget, target } = event as unknown as { currentTarget: { contains: (node: unknown) => boolean }; target: unknown }

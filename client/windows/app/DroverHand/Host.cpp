@@ -437,7 +437,8 @@ bool Host::OnHeldKey(const MSG &message) {
 bool Host::OnShortcut(const MSG &message) {
     if (message.message != WM_KEYDOWN || !shortcuts_.contains(KeyOf(message)) || WindowsKey() || GetAncestor(message.hwnd, GA_ROOT) != window_) return false;
     const std::lock_guard lock(gate_);
-    if (events_.shortcut) events_.shortcut(KeyOf(message));
+    if (!events_.shortcut) return false;
+    events_.shortcut(KeyOf(message));
     return true;
 }
 

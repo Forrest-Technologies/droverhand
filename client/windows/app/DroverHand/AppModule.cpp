@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <map>
 #include <set>
 
 #include <commctrl.h>
@@ -49,6 +50,8 @@ struct WindowMetrics {
 
 REACT_STRUCT(WheelEvent)
 struct WheelEvent {
+    REACT_FIELD(view)
+    int view = 0;
     REACT_FIELD(turn)
     int turn = 0;
     REACT_FIELD(sideways)
@@ -60,7 +63,7 @@ struct WheelEvent {
     double y = 0;
 };
 
-/** The view whose wheel turns are reported. */
+/** A view whose wheel turns are reported. */
 struct WatchedView {
     winrt::Microsoft::ReactNative::ComponentView view{nullptr};
     winrt::event_token token;
@@ -206,6 +209,8 @@ struct AppModule {
     REACT_INIT(Initialize)
     void Initialize(rn::ReactContext const &context) noexcept {
         context_ = context;
+        // After a reload nothing watches the keys of the app before.
+        context_.UIDispatcher().Post([] { Host::Shared().WatchKeys({}); });
         Host::Shared().Listen(this, {
             .zoom = [this](int step) { zoomed(step); },
             .resize = [this] { resized(Measure()); },
@@ -342,23 +347,27 @@ struct AppModule {
         });
     }
 
-    /** Reports wheel turns over one view, in any window of the app. The view 0 ends it. */
+    /** Reports wheel turns over a view, in any window of the app, until it is called with false. */
     REACT_METHOD(WatchWheel, L"watchWheel")
-    void WatchWheel(int view) noexcept {
-        context_.UIDispatcher().Post([watched = watched_, context = context_.Handle(), report = wheeled, view] {
-            if (watched->view) watched->view.PointerWheelChanged(watched->token);
-            watched->view = view ? comp::CompositionUIService::ComponentFromReactTag(context, view) : nullptr;
-            if (!watched->view) return;
-            watched->token = watched->view.PointerWheelChanged([report, view](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
+    void WatchWheel(int view, bool on) noexcept {
+        context_.UIDispatcher().Post([watched = watched_, context = context_.Handle(), report = wheeled, view, on] {
+            if (const auto old = watched->find(view); old != watched->end()) {
+                old->second.view.PointerWheelChanged(old->second.token);
+                watched->erase(old);
+            }
+            const auto found = on ? comp::CompositionUIService::ComponentFromReactTag(context, view) : nullptr;
+            if (!found) return;
+            const auto token = found.PointerWheelChanged([report, view](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
                 const auto point = args.GetCurrentPoint(view);
                 const auto turned = point.Properties();
                 const auto place = point.Position();
                 const bool sideways = turned.IsHorizontalMouseWheel();
                 // Shift turns the wheel sideways, and down becomes right, as in other Windows apps.
                 const bool shifted = !sideways && (args.KeyModifiers() & keys::Shift) == keys::Shift;
-                report({shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted, place.X, place.Y});
+                report({view, shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted, place.X, place.Y});
                 args.Handled(true);
             });
+            watched->emplace(view, WatchedView{found, token});
         });
     }
 
@@ -422,7 +431,7 @@ struct AppModule {
 private:
     rn::ReactContext context_;
     std::shared_ptr<std::vector<OpenDialog>> dialogs_ = std::make_shared<std::vector<OpenDialog>>();
-    std::shared_ptr<WatchedView> watched_ = std::make_shared<WatchedView>();
+    std::shared_ptr<std::map<int, WatchedView>> watched_ = std::make_shared<std::map<int, WatchedView>>();
     std::shared_ptr<SecretFiles> secrets_ = std::make_shared<SecretFiles>(DataFolder() / L"Secrets");
 };
 

@@ -30,6 +30,16 @@ struct FileInfo {
     std::optional<int> height;
 };
 
+REACT_STRUCT(ChosenPages)
+struct ChosenPages {
+    REACT_FIELD(paths)
+    std::vector<std::string> paths;
+    REACT_FIELD(others)
+    int others = 0;
+    REACT_FIELD(closed)
+    int closed = 0;
+};
+
 REACT_STRUCT(ShareInfo)
 struct ShareInfo {
     REACT_FIELD(text)
@@ -137,23 +147,26 @@ struct FilesModule {
         });
     }
 
-    /** The files of a folder the person chooses, each named from that folder on. ReadPage takes a place in this list. */
+    /** The pages of a folder the person chooses, each named from that folder on. ReadPage takes a place in this list. */
     REACT_METHOD(PickPages, L"pickPages")
-    void PickPages(rn::ReactPromise<std::optional<std::vector<std::string>>> promise) noexcept {
+    void PickPages(rn::ReactPromise<std::optional<ChosenPages>> promise) noexcept {
         if (choosing_->exchange(true)) return promise.Reject(rn::ReactError{kFiles, "A file choice is already open."});
         Dialog([promise, choosing = choosing_, pages = pages_] {
-            Settle(promise, kFiles, "The folder could not be opened.", [&]() -> std::optional<std::vector<std::string>> {
+            Settle(promise, kFiles, "The folder could not be opened.", [&]() -> std::optional<ChosenPages> {
                 const auto folder = ChooseFolder(Host::Shared().Window());
                 if (!folder) return std::nullopt;
-                auto files = FilesIn(*folder);
-                std::vector<std::string> names;
-                names.reserve(files.size());
-                for (const auto &file : files) {
-                    names.push_back(Narrow(folder->filename().wstring() + L"/" + file.lexically_relative(*folder).generic_wstring()));
+                const auto whole = LongPath(*folder);
+                auto found = PagesIn(whole);
+                ChosenPages chosen;
+                chosen.others = found.others;
+                chosen.closed = found.closed;
+                chosen.paths.reserve(found.pages.size());
+                for (const auto &page : found.pages) {
+                    chosen.paths.push_back(Narrow(folder->filename().wstring() + L"/" + page.lexically_relative(whole).generic_wstring()));
                 }
                 const std::lock_guard lock(pages->gate);
-                pages->files = std::move(files);
-                return names;
+                pages->files = std::move(found.pages);
+                return chosen;
             });
             *choosing = false;
         });

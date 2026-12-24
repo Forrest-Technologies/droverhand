@@ -30,17 +30,19 @@ export function createWindowsFileOperations(native: WindowsFilesNative): HostFil
 }
 
 export type WindowsPagesNative = {
-    /** The path of every file in a folder that the person chooses, or null when they close the dialog. */
-    pickPages(): Promise<string[] | null>
+    /** The path of every page in a folder that the person chooses, or null when they close the dialog. */
+    pickPages(): Promise<{ paths: string[]; others: number; closed: number } | null>
     /** Takes a place in the last answer of pickPages, never a path. */
     readPage(place: number): Promise<string>
 }
 
 export function createWindowsFolderChoice(native: WindowsPagesNative) {
     return async (): Promise<ChosenFolder | null> => {
-        const paths = await native.pickPages()
-        return paths && pagesOfFolder(paths.map((path, place) => ({
+        const chosen = await native.pickPages()
+        if (!chosen) return null
+        const folder = await pagesOfFolder(chosen.paths.map((path, place) => ({
             path, read: async () => decodeBase64(await native.readPage(place)),
         })))
+        return { ...folder, others: folder.others + chosen.others, closed: chosen.closed }
     }
 }

@@ -10,7 +10,6 @@ const watched = new Set<readonly number[]>()
 
 /** React Native for Windows tells only the view with the focus about a key, and a text field keeps most of them. */
 function watch(keys: readonly number[], run: (key: FindPress) => void) {
-    const tell = () => native.watchKeys([...watched].flat())
     const presses = new NativeEventEmitter().addListener('droverShortcut', (key) => {
         if (keys.includes(key as number)) run(keyOf(key as number))
     })
@@ -19,6 +18,21 @@ function watch(keys: readonly number[], run: (key: FindPress) => void) {
     return () => {
         presses.remove()
         watched.delete(keys)
+        tell()
+    }
+}
+
+function tell() {
+    native.watchKeys([...watched].flat().filter(key => !keeping || key !== escapeKey))
+}
+
+let keeping = 0
+/** Leaves Escape to the view with the focus until the returned function is called. */
+export function keepEscape() {
+    keeping++
+    tell()
+    return () => {
+        keeping--
         tell()
     }
 }
@@ -36,8 +50,10 @@ export function watchEscape(close: () => void) {
 export function holdFocus() {
     const field = TextInput.State.currentlyFocusedInput()
     return () => {
-        field?.focus()
-        return !!field
+        // Leaving the screen can have taken the field with it.
+        if (!field || !TextInput.State.isTextInput(field)) return false
+        field.focus()
+        return true
     }
 }
 export function tooltip(_node: unknown, _words: string) {}

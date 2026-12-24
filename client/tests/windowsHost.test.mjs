@@ -34,19 +34,19 @@ test('a dropped file is read by its ticket and a closed save dialog reports a ca
 })
 
 test('only the Markdown files of a chosen Windows folder are read, by their place in the list', async () => {
-    const texts = { 1: 'Trail notes', 3: '\u00e9' }
+    const texts = { 0: 'Trail notes', 1: '\u00e9' }
     const read = []
     const choose = createWindowsFolderChoice({
-        pickPages: async () => ['Notes/photo.png', 'Notes/index.md', 'Notes/.git/a.md', 'Notes/trails/North.MD', 'Notes/broken.md'],
+        pickPages: async () => ({ paths: ['Notes/index.md', 'Notes/trails/North.MD', 'Notes/broken.md'], others: 2, closed: 1 }),
         async readPage(place) {
             read.push(place)
-            return Buffer.from(place === 4 ? [0xff] : texts[place]).toString('base64')
+            return Buffer.from(place === 2 ? [0xff] : texts[place]).toString('base64')
         },
     })
     assert.deepEqual(await choose(), {
-        files: [{ path: 'index.md', text: 'Trail notes' }, { path: 'trails/North.MD', text: '\u00e9' }], others: 3,
+        files: [{ path: 'index.md', text: 'Trail notes' }, { path: 'trails/North.MD', text: '\u00e9' }], others: 3, closed: 1,
     })
-    assert.deepEqual(read, [1, 3, 4])
+    assert.deepEqual(read, [0, 1, 2])
     assert.equal(await createWindowsFolderChoice({ pickPages: async () => null })(), null)
 })
 

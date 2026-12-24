@@ -101,9 +101,11 @@ export default function FindBar({ store, bot, asked, within, loading, earlier, c
                 returnKeyType="next" submitBehavior="submit"
                 onSubmitEditing={() => { if (Platform.OS !== 'web') find.next() }}
                 {...(Platform.OS === 'windows' ? {
-                    // Enter alone submits.
                     keyDownEvents: [{ code: 'Enter', shiftKey: true }, { code: 'Enter', ctrlKey: true }],
-                    onKeyDown: (event: { nativeEvent: FindPress }) => press(event.nativeEvent),
+                    // Enter alone also arrives here, but it submits.
+                    onKeyDown: ({ nativeEvent }: { nativeEvent: FindPress }) => {
+                        if (nativeEvent.shiftKey || nativeEvent.ctrlKey) press(nativeEvent)
+                    },
                 } : {})}
                 onKeyPress={event => {
                     if (Platform.OS === 'web' && press(event.nativeEvent as FindPress)) event.preventDefault()

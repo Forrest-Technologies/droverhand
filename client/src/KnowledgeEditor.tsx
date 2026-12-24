@@ -112,11 +112,12 @@ export default function KnowledgeEditor({ request, guard, page, path, pages, max
     )
     const count = draft.text.length
     const least = 2 * layout.gap + knowledgeLayout.textLines * s.mono.lineHeight
-    type Press = { nativeEvent: Parameters<typeof sendGesture>[0]; stopPropagation: () => void }
+    type Press = { nativeEvent: Parameters<typeof sendGesture>[0] & { repeat?: boolean }; stopPropagation: () => void }
     const pressed = (event: Press) => {
         const escape = event.nativeEvent.key === 'Escape'
         if (!escape && !sendGesture(event.nativeEvent)) return
         event.stopPropagation()
+        if (event.nativeEvent.repeat) return
         if (escape) leave()
         else save()
     }

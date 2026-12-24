@@ -38,7 +38,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard and the message field |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the find keys and Escape while find is open, and the keys of the sandbox keyboard and of text fields |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |

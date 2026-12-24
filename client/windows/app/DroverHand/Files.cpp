@@ -17,8 +17,9 @@ namespace drover {
 namespace {
 
 constexpr int64_t kChunk = 64 * 1024;
-constexpr size_t kMaxFolderFiles = 100'000;
+constexpr int kMaxFolderEntries = 1'000'000;
 constexpr int64_t kMaxPage = 16 * 1024 * 1024;
+constexpr uintmax_t kMaxPages = 256 * 1024 * 1024;
 constexpr char kUnreadable[] = "The file could not be read.";
 constexpr char kUnsaved[] = "The file could not be saved.";
 // Identifies DroverHand to Windows attachment scanning.
@@ -127,26 +128,56 @@ std::optional<std::filesystem::path> ChooseSave(HWND owner, const std::string &n
     return Show(dialog, owner, kUnsaved);
 }
 
-std::vector<std::filesystem::path> FilesIn(const std::filesystem::path &folder) {
-    std::vector<std::filesystem::path> files;
-    using Walk = std::filesystem::recursive_directory_iterator;
-    for (const auto &entry : Walk(folder, std::filesystem::directory_options::skip_permission_denied)) {
-        std::error_code ignored;
-        if (entry.symlink_status(ignored).type() != std::filesystem::file_type::regular) continue;
-        if (files.size() == kMaxFolderFiles) throw std::runtime_error("This folder holds too many files. Choose a smaller one.");
-        files.push_back(entry.path());
+std::filesystem::path LongPath(const std::filesystem::path &path) {
+    const auto &text = path.native();
+    if (text.starts_with(LR"(\\?\)")) return path;
+    if (text.starts_with(LR"(\\)")) return LR"(\\?\UNC\)" + text.substr(2);
+    return LR"(\\?\)" + text;
+}
+
+PageFolder PagesIn(const std::filesystem::path &folder) {
+    PageFolder found;
+    int entries = 0;
+    uintmax_t size = 0;
+    std::vector<std::filesystem::path> folders{folder};
+    for (bool first = true; !folders.empty(); first = false) {
+        const auto here = std::move(folders.back());
+        folders.pop_back();
+        std::error_code failed;
+        for (std::filesystem::directory_iterator at(here, failed), end; !failed && at != end; at.increment(failed)) {
+            if (++entries > kMaxFolderEntries) throw std::runtime_error("This folder holds too many files. Choose a smaller one.");
+            std::error_code unknown;
+            const auto type = at->symlink_status(unknown).type();
+            const auto &path = at->path();
+            const bool hidden = path.filename().native().starts_with(L'.');
+            if (type == std::filesystem::file_type::directory) {
+                if (!hidden) folders.push_back(path);
+            } else if (type != std::filesystem::file_type::regular) {
+                continue;
+            } else if (hidden || _wcsicmp(path.extension().c_str(), L".md") != 0) {
+                ++found.others;
+            } else {
+                const auto length = at->file_size(unknown);
+                if (!unknown) size += length;
+                if (size > kMaxPages) throw std::runtime_error("The pages in this folder are too large to import at once.");
+                found.pages.push_back(path);
+            }
+        }
+        if (failed && first) throw std::runtime_error("The folder could not be opened.");
+        if (failed) ++found.closed;
     }
-    return files;
+    return found;
 }
 
 Bytes ReadPage(const std::filesystem::path &path) {
+    const auto name = Narrow(path.filename().native());
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto size = file ? static_cast<int64_t>(file.tellg()) : -1;
-    if (size < 0) throw std::runtime_error(kUnreadable);
-    if (size > kMaxPage) throw std::runtime_error("A page in this folder is too large.");
+    if (size < 0) throw std::runtime_error(name + " could not be read.");
+    if (size > kMaxPage) throw std::runtime_error(name + " is too large for a page.");
     Bytes data(static_cast<size_t>(size));
     file.seekg(0);
-    if (!file.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(size))) throw std::runtime_error(kUnreadable);
+    if (!file.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(size))) throw std::runtime_error(name + " could not be read.");
     return data;
 }
 
