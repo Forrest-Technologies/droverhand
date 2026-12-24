@@ -29,7 +29,7 @@ import {
     refreshOnReturn,
     type ReadingPosition,
 } from './reading'
-import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
+import { actionName, alternative, lineGesture, sendGesture, readingStyle, type ChatPreferences } from './typing'
 import { cardLayout, layout, useTheme } from './theme'
 import { ordered, recover } from './outbox'
 import ShareFile from './ShareFile'
@@ -121,6 +121,12 @@ type UnconfirmedSend = {
     parts: Parts
     previous: Set<string>
     match?: boolean
+}
+
+/** Browsers add no line for Ctrl or Cmd + Enter. This way keeps the caret and undo, and reports the change. */
+function startLine() {
+    const page = globalThis as unknown as { document: { execCommand(name: string, dialog: boolean, value: string): boolean } }
+    page.document.execCommand('insertText', false, '\n')
 }
 
 function shown(m: Message) {
@@ -2184,6 +2190,11 @@ export default function Chat({
                                 if (press.key === 'Escape' && !press.isComposing && finding.open) {
                                     event.preventDefault()
                                     find.close()
+                                    return
+                                }
+                                if (lineGesture(press, prefs.shortcut)) {
+                                    event.preventDefault()
+                                    startLine()
                                     return
                                 }
                                 if (!sendGesture(press, prefs.shortcut)) return

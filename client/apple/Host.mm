@@ -15,6 +15,7 @@ extern "C" {
 UITextView *DroverComposerField(UIView *root, BOOL focused);
 void DroverSendComposerReturn(NSString *text);
 BOOL DroverSendModifier(UIKeyModifierFlags flags);
+BOOL DroverLineModifier(UIKeyModifierFlags flags);
 #ifdef __cplusplus
 }
 #endif
@@ -68,11 +69,12 @@ BOOL DroverSendModifier(UIKeyModifierFlags flags);
 #endif
   if (DroverComposerField(self, YES)) {
     for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
-      if (!DroverSendModifier(modifier.unsignedIntegerValue)) continue;
+      BOOL line = DroverLineModifier(modifier.unsignedIntegerValue);
+      if (!line && !DroverSendModifier(modifier.unsignedIntegerValue)) continue;
       UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
                                               modifierFlags:modifier.unsignedIntegerValue
-                                                     action:@selector(sendDraft:)];
-      key.discoverabilityTitle = @"Send message";
+                                                     action:line ? @selector(startLine:) : @selector(sendDraft:)];
+      key.discoverabilityTitle = line ? @"New line" : @"Send message";
       key.wantsPriorityOverSystemBehavior = YES;
       [keys addObject:key];
     }
@@ -96,6 +98,10 @@ BOOL DroverSendModifier(UIKeyModifierFlags flags);
   if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||
       !DroverSendModifier(key.modifierFlags)) return;
   DroverSendComposerReturn(field.text);
+}
+- (void)startLine:(UIKeyCommand *)key {
+  UITextView *field = DroverComposerField(self, YES);
+  if (field.editable && DroverLineModifier(key.modifierFlags)) [field insertText:@"\n"];
 }
 @end
 

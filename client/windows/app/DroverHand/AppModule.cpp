@@ -289,6 +289,11 @@ struct AppModule {
         context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
     }
 
+    REACT_METHOD(ClaimKeys, L"claimKeys")
+    void ClaimKeys(std::vector<int> keys) noexcept {
+        context_.UIDispatcher().Post([claimed = std::set<int>(keys.begin(), keys.end())] { Host::Shared().ClaimKeys(claimed); });
+    }
+
     /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
     // React Native shows its views in the same queue, so every view sent before is in place by then.
     REACT_METHOD(ViewsMounted, L"viewsMounted")
