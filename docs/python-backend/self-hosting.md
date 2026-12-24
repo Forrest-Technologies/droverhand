@@ -54,6 +54,10 @@ Each process has its own pool. Sandbox command locks use a separate pool of up t
 
 A request to the API that waits 10 seconds for a connection from its pool is answered 503.
 
+## Open connections
+
+The API takes 4,096 connections and requests in progress at once, and answers 503 past that. At most half of them are live streams (an open tab holds up to two), so the rest stay free for requests and health checks. A quiet stream costs about 40 KB of memory. At start the API raises its open-file limit to fit; where the hard limit (`ulimit -Hn`) is below 4,352, it takes fewer connections instead. A reverse proxy in front of it needs room for the same streams.
+
 ## Git for bots
 
 The worker gives the GitHub App's credentials to sandbox git commands, and the API uses them to sign in. Both need the app's settings. Compose passes the same `.env` variables to both (`DROVER_GITHUB_CLIENT_ID`, `DROVER_GITHUB_APP_SLUG`, `DROVER_GITHUB_PRIVATE_KEY`). They are optional. Leave them empty and Git for bots stays off. To use a key file instead, mount it into both services and set `DROVER__GIT__GITHUB__PRIVATEKEYFILE`.

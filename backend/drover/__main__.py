@@ -7,7 +7,6 @@ import sys
 from collections.abc import Callable
 
 import asyncpg
-import uvicorn
 
 from drover.accounts.service import Accounts
 from drover.app import create_app
@@ -50,8 +49,10 @@ from drover.startup import (
     ListeningServer,
     SettingError,
     SetupCode,
+    connection_limit,
     load_policy,
     migration_failure,
+    server_config,
     setup_addresses,
     setup_announcement,
     unused_migration_settings,
@@ -170,6 +171,7 @@ async def run() -> int:
             )
         async with sandbox_host(pool, policy, listen=True) as provider:
             vault = Vault.load(protection)
+            connections = connection_limit()
             app = create_app(
                 pool,
                 ticket_keys(protection),
@@ -181,18 +183,9 @@ async def run() -> int:
                 push=Channel.load(vault),
                 proxies=proxies,
                 limits=RateLimits.load(os.environ),
+                max_streams=connections // 2,
             )
-            settings = uvicorn.Config(
-                app,
-                host=os.getenv("DROVER_BIND", "127.0.0.1"),
-                port=int(os.getenv("DROVER_PORT", "8080")),
-                # Forwarded headers are read by drover.proxies alone, from named proxies only.
-                proxy_headers=False,
-                access_log=False,
-                server_header=False,
-                limit_concurrency=256,
-                timeout_graceful_shutdown=30,
-            )
+            settings = server_config(app, os.environ, connections)
             settings.load()
             # Ahead of everything, the trusted proxies included: a connection that arrived on a
             # sandbox network address is dropped by its socket's own address, before it is read.
@@ -206,7 +199,7 @@ async def run() -> int:
                     addresses = setup_addresses(os.getenv("DROVER_PUBLIC_URL"), listening)
                     sys.stderr.write(setup_announcement(setup, addresses))
 
-            server = ListeningServer(settings, announce)
+            server = ListeningServer(settings, announce, stopping=app.state.stopping)
             await server.serve()
             return 0 if server.started else 1
     finally:

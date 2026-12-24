@@ -270,8 +270,8 @@ class RunFeeds:
     ) -> AsyncIterator[Watcher]:
         """Watch a tree the caller has already checked the person may see.
 
-        Joined before the watcher's first read of the table, so nothing committed between
-        that read and the live feed can be missed.
+        The watcher says where its reads of the table reached (``live``) and the tree reads on
+        from there, so nothing committed before it joined or meanwhile is missed.
         """
         key = (space_id, root_run_id)
         async with self._lock:

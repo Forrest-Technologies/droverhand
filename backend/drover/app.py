@@ -39,7 +39,7 @@ from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.git import git_routes
 from drover.git.command import GitCommands
-from drover.http import Boundary, Problem, problem_reply
+from drover.http import Boundary, Problem, Stopping, problem_reply
 from drover.knowledge.routes import knowledge_routes
 from drover.mcp import mcp_routes
 from drover.meaning.routes import meaning_routes
@@ -57,7 +57,7 @@ from drover.proxies import TrustedProxies
 from drover.push.channel import Channel
 from drover.push.routes import push_routes
 from drover.rules.routes import rule_routes
-from drover.runs.routes import run_routes
+from drover.runs.routes import MAX_STREAMS, run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
 from drover.sandboxes import SandboxBroker, SandboxProvider, sandbox_routes
@@ -125,8 +125,11 @@ def create_app(
     proxies: TrustedProxies | None = None,
     limits: RateLimits | None = None,
     client_files: ClientFiles | None = None,
+    max_streams: int = MAX_STREAMS,
+    stopping: Stopping | None = None,
 ) -> FastAPI:
     limits = limits or RateLimits()
+    stopping = stopping or Stopping()
     client = client_files or ClientFiles.from_environment()
     scheduler = SchedulerStatus()
     previews = ScreenPreviews()
@@ -190,6 +193,7 @@ def create_app(
         proxies=proxies,
         limits=limits,
     )
+    app.state.stopping = stopping
     available = asyncio.Event()
     if schema_ready:
         available.set()
@@ -312,7 +316,7 @@ def create_app(
     app.include_router(version_routes(auth, pool))
     app.include_router(export_routes(auth, pool))
     app.include_router(schedule_routes(auth, pool, policy, vault=vault))
-    app.include_router(run_routes(auth, pool))
+    app.include_router(run_routes(auth, pool, stopping=stopping, max_streams=max_streams))
     app.include_router(command_routes(auth, pool))
     app.include_router(model_routes(auth, pool, vault, policy))
     app.include_router(catalog_routes(auth, pool, policy))
