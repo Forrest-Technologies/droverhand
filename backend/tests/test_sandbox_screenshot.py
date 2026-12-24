@@ -43,3 +43,10 @@ async def test_two_screen_captures_at_once_each_get_their_own_picture(tmp_path: 
     files = [Path(line) for line in (tmp_path / "captures").read_text().splitlines()]
     assert len(set(files)) == 2
     assert not [file for file in files if file.exists()]
+
+
+def test_a_screen_capture_first_clears_folders_a_killed_capture_left() -> None:
+    script = desktop.screenshot().arguments[2]
+
+    clear = script.index("-name 'drover-screen.*' -mmin +1")
+    assert clear < script.index("mktemp -d /tmp/drover-screen.")

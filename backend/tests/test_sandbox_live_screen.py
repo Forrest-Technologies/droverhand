@@ -238,11 +238,13 @@ async def test_the_last_viewer_failing_stops_the_hub_without_cancelling_its_own_
         raise failure
 
     async def close(problem: str) -> None:
+        # Longer than several frames, as a notice to a stalled socket is.
+        await asyncio.sleep(0.2)
         closed.append(problem)
 
     hub = ScreenHub(capture, keep, updates_per_second=50, watch_seconds=3600, viewers_limit=1)
     await hub.attach(Viewer(uuid4(), send, close))
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.5)
 
     assert closed == ["The screen stream ended."]
     assert hub.stopped and not hub.viewers

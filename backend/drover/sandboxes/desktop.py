@@ -562,8 +562,10 @@ def _pointer_and_keys(action: Mapping[str, object]) -> tuple[str, ...]:
 
 def screenshot() -> Command:
     """The whole screen, with the pointer, as PNG on standard output, in one call."""
-    # A folder for each capture, so that two at once never share a file.
+    # A folder for each capture, so that two at once never share a file. A capture that was killed
+    # could not remove its folder, so each one first clears those left for over a minute.
     return _shell(
+        "find /tmp -maxdepth 1 -name 'drover-screen.*' -mmin +1 -exec rm -rf {} + 2>/dev/null; "
         "shot=$(mktemp -d /tmp/drover-screen.XXXXXX) || exit 1; "
         'scrot --pointer "$shot/screen.png" && cat "$shot/screen.png"; rm -rf "$shot"',
         (),

@@ -249,8 +249,10 @@ def sandbox_terminal_routes(
         except SandboxRefusal as error:
             await end(_REFUSAL_CODES.get(error.status, 1008))
         except Exception:  # noqa: BLE001 - whatever failed, the socket still closes with a code.
-            _LOG.exception("A sandbox terminal socket failed.")
-            await end(1011)
+            # Output sent after another part closed the socket fails too; that is not a fault.
+            if websocket.application_state is not WebSocketState.DISCONNECTED:
+                _LOG.exception("A sandbox terminal socket failed.")
+                await end(1011)
         finally:
             for task in (outgoing_task, incoming_task, guard_task):
                 if not task.done():

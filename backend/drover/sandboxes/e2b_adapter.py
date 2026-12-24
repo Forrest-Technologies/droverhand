@@ -105,6 +105,7 @@ _MAX_FRAME: Final = 16 * 1024 * 1024
 _MAX_CONTROL_ANSWER: Final = 1024 * 1024
 _MAX_ERROR: Final = 16 * 1024
 _ANSWER_SECONDS: Final = 60.0
+_ERROR_BODY_SECONDS: Final = 5.0
 _UPLOAD_IDLE: Final = 30.0
 _UPLOAD_CEILING: Final = 30 * 60.0
 # The desktop's guest scripts (desktop.py) keep their markers here. /run is not the sandbox
@@ -454,7 +455,7 @@ async def _answer_parts(
     """A failed answer's status, error code, Should-Retry and Retry-After, read once."""
     code: str | None = None
     try:
-        root = json.loads(await _read_up_to(response, _MAX_ERROR))
+        root = json.loads(await _error_body(response))
         if isinstance(root, dict):
             found = root.get("error_code")
             found = found if isinstance(found, str) else root.get("code")
@@ -463,6 +464,20 @@ async def _answer_parts(
         _log.debug("The sandbox provider sent an error answer that is not JSON")
     retry = response.headers.get("Should-Retry", "").strip().lower()
     return response.status, code, {"true": True, "false": False}.get(retry), _retry_after(response)
+
+
+async def _error_body(response: aiohttp.ClientResponse) -> bytes:
+    """What a failed answer said, without waiting long for a body the provider never ends."""
+    body = bytearray()
+    try:
+        async with asyncio.timeout(_ERROR_BODY_SECONDS):
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                body.extend(chunk)
+                if len(body) > _MAX_ERROR:
+                    break
+    except TimeoutError:
+        _log.debug("The sandbox provider did not end its error answer")
+    return bytes(body)
 
 
 def _retry_after(response: aiohttp.ClientResponse) -> float | None:

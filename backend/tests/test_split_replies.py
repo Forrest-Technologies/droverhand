@@ -123,3 +123,31 @@ async def test_a_sandbox_error_in_pieces_keeps_its_code(serve: Serve) -> None:
         _, code, _, _ = await e2b_adapter._answer_parts(response)
 
     assert code == "paused"
+
+
+async def test_a_sandbox_error_whose_body_never_ends_keeps_its_code_without_a_long_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def answer(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse(status=409)
+        await response.prepare(request)
+        await response.write(json.dumps({"error_code": "paused"}).encode())
+        await asyncio.sleep(30)
+        return response
+
+    application = web.Application()
+    application.router.add_get("/", answer)
+    server = TestServer(application)
+    await server.start_server()
+    monkeypatch.setattr(e2b_adapter, "_ERROR_BODY_SECONDS", 0.3)
+    try:
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(str(server.make_url("/"))) as response,
+            asyncio.timeout(5),
+        ):
+            status, code, _, _ = await e2b_adapter._answer_parts(response)
+    finally:
+        await server.close()
+
+    assert (status, code) == (409, "paused")
