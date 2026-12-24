@@ -49,6 +49,9 @@ BUSY_RETRY_SECONDS = 1.0
 UNDECIDED_CHECKS = 3
 """Access checks in a row that may find no connection free before the stream they are for ends."""
 
+BUSY_READS = 30
+"""Reads of the table in a row that may find no connection free before their stream ends."""
+
 _LOG = logging.getLogger(__name__)
 
 type Clock = Callable[[], float]
@@ -328,7 +331,9 @@ class Guard:
 
     A check that finds no database connection free decides nothing. Nothing is written until
     one is made, so what is sent never outlives a revocation by more than ``interval``, busy
-    database or not. The connection itself can stay open and silent longer: after
+    database or not. The interval is counted from ``checked``, the moment before the access
+    that opened the stream was read, so the reads made while opening count against it too.
+    The connection itself can stay open and silent longer: after
     ``UNDECIDED_CHECKS`` such checks in a row, ``interval`` apart, the stream ends. With the
     API's 10 seconds of waiting and the default interval that is a minute from the first.
     """
@@ -340,12 +345,13 @@ class Guard:
         interval: float = CHECK_SECONDS,
         clock: Clock = time.monotonic,
         stopping: Stopping | None = None,
+        checked: float | None = None,
     ) -> None:
         self._check = check
         self._interval = interval
         self._clock = clock
         self._stopping = stopping or Stopping()
-        self._checked = clock()
+        self._checked = clock() if checked is None else checked
         self.heard = False
 
     def hear(self, wake: Callable[[], None]) -> None:

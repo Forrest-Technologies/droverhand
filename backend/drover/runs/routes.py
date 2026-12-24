@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from uuid import UUID
@@ -228,6 +229,7 @@ def run_routes(
     async def run_stream(
         request: Request, space_id: UUID, run_id: UUID, after: str | None
     ) -> AsyncGenerator[bytes] | Response:
+        opened = time.monotonic()
         user_id, _ = await access(request, space_id)
         cursor = _after(request, after)
         if cursor is None:
@@ -243,10 +245,12 @@ def run_routes(
             lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
             stopping=stopping,
+            checked=opened,
         )
 
         async def stream() -> AsyncGenerator[bytes]:
             nonlocal first
+            busy = 0
             async with (
                 feeds.join(space_id, user_id, run_id) as watcher,
                 notifications.sessions_ended(user_id, lambda: guard.hear(watcher.wake)),
@@ -268,9 +272,14 @@ def run_routes(
                                     space_id, user_id, run_id, watcher.seen
                                 )
                             except PoolBusyError:
-                                # Nothing is passed over: the same page is asked for again.
+                                # Nothing is passed over: the same page is asked for again,
+                                # but not without end, since the stream holds a place.
+                                busy += 1
+                                if busy >= feed.BUSY_READS:
+                                    return
                                 await stopping.pause(feed.BUSY_RETRY_SECONDS)
                                 continue
+                            busy = 0
                             # Let go of: a stream lasts long after its first page is sent.
                             first = None
                             short = len(events) < EVENT_PAGE_SIZE
@@ -311,12 +320,14 @@ def run_routes(
         return await places.answer(lambda: signal_stream(request, space_id))
 
     async def signal_stream(request: Request, space_id: UUID) -> AsyncGenerator[bytes]:
+        opened = time.monotonic()
         identity, _ = await auth.require_member(request, space_id)
 
         guard = Guard(
             lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
             stopping=stopping,
+            checked=opened,
         )
 
         async def stream() -> AsyncGenerator[bytes]:

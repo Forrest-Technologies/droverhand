@@ -990,4 +990,39 @@ async def test_a_stop_ends_the_wait_between_checks() -> None:
         assert not await checking
 
 
+async def test_the_reads_made_while_a_stream_opens_count_against_its_first_check() -> None:
+    now = 100.0
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        return False
+
+    # Access was read at 100; the stream's first write comes 20 seconds later.
+    guard = feed.Guard(check, interval=15, clock=lambda: now, checked=now)
+    now = 120.0
+
+    assert not await guard.may_write()
+    assert checks == 1
+
+
+async def test_a_reader_that_missed_a_signal_reads_what_is_queued_and_then_ends(
+    app_pool: DatabasePool,
+) -> None:
+    space, user = uuid4(), uuid4()
+    notifications = Notifications(app_pool)
+    queue: asyncio.Queue[UserSignal] = asyncio.Queue(maxsize=2)
+    notifications._users[(space, user)] = {queue}
+    payload = user_signal_payload(space, user, UserSignal(kind="thread.changed"))
+
+    for _ in range(4):
+        notifications._on_user(None, 0, USER_CHANNEL, payload)  # type: ignore[arg-type]
+
+    assert [queue.get_nowait().kind for _ in range(2)] == ["thread.changed"] * 2
+    with pytest.raises(asyncio.QueueShutDown):
+        queue.get_nowait()
+    assert queue not in notifications._users[(space, user)]
+
+
 # endregion
