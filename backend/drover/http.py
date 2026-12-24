@@ -3,6 +3,8 @@
 import asyncio
 import logging
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from http import HTTPStatus
@@ -68,6 +70,40 @@ _LOG = logging.getLogger(__name__)
 class Problem(Exception):
     status: int
     title: str = ""
+
+
+class Stopping:
+    """Whether this server has been told to stop.
+
+    The server waits for every open request to end, so whatever waits inside one for something
+    to happen reads ``asked`` before it waits, asks to be woken, and ends.
+    """
+
+    def __init__(self) -> None:
+        self.asked = False
+        self._wakes: set[Callable[[], None]] = set()
+
+    def ask(self) -> None:
+        self.asked = True
+        for wake in tuple(self._wakes):
+            wake()
+
+    @contextmanager
+    def waking(self, wake: Callable[[], None]) -> Iterator[None]:
+        """Call ``wake`` if the server is told to stop before the block is left."""
+        self._wakes.add(wake)
+        try:
+            yield
+        finally:
+            self._wakes.discard(wake)
+
+    async def pause(self, seconds: float) -> None:
+        """Wait ``seconds``, or not at all once the server is told to stop."""
+        woken = asyncio.Event()
+        with self.waking(woken.set):
+            if not self.asked:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(woken.wait(), seconds)
 
 
 def import_too_long(characters: int) -> Problem:

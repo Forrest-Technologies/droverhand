@@ -46,11 +46,25 @@ Each process has its own pool. Sandbox command locks use a separate pool of up t
 
 | Process | Pool | Command locks | Total |
 | --- | --- | --- | --- |
-| API | 10 | 24 | 34 |
+| API | 20 | 24 | 44 |
 | Worker | 2 × `Runs__Workers` + 8 (24 at the default of 8) | 24 | 48 |
 | PostgreSQL reserve (`superuser_reserved_connections`) | | | 3 |
 
-`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 85. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 95. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+
+A request to the API that waits 10 seconds for a connection from its pool is answered 503, and a WebSocket opened then is refused. A live stream that is already open stays open. It writes nothing while it cannot check access, and ends after three tries in a row, for its client to open again.
+
+PostgreSQL keeps each session's prepared statements and their plans in that session's memory. Each API and worker pool connection keeps up to 512 of them. A cached run query takes about 136 KB, so a connection that has run many heavy queries can hold tens of megabytes.
+
+## Open connections
+
+With 4,096 connections open, or requests in progress, the API answers each further request 503, health checks included. This does not cap connections: idle keep-alive connections are accepted past it, and a WebSocket upgrade is never refused by it, though an open WebSocket counts towards it.
+
+Live streams are limited to half of that (an open tab holds up to two), and one more is answered 503. WebSockets (screens, terminals, calls) and paired connectors' long polls are outside that half, so they share the rest with requests and health checks. A quiet stream costs about 40 KB of memory. A reverse proxy in front of the API needs room for the same streams.
+
+At start the API raises its open-file limit to 5,120, or as near as the hard limit (`ulimit -Hn`) allows, which leaves room for database sessions, sandboxes and files beside the connections. Where the hard limit is below 4,352, it takes fewer connections instead.
+
+A stop ends live streams at once. A client that has stopped reading its stream still holds the stop for up to the graceful timeout of 30 seconds.
 
 ## Git for bots
 

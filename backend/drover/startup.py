@@ -2,17 +2,23 @@
 
 import secrets
 import socket
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import uvicorn
 
+from drover.http import Stopping
 from drover.keys import private_bytes
 from drover.policy import Policy, held_migration_settings
 from drover.schema import StartupMigration
 from drover.vault_protection import KeyProtection
+
+if sys.platform != "win32":
+    import resource
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _SETTING = "DROVER_SETUP_CODE"
@@ -63,6 +69,65 @@ def load_policy(env: Mapping[str, str]) -> tuple[Policy, KeyProtection]:
     """
     protection = KeyProtection.load(env)
     return Policy.load(env, protected_keys=protection.protected), protection
+
+
+MAX_CONNECTIONS = 4096
+"""With this many connections open, or requests in progress, uvicorn answers each further request
+503, health checks included, so it is set far above what open tabs reach. It is not a cap on
+connections: idle keep-alive connections are accepted past it, and a WebSocket upgrade is never
+refused by it, though an open socket counts towards it. Live streams get at most half; WebSockets
+and connector long polls are outside that half."""
+_OTHER_FILES = 1024
+"""Open files asked for beside the connections, for everything else: database sessions, attached
+files, sandboxes (each may hold 64 proxied connections of two files) and the pipes of child
+processes."""
+_FEWEST_OTHER_FILES = 256
+"""Where the hard limit leaves less, the files still kept from connections."""
+
+
+def connection_limit() -> int:
+    """MAX_CONNECTIONS, or fewer where this process may not open that many files.
+
+    The soft limit is often 1024, or 256 on a Mac, and a process may raise it to its hard limit
+    by itself. Past whatever it ends at, a connection cannot be accepted at all, so the server
+    stays below that and answers 503 instead.
+    """
+    if sys.platform == "win32":
+        return MAX_CONNECTIONS
+    wanted = MAX_CONNECTIONS + _OTHER_FILES
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft >= wanted:
+        return MAX_CONNECTIONS
+    raised = wanted if hard == resource.RLIM_INFINITY else min(wanted, hard)
+    if raised > soft:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (raised, hard))
+            soft = raised
+        except (OSError, ValueError):
+            pass  # The limit stays as it was, and the server takes what fits under it.
+    return min(MAX_CONNECTIONS, max(soft - _FEWEST_OTHER_FILES, soft // 2))
+
+
+def server_config(
+    app: Callable[..., Any], env: Mapping[str, str], connections: int
+) -> uvicorn.Config:
+    return uvicorn.Config(
+        app,
+        host=env.get("DROVER_BIND", "127.0.0.1"),
+        port=int(env.get("DROVER_PORT", "8080")),
+        # Forwarded headers are read by drover.proxies alone, from named proxies only.
+        proxy_headers=False,
+        access_log=False,
+        server_header=False,
+        # h11 refuses a header block past 16 KiB while it is still arriving. uvicorn's "auto" takes
+        # httptools wherever it is installed, which has no such limit.
+        http="h11",
+        limit_concurrency=connections,
+        timeout_graceful_shutdown=30,
+        # A screen frame is a PNG, compressed already, and several are sent each second to every
+        # viewer: deflating them again would hold the event loop for nothing.
+        ws_per_message_deflate=False,
+    )
 
 
 def setup_addresses(public_url: str | None, listening: Iterable[tuple[str, int]]) -> list[str]:
@@ -129,10 +194,15 @@ class ListeningServer(uvicorn.Server):
     """A server that says where it listens once it does, so the addresses are the real ones."""
 
     def __init__(
-        self, config: uvicorn.Config, listening: Callable[[list[tuple[str, int]]], None]
+        self,
+        config: uvicorn.Config,
+        listening: Callable[[list[tuple[str, int]]], None],
+        *,
+        stopping: Stopping | None = None,
     ) -> None:
         super().__init__(config)
         self._listening = listening
+        self._stopping = stopping
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets=sockets)
@@ -145,3 +215,9 @@ class ListeningServer(uvicorn.Server):
                     if isinstance(name, tuple)
                 ]
             )
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        # Before the wait for open connections, which cannot end while a stream goes on.
+        if self._stopping is not None:
+            self._stopping.ask()
+        await super().shutdown(sockets=sockets)

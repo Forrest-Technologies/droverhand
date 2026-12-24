@@ -14,6 +14,7 @@ import asyncpg
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
 from drover.data import TenantWork
+from drover.data.pool import PoolBusyError
 from drover.http import Problem
 from drover.policy import Policy
 from drover.threads import project_search
@@ -142,6 +143,8 @@ async def search(
                 result = await _find(work, body, words, query, limits, indexed=space["indexed"])
                 await work.commit()
                 return result
+    except PoolBusyError:
+        raise  # A TimeoutError too, but no search ran: the server is busy, not the words.
     except (asyncpg.QueryCanceledError, TimeoutError):
         raise Problem(
             503, "The search took too long. Try again with more words, or narrow it down."

@@ -110,7 +110,7 @@ def test_run_options_mirror_the_reference_defaults_and_settings() -> None:
 
 def test_pool_sizes_cover_the_configured_workers() -> None:
     assert worker_pool_size(8) == 24
-    assert pool_size({}, API_POOL_SIZE) == 10
+    assert pool_size({}, API_POOL_SIZE) == 20
     assert pool_size({}, worker_pool_size(RunOptions().workers)) == 24
     assert pool_size({"Database__MaxPoolSize": "40"}, 10) == 40
     for bad in ("1", "0", "many", "5000"):

@@ -254,12 +254,14 @@ class Notifications:
                 return
         except (KeyError, TypeError, ValueError):
             return
-        for queue in tuple(self._users.get((space_id, user_id), ())):
+        readers = self._users.get((space_id, user_id), set())
+        for queue in tuple(readers):
             if queue.full():
-                try:
-                    queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
+                # A reader this far behind has missed a signal. Its stream ends once it has read
+                # what is queued, and the client that opens it again fetches afresh.
+                readers.discard(queue)
+                queue.shutdown()
+                continue
             queue.put_nowait(signal)
 
 

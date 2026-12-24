@@ -14,7 +14,8 @@ def main() -> None:
         # Names the settings only; the message never holds a value.
         sys.stderr.write(f"The Claude runner did not start. {error}\n")
         sys.exit(1)
-    uvicorn.run(app, host="0.0.0.0", port=8080)  # noqa: S104
+    # h11 bounds a request's header block; see drover.startup.server_config.
+    uvicorn.run(app, host="0.0.0.0", port=8080, http="h11")  # noqa: S104
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import uvicorn
+import uvloop
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from drover.sandboxes.host import guarded_range
@@ -170,7 +171,7 @@ _UPGRADE = (
 )
 
 
-async def test_a_request_and_a_socket_upgrade_on_a_sandbox_address_get_no_answer_at_all() -> None:
+async def _refused_and_answered() -> None:
     # A forwarded address is never read: only the address the connection really arrived on.
     forged = _GET.replace(b"\r\n\r\n", b"\r\nX-Forwarded-For: 8.8.8.8\r\n\r\n")
     async with _serving("127.0.0.0/8") as port:
@@ -179,3 +180,11 @@ async def test_a_request_and_a_socket_upgrade_on_a_sandbox_address_get_no_answer
         assert await _exchange(port, _UPGRADE) == b""
     async with _serving("10.213.0.0/16") as port:
         assert (await _exchange(port, _GET)).startswith(b"HTTP/1.1 204")
+
+
+# The server runs on uvloop where it is installed, else on the standard loop.
+@pytest.mark.parametrize("loop", [asyncio.new_event_loop, uvloop.new_event_loop])
+def test_a_request_and_a_socket_upgrade_on_a_sandbox_address_get_no_answer_at_all(
+    loop: Callable[[], asyncio.AbstractEventLoop],
+) -> None:
+    asyncio.run(_refused_and_answered(), loop_factory=loop)

@@ -131,6 +131,9 @@ NATIVE: dict[tuple[str, str], dict[str, str]] = {
     ("regex", "2026.12.10"): {},
     # Development only. One executable built from Rust crates; its license file lists them.
     ("ruff", "0.17.8"): {},
+    # libuv 1.53.0 is linked into loop.so. The wheel ships no libuv license text; libuv is MIT
+    # with BSD-2-Clause and ISC parts.
+    ("uvloop", "0.24.0"): {"libuv, linked in": "MIT AND BSD-2-Clause AND ISC"},
     ("websockets", "17.4"): {},
     ("yarl", "1.25.1"): {},
 }
@@ -149,7 +152,7 @@ def license_expression(name: str, version: str) -> str:
         raise ValueError(f"Installed version mismatch for {name}")
     value = info.get("License-Expression") or info.get("License")
     if value:
-        return "Apache-2.0" if value == "Apache 2.0" else value
+        return {"Apache 2.0": "Apache-2.0", "MIT License": "MIT"}.get(value, value)
     matches = [CLASSIFIERS[item] for item in info.get_all("Classifier", []) if item in CLASSIFIERS]
     if len(matches) != 1:
         raise ValueError(f"Missing or ambiguous license for {name}")
