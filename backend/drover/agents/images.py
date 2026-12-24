@@ -9,7 +9,7 @@ from uuid import UUID
 
 from drover.agents.history import CanonicalMessage, ImagePart
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.files.model_images import fit_image
+from drover.files.prepared import PreparedFiles
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.policy import Policy
@@ -142,12 +142,13 @@ async def hydrate_user_images(
     thread_id: UUID,
     model_reads_images: bool,
     budget: ImageBudget | None = None,
+    prepared: PreparedFiles | None = None,
 ) -> list[CanonicalMessage]:
     """Attach bytes only after tenant-scoped metadata reads have closed."""
     if not model_reads_images:
         return list(messages)
     files = Files(pool, _effective_settings(settings, policy), space_id, user_id)
-    return await _hydrate(messages, files, thread_id, files.settings, budget)
+    return await _hydrate(messages, files, thread_id, files.settings, budget, prepared)
 
 
 async def _hydrate(
@@ -156,6 +157,7 @@ async def _hydrate(
     thread_id: UUID,
     settings: FileSettings,
     budget: ImageBudget | None = None,
+    prepared: PreparedFiles | None = None,
 ) -> list[CanonicalMessage]:
     hydrated = list(messages)
     refs: list[tuple[int, int, UUID, ImagePart]] = []
@@ -174,6 +176,7 @@ async def _hydrate(
         )
 
     budget = budget or ImageBudget()
+    prepared = prepared or PreparedFiles()
     replacements: dict[tuple[int, int], ImagePart] = {}
     for message_index, part_index, message_id, part in reversed(refs):
         if budget.remaining == 0:
@@ -186,7 +189,7 @@ async def _hydrate(
         content = await files.read_bounded(stored, settings.max_file_bytes)
         if content is None:
             continue
-        fitted = await fit_image(content)
+        fitted = await prepared.picture(stored.space_id, content)
         if fitted is None:
             continue
         data, media_type, width, height = fitted

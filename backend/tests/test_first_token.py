@@ -38,11 +38,12 @@ class Provider:
     # What each request came with, and the connection it came on.
     requests: list[tuple[int, dict[str, str]]] = field(default_factory=list)
     connections: set[int] = field(default_factory=set)
+    bodies: list[str] = field(default_factory=list)
     asked: Callable[[], None] = lambda: None
     between: Callable[[], Awaitable[None]] | None = None
 
     async def answer(self, request: web.Request) -> web.StreamResponse:
-        await request.read()
+        self.bodies.append(await request.text())
         self.asked()
         port = cast("Any", request.transport).get_extra_info("peername")[1]
         self.connections.add(port)

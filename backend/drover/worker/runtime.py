@@ -29,6 +29,7 @@ from drover.agents.history import _parts_json
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
+from drover.files.prepared import PreparedFiles
 from drover.files.settings import FileSettings
 from drover.knowledge.recall import LISTED as KNOWLEDGE
 from drover.knowledge.recall import knowledge_reference
@@ -283,6 +284,8 @@ class Runtime:
         self.options = RunOptions()
         # The model calls of every run borrow these. Without them each run opens its own.
         self.connections: OutboundConnections | None = None
+        # The attachments of a conversation are read once for its runs, not once for each.
+        self.prepared = PreparedFiles()
         self.suggestions = RuleSuggestions(pool, policy, vault)
         self.summaries = ConversationSummarizer(pool, vault, policy)
 
@@ -510,6 +513,7 @@ class Runtime:
             user=claim.user,
             thread=claim.thread,
             image_budget=budget,
+            prepared=self.prepared,
         )
         messages.extend(_noted(text) for text in planned.messages)
         hydrated = await hydrate_user_images(
@@ -522,6 +526,7 @@ class Runtime:
             thread_id=claim.thread,
             model_reads_images=model_reads_images,
             budget=budget,
+            prepared=self.prepared,
         )
         if facts:
             # Beside the message they were looked up for. They differ on every turn, so ahead of the
@@ -560,6 +565,7 @@ class Runtime:
                 user=claim.user,
                 thread=claim.thread,
                 image_budget=budget,
+                prepared=self.prepared,
             )
             opened = await hydrate_user_images(
                 self.pool,
@@ -571,6 +577,7 @@ class Runtime:
                 thread_id=claim.thread,
                 model_reads_images=model_reads_images,
                 budget=budget,
+                prepared=self.prepared,
             )
             file_checks.add(
                 documents,
