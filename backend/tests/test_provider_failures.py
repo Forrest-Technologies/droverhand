@@ -1200,6 +1200,82 @@ async def test_explicit_effort_survives_only_a_summary_refusal(param: str) -> No
         assert "reasoning" not in retry
 
 
+@pytest.mark.parametrize("shape", ["flat", "nested", "failed"])
+async def test_opening_reasoning_refusal_retries_once_before_output(shape: str) -> None:
+    error = {"code": "unsupported_value", "param": "reasoning.effort", "message": _PRIVATE}
+    event: dict[str, Any] = {"type": "error", **error}
+    if shape == "nested":
+        event = {"type": "error", "error": error}
+    elif shape == "failed":
+        event = {"type": "response.failed", "response": {"error": error}}
+    script = _Script(
+        [
+            _Answer(events=[{"type": "response.created"}, {"type": "response.in_progress"}, event]),
+            _Answer(
+                events=[
+                    {"type": "response.output_text.delta", "delta": "ok"},
+                    {"type": "response.completed", "response": {}},
+                ]
+            ),
+        ]
+    )
+    async with (
+        _server(script) as origin,
+        OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True),
+            "gpt-6.2-sol",
+            _KEY,
+            api_efforts=("medium", "low"),
+        ) as client,
+    ):
+        assert await _ask(client, stream=True) == "ok"
+        assert await _ask(client, stream=True) == "ok"
+    first, retry, later = script.bodies
+    assert first["reasoning"]["effort"] == "medium"
+    assert retry == later == {**first, "reasoning": {"effort": "low"}}
+
+
+async def test_nested_context_failure_preserves_the_recovery_signal() -> None:
+    event = {"type": "error", "error": {"type": "context_length_exceeded", "message": _PRIVATE}}
+    failure = await _failure("responses", [_Answer(events=[event])], stream=True)
+    assert failure.kind == "too_long"
+    _clean(failure, _PRIVATE)
+
+
+@pytest.mark.parametrize("prefix", [[], [{"type": "response.output_item.added"}]])
+async def test_stream_refusal_keeps_safe_details_and_never_replays_work(
+    prefix: list[dict[str, str]],
+) -> None:
+    error = {"code": "invalid_request_error", "param": "reasoning.summary", "message": _PRIVATE}
+    script = _Script([_Answer(events=[*prefix, {"type": "error", "error": error}])])
+    failure = await _failure("responses", [], stream=True, script=script)
+    assert len(script.paths) == (1 if prefix else 2)
+    assert failure.reason == "invalid_request_error (reasoning.summary)"
+    _clean(failure, _PRIVATE)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+async def test_failed_response_with_embedded_output_is_not_replayed(stream: bool) -> None:
+    answer = {
+        "status": "failed",
+        "output": [{"type": "function_call"}],
+        "error": {"code": "invalid_request_error", "param": "reasoning.summary"},
+    }
+    events = [{"type": "response.failed", "response": answer}]
+    script = _Script([_Answer(events=events) if stream else _Answer(body=answer)])
+    await _failure("responses", [], stream=stream, script=script)
+    assert script.paths == ["/responses"]
+
+
+async def test_unrelated_failed_answer_keeps_only_safe_details() -> None:
+    error = {"code": "invalid_prompt", "param": "input", "message": _PRIVATE}
+    script = _Script([_Answer(body={"status": "failed", "error": error})])
+    failure = await _failure("responses", [], script=script)
+    assert script.paths == ["/responses"]
+    assert failure.reason == "invalid_prompt (input)"
+    _clean(failure, _PRIVATE)
+
+
 async def test_reasoning_error_after_output_never_replays_the_stream() -> None:
     script = _Script(
         [
