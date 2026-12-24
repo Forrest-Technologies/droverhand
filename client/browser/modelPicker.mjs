@@ -120,8 +120,12 @@ async function inEditor(page, size) {
         await open()
         await closed(page).click()
         await text('This connection does not list its models. Type the name it expects.').waitFor()
+        await field('Model ID').and(page.locator(':focus')).waitFor()
         assert.ok(await focused(field('Model ID')))
         await capture('picker-empty')
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.type('my-own/new')
+        assert.equal(await field('Model ID').inputValue(), 'my-own/new')
         await page.keyboard.press('Escape')
 
         // While the provider is asked, the picker says so.
