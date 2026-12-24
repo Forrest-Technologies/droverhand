@@ -21,7 +21,13 @@ PATH=$modules/.bin:$PATH BASALT_THIRD_PARTY=$third BUILD_JOBS=$jobs bash "$modul
 
 # The packages come unchanged from the registry. A second build finds the patch in place.
 fix=(patch -p1 -F0 -s -f -d "$modules/basalt-gtk" -i "$here/patches/basalt-gtk.patch")
-"${fix[@]}" -R --dry-run >/dev/null 2>&1 || "${fix[@]}"
+if ! "${fix[@]}" -R --dry-run >/dev/null 2>&1; then
+  "${fix[@]}" --dry-run || {
+    echo "The patch does not fit. After a change of the patch, run npm ci in client/linux." >&2
+    exit 1
+  }
+  "${fix[@]}"
+fi
 
 cmake -S "$modules/basalt-gtk/native" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \

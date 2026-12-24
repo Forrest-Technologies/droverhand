@@ -70,7 +70,7 @@ Remove a part of this file when a release of basalt-gtk has that fix.
    // Null rather than RN_IS_VIEW, for the reason core/MountingWalk.h gives: the
    // view is alive by the time this runs, and a type check could not tell if it
    // were not.
-@@ -753,15 +783,18 @@
+@@ -753,15 +783,20 @@
          return true;
        }
        entry.applying = true;
@@ -86,6 +86,8 @@ Remove a part of this file when a release of basalt-gtk has that fix.
          const int start = static_cast<int>(args[2].asInt());
          const int end = static_cast<int>(args[3].asInt());
          rn_peer_select_region(entry.editable, start, end);
++        entry.lastReportedSelection =
++            facebook::react::AttributedString::Range{start, end - start};
        }
        entry.applying = false;
 -      entry.lastReportedText = text;

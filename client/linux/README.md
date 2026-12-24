@@ -87,7 +87,7 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 
 - No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
 - Notifications arrive only while the app is open. Pressing one shows the app, but does not open its chat.
-- An empty password field of a GTK 4 program gives no sign of what it is. Until a second character is in it, only words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English.
+- An empty password field of a GTK 4 program gives no sign of what it is. Until a second character is in it, only words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English. While a field of the program hides its text, a bot also cannot type into its fields without a name.
 - A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.
 - Files cannot be dropped on the window or pasted into a message yet. Use the attach button.
