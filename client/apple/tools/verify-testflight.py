@@ -46,6 +46,9 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool, 
         fail(f"Expected build {build}, found {info.get('CFBundleVersion')}")
     if info.get("UIRequiredDeviceCapabilities") != ["arm64"]:
         fail("UIRequiredDeviceCapabilities must declare arm64 for TestFlight")
+    notice = app / "PlugIns/NotificationService.appex"
+    if notice.is_dir() and load_plist(notice / "Info.plist").get("UIRequiredDeviceCapabilities") != ["arm64"]:
+        fail("Notification service UIRequiredDeviceCapabilities must declare arm64 for TestFlight")
     if info.get("MinimumOSVersion") != "17.0":
         fail("Production staging app must keep MinimumOSVersion 17.0")
     if info.get("ITSAppUsesNonExemptEncryption") is not False:

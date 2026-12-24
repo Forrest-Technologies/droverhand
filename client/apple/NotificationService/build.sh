@@ -13,7 +13,8 @@ from pathlib import Path
 app, out, portraits = map(Path, sys.argv[1:])
 host = plistlib.loads((app / "Info.plist").read_bytes())
 info = {k: host[k] for k in ("CFBundleVersion", "CFBundleShortVersionString", "CFBundleSupportedPlatforms",
-                           "MinimumOSVersion", "UIDeviceFamily", "CFBundleDevelopmentRegion") if k in host}
+                           "MinimumOSVersion", "UIDeviceFamily", "UIRequiredDeviceCapabilities",
+                           "CFBundleDevelopmentRegion") if k in host}
 info.update(CFBundleIdentifier=host["CFBundleIdentifier"] + ".NotificationService",
             CFBundleExecutable="NotificationService", CFBundlePackageType="XPC!",
             CFBundleName="NotificationService", CFBundleDisplayName="DroverHand",
