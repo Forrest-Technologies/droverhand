@@ -520,6 +520,38 @@ async def test_a_socket_opened_while_the_pool_is_busy_is_told_to_try_again(
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 
+async def test_a_search_that_finds_no_connection_free_is_not_called_too_long(
+    database: asyncpg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database)
+    identity = await _signed_in(database, seed)
+    require_member = Authentication.require_member
+    async with _small_pool(database, 1) as pool:
+        app, bearer = _api(pool)
+        hog = _Hog(pool)
+
+        async def then_busy(self: Authentication, request: Any, space: UUID) -> Any:
+            member = await require_member(self, request, space)
+            await hog.take(1)  # The search's own transaction finds nothing free.
+            return member
+
+        monkeypatch.setattr(Authentication, "require_member", then_busy)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="https://localhost") as client:
+            try:
+                async with asyncio.timeout(30):
+                    reply = await client.post(
+                        f"/api/spaces/{seed.space_id}/threads/search",
+                        headers={"Authorization": bearer(identity)},
+                        json={"query": "hello"},
+                    )
+            finally:
+                await hog.give_back()
+
+    assert reply.status_code == 503
+    assert reply.json()["title"] == "The server is busy. Try again in a moment."
+
+
 async def test_a_timeout_that_was_not_the_wait_for_a_connection_is_not_called_busy(
     database: asyncpg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
