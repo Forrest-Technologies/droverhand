@@ -152,7 +152,7 @@ async def use(check: Check) -> None:
     )
     await check.step(
         "hold a key on a button",
-        "Press me 1",
+        "Press me 0",
         do="click_holding",
         element=check.named('"Press me"'),
         keys=["shift"],
