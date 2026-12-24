@@ -41,12 +41,14 @@ async function exercise(page, origin, width, scheme, frontOffice) {
         }
     }
 
+    const liveFace = phone !== frontOffice
     const connection = randomUUID()
     const bot = {
         id: randomUUID(), name: 'Sample Scout', handle: 'sample-scout', status: 'active',
         instructions: 'Check reports and summarize trail conditions. '.repeat(100),
         descriptionForBots: 'Checks trail conditions and reports closures.',
-        avatar: { emoji: null, fileId: null, liveFace: false },
+        avatar: { emoji: null, fileId: null, liveFace },
+        talkingAvatarId: liveFace ? 'sample-scout' : null,
         modelConnectionId: connection, model: 'sample-planner',
         modelSettings: { webSearch: 'off' }, memorySettings: { compaction: 'summarization' }, sandboxPolicy: 'none', sandboxSettings: { network: 'off', allowedHosts: [] },
         sandboxSharedWith: [], buildLimits: {}, runLimits: { maxSteps: 20 }, depth: 0,
@@ -160,6 +162,11 @@ async function exercise(page, origin, width, scheme, frontOffice) {
     await button('Edit ' + bot.name).waitFor()
     assert.deepEqual(writes.map(body => body.avatar.character), [recipe, recipe])
     assert.equal(writes[1].modelSettings, null)
+    for (const body of writes) {
+        assert.equal(body.simliFaceId, null)
+        assert.equal(body.talkingAvatarId, null)
+        assert.equal(body.avatar.liveFace, liveFace)
+    }
     await avatar.first().waitFor()
     await capture('crew')
     await reloadScreen(page, origin, '/crew')

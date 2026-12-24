@@ -114,7 +114,7 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         channel = Channel.load(runtime.vault)
         expo = ExpoPushChannel() if runtime.policy.enabled("AllowExpoPush") else None
         push = (
-            PushQueue(runtime.pool, channel, expo=expo, policy=runtime.policy)
+            PushQueue(runtime.pool, channel, expo=expo, policy=runtime.policy, vault=runtime.vault)
             if (channel or expo)
             else None
         )

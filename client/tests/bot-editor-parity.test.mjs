@@ -348,8 +348,12 @@ test('partial bot definition edits isolate fields and protect live avatars and r
         model: 'claude-sample',
     })
 
-    // Protect live video avatars and retired animated sprite sheets from accidental overwrite.
-    assert.deepEqual(portraitEdit({ liveFace: true, fileId: 'f1' }, 'file:///new.png', ''), {})
+    assert.deepEqual(portraitEdit({ liveFace: true, fileId: 'f1' }, 'file:///new.png', ''), {
+        portrait: 'file:///new.png', previousFile: 'f1',
+    })
+    assert.deepEqual(portraitEdit({ liveFace: true, fileId: 'f1' }, null, '🦊'), {
+        symbol: '🦊', previousFile: 'f1',
+    })
     assert.deepEqual(portraitEdit({ sheetFileId: 's1', fileId: 'f1' }, null, '🦊'), {})
     assert.deepEqual(portraitEdit({ fileId: 'f1' }, undefined, '🦊'), {})
     assert.deepEqual(portraitEdit({ fileId: 'f1' }, null, '🦊'), {

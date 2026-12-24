@@ -43,7 +43,7 @@ Native code is in `app/src/main/java/com/forresttechnologies/drover/react/`:
 
 The Firebase auto-initialising provider is removed from the manifest, and analytics collection is off. `DroverApplication` creates the default `FirebaseApp` only when the build is configured. On any other build `PushFirebase.initialize` returns at once and no Firebase code runs.
 
-A wake message is read for its `kind` only (directly, or inside the JSON string Expo carries under `body`). A message with no valid `kind` is dropped. The service then shows a local notification from the message's title and text, bounded and stripped of control characters, with a generic fallback. A tap opens `MainActivity` with the `kind`; the activity hands it to `PushWakeHub`, which delivers it live or keeps it as the pending wake, and JavaScript then refreshes the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored at every step.
+A wake message is read for its `kind` only (directly, or inside the JSON string Expo carries under `body`). A message with no valid `kind` is dropped. Both delivery paths keep the inbox current without posting an alert while the activity is resumed. In the background the service shows a local notification from the message's title and text, bounded and stripped of control characters, with a generic fallback. A tap opens `MainActivity` with the `kind`; the activity hands it to `PushWakeHub`, which delivers it live or keeps it as the pending wake, and JavaScript then refreshes the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored at every step.
 
 ## Release configuration
 

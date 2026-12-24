@@ -94,6 +94,22 @@ class Devices:
             )
             await work.commit()
 
+    async def focus(self, endpoint: str, tab: UUID, active: bool) -> None:
+        if not 0 < len(endpoint) <= 2048:
+            raise Problem(400)
+        async with self.scope.begin() as work:
+            await work.connection.execute(
+                """UPDATE push_subscriptions SET
+                   focused_tab=CASE WHEN $4 THEN $3::uuid END,
+                   focused_until=CASE WHEN $4 THEN now() + interval '30 seconds' END
+                   WHERE user_id=$1 AND endpoint=$2 AND ($4 OR focused_tab=$3)""",
+                self.user,
+                endpoint,
+                tab,
+                active,
+            )
+            await work.commit()
+
     async def find(self, endpoint: str) -> asyncpg.Record | None:
         if not 0 < len(endpoint) <= 2048:
             return None
@@ -149,54 +165,63 @@ class Devices:
             )
         for row in spaces:
             space = row["space_id"]
-            async with self.tenant(space).begin() as work:
-                db = work.connection
-                info = await db.fetchrow(
-                    """SELECT t.bot_id,t.is_main,t.title,b.name,NOT EXISTS
-                    (SELECT FROM bot_push_mutes WHERE bot_id=b.id AND audience_user_id=$2) AS enabled
-                    FROM threads t JOIN bots b ON b.id=t.bot_id JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$2
-                    WHERE t.id=$1""",
-                    thread,
-                    self.user,
-                )
-                if not info:
-                    continue
-                reply = approval = None
-                if registered and info["enabled"] and kind == "run.finished":
-                    reply = await db.fetchrow(
-                        """SELECT id,created_at,parts FROM messages WHERE thread_id=$1 AND role='assistant'
-                        AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld AND deleted_at IS NULL
-                        ORDER BY position DESC,created_at DESC,id DESC LIMIT 1""",
-                        thread,
-                    )
-                if registered and info["enabled"] and kind == "approval.waiting":
-                    calls = await db.fetch(
-                        """SELECT c.id,c.tool_name,coalesce(t.title,c.tool_name) AS title FROM tool_calls c
-                        JOIN tools t ON t.id=c.tool_id WHERE c.thread_id=$1 AND c.status='pending_approval' LIMIT 2""",
-                        thread,
-                    )
-                    if len(calls) == 1 and calls[0]["tool_name"].replace(".", "_") not in {
-                        "computer_handover",
-                        "computer_ask_secret",
-                    }:
-                        approval = calls[0]
-                return {
-                    "body": f"{info['name']} {_WORDS[kind]}",
-                    "botId": info["bot_id"],
-                    "threadId": thread,
-                    "isMain": info["is_main"],
-                    "spaceId": space,
-                    "botName": info["name"],
-                    "replyText": preview(reply["parts"]) if reply else None,
-                    "conversationTitle": info["title"] if registered else None,
-                    "replyMessageId": reply["id"] if reply else None,
-                    "replyCreatedAt": reply["created_at"] if reply else None,
-                    "notifies": info["enabled"],
-                    "needsApproval": kind == "approval.waiting",
-                    "approvalId": approval["id"] if approval else None,
-                    "approvalTool": approval["title"] if approval else None,
-                }
+            result = await self.wake_text(space, kind, thread, registered)
+            if result:
+                return result
         raise Problem(404)
+
+    async def wake_text(
+        self, space: UUID, kind: str, thread: UUID, registered: bool, run: UUID | None = None
+    ) -> dict[str, object] | None:
+        async with self.tenant(space).begin() as work:
+            db = work.connection
+            info = await db.fetchrow(
+                """SELECT t.bot_id,t.is_main,t.title,b.name,NOT EXISTS
+                (SELECT FROM bot_push_mutes WHERE bot_id=b.id AND audience_user_id=$2) AS enabled
+                FROM threads t JOIN bots b ON b.id=t.bot_id JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$2
+                WHERE t.id=$1""",
+                thread,
+                self.user,
+            )
+            if not info:
+                return None
+            reply = approval = None
+            if registered and info["enabled"] and kind == "run.finished":
+                reply = await db.fetchrow(
+                    """SELECT id,created_at,parts FROM messages WHERE thread_id=$1 AND role='assistant'
+                    AND ($2::uuid IS NULL OR run_id=$2) AND position IS NOT NULL AND shelved_at IS NULL AND NOT withheld AND deleted_at IS NULL
+                    ORDER BY position DESC,created_at DESC,id DESC LIMIT 1""",
+                    thread,
+                    run,
+                )
+            if registered and info["enabled"] and kind == "approval.waiting":
+                calls = await db.fetch(
+                    """SELECT c.id,c.tool_name,coalesce(t.title,c.tool_name) AS title FROM tool_calls c
+                    JOIN tools t ON t.id=c.tool_id WHERE c.thread_id=$1 AND c.status='pending_approval' AND ($2::uuid IS NULL OR c.run_id=$2) LIMIT 2""",
+                    thread,
+                    run,
+                )
+                if len(calls) == 1 and calls[0]["tool_name"].replace(".", "_") not in {
+                    "computer_handover",
+                    "computer_ask_secret",
+                }:
+                    approval = calls[0]
+            return {
+                "body": f"{info['name']} {_WORDS[kind]}",
+                "botId": info["bot_id"],
+                "threadId": thread,
+                "isMain": info["is_main"],
+                "spaceId": space,
+                "botName": info["name"],
+                "replyText": preview(reply["parts"]) if reply else None,
+                "conversationTitle": info["title"] if registered else None,
+                "replyMessageId": reply["id"] if reply else None,
+                "replyCreatedAt": reply["created_at"] if reply else None,
+                "notifies": info["enabled"],
+                "needsApproval": kind == "approval.waiting",
+                "approvalId": approval["id"] if approval else None,
+                "approvalTool": approval["title"] if approval else None,
+            }
 
     async def send(self, channel: Channel, device: asyncpg.Record, kind: str, thread: UUID) -> int:
         result = await channel.send(

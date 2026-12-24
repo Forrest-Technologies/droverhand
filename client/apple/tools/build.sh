@@ -81,6 +81,9 @@ else
 fi
 
 objects=()
+if [[ $rid == iossimulator-arm64 || $rid == ios-arm64 && -n ${DROVER_APPLE_NOTIFICATION_PROFILE:-} ]]; then
+  "$apple_root/NotificationService/build.sh" "$app" "$sdkname" "$target"
+fi
 run_status=0
 # Simulator always includes the widget. Device builds stay without it unless a
 # separate RunWidget profile is supplied. Catalyst uses a local notice instead.
@@ -155,6 +158,7 @@ PY
 # This uses no Apple account, certificate, or provisioning profile. Device builds
 # stay unsigned. Catalyst keeps the toolchain linker signature.
 if [[ $rid == iossimulator-arm64 ]]; then
+  codesign --force --sign - --timestamp=none "$app/PlugIns/NotificationService.appex"
   codesign --force --sign - --timestamp=none "$app/PlugIns/RunWidget.appex"
   for framework in "$app/Frameworks/"*.framework; do
     codesign --force --sign - --timestamp=none "$framework"

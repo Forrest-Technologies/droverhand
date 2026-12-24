@@ -116,12 +116,15 @@ jobs:
           package-manager-cache: false
       # Package code runs here, before any later step receives a secret.
       - name: Build the app again in the signing job
+        env:
+          DROVER_APPLE_NOTIFICATION_SERVICE: ${{ vars.IOS_NOTIFICATION_SERVICE }}
         run: client/apple/tools/ci-build.sh ios "$VERSION" "$BUILD"
       - name: Sign and check the IPA
         env:
           CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          NOTIFICATION_PROFILE_BASE64: ${{ secrets.IOS_NOTIFICATION_PROFILE_BASE64 }}
         run: client/apple/tools/ci-sign.sh ios "$VERSION" "$BUILD" "$RUNNER_TEMP/release"
       - name: Upload the IPA to TestFlight
         env:

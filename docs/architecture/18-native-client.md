@@ -368,7 +368,8 @@ Native only, because the web does these in CSS:
 
 ### Bot looks and live avatars
 
-The Look card offers `Character` and `Picture`. A picture can be uploaded or generated from a description.
+The Look card offers `Character`, `Picture` and `Symbol`. A picture can be uploaded or generated from a description.
+Changing the default look preserves the live avatar for expanded calls. Only a saved legacy animation locks the look editor.
 Its **Live avatar** settings hold the bot's provider and face ID. Space admins connect Simli or Talking Avatar in
 Voice settings. Simli can list the account's faces, and the editor links to its default faces for direct entry by ID. Talking Avatar accepts an ID from its published face library.
 Each provider uses a separate encrypted space credential and only the bot's speech audio for lip sync. The expanded

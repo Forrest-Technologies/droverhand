@@ -12152,6 +12152,49 @@
         ]
       }
     },
+    "/api/push/device/focus": {
+      "post": {
+        "operationId": "SetPushDeviceFocus",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "active",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Pause delivery to this browser while a tab has focus.",
+        "tags": [
+          "PushEndpoints"
+        ]
+      }
+    },
     "/api/push/device/move": {
       "post": {
         "operationId": "MovePushDevice",
@@ -12273,6 +12316,16 @@
     "/api/push/expo": {
       "put": {
         "operationId": "TurnOnExpoPush",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Push-Preview-Key",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -12353,6 +12406,107 @@
         "summary": "The public key a device subscribes with, or why this server cannot send notifications.",
         "tags": [
           "PushEndpoints"
+        ]
+      }
+    },
+    "/api/push/preview": {
+      "get": {
+        "operationId": "GetPushPreview",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Push-Preview-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Push-Reference",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "detailed",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approvalTool": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "botId": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "botName": {
+                      "type": "string"
+                    },
+                    "conversationTitle": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "replyText": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "spaceId": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "botId",
+                    "spaceId",
+                    "threadId",
+                    "botName",
+                    "kind",
+                    "approvalTool",
+                    "conversationTitle",
+                    "replyText"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Read a short-lived notification using the registered device proof.",
+        "tags": [
+          "ExpoPushEndpoints"
         ]
       }
     },

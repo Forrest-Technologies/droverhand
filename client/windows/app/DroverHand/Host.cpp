@@ -186,6 +186,10 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         return 0;
     }
     case kNotice:
+        if (LOWORD(data) == NIN_BALLOONUSERCLICK && host->ticket_) {
+            const std::lock_guard lock(host->gate_);
+            if (host->events_.notice) host->events_.notice(std::exchange(host->ticket_, 0));
+        }
         if (LOWORD(data) == NIN_BALLOONUSERCLICK || LOWORD(data) == NIN_SELECT || LOWORD(data) == NIN_KEYSELECT) host->Raise();
         return 0;
     case WM_SIZE:
@@ -333,14 +337,24 @@ void Host::SetLightTheme(bool light) {
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent) {
+void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, int ticket, const std::string &portrait) {
     const HWND front = GetForegroundWindow();
     DWORD process = 0;
     GetWindowThreadProcessId(front, &process);
-    if (urgent ? front != window_ : process != GetCurrentProcessId()) ShowIcon(NIF_INFO, title, body);
+    if (urgent ? front == window_ : process == GetCurrentProcessId()) return;
+    ticket_ = urgent ? 0 : ticket;
+    HICON head = nullptr;
+    if (!portrait.empty()) {
+        if (auto png = FromBase64(portrait); png && !png->empty()) {
+            head = CreateIconFromResourceEx(png->data(), static_cast<DWORD>(png->size()), TRUE, 0x00030000,
+                                            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+        }
+    }
+    ShowIcon(NIF_INFO, title, body, head);
+    if (head) DestroyIcon(head);
 }
 
-void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {
+void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait) {
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);
     icon.hWnd = window_;
@@ -349,7 +363,7 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | extra;
     icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP));
     icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
-    icon.hBalloonIcon = icon.hIcon;
+    icon.hBalloonIcon = portrait ? portrait : icon.hIcon;
     wcsncpy_s(icon.szTip, sharing_ ? L"DroverHand: bots can use this computer" : L"DroverHand", _TRUNCATE);
     wcsncpy_s(icon.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(icon.szInfo, body.c_str(), _TRUNCATE);
@@ -363,6 +377,7 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
 }
 
 void Host::ClearNotice() {
+    ticket_ = 0;
     if (sharing_ && IsWindow(window_)) return ShowIcon(0, {}, {});
     if (!std::exchange(notice_, false)) return;
     NOTIFYICONDATAW icon{};

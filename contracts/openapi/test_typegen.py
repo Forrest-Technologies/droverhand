@@ -21,8 +21,8 @@ class TypegenTests(unittest.TestCase):
     def test_v1_dialect_inspection_counts_and_constructs(self):
         stats = inspect_dialect(self.baseline)
         self.assertEqual("3.2.0", stats["openapi"])
-        self.assertEqual(251, stats["path_count"])
-        self.assertEqual(305, stats["operation_count"])
+        self.assertEqual(253, stats["path_count"])
+        self.assertEqual(307, stats["operation_count"])
         self.assertEqual(331, stats["schema_count"])
         self.assertGreater(stats["type_arrays"], 500)
         self.assertGreater(stats["numeric_string_unions"], 100)

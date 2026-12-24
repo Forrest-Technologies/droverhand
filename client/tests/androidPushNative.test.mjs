@@ -61,3 +61,13 @@ test('launch never starts a token request and the service keeps only the wake ki
     assert.match(service, /PushWake\.kindOf\(message\.data\) \?: return/)
     assert.doesNotMatch(service, /getString\("(url|threadId|link)"|data\["(url|threadId|link)"\]/)
 })
+
+test('both Android delivery paths stay quiet while the activity is resumed', () => {
+    const activity = read('MainActivity.kt')
+    assert.match(activity, /override fun onResume\(\) \{[^}]*inForeground = true/)
+    assert.match(activity, /override fun onPause\(\) \{[^}]*inForeground = false/)
+    for (const code of [service, read('UnifiedPushReceiver.kt')]) {
+        assert.match(code, /if \(MainActivity\.inForeground\) return[\s\S]*manager\.notify\(/)
+    }
+    assert.match(service, /showWake\(message, kind\)\s+PushWakeHub.shared.received\(kind\)/)
+})

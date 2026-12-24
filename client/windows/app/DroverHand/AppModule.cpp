@@ -123,6 +123,7 @@ struct AppModule {
                 },
             .link = [this] { linked(true); },
             .share = [this] { shared(true); },
+            .notice = [this](int ticket) { noticeOpened(ticket); },
         });
     }
 
@@ -163,8 +164,10 @@ struct AppModule {
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
     REACT_METHOD(Notify, L"notify")
-    void Notify(std::string title, std::string body, bool urgent) noexcept {
-        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent] { Host::Shared().Notify(title, body, urgent); });
+    void Notify(std::string title, std::string body, bool urgent, int ticket, std::string portrait) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent, ticket, portrait = std::move(portrait)] {
+            Host::Shared().Notify(title, body, urgent, ticket, portrait);
+        });
     }
 
     REACT_METHOD(Status, L"secureStatus")
@@ -200,6 +203,8 @@ struct AppModule {
     std::function<void(TransferEvent)> transferred;
     REACT_EVENT(linked, L"droverLink")
     std::function<void(bool)> linked;
+    REACT_EVENT(noticeOpened, L"droverNotice")
+    std::function<void(int)> noticeOpened;
     REACT_EVENT(shared, L"droverShare")
     std::function<void(bool)> shared;
 

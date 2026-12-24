@@ -18,6 +18,7 @@ struct HostEvents {
     /** A link or shared files are ready to take. */
     std::function<void()> link;
     std::function<void()> share;
+    std::function<void(int)> notice;
 };
 
 /** The app's one top-level window and the Windows services attached to it. */
@@ -36,7 +37,7 @@ public:
     int Zoom() const { return zoom_; }
     void SetLightTheme(bool light);
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
-    void Notify(const std::wstring &title, const std::wstring &body, bool urgent);
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, int ticket, const std::string &portrait);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);
@@ -58,12 +59,13 @@ private:
     bool PasteFiles();
     void SetZoom(int step);
     void Raise();
-    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
+    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait = nullptr);
 
     HWND window_ = nullptr;
     int zoom_ = 0;
     UINT taskbarCreated_ = 0;
     bool notice_ = false;
+    int ticket_ = 0;
     bool measuring_ = false;
     bool sharing_ = false;
     std::mutex gate_;

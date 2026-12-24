@@ -26,7 +26,9 @@ RCT_EXPORT_MODULE(DroverPush)
     if (![projectId isKindOfClass:[NSString class]] || !DroverPushProjectIdValid(projectId)) {
         projectId = @"";
     }
-    return @{@"projectId" : projectId};
+    NSURL *extension = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"NotificationService.appex"];
+    BOOL previews = extension && [NSFileManager.defaultManager fileExistsAtPath:extension.path];
+    return @{@"projectId" : projectId, @"previews" : @(previews)};
 }
 
 - (NSArray<NSString *> *)supportedEvents {

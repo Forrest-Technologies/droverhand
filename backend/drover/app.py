@@ -274,7 +274,7 @@ def create_app(
             ),
         )
     )
-    app.include_router(push_routes(auth, pool, policy, push))
+    app.include_router(push_routes(auth, pool, policy, push, vault))
     screens = (
         SandboxBroker(pool, vault, sandbox_provider, policy) if vault and sandbox_provider else None
     )

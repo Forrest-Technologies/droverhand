@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { notificationPreference, notificationFailure, notificationHost } from '../src/notificationPreference.ts'
+import { notificationInvitation, notificationOffer, notificationPreference, notificationFailure, notificationHost } from '../src/notificationPreference.ts'
 
 const off = { status: 'off', available: true, permission: 'undetermined', problem: null }
 const on = { ...off, status: 'on', permission: 'granted' }
@@ -222,4 +222,38 @@ test('unconfirmed native changes require a read before another write', () => {
         assert.equal(view.action, 'notifications')
         assert.doesNotMatch(JSON.stringify(view), /Sample private/)
     }
+})
+
+test('iOS offers alerts once at sign-in and only reminds after a deferred first run', () => {
+    assert.equal(notificationOffer(undefined, false), 'welcome')
+    assert.equal(notificationOffer('later', false), undefined)
+    assert.equal(notificationOffer('later', true), 'reminder')
+    assert.equal(notificationOffer('dismissed', false), undefined)
+    assert.equal(notificationOffer('dismissed', true), undefined)
+})
+
+test('iOS onboarding only offers permission for a known undecided account and settings after denial', () => {
+    assert.equal(notificationInvitation(off, 'ios').action, 'enableNotifications')
+    const blocked = notificationInvitation({ ...off, permission: 'denied' }, 'ios')
+    assert.equal(blocked.openSettings, true)
+    assert.equal(blocked.action, 'notifications')
+    for (const state of [
+        on, { ...off, permission: 'granted' }, { ...off, status: 'signed-out' },
+        { ...off, status: 'unconfigured' }, { ...off, available: false },
+        { ...off, permission: undefined }, { ...off, problem: 'unavailable' },
+    ]) assert.equal(notificationInvitation(state, 'ios'), undefined)
+})
+
+test('Mac, Android and browser invitations use their own permission recovery', () => {
+    for (const host of ['mac', 'android', 'web']) {
+        assert.equal(notificationInvitation(off, host).action, 'enableNotifications')
+        assert.equal(notificationInvitation(on, host), undefined)
+        assert.equal(notificationInvitation({ ...off, available: false }, host), undefined)
+        const blocked = notificationInvitation({ ...off, permission: 'denied' }, host)
+        assert.equal(blocked.action, 'notifications')
+        assert.equal(blocked.openSettings, host === 'mac')
+        assert.match(blocked.detail, { mac: /System Settings/, android: /Apps/, web: /site settings/ }[host])
+    }
+    assert.equal(notificationInvitation({ ...off, permission: 'granted' }, 'android').action, 'enableNotifications')
+    assert.equal(notificationInvitation(off, 'windows'), undefined)
 })

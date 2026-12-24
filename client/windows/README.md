@@ -76,7 +76,7 @@ The installer needs no administrator rights. It refuses the wrong processor fami
 ## Known limits
 
 - The installers are not signed, so SmartScreen warns before the first start.
-- Notifications arrive only while the app is open. No push channel for Windows exists yet.
+- Notifications arrive only while the app is open. An inactive window can show a system notification with a bundled portrait. A click opens the matching active alert. Private hides bot details and Detailed allows short previews. No push channel for Windows exists yet.
 - The live avatar in a call shows the bot's picture, because the WebRTC component of the other apps has no Windows version.
 
 ## Workarounds for React Native for Windows 0.85

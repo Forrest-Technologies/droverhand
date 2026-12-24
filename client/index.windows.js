@@ -1,6 +1,7 @@
 import { installAbort, installTextDecoder } from './src/windowsRuntime'
 import { AppRegistry, Dimensions, NativeEventEmitter } from 'react-native'
 import App from './src/App'
+import portraits from './assets/characters.json'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createWindowsSecureStorage } from './src/bridge.windows'
@@ -31,15 +32,20 @@ const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
-const notify = (urgent) => (title, body) => windowsModule('Drover').notify(title, body, urgent)
-bindAppAlerts(notify(false))
+bindAppAlerts({
+    show(title, body, ticket, portrait) {
+        const png = portraits[portrait]?.Rest.split(',')[1] ?? ''
+        windowsModule('Drover').notify(title, body, false, ticket, png)
+    },
+    listen: open => events.addListener('droverNotice', open),
+})
 const helper = windowsModule('DroverDesktop')
 bindDesktopSharing({
     open: () => helper.open(),
     send: (command) => helper.send(command),
     pickFolder: () => windowsModule('DroverFiles').pickFolder(),
     listen: (receive) => events.addListener('droverDesktop', receive),
-    notify: notify(true),
+    notify: (title, body) => windowsModule('Drover').notify(title, body, true, 0, ''),
 })
 const media = appleCallMedia(windowsMedia(windowsModule('DroverMedia'), showWindowsAvatar), events)
 configureTransport(createAppleEntryTransport({
