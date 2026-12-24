@@ -30,6 +30,8 @@ class ProviderConfig:
     allow_private_network: bool = False
     discovery_max_bytes: int = 8 * 1024 * 1024
     allowed_efforts: frozenset[str] | None = None
+    # The deployment's MaxModelStreamMinutes.
+    stream_seconds: int = 30 * 60
 
     @property
     def openai_api(self) -> bool:
@@ -64,6 +66,7 @@ class ProviderClientFactory:
                     config.base_url,
                     allow_private_network=config.allow_private_network,
                     max_json_bytes=config.discovery_max_bytes,
+                    model_stream_seconds=config.stream_seconds,
                 ),
                 model,
                 config.api_key,
@@ -80,6 +83,7 @@ class ProviderClientFactory:
             address,
             allow_private_network=False,
             max_json_bytes=config.discovery_max_bytes,
+            model_stream_seconds=config.stream_seconds,
         )
         if kind == "openai":
             allowed = config.allowed_efforts

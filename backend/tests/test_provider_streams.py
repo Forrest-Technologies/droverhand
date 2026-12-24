@@ -11,19 +11,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
-import aiohttp
 import asyncpg
 import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 
 from drover.data import DatabasePool
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.providers import (
     AnthropicClient,
     GeminiClient,
     OpenAICompatibleChatClient,
     OpenAIResponsesClient,
+    ProviderClientFactory,
+    ProviderConfig,
     resilience,
     transport,
 )
@@ -74,10 +75,9 @@ async def _server(answer: Callable[[_Write], Awaitable[None]]) -> AsyncIterator[
         await runner.cleanup()
 
 
-def _client(provider: str, origin: str) -> _Client:
-    found = SecureTransport(
-        origin, allow_private_network=True, timeout_seconds=_WHOLE_ANSWER_SECONDS
-    )
+def _client(provider: str, origin: str, **limits: float) -> _Client:
+    settings: dict[str, Any] = {"timeout_seconds": _WHOLE_ANSWER_SECONDS, **limits}
+    found = SecureTransport(origin, allow_private_network=True, **settings)
     key = secrets.token_urlsafe(12)
     if provider == "responses":
         return OpenAIResponsesClient(found, "model-test", key)
@@ -154,9 +154,7 @@ async def test_a_stream_is_read_to_its_end_past_the_time_a_whole_answer_may_take
 async def test_a_stream_that_falls_silent_is_a_provider_that_took_too_long(
     provider: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        transport, "_STREAM_TIMEOUT", aiohttp.ClientTimeout(total=None, sock_read=0.1), raising=True
-    )
+    monkeypatch.setattr(transport, "_STREAM_SILENCE_SECONDS", 0.1)
 
     async def answer(write: _Write) -> None:
         await write(_piece(provider, "Hel"))
@@ -170,10 +168,49 @@ async def test_a_stream_that_falls_silent_is_a_provider_that_took_too_long(
     assert "took too long" in raised.value.message
 
 
-def test_a_stream_has_a_limit_on_connecting_and_on_silence_and_none_on_the_whole() -> None:
-    limits = transport._STREAM_TIMEOUT
-    assert limits.total is None
-    assert limits.connect and limits.sock_connect and limits.sock_read
+@pytest.mark.parametrize("trickle", [b" ", b": keep-alive\n\n"], ids=["bytes", "comments"])
+@pytest.mark.parametrize("provider", _PROVIDERS)
+async def test_a_stream_that_never_ends_is_a_provider_that_took_too_long(
+    provider: str, trickle: bytes
+) -> None:
+    async def answer(write: _Write) -> None:
+        await write(_piece(provider, "Hel"))
+        while True:
+            await write(trickle)
+            await asyncio.sleep(0.02)
+
+    async with (
+        _server(answer) as origin,
+        _client(provider, origin, model_stream_seconds=0.3) as client,
+    ):
+        with pytest.raises(ProviderFailure) as raised:
+            async with asyncio.timeout(5):
+                await _read(client)
+    assert raised.value.kind == "unreachable"
+    assert "took too long" in raised.value.message
+
+
+async def test_a_stream_has_limits_on_connecting_on_silence_and_on_the_whole() -> None:
+    async with SecureTransport(
+        "https://example.invalid", allow_private_network=False, model_stream_seconds=60
+    ) as found:
+        limits = found.for_model_stream()._stream_timeout
+        assert limits.connect and limits.sock_connect and limits.sock_read
+        assert limits.total == 60
+        assert found._stream_timeout.total == 120, "only a model stream may take this long"
+
+
+@pytest.mark.parametrize("kind", ["openai_compatible", "openai", "venice", "anthropic", "gemini"])
+async def test_every_kind_of_provider_is_held_to_the_deployments_limit(kind: Any) -> None:
+    client = ProviderClientFactory.create(
+        ProviderConfig(
+            kind, "model-test", "https://example.invalid", secrets.token_hex(8), stream_seconds=60
+        )
+    )
+    async with client:
+        name = "_transport" if isinstance(client, OpenAICompatibleChatClient) else "transport"
+        found = getattr(client, name)
+        assert found.for_model_stream()._stream_timeout.total == 60
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
@@ -250,6 +287,12 @@ async def test_a_claude_plan_stream_is_read_past_the_time_a_whole_answer_may_tak
         assert isinstance(client, ClaudeRunnerClient)
         async with client:
             assert await _read(client) == "012345"
+            assert client._transport._stream_timeout.total == 30 * 60
+        short = Policy.resolve(overrides={"MaxModelStreamMinutes": "2"})
+        async with await load_signed_in_provider(
+            app_pool, vault, short, space, user, connection, "claude-test"
+        ) as client:
+            assert cast("Any", client)._transport._stream_timeout.total == 120
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)

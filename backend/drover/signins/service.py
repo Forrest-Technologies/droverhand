@@ -9,6 +9,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -564,26 +565,27 @@ async def load_signed_in_provider(
     if kind != "anthropic_signin":
         await token.ready()
         current = token.tokens
+    transport = partial(
+        SecureTransport, model_stream_seconds=policy.limit("MaxModelStreamMinutes") * 60
+    )
     if kind == "openrouter_signin":
         return RenewingCompatibleClient(
             token,
-            SecureTransport("https://openrouter.ai/api/v1", allow_private_network=False),
+            transport("https://openrouter.ai/api/v1", allow_private_network=False),
             model,
             current.access_token,
         )
     if kind == "poe_signin":
         return RenewingCompatibleClient(
             token,
-            SecureTransport("https://api.poe.com/v1", allow_private_network=False),
+            transport("https://api.poe.com/v1", allow_private_network=False),
             model,
             current.access_token,
         )
     if kind == "copilot_signin":
         return RenewingCompatibleClient(
             token,
-            SecureTransport(
-                "https://api.individual.githubcopilot.com", allow_private_network=False
-            ),
+            transport("https://api.individual.githubcopilot.com", allow_private_network=False),
             model,
             current.access_token,
             extra_headers={"User-Agent": "DroverHand"},
@@ -592,7 +594,7 @@ async def load_signed_in_provider(
     if kind == "xai_signin":
         return RenewingResponsesClient(
             token,
-            SecureTransport("https://api.x.ai/v1", allow_private_network=False),
+            transport("https://api.x.ai/v1", allow_private_network=False),
             model,
             current.access_token,
         )
@@ -604,7 +606,7 @@ async def load_signed_in_provider(
                 raise ProviderError("The ChatGPT sign-in has no account.")
             return RenewingResponsesClient(
                 token,
-                SecureTransport("https://chatgpt.com/backend-api", allow_private_network=False),
+                transport("https://chatgpt.com/backend-api", allow_private_network=False),
                 model,
                 current.access_token,
                 responses_path="/codex/responses",
@@ -619,7 +621,7 @@ async def load_signed_in_provider(
             )
         return RenewingResponsesClient(
             token,
-            SecureTransport("https://api.openai.com/v1", allow_private_network=False),
+            transport("https://api.openai.com/v1", allow_private_network=False),
             model,
             current.access_token,
             plan="browser",
@@ -631,7 +633,7 @@ async def load_signed_in_provider(
         if not profile:
             raise ProviderError("The Claude sign-in has ended.")
         return ClaudeRunnerClient(
-            SecureTransport(settings[0], allow_private_network=True).for_model_stream(),
+            transport(settings[0], allow_private_network=True).for_model_stream(),
             profile,
             model,
             settings[1],
