@@ -168,7 +168,8 @@ async function main() {
     await composer.press('Control+Enter')
     await transcript.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await transcript.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
-    const actions = page.getByRole('button', { name: 'Message actions' }).last()
+    // The live reply shows its words before the finished one has actions, so name the fifth message.
+    const actions = page.getByRole('button', { name: 'Message actions, reply 5', exact: true })
     const close = page.getByRole('button', { name: 'Close message' })
     await actions.press('Shift+F10')
     await close.waitFor({ timeout: 5000 })

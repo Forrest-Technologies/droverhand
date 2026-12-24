@@ -266,7 +266,7 @@ export async function checkServiceConnections(context, origin, checkLayouts) {
         return reply(entry)
     })
     await button('Extensions').click()
-    await check('Preview a file to see the tools, themes and rules it offers.')
+    await check('Preview a file to see the tools, themes, rules and skills it offers.')
     await button('Add extension').press('Enter')
     await field('Extension JSON').fill(raw)
     await button('Preview extension').press('Enter')
