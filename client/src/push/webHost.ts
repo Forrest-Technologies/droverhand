@@ -25,6 +25,7 @@ export type WebPushConsentStore = {
 }
 
 export type WebPushHost = {
+    watchFocus?(report: (active: boolean) => void): () => void
     supported(): boolean
     permission(): WebPushPermission
     /** Ask the browser. Call only from enable, after the person turns notifications on. */
@@ -49,6 +50,11 @@ type BrowserPushManager = {
 
 type BrowserRegistration = {
     pushManager?: BrowserPushManager
+}
+
+type FocusEvents = {
+    addEventListener(name: string, listener: () => void): void
+    removeEventListener(name: string, listener: () => void): void
 }
 
 type BrowserNavigator = {
@@ -89,6 +95,34 @@ export function memoryWebPushConsent(): WebPushConsentStore {
 export function createBrowserWebPushHost(storage?: StorageLike): WebPushHost {
     const consent = consentStore(storage ?? browserStorage() ?? memoryStorage())
     return {
+        watchFocus(report) {
+            const { window: browser, document: page } = globalThis as {
+                window?: FocusEvents
+                document?: FocusEvents & { visibilityState: string; hasFocus(): boolean }
+            }
+            if (!page || !browser) return () => {}
+            let timer: ReturnType<typeof setInterval> | undefined
+            function update() {
+                const active = page?.visibilityState === 'visible' && page.hasFocus()
+                if (active === (timer !== undefined)) return
+                if (active) timer = setInterval(() => report(true), 15_000)
+                else {
+                    clearInterval(timer)
+                    timer = undefined
+                }
+                report(active)
+            }
+            browser.addEventListener('focus', update)
+            browser.addEventListener('blur', update)
+            page.addEventListener('visibilitychange', update)
+            update()
+            return () => {
+                clearInterval(timer)
+                browser.removeEventListener('focus', update)
+                browser.removeEventListener('blur', update)
+                page.removeEventListener('visibilitychange', update)
+            }
+        },
         supported() {
             const nav = browserNavigator()
             return Boolean(nav?.serviceWorker && browserPushManager() && browserNotification())
@@ -206,7 +240,7 @@ function browserPushManager(): unknown {
     return (globalThis as { PushManager?: unknown }).PushManager
 }
 
-function browserStorage(): StorageLike | undefined {
+export function browserStorage(): StorageLike | undefined {
     try {
         const storage = (globalThis as { localStorage?: StorageLike }).localStorage
         if (!storage?.getItem || !storage.setItem || !storage.removeItem) return undefined

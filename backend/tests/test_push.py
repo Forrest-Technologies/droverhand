@@ -21,7 +21,9 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.push.channel import Channel, address, decode, encode, encrypt, subscription
+from drover.push.jobs import PushQueue, Wake
 from drover.vault import Vault
+from drover.worker.ledger import Claim
 
 # Public RFC 8291 Appendix A test inputs.
 PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
@@ -105,6 +107,38 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
         )
         prefix = f"/api/spaces/{space}/bots/{bot}"
         thread = (await client.put(prefix + "/main-thread")).json()["id"]
+        claim = Claim(
+            run=uuid4(),
+            space=space,
+            thread=UUID(thread),
+            bot=bot,
+            user=user.user_id,
+            audience=user.user_id,
+            owner="worker",
+            attempt=1,
+        )
+        queue = PushQueue(app_pool, push)
+        event = Wake(claim, "run.finished")
+        tab = uuid4()
+
+        async def focus(active: bool, page: UUID = tab) -> None:
+            response = await client.post(
+                f"{path}/focus?tab={page}&active={active}", json={"endpoint": new}
+            )
+            assert response.status_code == 204
+
+        with patch.object(Channel, "send", new_callable=AsyncMock, return_value=204) as send:
+            await focus(True)
+            await focus(False, uuid4())  # A previous tab blurs after the next tab got focus.
+            await queue.deliver_all(event)
+            send.assert_not_awaited()
+            await focus(False)
+            await queue.deliver_all(event)
+            send.assert_awaited_once()
+            await focus(True)
+            await database.execute("UPDATE push_subscriptions SET focused_until=now()")
+            await queue.deliver_all(event)
+            assert send.await_count == 2
         await database.execute("UPDATE threads SET title='Private title' WHERE id=$1", thread)
         wake = f"/api/push/wake?kind=run.finished&thread={thread}"
         assert (await client.get(wake, headers={"Push-Endpoint": old})).status_code == 403

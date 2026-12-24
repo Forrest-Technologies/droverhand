@@ -1143,7 +1143,8 @@ function Profile({
                     return (
                         <>
                             <LookEditor
-                                bot={{ ...bot, fileId: original.fileId, emoji: original.emoji, character: original.character }}
+                                bot={{ ...bot, fileId: original.fileId, sheetFileId: original.sheetFileId,
+                                    emoji: original.emoji, character: original.character }}
                                 draft={draft}
                                 preview={portraitAt}
                                 originalIndex={originalIndex}
@@ -1156,7 +1157,6 @@ function Profile({
                                 choosing={choosing}
                                 locked={saving || choosing}
                                 broken={broken}
-                                protectedLook={!!(original.liveFace || original.sheetFileId)}
                             />
                             {generating && (
                                 <GeneratePortrait bot={bot.id} {...{ request, connections }}

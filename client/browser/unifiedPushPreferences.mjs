@@ -117,6 +117,9 @@ async function check(page, width, scheme, app, policy) {
     }
 
     await page.goto('https://sample.example.test/')
+    await press('Maybe later')
+    await dialog.waitFor({ state: 'hidden' })
+    expectCalls(status)
     await press('Settings')
     await press('Notifications')
     await capture('default', 'Off for this account')

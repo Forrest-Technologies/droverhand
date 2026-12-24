@@ -186,6 +186,7 @@ extern "C" BOOL DroverLineModifier(UIKeyModifierFlags flags) {
   return [sendShortcut isEqualToString:@"Plain"] &&
       (flags == UIKeyModifierCommand || flags == UIKeyModifierControl);
 #else
+  (void)flags; // Only Mac Catalyst uses a modifier to insert a line.
   return NO;
 #endif
 }

@@ -49,3 +49,10 @@ compile macosx arm64-apple-ios17.0-macabi \
   -isystem "$macos/System/iOSSupport/usr/include"
 
 echo "Apple push registration compiled for iOS, iOS simulator, and Mac Catalyst"
+
+service="$here/../NotificationService"
+xcrun swiftc "$service/Preview.swift" "$service/PreviewCheck.swift" -o "$out/PreviewCheck"
+"$out/PreviewCheck"
+mkdir -p "$out/Test.app"
+cp "$here/../Info.plist" "$out/Test.app/Info.plist"
+"$service/build.sh" "$out/Test.app" iphoneos arm64-apple-ios17.0
