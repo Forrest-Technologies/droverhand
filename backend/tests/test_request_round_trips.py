@@ -19,10 +19,11 @@ from test_message_send_keys import _ready
 
 from drover.data import DatabasePool
 
+# A transaction opens with its tenant in one message.
+_OPENED = "BEGIN;\nSELECT set_config('drover.space_id'"
 # Signing the request in: a transaction with the person set and the space still unknown.
 _SIGNED_IN = (
-    "BEGIN;",
-    "set_config('drover.space_id'",
+    _OPENED,
     "FROM users u JOIN user_sessions s",
     "ROLLBACK;",
 )
@@ -78,8 +79,7 @@ async def test_reading_a_bot(
     _were(
         sent,
         *_SIGNED_IN,
-        "BEGIN;",
-        "set_config('drover.space_id'",
+        _OPENED,
         "FROM bots b WHERE b.id=$1",
         "COMMIT;",
     )
@@ -94,8 +94,7 @@ async def test_listing_threads(
     _were(
         sent,
         *_SIGNED_IN,
-        "BEGIN;",
-        "set_config('drover.space_id'",
+        _OPENED,
         "FROM (SELECT * FROM threads t",
         "ROLLBACK;",
     )
@@ -111,8 +110,7 @@ async def test_a_page_of_messages(
     _were(
         sent,
         *_SIGNED_IN,
-        "BEGIN;",
-        "set_config('drover.space_id'",
+        _OPENED,
         "SELECT role,position FROM messages",  # where the page starts
         "AS steerable_run_id",  # the page's messages
         "FROM message_reactions",
@@ -142,8 +140,7 @@ async def test_posting_a_message(
         _were(
             sent,
             *_SIGNED_IN,
-            "BEGIN;",
-            "set_config('drover.space_id'",
+            _OPENED,
             "FROM threads WHERE id=$1 FOR UPDATE",
             "last_event_seq FROM runs WHERE thread_id=$1",  # the active run
             "INSERT INTO messages",
@@ -159,8 +156,7 @@ async def test_posting_a_message(
         _were(
             sent,
             *_SIGNED_IN,
-            "BEGIN;",
-            "set_config('drover.space_id'",
+            _OPENED,
             "FROM threads WHERE id=$1 FOR UPDATE",
             "last_event_seq FROM runs WHERE thread_id=$1",  # no active run
             "FROM bots b LEFT JOIN LATERAL",  # the bot can answer, and the last message
