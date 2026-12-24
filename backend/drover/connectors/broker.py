@@ -4,6 +4,7 @@ import asyncio
 import json
 import posixpath
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -317,14 +318,27 @@ class ConnectorBroker:
         return job_id
 
     async def claim(
-        self, identity: ConnectorIdentity, *, wait_seconds: float = CLAIM_SECONDS
+        self,
+        identity: ConnectorIdentity,
+        *,
+        wait_seconds: float = CLAIM_SECONDS,
+        disconnected: Callable[[], Awaitable[bool]] | None = None,
     ) -> ConnectorJobAssignment | None:
+        """The next job for this computer, or none after ``wait_seconds``.
+
+        A caller that ``disconnected`` says has gone takes no job.
+        """
         deadline = asyncio.get_running_loop().time() + max(wait_seconds, 0)
         async with self._wakes.listen(identity.connector_id, remote=wait_seconds > 0) as wake:
             while True:
                 wake.clear()
+                if disconnected is not None and await disconnected():
+                    return None
                 claimed = await self._try_claim(identity)
                 if claimed is not None:
+                    if disconnected is not None and await disconnected():
+                        await self._unclaim(identity, claimed)
+                        return None
                     return claimed
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
@@ -333,6 +347,21 @@ class ConnectorBroker:
                     await asyncio.wait_for(wake.wait(), min(remaining, 5.0))
                 except TimeoutError:
                     pass
+
+    async def _unclaim(self, identity: ConnectorIdentity, job: ConnectorJobAssignment) -> None:
+        """Queue again a job whose assignment was never sent, so nothing can have acted on it."""
+        async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            await work.connection.execute(
+                """UPDATE connector_jobs SET status='queued',claim_id=NULL,lease_expires_at=NULL
+                     WHERE id=$1 AND status='claimed' AND claim_id=$2""",
+                job.id,
+                job.claimId,
+            )
+            await work.connection.execute(
+                "SELECT pg_notify($1,$2)", JOB_CHANNEL, identity.connector_id.hex
+            )
+            await work.commit()
+        self._wakes.wake(identity.connector_id)
 
     async def heartbeat(self, identity: ConnectorIdentity, job_id: UUID, claim_id: UUID) -> bool:
         async with self._scope(identity.space_id, identity.user_id).begin() as work:

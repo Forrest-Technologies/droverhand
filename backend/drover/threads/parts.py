@@ -16,6 +16,10 @@ from drover.http import Problem
 _SKILL_NAMED = regex.compile(r"(?<![\w-])@([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
 
 
+# Each is looked up while the conversation is locked. Well past the 20 skills a hosted bot may have.
+MAX_REFERENCES = 50
+
+
 class Reference(BaseModel):
     kind: str
     id: UUID

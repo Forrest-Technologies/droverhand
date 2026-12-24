@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
+import uvicorn
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -37,7 +39,7 @@ from drover.connectors.execution import ConnectorCall, ConnectorExecution
 from drover.connectors.pictures import receive_picture, serve_pictures
 from drover.connectors.service import Connectors, PairedConnector
 from drover.data import DatabasePool
-from drover.http import Problem
+from drover.http import Boundary, Problem
 from drover.policy import DEFAULT, Policy
 
 
@@ -1335,3 +1337,75 @@ async def test_output_of_a_computer_that_vanished_makes_room_for_others(
     await say(alive, "two")
     assert broker.take_output(vanished.id) == ([], False)
     assert broker.take_output(alive.id) == ([("stdout", "one"), ("stdout", "two")], False)
+
+
+async def test_a_poll_that_dropped_takes_no_job(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    tickets = Tickets([Fernet.generate_key()])
+    token = ConnectorAuthentication(app_pool, tickets).issue(paired.identity)["accessToken"]
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    app = _app(app_pool, tickets, Identity(seed.owner, uuid4(), "owner"), ScreenPreviews(), broker)
+    server = uvicorn.Server(
+        uvicorn.Config(Boundary(app), lifespan="off", ws="none", log_config=None)
+    )
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:  # noqa: ASYNC110 - the server has no event to wait on.
+                    await asyncio.sleep(0.01)
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(
+                (
+                    "POST /api/connector/jobs/claim HTTP/1.1\r\nHost: test\r\n"
+                    f"Authorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+                ).encode()
+            )
+            await writer.drain()
+            await asyncio.sleep(0.5)
+            writer.close()
+            await writer.wait_closed()
+            await asyncio.sleep(0.2)
+            job = await broker.queue(
+                seed.space,
+                seed.owner,
+                paired.identity.connector_id,
+                seed.call,
+                "run",
+                {},
+                bot_id=seed.bot,
+            )
+            await asyncio.sleep(0.5)
+            status = await database.fetchval("SELECT status FROM connector_jobs WHERE id=$1", job)
+            assert status == "queued"
+        finally:
+            server.should_exit = True
+            await serving
+
+
+async def test_a_job_claimed_as_the_poll_dropped_is_queued_again(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired = await _claimable(database, app_pool, seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    job = await broker.queue(
+        seed.space, seed.owner, paired.identity.connector_id, seed.call, "run", {}, bot_id=seed.bot
+    )
+    answers = iter([False, True])
+
+    async def disconnected() -> bool:
+        return next(answers)
+
+    assert await broker.claim(paired.identity, wait_seconds=0, disconnected=disconnected) is None
+    row = await database.fetchrow(
+        "SELECT status,claim_id,lease_expires_at FROM connector_jobs WHERE id=$1", job
+    )
+    assert row is not None and tuple(row) == ("queued", None, None)
+    again = await broker.claim(paired.identity, wait_seconds=0)
+    assert again is not None and again.id == job

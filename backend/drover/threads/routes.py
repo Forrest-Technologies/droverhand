@@ -15,7 +15,7 @@ from drover.threads.cards import Answer
 from drover.threads.deletion import delete_side_chat
 from drover.threads.idempotency import read_request_key, send_payload_hash
 from drover.threads.outreach import Dismiss, Feedback, respond
-from drover.threads.parts import Quote, Reference
+from drover.threads.parts import MAX_REFERENCES, Quote, Reference
 from drover.threads.recent_searches import (
     RECENT_SHOWN,
     RecentSearch,
@@ -41,7 +41,7 @@ class SendMessage(BaseModel):
     whenBusy: str | None = None
     fileIds: list[UUID] | None = None
     answer: Answer | None = None
-    references: list[Reference] | None = None
+    references: list[Reference] | None = Field(None, max_length=MAX_REFERENCES)
     quote: Quote | None = None
 
 

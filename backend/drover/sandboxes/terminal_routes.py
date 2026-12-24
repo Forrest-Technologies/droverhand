@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+from collections.abc import Awaitable
+from contextlib import suppress
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
@@ -26,6 +30,9 @@ _MAX_FRAME = 64 * 1024
 _PAUSE_NOTICE = (
     "The sandbox paused because nothing happened in this terminal. Open a terminal to resume it."
 )
+# What a refused write or resize closes the socket with. Any other refusal is 1008.
+_REFUSAL_CODES = {400: 1003, 403: 4403, 404: 4403, 4410: 4410}
+_LOG = logging.getLogger(__name__)
 
 
 def sandbox_terminal_routes(
@@ -135,6 +142,22 @@ def sandbox_terminal_routes(
             async with writes:
                 await websocket.send_text(json.dumps(payload, separators=(",", ":")))
 
+        async def end(code: int) -> None:
+            if (
+                websocket.client_state is WebSocketState.CONNECTED
+                and websocket.application_state is WebSocketState.CONNECTED
+            ):
+                with suppress(WebSocketDisconnect):
+                    await websocket.close(code=code)
+
+        async def apply(change: Awaitable[None]) -> None:
+            """Leaves an ended terminal's socket for the reader of its output to close."""
+            try:
+                await change
+            except SandboxRefusal:
+                if not live.closed:
+                    raise
+
         async def outgoing() -> None:
             ready_sent = False
             async for event in service.subscribe(live):
@@ -152,9 +175,16 @@ def sandbox_terminal_routes(
                     await send_text({"type": "exit", "code": event.exit_code or 0})
                     await websocket.close(code=1000)
                     return
-            if live.closed and live.exit_code is None:
+            # The events ran out with no exit among them.
+            if live.exit_code is not None:
+                await send_text({"type": "exit", "code": live.exit_code})
+                await websocket.close(code=1000)
+            elif live.closed:
                 await send_text({"type": "notice", "text": _PAUSE_NOTICE})
                 await websocket.close(code=4410)
+            else:
+                # This reader fell behind the terminal, which carries on. It may come back.
+                await websocket.close(code=1013)
 
         async def incoming() -> None:
             while True:
@@ -167,7 +197,7 @@ def sandbox_terminal_routes(
                     if len(data) > _MAX_FRAME:
                         await websocket.close(code=1009)
                         return
-                    await service.write(live, data)
+                    await apply(service.write(live, data))
                     continue
                 if text is None:
                     continue
@@ -187,7 +217,7 @@ def sandbox_terminal_routes(
                 if type(columns) is not int or type(rows) is not int:
                     await websocket.close(code=1003)
                     return
-                await service.resize(live, columns, rows)
+                await apply(service.resize(live, columns, rows))
 
         async def guard() -> None:
             while True:
@@ -209,16 +239,20 @@ def sandbox_terminal_routes(
                 {outgoing_task, incoming_task, guard_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            del done
             for task in pending:
                 task.cancel()
-            for task in pending:
-                try:
-                    await task
-                except (asyncio.CancelledError, WebSocketDisconnect, SandboxRefusal):
-                    pass
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                task.result()
         except WebSocketDisconnect:
             pass
+        except SandboxRefusal as error:
+            await end(_REFUSAL_CODES.get(error.status, 1008))
+        except Exception:  # noqa: BLE001 - whatever failed, the socket still closes with a code.
+            # Output sent after another part closed the socket fails too; that is not a fault.
+            if websocket.application_state is not WebSocketState.DISCONNECTED:
+                _LOG.exception("A sandbox terminal socket failed.")
+                await end(1011)
         finally:
             for task in (outgoing_task, incoming_task, guard_task):
                 if not task.done():
