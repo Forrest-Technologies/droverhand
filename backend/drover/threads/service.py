@@ -120,9 +120,12 @@ LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
 
 # What a post by $5 leaves beside its message ($11) and run ($12), in one statement: the thread's
 # activity and title, the bot's initiative, the key the send can be repeated under, and the signal
-# to the person's clients. The parts may run in any order, and none reads what another writes. Of
-# their locks only the one on a new initiative can wait for another transaction, and the thread
-# and its bot are locked before this statement, so posts at the same time cannot wait in a circle.
+# to the person's clients. The parts may run in any order; the send key reads only the row the
+# thread update returns. Two of their locks can wait for another transaction: the one on a new
+# initiative, and the key share the send key's reference takes on the run, which waits for
+# whoever holds that run for update. Each post locks its own thread and bot before this
+# statement, and a new initiative is the only row two posts compete for, so posts at the same
+# time cannot wait in a circle.
 # A first private turn ($7) enrolls the person once and never resets a pause or an opt-out.
 _POSTED = """
 WITH touched AS (
