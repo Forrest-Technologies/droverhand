@@ -39,7 +39,12 @@ test('numbers and letters on Linux read as the engine of the other apps writes t
             undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 },
             { minimumFractionDigits: 2, maximumFractionDigits: 6 }, { minimumFractionDigits: 2, maximumFractionDigits: 8 },
         ]
-        for (const value of [0, 7, 999, 1000, 12_345, 1_234_567, -1234, 0.5, 1.25, 1234.5678, 0.000_123, 0.000_000_04, 2 ** 53]) {
+        const values = [
+            0, -0, 7, 999, 1000, 12_345, 1_234_567, -1234, 0.5, 1.25, 1234.5678, 0.000_123, -0.000_1, 0.000_000_04, 2 ** 53,
+        ]
+        // Halfway between two last digits, where the stored number is a little less or more.
+        const halves = [0.0375, -0.0375, 0.0755, 1.0005, 999.9995, 0.000_000_5, 1.000_000_5, 0.000_000_015, 1.000_000_015]
+        for (const value of [...values, ...halves]) {
             for (const options of digits) assert.equal(numberText(value, options), theirs.call(value, 'en-US', options))
         }
         assert.equal((1234).toLocaleString(), '1,234')
@@ -57,11 +62,10 @@ test('the shared code asks the engine only for what the engine on Linux has', ()
         .filter((name) => /\.tsx?$/.test(name) && !/\.(windows|web|native|ios|android|macos)\.tsx?$/.test(name))
     let asked = 0
     for (const name of files) {
-        for (const [, part] of read(name).matchAll(/\bIntl\.(\w+)/g)) {
-            asked++
-            assert.match(part, /^(?:Collator|DateTimeFormat)$/, name)
-        }
-        assert.doesNotMatch(read(name), /formatToParts|style: '(?:currency|percent|unit)'|notation: '|maximumSignificantDigits/, name)
+        const code = read(name).replace(/^\s*\/\/.*$/gm, '')
+        asked += code.match(/\bIntl\b/g)?.length ?? 0
+        assert.doesNotMatch(code, /\bIntl\b(?!\.(?:Collator|DateTimeFormat)\b)/, name)
+        assert.doesNotMatch(code, /formatToParts|style: '(?:currency|percent|unit)'|notation: '|imumSignificantDigits|minimumIntegerDigits|useGrouping|signDisplay/, name)
     }
     assert.ok(asked >= 4)
     assert.match(readFileSync(new URL('../index.linux.js', import.meta.url), 'utf8'), /import '\.\/src\/linuxText'\nimport App /)

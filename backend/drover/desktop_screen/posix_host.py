@@ -1817,23 +1817,26 @@ def _settle(
     for _ in range(_TRIES):
         caret, length = _caret_and_length(bus, field)
         end = start + max(0, length - before)
-        took = _text_of(bus, field, start, end)
+        took = _text_of(bus, field, start, end + 1)
         there = _characters(bus, field, start, min(end, start + len(text)))
         held, hides = _held(bus, field, text)
-        # What it holds last counts. The read of the whole field can end in the middle of that.
-        last = _text_of(bus, field, start, end)
+        same = not hides and took[: end - start] == there == text
+        # A line of text leaves the caret in front of what is inserted, unless the person moved it.
+        stayed = same and caret == start and not (sending.begin() and _moved(bus, field, end))
         now = _caret_and_length(bus, field)[1]
-        # A program can add to a text a moment later, such as the rest of a name.
-        if now == length:
+        # A program can change a text a moment later, or add the rest of a name. So the last
+        # answer tells of the text and of what comes behind it.
+        last = _text_of(bus, field, start, end + 1)
+        steady = now == length and last == took
+        if steady:
             break
     # An empty field gives no sign that it will show dots.
     if hides:
         came = _take_back(bus, field, text, (start, end), (caret, length), sending)
         return Written(came, left=text if came is FieldWrite.LEFT else "")
-    if now != length or not took == there == text == last:
-        return Written(FieldWrite.CHANGED, left=last)
-    # A line of text leaves the caret in front of what is inserted, unless the person moved it.
-    if caret == start and not (sending.begin() and _moved(bus, field, end)):
+    if not (steady and same):
+        return Written(FieldWrite.CHANGED, left=last[: end - start])
+    if stayed:
         return Written(FieldWrite.CURSOR_STAYED, left=text)
     return Written(FieldWrite.TYPED, _described(field, held))
 

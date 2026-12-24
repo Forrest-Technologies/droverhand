@@ -854,6 +854,10 @@ async def test_a_text_that_a_field_does_not_take_as_it_is_ends_the_typing() -> N
         field = Entry(changes=str.upper)
         bus = Gtk4Bus(field)
         assert await bus.write(bus.field(), typed) == Written(FieldWrite.CHANGED, left=text)
+    # The dots of GTK 4.20 are the text of the bot by chance. One by one it tells the characters.
+    field = Entry(changes=str.upper, dots="a", newer=True)
+    bus = Gtk4Bus(field)
+    assert (await bus.write(bus.field(), "aaaa")).came is FieldWrite.CHANGED
     # The next part would land in front of this one.
     field = Entry(fixed=True)
     bus = Gtk4Bus(field)
@@ -927,6 +931,16 @@ async def test_a_field_that_changes_at_every_answer_gets_no_text() -> None:
     bus.before = turn
     assert await bus.write(bus.field(), "x") == Written(FieldWrite.HIDDEN)
     assert "InsertText" not in bus.calls and len(bus.calls) < 30
+    # One that changes a single time hides nothing.
+    field = Entry("ab")
+    bus = Gtk4Bus(field)
+
+    def turn_once(member: str) -> None:
+        if member not in bus.calls:
+            turn(member)
+
+    bus.before = turn_once
+    assert (await bus.write(None, "x")).came is FieldWrite.TYPED and field.text == "xba"
 
 
 @pytest.mark.parametrize("hint", [True, False])
@@ -956,26 +970,46 @@ async def test_a_bare_line_that_can_be_dots_counts_as_hidden(hint: bool, dots: s
 
 
 @pytest.mark.parametrize("size", [0, 4090, 4095, 4500])
-@pytest.mark.parametrize("late", range(6))
-@pytest.mark.parametrize(("typed", "whole"), [("Lon", "London"), ("NY", "New York")])
-async def test_what_a_program_adds_to_a_text_a_moment_later_is_not_called_typed(
-    size: int, late: int, typed: str, whole: str
+@pytest.mark.parametrize("behind", ["", "]"])
+@pytest.mark.parametrize("name", ["City", ""])
+@pytest.mark.parametrize("kind", ["", "lines", "fixed", "newer"])
+@pytest.mark.parametrize(
+    ("typed", "whole"), [("Lon", "London"), ("NY", "New York"), ("Lon", "LON"), ("Lon", "")]
+)
+async def test_a_text_that_a_program_changes_a_moment_later_is_not_called_typed(
+    size: int, behind: str, name: str, kind: str, typed: str, whole: str
 ) -> None:
     before = ("+-" * 2250)[:size]
-    field = Entry(before, "City", caret=size)
-    bus = Gtk4Bus(field)
-    after: list[str] = []
+    came: list[FieldWrite] = []
+    # The program does it before one of the answers: the first, the second and so on to the last.
+    for late in range(1, 60):
+        field = Entry(before + behind, name, caret=size)
+        field.lines, field.fixed, field.newer = (kind == one for one in ("lines", "fixed", "newer"))
+        bus = Gtk4Bus(field)
+        after: list[str] = []
 
-    def complete(member: str) -> None:
-        # At every answer about the text, and at the last one about its length.
-        if "InsertText" in bus.calls and member in ("GetText", "GetStringAtOffset", "Get"):
-            after.append(member)
-            if len(after) == late + 3:
-                field.text = before + whole
+        def change(
+            member: str,
+            bus: Gtk4Bus = bus,
+            field: Entry = field,
+            after: list[str] = after,
+            late: int = late,
+        ) -> None:
+            if "InsertText" in bus.calls:
+                after.append(member)
+                if len(after) == late:
+                    field.text = before + whole + behind
 
-    bus.before = complete
-    assert await bus.write(bus.field(), typed) == Written(FieldWrite.CHANGED, left=whole)
-    assert field.text == before + whole
+        bus.before = change
+        written = await bus.write(bus.field(), typed)
+        came.append(written.came)
+        if len(after) < late:
+            break
+        assert written == Written(FieldWrite.CHANGED, left=whole), (late, after)
+        assert field.text == before + whole + behind
+    # Without a change it is typed, and every answer had its turn.
+    assert came[-1] is (FieldWrite.CURSOR_STAYED if kind == "fixed" else FieldWrite.TYPED)
+    assert 8 <= len(came) < 59
 
 
 async def test_a_field_that_does_not_stop_growing_is_not_called_typed() -> None:
