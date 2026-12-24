@@ -20,6 +20,12 @@
       "enforcedBy": "Model discovery, in ModelConnectionService"
     },
     {
+      "rule": "MaxModelStreamMinutes",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "Every streamed model answer, in the transport its provider adapter reads it from"
+    },
+    {
       "rule": "AllowToolConnections",
       "setting": "false",
       "isEnforced": true,

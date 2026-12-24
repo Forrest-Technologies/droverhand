@@ -4,8 +4,10 @@ import asyncio
 import json
 import logging
 import time
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
+from typing import cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -27,7 +29,7 @@ from drover.agents.governance import ChildWaiting, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.catalog import model_name, stored_names
-from drover.data import DatabasePool, TenantWork
+from drover.data import DatabasePool, TenantWork, causes, database_was_away, storable
 from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
@@ -51,6 +53,7 @@ from drover.worker.ledger import (
     carry,
     claim_next,
     notify,
+    on_rollback,
     roll_up_usage,
     write_event,
 )
@@ -78,6 +81,8 @@ type AfterComplete = Callable[[Claim], Awaitable[None]]
 type Clock = Callable[[], float]
 
 _LOG = logging.getLogger(__name__)
+
+_INTERNAL = ("internal", "The run failed unexpectedly. The server log has the details.")
 
 
 class StagedSession(PostgresSessionStore):
@@ -133,6 +138,10 @@ class Step:
             return None
         self.begun = True
         return self.data
+
+    def unbegin(self) -> None:
+        """The step.started just asked for was not kept."""
+        self.begun = False
 
     def estimate(self, tokens: int, shortened: bool) -> None:
         """A model call's estimate, for the step.started not yet written."""
@@ -266,7 +275,12 @@ async def _end_reruns(work: TenantWork, claim: Claim) -> None:
         claim.calls.rerun,
         claim.run,
     )
-    claim.calls.rerun.clear()
+    rerun, claim.calls.rerun = claim.calls.rerun, []
+
+    def owe() -> None:
+        claim.calls.rerun = rerun
+
+    on_rollback(claim, owe)
     for row in rows:
         await append(work, claim, "tool.completed", {"toolCallId": row["id"], **INTERRUPTED_END})
     await interrupt(work, claim, [(row["id"], row["model_call_id"]) for row in rows])
@@ -397,7 +411,7 @@ class Runner:
         watch = LeaseWatch(self.pool, claim, self.options, self.clock)
         # The run's step outlives a stop, so the end closes it as RunSession.CloseOpenWork does.
         step = Step()
-        task = asyncio.create_task(self._execute(claim, step))
+        task = asyncio.create_task(self._execute_or_fail(claim, step))
         try:
             while not task.done():
                 tick = asyncio.ensure_future(self.sleep(self.options.watch_interval))
@@ -446,6 +460,45 @@ class Runner:
                 claim.run,
                 type(error).__name__,
             )
+
+    async def _execute_or_fail(self, claim: Claim, step: Step) -> None:
+        """Execute the run, and fail it at once on an error nothing in it expected.
+
+        Left alone, such a run would be claimed again when its lease lapses, pay for the model
+        again and meet the same error. A lost lease leaves the run to its lease, and so does a
+        database that was away or did not answer in time (``database_was_away``): the run's end
+        could not be written either. A network error of anything else fails the run. A worker
+        that is stopping writes nothing: ``run`` releases the lease.
+        """
+        try:
+            await self._execute(claim, step)
+        except LeaseLost:
+            raise
+        except Exception as error:
+            if _stopping() or database_was_away(error):
+                raise
+            refused = _provider_refusal(error)
+            if refused is None:
+                _LOG.error("Run %s failed on an unexpected error\n%s", claim.run, _stack(error))
+                refused = Refused(*_INTERNAL)
+            if claim.stream is not None:
+                claim.stream.forget(claim.run)
+            try:
+                await self._refuse(claim, step, refused)
+            except LeaseLost:
+                raise
+            except Exception as again:
+                if _stopping() or database_was_away(again):
+                    raise
+                # What was rolled back is owed again, and may be the very thing refused.
+                _LOG.error(
+                    "The failure of run %s could not be written with what it owed; "
+                    "it is written without\n%s",
+                    claim.run,
+                    _stack(again),
+                )
+                _forgive(claim, step)
+                await self._refuse(claim, step, refused)
 
     async def _execute(self, claim: Claim, step: Step) -> None:
         async with claim.begin(self.pool) as work:
@@ -510,7 +563,15 @@ class Runner:
             return
         # RunSession.BeginStep: the step begins before its model call, so whatever the call
         # writes first (its words, a call it asks for, its usage) comes after step.started.
-        claim.calls.begin_step, claim.calls.estimated = step.begin, step.estimate
+        claim.calls.estimated = step.estimate
+
+        def begin() -> dict[str, object] | None:
+            started = step.begin()
+            if started is not None:
+                on_rollback(claim, step.unbegin)
+            return started
+
+        claim.calls.begin_step = begin
 
         async def store(reply: list[dict[str, object]]) -> None:
             await self._store(claim, step, reply)
@@ -568,6 +629,8 @@ class Runner:
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError) as error:
+            if _stopping() or database_was_away(error):
+                raise
             # A refusal is the run's error alone: its status reason stays empty.
             await self._refuse(claim, step, _refusal(error))
 
@@ -615,6 +678,11 @@ class Runner:
         event, step.usage = step.usage, None
         if event is None:
             return
+
+        def owe() -> None:
+            step.usage = step.usage or event
+
+        on_rollback(claim, owe)
         db = work.connection
         if isinstance(event, MeteredUsage):
             selected = event.selected
@@ -626,10 +694,14 @@ class Runner:
                 raise LeaseLost()
             selected = Selection.create(row["model_connection_id"], row["model"], {})
         cost = selected.cost(event)
+        # A connection deleted while the model answered leaves its usage without one, as deleting
+        # it does to the usage recorded before.
         await db.execute(
             """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
                   model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
+            VALUES($1,$2,$3,$4,$5,
+              (SELECT id FROM model_connections WHERE id=$6 FOR KEY SHARE),
+              $7,$8,$9,$10,$11,$12,$13)""",
             uuid4(),
             claim.space,
             claim.run,
@@ -682,7 +754,7 @@ class Runner:
         nothing, and the step stays open (RunSession.EndStep). The reply is announced before
         the run's next act (RunSession.AnnounceStoredMessage), and the next call is the next step.
         """
-        reply = _joined(reply)
+        reply = _storable(_joined(reply))
         held = (
             not step.parts
             and not step.silent
@@ -859,7 +931,13 @@ class Runner:
             if step is not None:
                 # Usage of a call whose reply was not stored (a stop cut it off).
                 await self._record_usage(work, claim, step, row)
-            claim.calls.begin_step = claim.calls.estimated = claim.calls.store = None
+            calls, begin = claim.calls, claim.calls.begin_step
+            calls.begin_step = calls.estimated = calls.store = None
+
+            def begins_again() -> None:
+                calls.begin_step = begin
+
+            on_rollback(claim, begins_again)
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
@@ -943,7 +1021,7 @@ class Runner:
                 claim.run,
                 status,
                 reason,
-                json.dumps(error) if error else None,
+                storable(json.dumps(error)) if error else None,
                 json.dumps(asdict(step.context)) if step and step.context else None,
             )
             await work.connection.execute(
@@ -980,6 +1058,37 @@ def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
     return joined
 
 
+def _storable(reply: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The reply as the database can hold it, so what is stored, shown and handed on is one text."""
+    encoded = json.dumps(reply)
+    kept = storable(encoded)
+    return reply if kept == encoded else cast("list[dict[str, object]]", json.loads(kept))
+
+
+def _forgive(claim: Claim, step: Step) -> None:
+    """Let go of everything the run still had to write, so that its end can be written."""
+    if claim.stream is not None:
+        # A root's end first writes the text of any run of its tree.
+        claim.stream.forget(None if claim.root is None else claim.run)
+    claim.calls.asked, claim.calls.announce, claim.calls.rerun = [], None, []
+    step.usage = step.context = None
+
+
+def _stopping() -> bool:
+    """Whether this task is being cancelled, so an error in it may be only its cleanup's."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
+def _stack(error: BaseException) -> str:
+    """Where the error and its causes were raised, without their messages: an error nothing
+    expected may quote a secret."""
+    return "caused by\n".join(
+        f"{type(seen).__name__}\n{''.join(traceback.format_tb(seen.__traceback__))}"
+        for seen in causes(error)
+    )
+
+
 def _refusal(error: BaseException) -> Refused:
     """RunExecutor.WhyItStopped: the failure in the run's terms, and what the log keeps.
 
@@ -989,10 +1098,16 @@ def _refusal(error: BaseException) -> Refused:
     told the run failed unexpectedly (``RunError("internal")``), never that their model
     connection is missing.
     """
-    seen: BaseException | None = error
-    for _ in range(8):
-        if seen is None:
-            break
+    refused = _provider_refusal(error)
+    if refused is None:
+        _LOG.error("Run failed unexpectedly", exc_info=error)
+        refused = Refused(*_INTERNAL)
+    return refused
+
+
+def _provider_refusal(error: BaseException) -> Refused | None:
+    """What a model provider or its connection said, when that is what led to the error."""
+    for seen in causes(error):
         if isinstance(seen, ProviderFailure):
             _LOG.warning(
                 "Run failed at the model provider: %s (HTTP %s) %s",
@@ -1004,6 +1119,4 @@ def _refusal(error: BaseException) -> Refused:
         if isinstance(seen, ProviderError):
             message = str(seen).strip()
             return Refused("model_unavailable", message or MODEL_UNAVAILABLE[1])
-        seen = seen.__cause__ or seen.__context__
-    _LOG.error("Run failed unexpectedly", exc_info=error)
-    return Refused("internal", "The run failed unexpectedly. The server log has the details.")
+    return None

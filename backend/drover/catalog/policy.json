@@ -24,6 +24,14 @@
     "type": "Limit"
   },
   {
+    "name": "MaxModelStreamMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "AllowToolConnections",
     "isLocked": true,
     "isLimit": false,

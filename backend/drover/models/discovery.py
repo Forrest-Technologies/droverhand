@@ -87,6 +87,7 @@ async def provider_config(
         key,
         allow_private_network=private,
         discovery_max_bytes=policy.limit("MaxModelListBytes"),
+        stream_seconds=policy.limit("MaxModelStreamMinutes") * 60,
     )
 
 

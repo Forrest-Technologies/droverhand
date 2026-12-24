@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import socket
+from copy import copy
 from dataclasses import dataclass
 from typing import Self
 from urllib.parse import SplitResult, urlsplit
@@ -20,6 +21,9 @@ _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
 # A last label of digits or 0x-hex makes the platform resolver read the whole
 # host as an IPv4 address in one of its legacy forms.
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
+# A model may think in silence for minutes. How long it may write in all is a deployment's rule.
+_STREAM_CONNECT_SECONDS = 15
+_STREAM_SILENCE_SECONDS = 300
 
 
 class OutboundBlockedError(ConnectionError):
@@ -75,17 +79,36 @@ class SecureTransport:
         allow_private_network: bool,
         timeout_seconds: float = 120,
         max_json_bytes: int = 8 * 1024 * 1024,
+        model_stream_seconds: float = 30 * 60,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
         self._base = _validate_base_url(base_url, allow_private_network)
         self._max_json_bytes = max_json_bytes
+        self._model_stream_seconds = model_stream_seconds
+        self._stream_timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._session = aiohttp.ClientSession(
             connector=guarded_connector(allow_private_network, ttl_dns_cache=300),
             cookie_jar=aiohttp.DummyCookieJar(),
-            timeout=aiohttp.ClientTimeout(total=timeout_seconds),
+            timeout=self._stream_timeout,
             trust_env=False,
         )
+
+    def for_model_stream(self) -> Self:
+        """The same connections, for an answer read while a model writes it.
+
+        What ``stream`` opens has a limit on connecting, one on silence, and one on the whole
+        (``MaxModelStreamMinutes``), so a provider that says a little for ever does not hold a
+        worker for ever. Closing either transport closes both.
+        """
+        streaming = copy(self)
+        streaming._stream_timeout = aiohttp.ClientTimeout(
+            total=self._model_stream_seconds,
+            connect=_STREAM_CONNECT_SECONDS,
+            sock_connect=_STREAM_CONNECT_SECONDS,
+            sock_read=_STREAM_SILENCE_SECONDS,
+        )
+        return streaming
 
     async def request_json(
         self,
@@ -147,6 +170,7 @@ class SecureTransport:
             headers=headers,
             json=body,
             allow_redirects=False,
+            timeout=self._stream_timeout,
         )
 
     def stream_form(

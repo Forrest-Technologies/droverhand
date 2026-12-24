@@ -19,6 +19,7 @@ from agent_framework import (
 from pydantic import BaseModel
 
 from drover.agents.events import ApprovalRequested, ApprovalRule
+from drover.data import database_was_away, statement_was_cancelled
 from drover.redaction import redact_json
 
 type JsonScalar = str | int | float | bool | None
@@ -276,6 +277,18 @@ class ToolGate(FunctionMiddleware):
         context: FunctionInvocationContext,
         call_next: Callable[[], Awaitable[None]],
     ) -> None:
+        try:
+            await self._in_order(context)
+        except MiddlewareFailure:
+            raise
+        except Exception as error:
+            if not _outage(error):
+                raise
+            # The framework would tell the model that the tool failed. What the call did may not
+            # be recorded, so nothing goes on from here: the run is taken up again later.
+            raise MiddlewareFailure("The database was away during a tool call.") from error
+
+    async def _in_order(self, context: FunctionInvocationContext) -> None:
         definition = self._definitions.get(context.function.name)
         if definition is not None and definition.read_only:
             await self._gate(context)
@@ -346,7 +359,10 @@ class ToolGate(FunctionMiddleware):
         except RunEnded as ended:
             # The tool ran and a rule on its result ended the run; nothing else starts.
             raise MiddlewareFailure("A rule ended the run.") from ended
-        except Exception:  # noqa: BLE001 -- the provider boundary must redact unknown failures.
+        except Exception as error:
+            # The provider boundary must redact unknown failures.
+            if _outage(error):
+                raise
             self._finish(context, call_id, _failure("The tool failed."))
             return
         # The seatbelt the reference server wears at the same place: whatever a tool answers,
@@ -389,6 +405,12 @@ class ToolCallSanitizer(ChatMiddleware):
             if effective is not None:
                 content.arguments = dict(effective.arguments)
         return update
+
+
+def _outage(error: Exception) -> bool:
+    """Whether a tool call met a database that was away. A search whose own time limit ran out has
+    only failed: tried again it would cost the model calls before it, and run out again."""
+    return database_was_away(error) and not statement_was_cancelled(error)
 
 
 def build_tools(definitions: Sequence[ToolDefinition]) -> list[FunctionTool]:

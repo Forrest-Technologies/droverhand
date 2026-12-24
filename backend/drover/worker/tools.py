@@ -71,7 +71,7 @@ from drover.worker.guardrails import (
     tool_rule,
     withheld_result,
 )
-from drover.worker.ledger import Claim, announce, append
+from drover.worker.ledger import Claim, announce, append, take_asked
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
 from drover.worker.publication import PendingFile
@@ -698,8 +698,7 @@ class Governor:
 
     async def _say_asked(self, work: TenantWork) -> None:
         """Writes the tool.requested events waiting, in the order the calls were asked for."""
-        asked, self.claim.calls.asked = self.claim.calls.asked, []
-        for data in asked:
+        for data in take_asked(self.claim):
             await append(work, self.claim, "tool.requested", data)
 
     async def refused(

@@ -103,9 +103,17 @@ class OpenAICompatibleChatClient(
     def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
         return compatible_failure(status, body, headers, compatible_retry_after(headers))
 
-    def _send(self, method: str, path: str, body: object | None, *, retry: bool = True) -> Any:
+    def _send(
+        self,
+        method: str,
+        path: str,
+        body: object | None,
+        *,
+        retry: bool = True,
+        stream: bool = False,
+    ) -> Any:
         return respond(
-            self._transport,
+            self._transport.for_model_stream() if stream else self._transport,
             method,
             path,
             headers=self._headers(),
@@ -162,7 +170,6 @@ class OpenAICompatibleChatClient(
         # this port keeps refusing an answer cut off before [DONE], which tests/test_providers_openai_compatible.py
         # requires, so a cut-off answer is never taken as whole.
         tool_calls: dict[int, dict[str, str]] = {}
-        total_bytes = 0
         done = False
         body = _request_body(
             self._model,
@@ -172,11 +179,8 @@ class OpenAICompatibleChatClient(
             close_tool_objects=self._close_tool_objects,
         )
         try:
-            async with self._send("POST", "/chat/completions", body) as response:
-                async for line in response.content:
-                    total_bytes += len(line)
-                    if len(line) > 1024 * 1024 or total_bytes > 16 * 1024 * 1024:
-                        raise from_limit("answer")
+            async with self._send("POST", "/chat/completions", body, stream=True) as response:
+                async for line in answer_lines(response):
                     text = line.decode("utf-8").strip()
                     if not text.startswith("data:"):
                         continue
@@ -265,6 +269,34 @@ class OpenAICompatibleChatClient(
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
+
+
+async def answer_lines(response: aiohttp.ClientResponse) -> AsyncIterator[bytes]:
+    """A streamed answer's lines, each at most 1 MiB and together at most 16 MiB, with their ends.
+
+    The last line may have none. aiohttp's own ``readline`` joins a line anew for every piece it
+    arrives in, which holds the event loop for seconds when a long line comes in small ones.
+    """
+    total = 0
+    pending = bytearray()
+    async for piece in response.content.iter_any():
+        searched, start = len(pending), 0
+        pending += piece
+        while end := pending.find(b"\n", max(searched, start)) + 1:
+            total = _within_limits(end - start, total)
+            yield bytes(pending[start:end])
+            start = end
+        del pending[:start]
+        _within_limits(len(pending), total)
+    if pending:
+        yield bytes(pending)
+
+
+def _within_limits(line: int, total: int) -> int:
+    """The answer's length with this line, or a refusal when the line or the answer is too long."""
+    if line > 1024 * 1024 or total + line > 16 * 1024 * 1024:
+        raise from_limit("answer")
+    return total + line
 
 
 def _request_body(
