@@ -102,11 +102,17 @@ MAX_TITLE_CHARACTERS = 256
 MAX_ELEMENTS = 5000
 CALL_LIMIT_SECONDS = 30.0
 LOOK_LIMIT_SECONDS = 60.0
-# The macOS driver stops a read at 250 parts of a window or after a second, unless it is told more.
-MAC_READ: dict[str, object] = {"max_elements": 800, "timeout_ms": 2_000}
-MAC_WHOLE_READ: dict[str, object] = {"max_elements": 5_000, "timeout_ms": 10_000}
+# On macOS and Windows the driver stops a read at 250 parts of a window or after a second, unless it
+# is told more.
+LONG_READ: dict[str, object] = {"max_elements": 800, "timeout_ms": 2_000}
+WHOLE_READ: dict[str, object] = {"max_elements": 5_000, "timeout_ms": 10_000}
 MAX_DRAG_MS = 2_000
 MAX_LISTED_ITEMS = 40
+# An open menu can take a moment to show its items.
+MENU_READS = 6
+MENU_READ_SECONDS = 0.1
+# Closing the menus is the last thing after a stop, which the person waits for.
+MENU_CLOSE_LIMIT_SECONDS = 5.0
 
 _DRIVER_KEYS = {
     "esc": "escape",
@@ -132,6 +138,14 @@ _DRIVER_MODIFIERS = {
     "super": "super",
 }
 _MAC_MODIFIERS = {"ctrl": "ctrl", "alt": "option", "shift": "shift", "super": "cmd"}
+# The Windows key opens the Start menu when it is let go, so it is not held during a click.
+_WINDOWS_MODIFIERS = {"ctrl": "ctrl", "alt": "alt", "shift": "shift"}
+_WINDOWS_ROWS = frozenset({"DataItem", "ListItem", "TreeItem"})
+_WINDOWS_LISTS = frozenset({"DataGrid", "List", "Table", "Tree"})
+# What takes a click for itself also when it is in a row.
+_WINDOWS_CONTROLS = frozenset(
+    {"Button", "CheckBox", "ComboBox", "Hyperlink", "MenuItem", "RadioButton", "SplitButton"}
+)
 _MAC_SECURE_SUBROLE = "AXSecureTextField"
 # The driver chooses in a page of these in whichever window is in front, not in the one it is given.
 _FRONT_PAGE_APPS = frozenset({"com.apple.safari", "com.apple.safaritechnologypreview"})
@@ -309,6 +323,11 @@ class ScreenSystem:
     # typed there now is added, or None when macOS does not show that line there. A line that has
     # the keyboard already stays as it is.
     go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool | None] | None = None
+    # Windows has none of the above but the codec and the opener, and its driver takes menus, drags
+    # and held keys too.
+    is_windows: bool = False
+    # Only Windows gives this: whether a menu that Windows draws has the keyboard of a window.
+    in_menu: Callable[[int], bool] | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -353,6 +372,8 @@ class _Seen:
     field: ScreenField
     # The GTK 4 field that it is. None for one of several that look the same.
     gtk4: Gtk4Field | None
+    # What the driver calls it. Elements of one kind trade numbers when a list changes.
+    label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,8 +385,12 @@ class _Look:
     # What the driver was asked to read, so that a second read numbers the elements the same way.
     limits: dict[str, object]
     mac: MacWindow
+    # The numbers of the elements that take one of their choices or a number instead of typed text.
+    values: frozenset[int]
     # The elements that the driver's own limits do not reach.
     far: set[int]
+    # The rows that the driver opens when it is asked to click them once.
+    opens: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,6 +424,16 @@ class _Fields:
         if len(rows) != 1 or (seen is not None and seen.kind != _kind(rows[0])):
             return [], None
         return rows, None
+
+
+@dataclass(slots=True)
+class _OpenMenus:
+    # How many the driver was asked to open.
+    asked: int = 0
+    # How many are known to be open.
+    count: int = 0
+    # Windows itself draws them, so it can say when the last one is closed.
+    by_windows: bool = False
 
 
 class CuaDriverScreen(ScreenBase):
@@ -480,7 +515,8 @@ class CuaDriverScreen(ScreenBase):
         return tree
 
     async def read_whole_tree(self, window: str) -> str | None:
-        _, tree = await self._window_state(window, None, MAC_WHOLE_READ if self._on_mac else {})
+        limits = WHOLE_READ if self._on_mac or self._on_windows else {}
+        _, tree = await self._window_state(window, None, limits)
         return tree
 
     async def field(self, window: str, element: str | None) -> ScreenField:
@@ -525,7 +561,7 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.UNKNOWN
         given = element is not None and (not self._on_linux or _takes_text(aimed[0]))
         if not given:
-            if self._on_mac and any(map(_is_password, _all_rows(read.data))):
+            if (self._on_mac or self._on_windows) and any(map(_is_password, _all_rows(read.data))):
                 return ScreenField.MAY_BE_SECURE
             # The text lands in the field that has the keyboard, and the driver does not say which.
             if not read.whole or read.hide or not await self._others_are_open(target):
@@ -568,8 +604,7 @@ class CuaDriverScreen(ScreenBase):
         # On Linux what nothing can be done with can still be a password field.
         rows = _all_rows(data) if self._on_linux else _rows(data.get("elements"))
         cut = (
-            DriverAnswer.flag(data, "truncated") is True
-            or DriverAnswer.flag(data, "elements_complete") is False
+            _is_cut(data)
             or len(rows) > MAX_ELEMENTS
             or (
                 self._on_linux
@@ -629,6 +664,11 @@ class CuaDriverScreen(ScreenBase):
         twice: bool,
         foreground: bool,
     ) -> ScreenAct:
+        if self._on_windows and not foreground and button is ScreenButton.LEFT and not twice:
+            place = await self._row_that_opens(window, target)
+            if place is not None:
+                # The driver presses a row as a double click does. A drag that stays is one click.
+                return await self._drag_on_windows(window, place, place, 0, foreground)
         arguments = await self._aimed(window, target, required=True)
         arguments["button"] = button.value
         arguments["count"] = 2 if twice else 1
@@ -638,6 +678,8 @@ class CuaDriverScreen(ScreenBase):
     async def click_holding(
         self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
     ) -> ScreenAct:
+        if self._on_windows:
+            return await self._click_holding_on_windows(window, target, keys, foreground)
         if not self._on_mac:
             return await super().click_holding(window, target, keys, foreground)
         arguments: dict[str, object] = dict(self._target(window).arguments())
@@ -647,11 +689,24 @@ class CuaDriverScreen(ScreenBase):
         arguments["delivery_mode"] = _delivery(foreground)
         return _came(await self._call(CLICK_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
+    async def _click_holding_on_windows(
+        self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
+    ) -> ScreenAct:
+        if any(key not in _WINDOWS_MODIFIERS for key in keys):
+            raise ConnectorRefusedError(msg.WINDOWS_HELD_KEYS_SENTENCE)
+        if not foreground:
+            # Programs ask Windows which keys are down, and that is true of the window in front only.
+            return ScreenAct.NOT_IN_BACKGROUND
+        arguments = await self._aimed(window, target, required=True)
+        arguments["modifier"] = [_WINDOWS_MODIFIERS[key] for key in keys]
+        arguments["delivery_mode"] = _delivery(foreground)
+        return _came(await self._call(CLICK_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
     async def touch(
         self, window: str, strokes: Sequence[ScreenStroke], foreground: bool
     ) -> ScreenAct:
         """One finger that goes straight is a drag. A mouse can do no other touch."""
-        if not self._on_mac:
+        if not self._on_mac and not self._on_windows:
             return await super().touch(window, strokes, foreground)
         points = strokes[0].points
         if (
@@ -666,12 +721,65 @@ class CuaDriverScreen(ScreenBase):
         if self._is_secure(window, points[-1].target.element):
             # Text that is dropped in a field is typed in it.
             raise ConnectorRefusedError(msg.SECURE_FIELD_SENTENCE)
+        ends = (points[0].target, points[-1].target)
+        if self._on_windows:
+            (start, stop), data = await self._windows_points(window, ends)
+            data = await self._whole_picture(window, data)
+            if ends[1].element is None and _is_cut(data):
+                raise ConnectorRefusedError(msg.UNKNOWN_FIELD_SENTENCE)
+            # The field may have become one for a password since the look.
+            if any(_is_password(row) and _is_shown_at(row, stop) for row in _all_rows(data)):
+                raise ConnectorRefusedError(msg.SECURE_FIELD_SENTENCE)
+            return await self._drag_on_windows(window, start, stop, strokes[0].ms, foreground)
         arguments: dict[str, object] = dict(self._target(window).arguments())
-        arguments["from_x"], arguments["from_y"] = await self._point(window, points[0].target)
-        arguments["to_x"], arguments["to_y"] = await self._point(window, points[-1].target)
+        start, stop = [await self._point(window, end) for end in ends]
+        arguments["from_x"], arguments["from_y"] = start
+        arguments["to_x"], arguments["to_y"] = stop
         arguments["duration_ms"] = strokes[0].ms
         arguments["delivery_mode"] = _delivery(foreground)
         return _came(await self._call(DRAG_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    async def _drag_on_windows(
+        self,
+        window: str,
+        start: tuple[int, int],
+        stop: tuple[int, int],
+        ms: int,
+        foreground: bool,
+    ) -> ScreenAct:
+        """A drag between places that _windows_picture told of."""
+        arguments: dict[str, object] = dict(self._target(window).arguments())
+        # The places go by the picture of that read, which the driver keeps for its session.
+        arguments["session"] = FIELD_CHECK_SESSION
+        arguments["from_x"], arguments["from_y"] = start
+        arguments["to_x"], arguments["to_y"] = stop
+        arguments["duration_ms"] = ms
+        if start == stop:
+            arguments["steps"] = 1
+        arguments["delivery_mode"] = _delivery(foreground)
+        return _came(await self._call(DRAG_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    async def _row_that_opens(self, window: str, target: ScreenTarget) -> tuple[int, int] | None:
+        """The place to click, when it is on a row that the driver would open instead of choose."""
+        with self._gate:
+            look = self._looks.get(window)
+        if look is None or not look.opens:
+            return None
+        index = None if target.element is None else element_index(target.element)
+        if target.element is not None and index not in look.opens:
+            return None
+        if target.element is None and (target.x is None or target.y is None):
+            return None
+        (point,), data = await self._windows_points(window, [target])
+        whole = await self._whole_picture(window, data)
+        row = _row_at(_rows(whole.get("elements")), point)
+        if index is None:
+            return None if row is None else point
+        aimed = next((item for item in _rows(data.get("elements")) if _index(item) == index), None)
+        if row is None or aimed is None or _look_of(row) != _look_of(aimed):
+            # A button in the row or something over it would take the click.
+            raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
+        return point
 
     def _is_secure(self, window: str, element: str | None) -> bool:
         with self._gate:
@@ -681,6 +789,8 @@ class CuaDriverScreen(ScreenBase):
         return seen is not None and seen.field is ScreenField.SECURE
 
     async def choose_menu(self, window: str, path: Sequence[str], foreground: bool) -> ScreenAct:
+        if self._on_windows:
+            return await self._choose_windows_menu(window, path, foreground)
         if not self._on_mac:
             return await super().choose_menu(window, path, foreground)
         # The driver may bring the window forward for a menu, also when it is asked not to.
@@ -693,10 +803,142 @@ class CuaDriverScreen(ScreenBase):
         _refuse_with_items(answer, msg.NO_MENU_ITEM_SENTENCE)
         return _came(answer, foreground)
 
+    async def _choose_windows_menu(
+        self, window: str, path: Sequence[str], foreground: bool
+    ) -> ScreenAct:
+        """Opens one menu after the other. The driver's own way does not find items in an open one."""
+        # Windows opens a menu only in the window in front.
+        if not foreground and await self.focused() != window:
+            return ScreenAct.NOT_IN_BACKGROUND
+        target, menus = self._target(window), _OpenMenus()
+        try:
+            came = await self._walk_windows_menus(target, path, foreground, menus)
+        except BaseException:
+            # Also after a stop: an open menu would take the person's next keys.
+            await self._close_menus(target, menus)
+            raise
+        if came is not ScreenAct.DONE:
+            await self._close_menus(target, menus)
+        return came
+
+    async def _walk_windows_menus(
+        self, target: _WindowTarget, path: Sequence[str], foreground: bool, menus: _OpenMenus
+    ) -> ScreenAct:
+        snapshot, items = await self._menu_items(target, whole=True)
+        numbers = {_index(item) for item in items}
+        level = [item for item in items if DriverAnswer.number(item, "parent_index") not in numbers]
+        for depth, name in enumerate(path):
+            last = depth + 1 == len(path)
+            item = _named_item(level, name, last)
+            arguments: dict[str, object] = dict(target.arguments())
+            arguments["element_token"] = f"{snapshot}:{_index(item)}"
+            if not last:
+                arguments["action"] = "expand"
+            # The window is in front once its first menu is open.
+            arguments["delivery_mode"] = _delivery(foreground and depth == 0)
+            came = _came(await self._press_in_menu(arguments, last, menus), foreground)
+            if last or came is not ScreenAct.DONE:
+                return came
+            before, opened = {_menu_place(item) for item in items}, _menu_place(item)
+            for _ in range(MENU_READS):
+                await asyncio.sleep(MENU_READ_SECONDS)
+                menus.by_windows = menus.by_windows or await self._in_menu(target)
+                snapshot, items = await self._menu_items(target)
+                above = {_index(item) for item in items if _menu_place(item) == opened}
+                # A program lists an open menu below its item, or on its own.
+                level = [
+                    item
+                    for item in items
+                    if DriverAnswer.number(item, "parent_index") in above
+                    or _menu_place(item) not in before
+                ]
+                if any(_menu_name(item) == path[depth + 1] for item in level):
+                    break
+            if not level:
+                # There may be no open menu, and Escape would close something else.
+                menus.count = depth
+        raise ConnectorRefusedError(msg.INCOMPLETE_SENTENCE)
+
+    async def _press_in_menu(
+        self, arguments: dict[str, object], last: bool, menus: _OpenMenus
+    ) -> DriverAnswer:
+        """A press, which a stop does not cut short: only its answer says which menus are open."""
+        known = menus.count
+        if last:
+            # The item closes its menus. Without an answer nothing may be left for Escape to close.
+            menus.count = 0
+        else:
+            menus.asked += 1
+        press = asyncio.ensure_future(self._call(CLICK_TOOL, arguments, CALL_LIMIT_SECONDS))
+        try:
+            answer = await asyncio.shield(press)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.wait({press}, timeout=MENU_CLOSE_LIMIT_SECONDS)
+            finally:
+                press.cancel()
+            await asyncio.gather(press, return_exceptions=True)
+            if not press.cancelled() and press.exception() is None:
+                refused = _is_refused(press.result())
+                if refused or not last:
+                    menus.count = known + (not refused)
+            raise
+        menus.count = known + (not last and not _is_refused(answer))
+        return answer
+
+    async def _menu_items(
+        self, target: _WindowTarget, whole: bool = False
+    ) -> tuple[str, list[object]]:
+        """The items of the menu bar and of the open menus, but not those that a web page draws."""
+        read = await self._read_fields(target, WHOLE_READ)
+        snapshot = None if read is None else DriverAnswer.text(read.data, "snapshot_id")
+        if read is None or snapshot is None:
+            raise DriverFailedError("The screen driver did not say what the menus are.")
+        # An item can paste, and Windows does not say which field has the keyboard.
+        if any(map(_is_password, _all_rows(read.data))) or (whole and not read.whole):
+            raise ConnectorRefusedError(msg.WINDOWS_SECURE_MENU_SENTENCE)
+        return snapshot, [
+            row
+            for row in read.rows
+            if DriverAnswer.text(row, "role") == "MenuItem"
+            and DriverAnswer.flag(row, "in_web_content") is not True
+            and _index(row) is not None
+        ]
+
+    async def _in_menu(self, target: _WindowTarget) -> bool:
+        ask = self._system.in_menu
+        return ask is not None and await asyncio.to_thread(ask, target.window_id)
+
+    async def _close_menus(self, target: _WindowTarget, menus: _OpenMenus) -> None:
+        """Each Escape closes one. The bar of a menu that Windows draws needs one more."""
+        arguments: dict[str, object] = {**target.arguments(), "key": "escape"}
+        arguments["delivery_mode"] = _delivery(False)
+        by_windows = menus.by_windows
+        if not menus.asked:
+            # A menu that is open now is the person's.
+            return
+        try:
+            async with asyncio.timeout(MENU_CLOSE_LIMIT_SECONDS):
+                # The last one can take a moment to open.
+                await asyncio.sleep(MENU_READ_SECONDS)
+                for closed in range(menus.asked + 1):
+                    in_menu = await self._in_menu(target)
+                    by_windows = by_windows or in_menu
+                    if not (in_menu if by_windows else closed < menus.count):
+                        return
+                    await self._call(KEY_TOOL, arguments, CALL_LIMIT_SECONDS)
+                    await asyncio.sleep(MENU_READ_SECONDS)
+        except (DriverFailedError, TimeoutError):
+            # What went wrong before this is what the bot hears.
+            return
+
     def takes_value(self, window: str, element: str) -> bool:
         with self._gate:
             look = self._looks.get(window)
-        return look is not None and element_index(element) in look.mac.values
+            index = element_index(element)
+            if look is None or index is None:
+                return False
+            return index in look.values
 
     async def set_value(self, window: str, element: str, value: str) -> ScreenAct:
         arguments: dict[str, object] = dict(self._target(window).arguments())
@@ -896,6 +1138,10 @@ class CuaDriverScreen(ScreenBase):
         return self._system.words_at is not None
 
     @property
+    def _on_windows(self) -> bool:
+        return self._system.is_windows
+
+    @property
     def _on_linux(self) -> bool:
         return self._system.field_texts is not None
 
@@ -951,7 +1197,7 @@ class CuaDriverScreen(ScreenBase):
         picture = side is not None
         target = self._target(window)
         if limits is None:
-            limits = MAC_READ if self._on_mac else {}
+            limits = LONG_READ if self._on_mac or self._on_windows else {}
         arguments: dict[str, object] = {**target.arguments(), **limits}
         arguments["include_screenshot"] = picture
         arguments["include_accessibility_tree"] = True
@@ -982,6 +1228,12 @@ class CuaDriverScreen(ScreenBase):
             app = (self._system.app_of(target.pid) or "").casefold()
             if app in _FRONT_PAGE_APPS or app.startswith(_FRONT_PAGE_APP):
                 mac = replace(mac, values=frozenset())
+        values, opens = mac.values, frozenset[int]()
+        if data is not None and self._on_windows:
+            windows_rows = _rows(data.get("elements"))
+            values = _windows_values(windows_rows)
+            numbers = [_index(row) for row in windows_rows if _opens(row)]
+            opens = frozenset(number for number in numbers if number is not None)
         cut = DriverAnswer.flag(data, "truncated") is True
         tree = None if tree is None else without_notes(tree)
         seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
@@ -989,7 +1241,7 @@ class CuaDriverScreen(ScreenBase):
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, seen, limits, mac, set())
+                self._looks[window] = _Look(snapshot, seen, limits, mac, values, set(), opens)
             else:
                 self._looks.pop(window, None)
             if side is not None:
@@ -1110,6 +1362,66 @@ class CuaDriverScreen(ScreenBase):
             scale = self._scales.get(window, 1.0)
         return round(target.x * scale), round(target.y * scale)
 
+    async def _windows_points(
+        self, window: str, targets: Sequence[ScreenTarget]
+    ) -> tuple[list[tuple[int, int]], dict[str, object]]:
+        """Places in the pixels of a fresh picture, and what is in the window now."""
+        with self._gate:
+            look = self._looks.get(window)
+        if look is None and any(target.element is not None for target in targets):
+            raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+        data, picture = await self._windows_picture(
+            window, LONG_READ if look is None else look.limits
+        )
+        elements = _rows(data.get("elements"))
+        points: list[tuple[int, int]] = []
+        for target in targets:
+            if target.element is None:
+                points.append(await self._point(window, target))
+                continue
+            index = element_index(target.element)
+            seen = None if look is None or index is None else look.elements.get(index)
+            rows = [row for row in elements if DriverAnswer.number(row, "element_index") == index]
+            # Another element has that number now.
+            if (
+                seen is None
+                or len(rows) != 1
+                or (_kind(rows[0]), DriverAnswer.text(rows[0], "label")) != (seen.kind, seen.label)
+            ):
+                raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+            frame = box(rows[0], "screenshot_frame")
+            if frame is None or not picture.holds(frame.middle):
+                raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
+            x, y = frame.middle
+            points.append((round(x), round(y)))
+        return points, data
+
+    async def _whole_picture(self, window: str, data: dict[str, object]) -> dict[str, object]:
+        """The same read, or a longer one when the driver left out what can be at a place."""
+        if not _is_cut(data):
+            return data
+        longer, _ = await self._windows_picture(window, WHOLE_READ)
+        return longer
+
+    async def _windows_picture(
+        self, window: str, limits: Mapping[str, object]
+    ) -> tuple[dict[str, object], Box]:
+        """What is in the window now, and the size of the picture that says where it is."""
+        with self._gate:
+            side = self._sides.get(window, MAX_PICTURE_SIDE)
+        arguments: dict[str, object] = {**self._target(window).arguments(), **limits}
+        arguments["include_screenshot"] = True
+        arguments["include_accessibility_tree"] = True
+        arguments["tree_format"] = "elements"
+        arguments["max_image_dimension"] = side
+        arguments["session"] = FIELD_CHECK_SESSION
+        answer = await self._call(WINDOW_STATE_TOOL, arguments, LOOK_LIMIT_SECONDS)
+        data = answer.data()
+        if answer.is_error or data is None or not answer.picture:
+            raise DriverFailedError("The screen driver did not say where the window is.")
+        width, height = png_size(answer.picture)
+        return data, Box(0, 0, width, height)
+
     async def _pixel(
         self, window: str, seen: MacWindow, place: Place, is_text: bool
     ) -> tuple[int, int]:
@@ -1195,6 +1507,12 @@ def _rows(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
+def _is_cut(data: dict[str, object]) -> bool:
+    """Whether the driver left parts of the window out."""
+    truncated = DriverAnswer.flag(data, "truncated") is True
+    return truncated or DriverAnswer.flag(data, "elements_complete") is False
+
+
 def _all_rows(data: dict[str, object] | None) -> list[object]:
     """The elements, and the rows of a tree that nothing can be done with."""
     if data is None:
@@ -1225,6 +1543,105 @@ def _name(row: object) -> str | None:
 def _kind(element: object) -> tuple[str, str | None]:
     """What does not change about an element while a bot types into it."""
     return _role(element), _name(element) if _is_gtk4_field(element) else None
+
+
+def _windows_values(rows: list[object]) -> frozenset[int]:
+    """The sliders, and the lists that open and hold no field for typing."""
+    typed_in = {
+        DriverAnswer.number(row, "parent_index")
+        for row in rows
+        if DriverAnswer.text(row, "role") == "Edit"
+    }
+    values: set[int] = set()
+    for row in rows:
+        index, role = DriverAnswer.number(row, "element_index"), DriverAnswer.text(row, "role")
+        # A page may show another choice without hearing of it.
+        lists = role == "ComboBox" and DriverAnswer.flag(row, "in_web_content") is not True
+        if index is not None and (role == "Slider" or (lists and index not in typed_in)):
+            values.add(index)
+    return frozenset(values)
+
+
+def _index(row: object) -> int | None:
+    return DriverAnswer.number(row, "element_index")
+
+
+def _can(row: object, action: str) -> bool:
+    actions = row.get("actions") if isinstance(row, dict) else None
+    return isinstance(actions, list) and action in actions
+
+
+def _opens(row: object) -> bool:
+    """A row that can be chosen and also opened. The driver opens it, and a click only chooses."""
+    if DriverAnswer.text(row, "role") not in _WINDOWS_ROWS:
+        return False
+    # The driver clicks what a page shows as a mouse does.
+    page = DriverAnswer.flag(row, "in_web_content") is True
+    return not page and _can(row, "select") and _can(row, "invoke")
+
+
+def _is_shown_at(row: object, point: tuple[float, float]) -> bool:
+    frame = box(row, "screenshot_frame")
+    return frame is not None and frame.holds(point)
+
+
+def _look_of(row: object) -> tuple[str, str | None, Box | None]:
+    return _role(row), DriverAnswer.text(row, "label"), box(row, "screenshot_frame")
+
+
+def _row_at(rows: list[object], point: tuple[float, float]) -> object | None:
+    """The row there that would open, unless something in it takes the click."""
+    by_number = {_index(row): row for row in rows}
+
+    def in_its_list(row: object) -> bool:
+        # A list can be scrolled so that a part of a row is not in it. A row of a tree is listed
+        # below another row, and is not inside it.
+        seen: set[int | None] = set()
+        above: object | None = row
+        while above is not None and _index(above) not in seen:
+            seen.add(_index(above))
+            above = by_number.get(DriverAnswer.number(above, "parent_index"))
+            if DriverAnswer.text(above, "role") in _WINDOWS_LISTS:
+                return box(above, "screenshot_frame") is None or _is_shown_at(above, point)
+        return True
+
+    under = [
+        (frame.width * frame.height, row)
+        for row in rows
+        if (frame := box(row, "screenshot_frame")) and frame.holds(point)
+    ]
+    for _, row in sorted(under, key=lambda item: item[0]):
+        if DriverAnswer.text(row, "role") in _WINDOWS_CONTROLS:
+            return None
+        if _opens(row) and in_its_list(row):
+            return row
+    return None
+
+
+def _named_item(level: list[object], name: str, last: bool) -> object:
+    """The one item with this name, when it does what the path needs of it."""
+    named = [item for item in level if _menu_name(item) == name]
+    names = [_bounded(_menu_name(item), MAX_NAME_CHARACTERS) for item in level]
+    if not named and names:
+        raise NotAmongError(msg.NO_MENU_ITEM_SENTENCE, names[:MAX_LISTED_ITEMS])
+    if len(named) != 1 or DriverAnswer.flag(named[0], "enabled") is False:
+        raise ConnectorRefusedError(msg.NO_WINDOWS_MENU_ITEM_SENTENCE)
+    opens = _can(named[0], "expand")
+    if last and opens:
+        raise ConnectorRefusedError(msg.OPENS_A_MENU_SENTENCE)
+    if not last and not opens:
+        # A press would do what the item is for, and it has no menu to go on in.
+        raise ConnectorRefusedError(msg.OPENS_NO_MENU_SENTENCE)
+    return named[0]
+
+
+def _menu_name(item: object) -> str:
+    """The name without the keys that Windows writes after it."""
+    return (DriverAnswer.text(item, "label") or "").partition("\t")[0].strip()
+
+
+def _menu_place(item: object) -> tuple[str, Box | None]:
+    return _menu_name(item), box(item, "frame")
 
 
 def _is_row_of(row: object, field: Gtk4Field) -> bool:
@@ -1278,7 +1695,8 @@ def _seen(data: dict[str, object], texts: FieldTexts | None) -> dict[int, _Seen]
             # Another element has that number too, or the field changed since the driver read it.
             unclear = index in seen or (_is_gtk4_field(item) and not like)
             field = ScreenField.UNKNOWN if unclear else _field(item, data, texts)
-            seen[index] = _Seen(_kind(item), field, like[0] if len(like) == 1 else None)
+            alike = like[0] if len(like) == 1 else None
+            seen[index] = _Seen(_kind(item), field, alike, DriverAnswer.text(item, "label"))
     return seen
 
 
@@ -1333,10 +1751,13 @@ def _delivery(foreground: bool) -> str:
     return "foreground" if foreground else "background"
 
 
+def _is_refused(answer: DriverAnswer) -> bool:
+    return answer.is_error or DriverAnswer.text(answer.data(), "effect") == "refused"
+
+
 def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     data = answer.data()
-    effect = DriverAnswer.text(data, "effect") if data is not None else None
-    if not answer.is_error and effect != "refused":
+    if not _is_refused(answer):
         return ScreenAct.DONE
     holders = (data.get("error"), data.get("refusal"), data) if data is not None else ()
     code = next(filter(None, (DriverAnswer.text(holder, "code") for holder in holders)), None)
@@ -1361,7 +1782,7 @@ def _refuse_with_items(answer: DriverAnswer, sentence: str) -> None:
     data = answer.data() or {}
     said = DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
     items = listed_items(said or " ".join(answer.texts))
-    if items and (answer.is_error or DriverAnswer.text(data, "effect") == "refused"):
+    if items and _is_refused(answer):
         names = [_bounded(item, MAX_NAME_CHARACTERS) for item in items[:MAX_LISTED_ITEMS]]
         raise NotAmongError(sentence, names)
 

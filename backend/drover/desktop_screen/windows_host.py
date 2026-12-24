@@ -34,6 +34,7 @@ MOD_NOREPEAT = 0x4000
 VK_ESCAPE = 0x1B
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+GUI_IN_MENU = 0x4
 MESSAGE_HOLD = 0x8001
 MESSAGE_LET_GO = 0x8002
 
@@ -61,6 +62,10 @@ class Win32Api(Protocol):
 
     def process_session_id(self, pid: int) -> int | None: ...
 
+    def window_thread(self, window: int) -> int: ...
+
+    def thread_flags(self, thread: int) -> int | None: ...
+
 
 class StopKeyApi(Protocol):
     """The Win32 hot-key and thread-message calls of the stop key, one method for each."""
@@ -80,6 +85,21 @@ class StopKeyApi(Protocol):
 
 class _Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_int32), ("y", ctypes.c_int32)]
+
+
+class _Rect(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_int32) for name in ("left", "top", "right", "bottom")]
+
+
+class _ThreadInfo(ctypes.Structure):
+    """GUITHREADINFO"""
+
+    _fields_ = [
+        ("size", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("windows", ctypes.c_void_p * 6),
+        ("caret", _Rect),
+    ]
 
 
 class _Message(ctypes.Structure):
@@ -168,6 +188,14 @@ class _CtypesWin32:
         self._close_desktop.argtypes = [ctypes.c_void_p]
         self._close_desktop.restype = ctypes.c_int
 
+        self._window_thread = user32.GetWindowThreadProcessId
+        self._window_thread.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        self._window_thread.restype = ctypes.c_uint32
+
+        self._thread_info = user32.GetGUIThreadInfo
+        self._thread_info.argtypes = [ctypes.c_uint32, ctypes.POINTER(_ThreadInfo)]
+        self._thread_info.restype = ctypes.c_int
+
     def open_process(self, access: int, inherit: bool, pid: int) -> int | None:
         handle = self._open_process(access, 1 if inherit else 0, pid)
         return int(handle) if handle else None
@@ -221,6 +249,13 @@ class _CtypesWin32:
         if not self._process_id_to_session_id(pid, ctypes.byref(session)):
             return None
         return int(session.value)
+
+    def window_thread(self, window: int) -> int:
+        return int(self._window_thread(window, None))
+
+    def thread_flags(self, thread: int) -> int | None:
+        info = _ThreadInfo(size=ctypes.sizeof(_ThreadInfo))
+        return int(info.flags) if self._thread_info(thread, ctypes.byref(info)) else None
 
 
 class _CtypesStopKeyApi:
@@ -412,6 +447,18 @@ def is_elevated(pid: int, *, api: Win32Api | None = None) -> bool:
         return True
 
 
+def in_menu(window: int, *, api: Win32Api) -> bool:
+    """Whether a menu that Windows draws has the keyboard of the program of this window."""
+    try:
+        thread = api.window_thread(window)
+        # Thread 0 would mean the window in front, whichever that is.
+        flags = api.thread_flags(thread) if thread else None
+    except Exception:  # noqa: BLE001 - Win32 boundary fails closed
+        # Without an answer the menus count as drawn by the program itself.
+        return False
+    return flags is not None and bool(flags & GUI_IN_MENU)
+
+
 def current_session(*, api: Win32Api | None = None) -> int | None:
     """The Windows session id of this process; None when Windows will not say."""
     backend = api if api is not None else _default_api()
@@ -455,11 +502,14 @@ def screen_system(api: Win32Api | None = None) -> ScreenSystem:
             app_of=lambda _pid: None,
             locked=lambda: True,
             elevated=lambda _pid: True,
+            is_windows=True,
         )
     return ScreenSystem(
         app_of=lambda pid: program_of(pid, api=backend),
         locked=lambda: is_locked(api=backend),
         elevated=lambda pid: is_elevated(pid, api=backend),
+        is_windows=True,
+        in_menu=lambda window: in_menu(window, api=backend),
     )
 
 
