@@ -302,3 +302,42 @@ async def test_destination_that_resolves_to_a_private_address_is_never_dialed(
 
     assert await _proxy()._connect("service.example", 443) == (None, None, "blocked_address")
     assert dialed == []
+
+
+@pytest.mark.parametrize("sender", ["client", "upstream"])
+async def test_a_tunnel_carrying_one_direction_stays_open_until_both_are_quiet(
+    sender: str,
+) -> None:
+    grant = EgressGrant(uuid4(), uuid4(), NetworkPolicy("open"))
+    proxy = _proxy(_Directory(grant))
+    client_reader, upstream_reader = asyncio.StreamReader(), asyncio.StreamReader()
+    client_writer, upstream_writer = _Writer(), _Writer()
+    relay = asyncio.create_task(
+        proxy._relay_tunnel(
+            client_reader,
+            cast("asyncio.StreamWriter", client_writer),
+            upstream_reader,
+            cast("asyncio.StreamWriter", upstream_writer),
+            grant,
+            "token",
+            "example.test",
+            443,
+            1024,
+        )
+    )
+    source, target = (
+        (client_reader, upstream_writer)
+        if sender == "client"
+        else (upstream_reader, client_writer)
+    )
+    # Twice the idle limit of traffic, none of it in the other direction.
+    for _ in range(5):
+        await asyncio.sleep(0.4)
+        source.feed_data(b"x")
+
+    assert not relay.done()
+    async with asyncio.timeout(5):
+        uploaded, downloaded, outcome = await relay
+    assert outcome == "idle"
+    assert target.data == b"xxxxx"
+    assert (uploaded, downloaded) == ((5, 0) if sender == "client" else (0, 5))
