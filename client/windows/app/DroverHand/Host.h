@@ -18,6 +18,8 @@ constexpr int kShift = 0x100;
 constexpr int kControl = 0x200;
 constexpr int kAlt = 0x400;
 constexpr int kCharacter = 0x800;
+/** Added to a key from ClaimKeys that was already down. */
+constexpr int kRepeat = 0x1000;
 
 /** What the window tells the app. Handlers may be called on any thread. */
 struct HostEvents {
@@ -31,7 +33,7 @@ struct HostEvents {
     std::function<void()> state;
     /** Windows turned its animations on or off. */
     std::function<void()> motion;
-    /** A held key, as HoldKeys takes them, and text typed or pasted while keys are held. */
+    /** A held or claimed key, as HoldKeys takes them, and text typed or pasted while keys are held. */
     std::function<void(int key)> key;
     std::function<void(std::string text)> text;
     /** Escape or Tab is about to arrive in a window of the app. Returns whether a lost focus was found again. */
@@ -59,6 +61,8 @@ public:
      * A key is a virtual key plus kShift, kControl and kAlt, or a character plus kCharacter. No keys gives everything back.
      */
     void HoldKeys(std::set<int> keys);
+    /** Takes only these keys, and leaves all other keys and the text to the field. It replaces what HoldKeys took. */
+    void ClaimKeys(std::set<int> keys);
     /** Whether the last thing the person used was the keyboard. A focus ring helps only then. */
     bool ByKeyboard() const;
     void SetLightTheme(bool light);
@@ -68,7 +72,7 @@ public:
     bool Stays() const { return stays_; }
     void SetStays(bool stays);
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
-    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat);
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat, const std::string &portrait);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);
@@ -101,7 +105,7 @@ private:
     void RemoveIcon();
     /** Adds an icon that the taskbar refused, with the notification it was for. */
     void RetryIcon();
-    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
+    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait = nullptr);
 
     HWND window_ = nullptr;
     UINT taskbarCreated_ = 0;
@@ -117,6 +121,8 @@ private:
     bool maximize_ = false;
     bool quitting_ = false;
     std::set<int> held_;
+    /** Whether typed text is held too. */
+    bool heldText_ = false;
     HWND heldIn_ = nullptr;
     std::wstring typed_;
     /** Whether the Alt key that is down took part in a held key. */

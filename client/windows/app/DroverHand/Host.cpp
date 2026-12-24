@@ -362,11 +362,17 @@ bool Host::ByKeyboard() const {
 
 void Host::HoldKeys(std::set<int> keys) {
     held_ = std::move(keys);
+    heldText_ = !held_.empty();
     typed_.clear();
     // A question or a menu of Windows can open meanwhile, and keeps its own keys.
     const HWND focus = GetFocus();
     // Another app can be in front. Then the window the next key arrives in is the one.
     heldIn_ = focus ? GetAncestor(focus, GA_ROOT) : nullptr;
+}
+
+void Host::ClaimKeys(std::set<int> keys) {
+    HoldKeys(std::move(keys));
+    heldText_ = false;
 }
 
 bool Host::OnHeldKey(const MSG &message) {
@@ -384,6 +390,13 @@ bool Host::OnHeldKey(const MSG &message) {
         if (key & kAlt) altUsed_ = true;
         return true;
     };
+    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
+    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
+    if (!heldText_) {
+        // An input method that is composing gets its keys as VK_PROCESSKEY, so they are never claimed.
+        if (message.message != WM_KEYDOWN || !held_.contains(key) || down(VK_LWIN, 1) || down(VK_RWIN, 1)) return false;
+        return send(key | (message.lParam & (1 << 30) ? kRepeat : 0));
+    }
     if (message.message == WM_SYSCHAR) {
         if (message.wParam < L' ' || message.wParam == 0x7F || message.wParam > 0xFF) return false;
         return send(static_cast<int>(message.wParam) | kAlt | kCharacter);
@@ -404,8 +417,6 @@ bool Host::OnHeldKey(const MSG &message) {
         return true;
     }
     if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN) return false;
-    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
-    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
     if (key == ('V' | kControl)) {
         const std::string text = winrt::to_string(ClipboardText(window_));
         const std::lock_guard lock(gate_);
@@ -423,7 +434,7 @@ bool Host::OnKey(WPARAM key, bool main) {
         return true;
     case VK_OEM_MINUS:
         // Ctrl+_ is undo in many programs of a terminal.
-        if (!held_.empty() && GetKeyState(VK_SHIFT) < 0) return false;
+        if (heldText_ && GetKeyState(VK_SHIFT) < 0) return false;
         [[fallthrough]];
     case VK_SUBTRACT:
         SetZoom(zoom_ - 1);
@@ -612,17 +623,25 @@ void Host::SetLightTheme(bool light) {
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat) {
+void Host::Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat, const std::string &portrait) {
     const HWND front = GetForegroundWindow();
     DWORD process = 0;
     GetWindowThreadProcessId(front, &process);
     // A closed window can still be the one in front.
     if (!hidden_ && (urgent ? front == window_ : process == GetCurrentProcessId())) return;
     if (!chat.empty()) noticed_.insert(std::move(chat));
-    ShowIcon(NIF_INFO, title, body);
+    HICON head = nullptr;
+    if (!portrait.empty()) {
+        if (auto png = FromBase64(portrait); png && !png->empty()) {
+            head = CreateIconFromResourceEx(png->data(), static_cast<DWORD>(png->size()), TRUE, 0x00030000,
+                                            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+        }
+    }
+    ShowIcon(NIF_INFO, title, body, head);
+    if (head) DestroyIcon(head);
 }
 
-void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body) {
+void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait) {
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon);
     icon.hWnd = window_;
@@ -631,7 +650,7 @@ void Host::ShowIcon(UINT extra, const std::wstring &title, const std::wstring &b
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | extra;
     icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP));
     icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
-    icon.hBalloonIcon = icon.hIcon;
+    icon.hBalloonIcon = portrait ? portrait : icon.hIcon;
     wcsncpy_s(icon.szTip, sharing_ ? L"DroverHand: bots can use this computer" : L"DroverHand", _TRUNCATE);
     wcsncpy_s(icon.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(icon.szInfo, body.c_str(), _TRUNCATE);

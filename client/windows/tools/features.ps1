@@ -296,6 +296,38 @@ try {
         } finally { Set-Width 1024 }
     }
 
+    Check 'Enter sends and Shift+Enter starts a new line' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x41
+        Push-Keys 0x10, 0x0D
+        Push-Keys 0x42
+        Push-Keys 0x0D
+        Wait-Server 'message "a\\nb"'
+        # It shows again once the reply has ended.
+        Find 'Attach file' 'Button' | Out-Null
+        Wait-For 'the message field to empty' {
+            !(Find 'Message*' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value.Trim()
+        } | Out-Null
+    }
+
+    Check 'Ctrl+Enter starts a new line when Enter alone sends' {
+        Press 'Settings' 'Button'
+        Press 'Chat on this device*' 'Button'
+        Press 'Enter, and Ctrl or Cmd + Enter for a new line' 'Button'
+        Find 'Shift + Enter also starts a new line.' | Out-Null
+        Press 'Close chat preferences' 'Button'
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x43
+        Push-Keys 0x11, 0x0D
+        Push-Keys 0x44
+        Push-Keys 0x0D
+        Wait-Server 'message "c\\nd"'
+        # It shows again once the reply has ended.
+        Find 'Attach file' 'Button' | Out-Null
+    }
+
     Check 'files are chosen, saved, pasted and dropped' {
         $folder = New-Item (Join-Path $env:TEMP 'drover-files') -ItemType Directory -Force
         foreach ($name in 'chosen', 'pasted', 'dropped') { [IO.File]::WriteAllText("$folder\$name.txt", "$name words") }

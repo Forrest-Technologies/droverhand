@@ -121,7 +121,8 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   This asks the current run to read that same message at its next step. It never cancels the run or resends the text.
   Choose Steer now to steer with Send or the keyboard shortcut. Hold Send for 600 ms and release to use the other action once.
   More options offers the same choice, Steer now in queue mode or Queue message in steer mode. An idle conversation starts normally in either mode.
-- **Send shortcut** on a keyboard defaults to Enter. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
+- **Send shortcut** on a keyboard defaults to Enter, and Ctrl+Enter or Cmd+Enter sends too. One choice keeps Enter for
+  sending and makes Ctrl+Enter or Cmd+Enter start a new line. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
   or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
   shortcut choice is hidden and Enter still breaks the line.
 - **Message timestamps** and **Show conversation status bar** remain device choices.
@@ -368,7 +369,8 @@ Native only, because the web does these in CSS:
 
 ### Bot looks and live avatars
 
-The Look card offers `Character` and `Picture`. A picture can be uploaded or generated from a description.
+The Look card offers `Character`, `Picture` and `Symbol`. A picture can be uploaded or generated from a description.
+Changing the default look preserves the live avatar for expanded calls. Only a saved legacy animation locks the look editor.
 Its **Live avatar** settings hold the bot's provider and face ID. Space admins connect Simli or Talking Avatar in
 Voice settings. Simli can list the account's faces, and the editor links to its default faces for direct entry by ID. Talking Avatar accepts an ID from its published face library.
 Each provider uses a separate encrypted space credential and only the bot's speech audio for lip sync. The expanded

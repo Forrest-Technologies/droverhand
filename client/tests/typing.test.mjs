@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { actionName, alternative, sendGesture } from '../src/typing.ts'
+import { actionName, alternative, lineGesture, sendGesture } from '../src/typing.ts'
 test('either preferred action has a distinct, labeled fallback', () => {
     for (const choice of ['queue', 'steer']) {
         const other = alternative(choice)
@@ -21,6 +21,17 @@ test('plain Return, composing input and ambiguous keyboard chords never send', (
         { metaKey: true },
     ]) {
         assert.ok(!sendGesture({ ...key, ctrlKey: true, ...extra }))
+    }
+})
+test('with Enter alone sending, Ctrl or Cmd + Enter starts a new line and nothing does both', () => {
+    const key = { key: 'Enter' }
+    assert.ok(sendGesture(key, 'Plain') && !lineGesture(key, 'Plain'))
+    for (const chord of [{ ctrlKey: true }, { metaKey: true }]) {
+        assert.ok(lineGesture({ ...key, ...chord }, 'Plain'))
+        assert.ok(!sendGesture({ ...key, ...chord }, 'Plain'))
+        for (const other of ['Enter', 'Modified', 'Button']) assert.ok(!lineGesture({ ...key, ...chord }, other))
+        for (const extra of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }, { altKey: true }])
+            assert.ok(!lineGesture({ ...key, ...chord, ...extra }, 'Plain'))
     }
 })
 import { decode, encode, previewOf } from '../src/parts.ts'

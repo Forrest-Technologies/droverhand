@@ -6,6 +6,8 @@ const ctrl = 0x200
 const alt = 0x400
 /** The number is a character and no key. Only the keyboard layout knows where punctuation is. */
 const character = 0x800
+/** The key was already down. */
+const repeat = 0x1000
 
 const named: Record<string, number> = {
     Backspace: 0x08, Tab: 0x09, Enter: 0x0d, Escape: 0x1b, PageUp: 0x21, PageDown: 0x22, End: 0x23, Home: 0x24,
@@ -30,6 +32,15 @@ export const heldKeys = [
     ...list(characters, [ctrl, alt]),
     ...list(characters.filter((code) => code >= 0x41), [ctrl + shift]),
 ].filter((key) => key !== '0'.charCodeAt(0) + ctrl && key !== 'V'.charCodeAt(0) + ctrl)
+
+/** The host's number for a key that a field gives to the app. */
+export function claimOf(key: { code: string; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean }) {
+    return named[key.code] + (key.ctrlKey ? ctrl : 0) + (key.altKey ? alt : 0) + (key.shiftKey ? shift : 0)
+}
+
+export function pressOf(claimed: number) {
+    return { ...keyOf(claimed), metaKey: false, repeat: !!(claimed & repeat) }
+}
 
 export function keyOf(held: number): Key {
     const code = held & 0xff

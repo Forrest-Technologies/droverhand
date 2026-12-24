@@ -174,7 +174,19 @@ extern "C" UITextView *DroverComposerField(UIView *root, BOOL focused) {
 extern "C" BOOL DroverSendModifier(UIKeyModifierFlags flags) {
 #if TARGET_OS_MACCATALYST
   if ([sendShortcut isEqualToString:@"Button"]) return NO;
-  if (!flags) return [sendShortcut isEqualToString:@"Enter"];
+  BOOL plain = [sendShortcut isEqualToString:@"Plain"];
+  if (!flags) return plain || [sendShortcut isEqualToString:@"Enter"];
+  if (plain) return NO;
 #endif
   return flags == UIKeyModifierCommand || flags == UIKeyModifierControl;
+}
+
+extern "C" BOOL DroverLineModifier(UIKeyModifierFlags flags) {
+#if TARGET_OS_MACCATALYST
+  return [sendShortcut isEqualToString:@"Plain"] &&
+      (flags == UIKeyModifierCommand || flags == UIKeyModifierControl);
+#else
+  (void)flags; // Only Mac Catalyst uses a modifier to insert a line.
+  return NO;
+#endif
 }

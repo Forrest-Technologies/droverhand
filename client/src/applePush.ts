@@ -12,12 +12,13 @@ import { registerExpoNative, requestExpoNativePermission } from './expoNativeReg
 import type { ExpoPushOptions } from './push/index.ts'
 
 export type ApplePushNative = ExpoNativeHost & {
+    previews?: boolean
     projectId?: string
     pendingWake?: () => Promise<unknown>
     clearPendingWake?: () => Promise<void>
 }
 
-export type ApplePushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
+export type ApplePushOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId' | 'createPreviewKey'> & {
     requestPermission(): Promise<void>
     readNativeStatus(): Promise<{ available: boolean; permission: string; reason: string }>
     readPendingWake(): Promise<unknown>
@@ -52,6 +53,7 @@ export function appleExpoProjectId(native: ApplePushNative | undefined): string 
 export function applePushOptions(native: ApplePushNative | undefined = expoNativeHost() as ApplePushNative | undefined): ApplePushOptions {
     return {
         configured: expoNativeConfigured(),
+        createPreviewKey: native?.previews ? native.createInstallationId?.bind(native) : undefined,
         createInstallationId: native?.createInstallationId?.bind(native),
         async readToken() {
             const token = await registerExpoNative(native, undefined, appleExpoFetch)

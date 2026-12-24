@@ -41,12 +41,14 @@ import { officeLooks } from './character'
 import { charactersFor } from './poses'
 import { DialogShade } from './Modal'
 import { PersonalPreferences, PreferenceEditor, SpacePreferences } from './Preferences'
+import { NotificationContent, useNotificationContent } from './NotificationChoices'
+import { NotificationOnboarding, watchInbox } from './Notifications'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
-import { alertsFor, appAlerts, sendAlert, whileHidden } from './appAlerts'
+import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -185,7 +187,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     }, [c.light, person, space])
     if (!busy && person && space) return (
         <ThemedWorkspace
-            key={JSON.stringify([address, person.account, space.id])}
+            key={JSON.stringify([address, person.userId, person.account, space.id])}
             firstRun={!!setup?.open && space === person.spaces[0]}
             {...{ space, person, setSpace, logout, address, catalog, scheme, reducedMotion, passwordReset, setPasswordReset }}
         />
@@ -423,9 +425,16 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     )
     const styles = useAppearance(scoped, catalog)
     const { refresh } = styles
+    const content = useNotificationContent(props.address, person.userId)
+    const [startedRun, setStartedRun] = useState(false)
     const request = useCallback<Request>(<T,>(...args: Parameters<Request>) => {
         const [action] = args
         const response = scoped<T>(...args)
+        if (action === 'send' && Platform.OS !== 'windows') {
+            void response.then(result => {
+                if (result && typeof result === 'object' && 'run' in result && result.run) setStartedRun(true)
+            }, () => {})
+        }
         if (action === 'importExtension' || action === 'removeExtension') {
             void response.then(() => refresh(action === 'removeExtension'), () => {})
         }
@@ -437,11 +446,14 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     useEffect(() => { syncSystemBars(c.light) }, [c.light])
     return (
         <Theme.Provider value={c}>
-            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
-                <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
-                <Workspace {...props} {...{ styles, request }} />
-                <DialogShade />
-            </SafeAreaView>
+            <NotificationContent.Provider value={content}>
+                <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                    <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
+                    <NotificationOnboarding request={scoped} startedRun={startedRun} />
+                    <Workspace {...props} {...{ styles, request }} />
+                    <DialogShade />
+                </SafeAreaView>
+            </NotificationContent.Provider>
         </Theme.Provider>
     )
 }
@@ -459,6 +471,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [hidden, collapse] = useState(false)
     const thisComputer = desktopSharing()
     const alerts = appAlerts()
+    const { level } = React.useContext(NotificationContent)
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
@@ -628,10 +641,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 setRecent(result.list)
                 if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
                 const { list, thread, bot } = result
+                const tapped = list.find(item => item.notificationTarget)
                 if (target.records && bot) {
                     side(bot, target.records, true)
                     if (target.create && bot.status !== 'paused') setCreating(true)
                 } else if (thread) show(thread, undefined, true)
+                else if (tapped) show(tapped, undefined, true)
                 else if (wide && list.length) {
                     const latest = list.reduce((prev, v) =>
                         Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
@@ -705,6 +720,16 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             ++serial.current
         }
     }, [])
+    const publish = React.useEffectEvent((item: Notice, number: number, revision: number) => {
+        if (number !== readNumber.current || revision !== serial.current || item.level !== level) return
+        const target = recent.find(t => t.id === item.thread)
+        const portrait = target && level !== 'private' ? characters.get(target.botId) : undefined
+        if (alerts) sendAlert(alerts, item, portrait)
+    })
+    async function present(news: ReturnType<typeof alertsFor>, list: Thread[], number: number, revision: number) {
+        const item = await prepareAlert(request, news, bots, list, level)
+        if (item) publish(item, number, revision)
+    }
     const openAlert = React.useEffectEvent((id: string) => {
         const chat = recent.find((item) => item.id === id)
         // Without a chat, several sent one. The list shows them first.
@@ -724,14 +749,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 setRecent(list)
                 const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
                 unalerted.current = []
-                if (alerts && news.length) void sendAlert(request, alerts, news, bots)
+                const tapped = list.find(item => item.notificationTarget)
+                if (tapped) return navigate(() => show(tapped))
+                if (!news.length || !alerts?.on()) return
+                void present(news, list, number, revision).catch(() => {})
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = !guide && (tab === 'Chats' || wide || !!alerts)
+    const watching = !guide && (tab === 'Chats' || wide || watchInbox)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined

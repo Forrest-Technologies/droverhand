@@ -44,7 +44,7 @@ test('only keyboard hosts offer plain Enter and no shortcut submits IME or multi
         assert.ok(sendGesture({ ...key, ...chord }, 'Modified'))
         assert.ok(!sendGesture({ ...key, ...chord }, 'Button'))
     }
-    for (const shortcut of ['Enter', 'Modified', 'Button']) {
+    for (const shortcut of ['Enter', 'Plain', 'Modified', 'Button']) {
         for (const extra of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true },
             { altKey: true }, { metaKey: true, ctrlKey: true }]) {
             assert.ok(!sendGesture({ ...key, ...extra }, shortcut))
@@ -86,6 +86,14 @@ test('device preferences survive reopening, busy mode stays personal, and sessio
         assert.deepEqual(await createChatTyping(open()).read('two'), { ...saved, busy: 'queue' })
     }
     assert.deepEqual([...values.keys()], ['drover.chat.typing.v1', 'drover.chat.busy.v1:one'])
+})
+
+test('each send shortcut is kept', async () => {
+    const store = memoryStore()
+    for (const shortcut of ['Plain', 'Modified', 'Button', 'Enter']) {
+        await handleTyping(createChatTyping(store), 'one', { shortcut })
+        assert.equal((await createChatTyping(store).read('one')).shortcut, shortcut)
+    }
 })
 
 test('large native notices preserve every line and Unicode character across selectable blocks', () => {

@@ -7,7 +7,7 @@ import { fillStyle, partStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 import { added, announcer, textOf } from '../src/windowsLive.ts'
 import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
-import { heldKeys, keyOf, leaveKey } from '../src/windowsKeys.ts'
+import { claimOf, heldKeys, keyOf, leaveKey, pressOf } from '../src/windowsKeys.ts'
 import { wheelLinesOf } from '../src/screenAccess.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
@@ -97,6 +97,27 @@ test('an open list of skills takes the plain keys in the Windows message field',
     press(shut, 'Escape')
     assert.deepEqual(calls, ['send', 'escape'])
     assert.ok(!held(field(undefined, 'Button'), 'Enter'))
+})
+
+test('the Windows message field gives the host only the keys that send', () => {
+    const [ctrl, repeat] = [0x200, 0x1000]
+    const calls = []
+    const field = (shortcut) => composerKeys(shortcut, () => calls.push('send'), () => calls.push('escape'))
+    const claimed = (shortcut) => field(shortcut).keyDownEvents.map(claimOf)
+    assert.deepEqual(claimed('Enter'), [0x0d, 0x0d + ctrl])
+    assert.deepEqual(claimed('Plain'), [0x0d])
+    assert.deepEqual(claimed('Modified'), [0x0d + ctrl])
+    assert.deepEqual(claimed('Button'), [])
+    for (const shortcut of ['Enter', 'Plain', 'Modified']) {
+        for (const key of claimed(shortcut)) {
+            field(shortcut).onKeyDown({ nativeEvent: pressOf(key) })
+            assert.deepEqual(calls.splice(0), ['send'])
+            field(shortcut).onKeyDown({ nativeEvent: pressOf(key + repeat) })
+            assert.deepEqual(calls, [], 'a key that stays down sends once')
+        }
+    }
+    const list = composerKeys('Plain', () => {}, () => {}, () => true)
+    assert.deepEqual(list.keyDownEvents.map(claimOf), [0x0d, 0x09, 0x26, 0x28, 0x1b])
 })
 
 test('each native module the entry point asks for exists in the Windows host', () => {

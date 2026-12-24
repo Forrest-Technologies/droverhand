@@ -38,6 +38,7 @@ class DroverMessagingService : FirebaseMessagingService() {
     // The permission is checked through areNotificationsEnabled(), which lint cannot see.
     @SuppressLint("MissingPermission")
     private fun showWake(message: RemoteMessage, kind: String) {
+        if (MainActivity.inForeground) return
         val manager = NotificationManagerCompat.from(this)
         if (!manager.areNotificationsEnabled()) return
         ensureChannel()

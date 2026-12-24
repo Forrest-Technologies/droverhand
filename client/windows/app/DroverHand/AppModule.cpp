@@ -265,9 +265,9 @@ struct AppModule {
     std::string TakeLink() noexcept { return Host::Shared().TakeLink(); }
 
     REACT_METHOD(Notify, L"notify")
-    void Notify(std::string title, std::string body, bool urgent, std::string chat) noexcept {
-        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent, chat = std::move(chat)] {
-            Host::Shared().Notify(title, body, urgent, chat);
+    void Notify(std::string title, std::string body, bool urgent, std::string chat, std::string portrait) noexcept {
+        context_.UIDispatcher().Post([title = Wide(title), body = Wide(body), urgent, chat = std::move(chat), portrait = std::move(portrait)] {
+            Host::Shared().Notify(title, body, urgent, std::move(chat), portrait);
         });
     }
 
@@ -287,6 +287,11 @@ struct AppModule {
     REACT_METHOD(HoldKeys, L"holdKeys")
     void HoldKeys(std::vector<int> keys) noexcept {
         context_.UIDispatcher().Post([held = std::set<int>(keys.begin(), keys.end())] { Host::Shared().HoldKeys(held); });
+    }
+
+    REACT_METHOD(ClaimKeys, L"claimKeys")
+    void ClaimKeys(std::vector<int> keys) noexcept {
+        context_.UIDispatcher().Post([claimed = std::set<int>(keys.begin(), keys.end())] { Host::Shared().ClaimKeys(claimed); });
     }
 
     /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
