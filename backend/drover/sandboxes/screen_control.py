@@ -114,14 +114,7 @@ async def held_for_bot(work: TenantWork, run_id: UUID) -> bool:
     return bool(
         await work.connection.fetchval(
             """WITH current AS (
-                 SELECT coalesce(
-                   (SELECT path.ancestor_bot_id FROM bot_ancestors path
-                    JOIN bots above ON above.id=path.ancestor_bot_id
-                    WHERE b.sandbox_policy='subtree' AND path.descendant_bot_id=b.id
-                      AND above.sandbox_policy='subtree'
-                    ORDER BY path.distance DESC LIMIT 1), b.id) AS owner_id
-                 FROM runs r JOIN bots b ON b.id=r.bot_id
-                 WHERE r.id=$1
+                 SELECT sandbox_owner(r.bot_id) AS owner_id FROM runs r WHERE r.id=$1
                )
                SELECT EXISTS(
                  SELECT 1 FROM current
