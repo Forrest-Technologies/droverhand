@@ -25,7 +25,7 @@ from drover.desktop_screen.jobs import ScreenJobs
 from drover.desktop_screen.limits import ScreenLimits
 from drover.desktop_screen.models import ScreenCaller
 
-APP = "com.forresttechnologies.drover.fixture"
+APP = "org.example.fixture"
 CALLER = ScreenCaller("0" * 32, "This Mac", "Someone")
 ROOT = {"run": "a" * 32, "conversation": "b" * 32}
 

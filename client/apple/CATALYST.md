@@ -126,6 +126,8 @@ Open **Computers** and choose **Pair this computer**. The screens and rules are 
 
 `Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server and a stand-in for the Keychain. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 
+`Desktop/tests/screen/check.sh` uses the pinned screen driver on a small app, on this Mac's own desktop, and checks what reached the app: clicks, text, menus, choices, list rows, drags, scrolling, and what must be refused. It fetches the driver. The terminal needs the Accessibility and Screen Recording permissions, and the screen must be unlocked. The `ci` workflow runs it too.
+
 ## Commands
 
 ```sh

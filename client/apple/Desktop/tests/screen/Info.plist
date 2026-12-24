@@ -5,7 +5,7 @@
   <key>CFBundleExecutable</key>
   <string>Fixture</string>
   <key>CFBundleIdentifier</key>
-  <string>com.forresttechnologies.drover.fixture</string>
+  <string>org.example.fixture</string>
   <key>CFBundleName</key>
   <string>Fixture</string>
   <key>CFBundlePackageType</key>
