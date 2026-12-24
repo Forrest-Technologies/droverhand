@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+& (Join-Path $PSScriptRoot '..\clear-desktop.ps1')
 $desktop = Resolve-Path (Join-Path $PSScriptRoot "..\..\dist\$Architecture\Desktop")
 $out = New-Item (Join-Path ([IO.Path]::GetTempPath()) "drover-screen-$PID") -ItemType Directory
 try {

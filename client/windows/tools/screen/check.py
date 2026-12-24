@@ -6,19 +6,22 @@ check.ps1 builds the window and starts this. It needs an unlocked desktop sessio
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import re
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen import windows_host
 from drover.desktop_screen.allowed_apps import AllowedApps
 from drover.desktop_screen.codec import as_jpeg, as_png
 from drover.desktop_screen.driver_pin import DriverPin
-from drover.desktop_screen.driver_process import DriverProcess
+from drover.desktop_screen.driver_process import DriverAnswer, DriverProcess
 from drover.desktop_screen.driver_screen import CuaDriverScreen
 from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.jobs import ScreenJobs
@@ -28,6 +31,8 @@ from drover.desktop_screen.models import ScreenCaller
 CALLER = ScreenCaller("0" * 32, "This computer", "Someone")
 ROOT = {"run": "a" * 32, "conversation": "b" * 32}
 IN_BACKGROUND = "in the background"
+# In a picture of the window, on row 3.
+PLACE_IN_ROWS = (452, 196)
 
 
 class Check:
@@ -38,6 +43,7 @@ class Check:
         self.window = ""
         self.tree = ""
         self.failed = 0
+        self.refusals: list[tuple[str, ...]] = []
         self.other: subprocess.Popen[bytes] | None = None
 
     async def find(self) -> None:
@@ -77,6 +83,7 @@ class Check:
         if step.get("strokes"):
             step["strokes"] = [{"points": [*map(self.place, step["strokes"])], "ms": 500}]
         self.log.write_text("")
+        self.refusals.clear()
         began = time.monotonic()
         request = {**ROOT, "window": self.window, "steps": [step], "settleMs": 250}
         answer = await self.jobs.do("screen_queue", request, CALLER)
@@ -92,6 +99,12 @@ class Check:
         print(f"{'ok' if passed else 'FAILED':6} {took:5.2f}s {name}", flush=True)
         if not passed:
             print(f"       wanted {wanted!r}, logged {logged[-4:]}, note {note!r}", flush=True)
+            print(f"       the driver said {self.refusals}", flush=True)
+            print(re.sub(r"\n.*ListItem.*", "", self.tree), flush=True)
+
+    def expect(self, name: str, passed: bool) -> None:
+        self.failed += not passed
+        print(f"{'ok' if passed else 'FAILED':6}       {name}", flush=True)
 
     def place(self, place: str | tuple[int, int]) -> dict[str, object]:
         if isinstance(place, str):
@@ -106,17 +119,38 @@ class Check:
         return str(found[0]) if found else "99999"
 
 
+class _Thread(ctypes.Structure):
+    """GUITHREADINFO"""
+
+    _fields_ = (
+        ("size", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("windows", wintypes.HWND * 6),
+        ("caret", wintypes.RECT),
+    )
+
+
+def in_a_menu() -> bool:
+    """Whether a menu has the keyboard of the window in front."""
+    thread = _Thread(ctypes.sizeof(_Thread))
+    if not ctypes.windll.user32.GetGUIThreadInfo(0, ctypes.byref(thread)):
+        raise ctypes.WinError()
+    return bool(thread.flags & 0x4)
+
+
 async def use(check: Check) -> None:
     await check.use_another_app()
     await check.find()
     await check.look()
-    print(check.tree[:2400], flush=True)
     step = check.step
     await step("press a button", "Press me alone", do="click", element='#Button "Press me"')
     await step("type in a field", "Name Ada", do="type", element='#Edit "Name"', text="Ada")
-    secret = '#Edit "Secret"'
     await step(
-        "leave a password field", msg.SECURE_FIELD_SENTENCE, do="type", element=secret, text="x"
+        "leave a password field",
+        msg.SECURE_FIELD_SENTENCE,
+        do="type",
+        element='#Edit "Secret"',
+        text="x",
     )
     color, level = '#ComboBox "Color"', '#Slider "Level"'
     await step("choose in a list", "Color Blue", do="type", element=color, text="Blue")
@@ -168,7 +202,6 @@ async def use_menus(check: Check) -> None:
     await check.use_another_app()
     await check.find()
     await check.look()
-    print(check.tree[:800], flush=True)
     await step("use a menu", "menu Save Copy", do="menu", path=["File", "Save Copy"])
     await step(
         "use an item with a shortcut",
@@ -179,9 +212,11 @@ async def use_menus(check: Check) -> None:
     await step(
         "use a menu in a menu", "menu Copy Link", do="menu", path=["File", "Share", "Copy Link"]
     )
+    await step("miss a menu item", "Save Copy", do="menu", path=["File", "Nothing"])
     await step(
-        "miss a menu item", msg.NO_WINDOWS_MENU_ITEM_SENTENCE, do="menu", path=["File", "Nothing"]
+        "miss an item in a menu in a menu", "Copy Link", do="menu", path=["File", "Share", "No"]
     )
+    check.expect("leave no menu open", not in_a_menu())
     await step(
         "leave the recycle bin",
         msg.REFUSED_MENU_SENTENCE,
@@ -200,6 +235,10 @@ async def use_menus(check: Check) -> None:
         keys=["ctrl"],
     )
     await step("click behind another app", "rows 6", do="click", element='#ListItem "Row 6"')
+    await check.look(picture=True)
+    x, y = PLACE_IN_ROWS
+    await step("click a place behind another app", "rows 3", do="click", x=x, y=y)
+    await step("open a row", "opened 5", do="click", element='#ListItem "Row 5"', twice=True)
 
 
 async def main(app: Path, log: Path, driver: Path) -> int:
@@ -212,6 +251,15 @@ async def main(app: Path, log: Path, driver: Path) -> int:
     arguments, environment = pin.launch(store.artifact)
     process = await DriverProcess.start(program, arguments, environment)
     await process.initialize("0.0.0", 30)
+    ask = process.call
+
+    async def call(*asked: Any) -> DriverAnswer:
+        answer = await ask(*asked)
+        if answer.is_error:
+            check.refusals.append(answer.texts)
+        return answer
+
+    process.call = call
     screen = CuaDriverScreen(
         process, replace(windows_host.screen_system(), as_png=as_png, as_jpeg=as_jpeg)
     )
