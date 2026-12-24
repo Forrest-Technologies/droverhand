@@ -23,8 +23,10 @@ chunk is younger than the flush interval and shorter than the size limit plus
 one model piece. It is lost when the process dies, when the lease is lost, and
 when the worker stops and releases the run, the cases in which the reference
 server writes nothing more either. The next claim discards the step that text
-belonged to. When a commit gets no answer, what it carried counts as written: it
-may be, and no event is written twice.
+belonged to. When the commit of an ending gets no answer, what it carried counts
+as written: it may be, and no event is written twice. A timed flush is outside
+this rule: one whose commit got no answer is sent again, so live text can repeat
+until the stored reply replaces it.
 """
 
 from __future__ import annotations

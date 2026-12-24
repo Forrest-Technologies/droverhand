@@ -57,7 +57,7 @@ class RunFinished:
 
 
 # The most tokens one call is recorded with: the largest whole number every client reads exactly
-# from JSON. A run at it is past any token limit, and thousands of them add up within a bigint.
+# from JSON. A run at it is past any token limit, and a thousand of them add up within a bigint.
 MOST_TOKENS = 2**53 - 1
 
 
