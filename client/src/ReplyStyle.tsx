@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { View } from 'react-native'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 import { T, Button, s } from './ui'
 
 const styles = [
@@ -37,18 +37,23 @@ export default function ReplyStyle({
     const c = useTheme()
     const [choice, choose] = useState(0)
     const [, sample, prompt] = styles[choice]
+    const row = c.settings
+        ? [s.row, { flexWrap: 'wrap', justifyContent: 'space-between' } as const]
+        : s.group
     return (
         <View style={[s.panel, { backgroundColor: surface ?? c.panel }]}>
-            <T kind="name">Try a reply style</T>
-            <View style={[s.row, { flexWrap: 'wrap', gap: 4 }]}>
-                {styles.map(([name], i) => (
-                    <Button key={name} title={name} active={i === choice} press={() => choose(i)}>
-                        <T>
-                            {choice === i ? '✓ ' : ''}
-                            {name}
-                        </T>
-                    </Button>
-                ))}
+            <View style={row}>
+                <T kind="name">Try a reply style</T>
+                <View style={[s.row, { flexWrap: 'wrap', gap: layout.small }]}>
+                    {styles.map(([name], i) => (
+                        <Button key={name} title={name} active={i === choice} press={() => choose(i)}>
+                            <T>
+                                {choice === i ? '✓ ' : ''}
+                                {name}
+                            </T>
+                        </Button>
+                    ))}
+                </View>
             </View>
             <View style={s.row}>
                 {portrait}
@@ -57,17 +62,19 @@ export default function ReplyStyle({
                     <T>{sample}</T>
                 </View>
             </View>
-            <T kind="sub">{prompt}</T>
-            {instructions.includes(prompt) ? (
-                <T>In instructions</T>
-            ) : (
-                <Button
-                    title="Add to instructions"
-                    disabled={disabled}
-                    style={{ backgroundColor: c.card }}
-                    press={() => change(instructions ? instructions + '\n' + prompt : prompt)}
-                />
-            )}
+            <View style={row}>
+                <T kind="sub">{prompt}</T>
+                {instructions.includes(prompt) ? (
+                    <T>In instructions</T>
+                ) : (
+                    <Button
+                        title="Add to instructions"
+                        disabled={disabled}
+                        style={{ backgroundColor: c.card }}
+                        press={() => change(instructions ? instructions + '\n' + prompt : prompt)}
+                    />
+                )}
+            </View>
         </View>
     )
 }

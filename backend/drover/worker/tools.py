@@ -357,7 +357,7 @@ class Governor:
                 return {}
         rows = await work.connection.fetch(
             f"""SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
-            b.sandbox_settings->'desktop'='true'::jsonb as desktop,
+            o.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
                 WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
@@ -379,6 +379,7 @@ class Governor:
                     AND (NOT c.only_chosen_bots OR EXISTS(SELECT 1 FROM connector_bots cb
                          WHERE cb.connector_id=c.id AND cb.bot_id=$1))))
             JOIN bots b ON b.id=$1 AND b.status='active' AND b.space_id=t.space_id
+            JOIN bots o ON o.id=sandbox_owner($1) AND o.space_id=b.space_id
             JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
             JOIN threads h ON h.id=$3 AND h.bot_id=b.id
             WHERE t.name=ANY($4::text[]) AND t.source_kind='builtin' AND t.state='available'

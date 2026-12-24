@@ -1,6 +1,7 @@
 import ConnectionReview from './ConnectionReview'
 import React, { useRef, useState } from 'react'
-import { Platform, Pressable, Text, View } from 'react-native'
+import { Platform, Text, View } from 'react-native'
+import { Pressable } from './Pressable'
 import { actions, Confirmation } from './AutomationControls'
 import { type Bot, type Request } from './client'
 import type { CrewTool } from './botToolGrants'

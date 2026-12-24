@@ -106,9 +106,14 @@ DRIVER_START_FAILED_SENTENCE: Final = "This computer's screen could not be start
 DRIVER_FETCH_FAILED_SENTENCE: Final = (
     "The screen driver could not be downloaded. Check this computer's connection, then try again."
 )
+MACOS_TOO_OLD_SENTENCE: Final = "Sharing this screen needs macOS 14.4 or later."
 DRIVER_WRONG_FILE_SENTENCE: Final = (
     "The screen driver on this computer is not the file Drover expects, so it was not started "
     "and the file was removed. Try again to fetch it."
+)
+DRIVER_NOT_CONFIRMED_SENTENCE: Final = (
+    "Drover could not confirm the screen driver's identity, so screen sharing did not start. "
+    "Try again."
 )
 ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
 NO_TREE_AVAILABLE_SENTENCE: Final = (

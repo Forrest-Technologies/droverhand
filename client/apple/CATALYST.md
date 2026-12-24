@@ -50,11 +50,12 @@ Add a `notarytool` Keychain profile as a sixth argument to also upload the disk 
 
 ### Signing
 
-The signer works on a temporary copy, so the candidate stays unsigned. It refuses any code outside the app and its three frameworks. It embeds the profile, because macOS refuses to start an app that claims a Keychain group without one. Then it signs inside out with the hardened runtime and a secure timestamp:
+The signer works on a temporary copy, so the candidate stays unsigned. It refuses any code outside the app, its three frameworks and the desktop helper. It embeds the profile, because macOS refuses to start an app that claims a Keychain group without one. Then it signs inside out with the hardened runtime and a secure timestamp:
 
-1. Each framework in `Contents/Frameworks`.
-2. `DroverHand.app` with the resolved entitlements.
-3. The DMG.
+1. Each library of the desktop helper in `Contents/Resources/Desktop`, then its program, as `ai.droverhand.client.desktop`.
+2. Each framework in `Contents/Frameworks`.
+3. `DroverHand.app` with the resolved entitlements.
+4. The DMG.
 
 The App ID prefix and team come from the profile. They replace the `$(AppIdentifierPrefix)` template in `Catalyst.entitlements` and add the application and team identifiers that macOS matches against the profile. The signed entitlements must equal the resolved set. They carry microphone input and the Keychain group, and never `com.apple.security.cs.allow-jit`: Hermes interprets bytecode.
 
@@ -97,15 +98,33 @@ DroverHand.app/Contents/Resources/main.jsbundle
 DroverHand.app/Contents/Resources/PrivacyInfo.xcprivacy
 DroverHand.app/Contents/Resources/THIRD-PARTY-NOTICES.txt
 DroverHand.app/Contents/Resources/DroverHand.icns
+DroverHand.app/Contents/Resources/Desktop/DroverHandDesktop
+DroverHand.app/Contents/Resources/Desktop/python
 ```
 
 Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Hermes from `hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework`. Each embedded binary must report Mac Catalyst and include `arm64`. An iOS slice, a missing `arm64` slice, or a .NET assembly fails closed.
+
+The desktop helper is macOS code for `arm64`. `client/desktop/build.py` builds it from a pinned Python and the wheels in `backend/uv.lock`, each checked against a committed hash. Set `DROVER_DOWNLOADS` to a folder to keep the pinned Python between builds. `client/desktop/code-macos-arm64.txt` lists every program and library of the helper. The build stops when they differ, and the signing tools sign only what is on that list. They also refuse a helper whose DroverHand code differs from the checkout. After an update of Python or a wheel, review the change and correct the list.
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
 Catalyst packages `DroverRunStatus` as a local notice. It does not package RunWidget or Live Activities. `DROVER_APPLE_RUN_WIDGET_PROFILE` is refused. The notice uses the existing notification center, expires after two minutes, and a tap opens the app without a push wake.
 
 Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight compares the embedded frameworks with the recorded Catalyst slices and always fails, because an unsigned candidate cannot be distributed.
+
+## Desktop control
+
+Open **Computers** and choose **Pair this computer**. The screens and rules are the ones of the [Windows app](../windows/README.md#desktop-control). [ADR 0064](../../docs/adr/0064-the-mac-app-controls-the-computer-itself.md) records why the Mac app does this itself.
+
+`Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. `Desktop/DroverDesktopHelper.mm` keeps the pairing in the app's Keychain, because a command that a bot runs can read the person's files. It uses the native items of `Keychain.h`, which the bridge does not offer to JavaScript.
+
+- **Permissions.** The first time a person shares the screen, macOS asks for Accessibility and Screen Recording for DroverHand. The card names what is missing. Starting again opens the right page of System Settings.
+- **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions. It forgets the pairing when it quits.
+- **macOS 14.4.** The screen needs it. On an older macOS the app says so before it asks for any permission. Folders work from macOS 14.0.
+- **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.
+- **Driver.** The helper starts it with its pinned code hash. macOS ends any other program in its place before that program runs. With System Integrity Protection off, macOS can skip this check, and the helper then ends the wrong program just after its start.
+
+`Desktop/check.sh` builds the helper and tests pairing, folders, commands, permissions of commands, stop and removal with a local sample server and a stand-in for the Keychain. It needs macOS and CPython 3.13. The `ci` workflow runs it on every pull request.
 
 ## Commands
 
@@ -127,5 +146,6 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 2. The gates in the table above, including a Developer ID profile and certificate that nobody has used with this path yet.
 3. A first real run. Signing with a real certificate, notarization, stapling and Gatekeeper have not been exercised.
 4. Installing and starting the notarized app on a clean Mac, then signing in, quitting and reopening to check that the sign-in is kept.
+5. Sharing the screen from that app: each missing permission, then look, click, type, fast computer use, Esc and Stop. Only a signed build can do this.
 
 The local scripts do not publish a prerelease. After approval, the workflow publishes a prerelease under a `macos-v` tag. Neither writes the [desktop update feed](../../docs/desktop-updates.md).

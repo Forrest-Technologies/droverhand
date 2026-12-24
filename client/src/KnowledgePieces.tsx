@@ -1,8 +1,9 @@
 // The small parts that the knowledge screens share.
-import React, { useContext, useImperativeHandle, useRef, useState } from 'react'
-import { Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import React, { useRef, useState } from 'react'
+import { Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useServiceAction } from './ServiceScreen'
-import { ScreenModal, ScreenNavigation } from './ScreenNavigation'
+import { Modal } from './Modal'
+import { ScreenModal, useDismissal } from './ScreenNavigation'
 import { cardLayout, knowledgeLayout, layout, useTheme } from './theme'
 import { Button, Icon, T, s } from './ui'
 
@@ -108,18 +109,20 @@ function Overlay({ title, at, start, close, children }: {
 }) {
     const c = useTheme()
     const window = useWindowDimensions()
-    const navigation = useContext(ScreenNavigation)
-    useImperativeHandle(navigation?.dismiss, () => close)
+    useDismissal(close)
     const width = Math.min(Math.max(start ? at.width : 0, knowledgeLayout.menu), window.width - 2 * layout.inset)
     const left = Math.min(Math.max(start ? at.x : at.x + at.width - width, layout.inset), window.width - layout.inset - width)
     const below = at.y + at.height + layout.small
     const room = window.height - below - layout.inset
+    // A Windows dialog is a window of its own, so a place in this window means nothing in it.
+    const place = Platform.OS === 'windows' ? { left: 0, right: 0, top: 0, maxHeight: '100%' as const }
+        : room >= at.y ? { left, width, top: below, maxHeight: room }
+        : { left, width, bottom: window.height - at.y + layout.small, maxHeight: at.y - layout.inset }
     return (
         <Modal visible transparent accessibilityLabel={title} onRequestClose={close}
             supportedOrientations={['portrait', 'landscape']}>
-            <View style={[{ position: 'absolute', left, width, backgroundColor: c.panel, borderColor: c.edge, borderWidth: layout.line,
-                borderRadius: layout.card, overflow: 'hidden', zIndex: 1 },
-            room >= at.y ? { top: below, maxHeight: room } : { bottom: window.height - at.y + layout.small, maxHeight: at.y - layout.inset }]}>
+            <View style={[{ position: 'absolute', backgroundColor: c.panel, borderColor: c.edge, borderWidth: layout.line,
+                borderRadius: layout.card, overflow: 'hidden', zIndex: 1 }, place]}>
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: layout.small }}>
                     {children(close)}
                 </ScrollView>

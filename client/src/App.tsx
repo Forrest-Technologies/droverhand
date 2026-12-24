@@ -13,7 +13,7 @@ import {
     useColorScheme,
     useWindowDimensions,
 } from 'react-native'
-import { desktopLayout, desktopTheme } from './desktop'
+import { desktopLayout, desktopTheme, settingsLayout } from './desktop'
 import { useWorkspaceZoom } from './deviceSettings'
 import { changes } from './signals'
 import {
@@ -35,17 +35,21 @@ import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
-import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
+import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
+import { DialogShade } from './Modal'
 import Preferences from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
+import { alertsFor, appAlerts, sendAlert, whileHidden } from './appAlerts'
 import Computers from './Computers'
+import { desktopSharing } from './desktopSharing'
+import { SharingBar } from './ThisComputer'
 import { AccountForm, AccountOptions, ChangePassword, type AccountEntry } from './AccountForms'
 import FirstAccount from './FirstAccount'
 import { Connect, ServerChoice } from './ServerChoice'
@@ -93,6 +97,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const [serverStep, setServerStep] = useState<'browser' | 'connect' | 'checked'>(initialStep)
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
+    const [offline, setOffline] = useState(false)
     const [space, setSpace] = useState<Space>()
     const [passwordReset, setPasswordReset] = useState(false)
     const [setup, setSetup] = useState<SetupStatus>()
@@ -121,6 +126,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         setPerson(account)
         setSpace(account.spaces[0])
         setError('')
+        setOffline(false)
     }
     useEffect(() => {
         call<string | null>('address')
@@ -135,9 +141,29 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 if (previous) enter(previous)
                 else if (serverStep === 'browser') await checkSetup(value, false)
             })
-            .catch((e) => setError(failure(e)))
+            .catch((e) => {
+                setError(failure(e))
+                setOffline(true)
+            })
             .finally(() => setBusy(false))
     }, [])
+    // An app that started with Windows can be ahead of the network, and nobody sees it fail.
+    const waiting = offline && !busy && !person && serverStep === 'connect' && !!appAlerts()?.on()
+    const entered = React.useEffectEvent(enter)
+    useEffect(() => {
+        if (!waiting) return
+        // Without a session, only a person can sign in again.
+        return whileHidden(AppState, async () => {
+            const server = address || await call<string | null>('address')
+            return { server, previous: server ? await call<Person | null>('resume', { address: server }) : null }
+        }, ({ server, previous }) => {
+            if (server) setAddress(server)
+            if (previous) return entered(previous)
+            // The server answered, so the connection is no longer the problem.
+            setOffline(false)
+            setError('')
+        })
+    }, [waiting, address])
     useEffect(() => {
         if (busy || (person && space)) return
         return fileSharing()?.watch(false, review => {
@@ -413,6 +439,7 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
                 <Workspace {...props} {...{ styles, request }} />
+                <DialogShade />
             </SafeAreaView>
         </Theme.Provider>
     )
@@ -423,13 +450,27 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     styles: ReturnType<typeof useAppearance>
 }) {
     const c = useTheme(),
-        { width, fontScale } = useWindowDimensions(),
+        { width, height, fontScale } = useWindowDimensions(),
         wide = width >= layout.phone
-    const catalyst = Platform.OS === 'ios' && Platform.isMacCatalyst
+    const catalyst = Platform.OS === 'ios' && !!Platform.isMacCatalyst
     const zoom = useWorkspaceZoom()
     const display = useChatDisplay(request)
     const [hidden, collapse] = useState(false)
-    const desktop = Platform.OS === 'web' || catalyst
+    const thisComputer = desktopSharing()
+    const alerts = appAlerts()
+    const unalerted = React.useRef<Signal[]>([])
+    // Signing out removes this screen, so nothing may stay shared behind it.
+    useEffect(() => () => void thisComputer?.stop(), [thisComputer])
+    // On Windows, closing the window can leave the app running, and nothing says what is shared then.
+    // Elsewhere a minimized window is in the background too, and there sharing goes on.
+    useEffect(() => {
+        if (Platform.OS !== 'windows') return
+        const observer = AppState.addEventListener('change', (next) => {
+            if (next === 'background') void thisComputer?.stop()
+        })
+        return () => observer.remove()
+    }, [thisComputer])
+    const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
@@ -663,22 +704,33 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             ++serial.current
         }
     }, [])
+    const openAlert = React.useEffectEvent((id: string) => {
+        const chat = recent.find((item) => item.id === id)
+        // Without a chat, several sent one. The list shows them first.
+        if (chat || !id) guard(() => chat ? show(chat) : load('Chats'))
+    })
+    useEffect(() => alerts?.listen((id) => openAlert(id)), [alerts])
     const receive = React.useEffectEvent((batch: Signal[]) => {
         const delta = changes(batch, thread?.id)
         if (delta.history || delta.reactions.length) setChange(delta)
         if (!delta.inbox) return
+        if (alerts) unalerted.current.push(...batch)
         const number = ++readNumber.current
         const revision = serial.current
         request<Thread[]>('inbox')
             .then((list) => {
-                if (number === readNumber.current && revision === serial.current) setRecent(list)
+                if (number !== readNumber.current || revision !== serial.current) return
+                setRecent(list)
+                const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
+                unalerted.current = []
+                if (alerts && news.length) void sendAlert(request, alerts, news, bots)
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = !guide && (tab === 'Chats' || wide)
+    const watching = !guide && (tab === 'Chats' || wide || !!alerts)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined
@@ -714,16 +766,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             })
             if (resuming) receive([{ kind: 'reconnected' }])
         }
-        if (AppState.currentState !== 'background') start()
+        // An app that shows its own notifications has to hear of them with its window closed.
+        if (alerts || AppState.currentState !== 'background') start()
         const observer = AppState.addEventListener('change', (next) => {
-            if (next === 'background') stop()
+            if (next === 'background' && !alerts) stop()
             else if (next === 'active') start(true)
         })
         return () => {
             observer.remove()
             stop()
         }
-    }, [request, watching])
+    }, [request, watching, alerts])
     const bot = bots.find((b) => b.id === thread?.botId)
     /** With `words`, find opens on them at the focused message. They stay in memory, never in the address. */
     function show(t: Thread, focus?: string, replace = false, words?: string) {
@@ -869,6 +922,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         return (
             <>
                 {shared.dialog}
+                {thisComputer && <SharingBar desktop={thisComputer} />}
                 <FirstBot
                     request={request}
                     space={space.name}
@@ -944,6 +998,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             )}
         </Button>
     ))
+    const configuring = tab === 'Settings' || tab === 'Connections' ||
+        (tab === 'Crew' && crewPanel && crewPanel.view !== 'console')
+    const settingsSize = configuring ? settingsLayout(width, height, catalyst, zoom, fontScale) : undefined
     const title = picker?.name ?? tab
     const head = (
         <View style={[s.bar, { borderColor: c.line }]}>
@@ -1063,8 +1120,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             knowledge={bot => openKnowledge({ bot })}
         />
     ) : tab === 'Settings' ? (
-        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns]}>
-            <View style={s.column}>
+        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns, settingsSize?.columns]}>
+            <View style={[s.column, settingsSize?.column]}>
                 <T kind="title">{person.displayName}</T>
                 <T one kind="mono">
                     {address}
@@ -1106,7 +1163,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     }}
                 />
             </View>
-            <View style={s.column}>
+            <View style={[s.column, settingsSize?.column]}>
                 <T kind="title">Preferences</T>
                 <Preferences
                     crew={bots.length ? () => load('Crew') : undefined}
@@ -1162,8 +1219,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
                                 <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
-                                    borderTopWidth: layout.line, borderColor: c.line }}
-                                    contentContainerStyle={{ paddingVertical: layout.gap }} keyboardShouldPersistTaps="handled">
+                                    borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
+                                    contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
                                     {compact ? nav : nav.slice(1, -1)}
                                 </ScrollView>
                                 {!compact && <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,
@@ -1175,6 +1232,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         </Theme.Provider>
                     )}
                     <View style={s.fill}>
+                        {thisComputer && <SharingBar desktop={thisComputer} />}
                         {loading && (
                             <View accessibilityLabel="Loading" style={s.center}>
                                 <Pending>{operation || (creating ? 'Creating…' : 'Loading ' + tab.toLowerCase() + '…')}</Pending>
@@ -1207,7 +1265,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Button title="Dismiss" icon="×" press={() => setWarn(false)} />
                             </View>
                         )}
-                        <ScreenNavigation.Provider value={{ panel, choose: settings, dismiss }}>
+                        <ScreenNavigation navigation={{ panel, choose: settings, dismiss }} settings={settingsSize}>
                             {unavailable ? (
                                 <View style={[s.fill, s.center, s.inset]}>
                                     <Problem text={unavailable} retry={destination && destination.path !== '/not-found'
@@ -1292,7 +1350,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     {detail}
                                 </>
                             )}
-                        </ScreenNavigation.Provider>
+                        </ScreenNavigation>
                     </View>
                     {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
                         <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>

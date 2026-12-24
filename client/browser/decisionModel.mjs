@@ -195,6 +195,14 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         await page.setViewportSize({ width, height: 800 })
         for (const section of sections) assert.ok(await button(section).isVisible(), `${section} at ${width}`)
         assert.equal(await button('All connections').count(), 0)
+        // SectionPane measures the space left by the rail after the window changes.
+        // The old buttons stay mounted and visible throughout this layout pass.
+        await page.waitForFunction(({ button, status, wide }) => {
+            const menu = button.getBoundingClientRect()
+            const content = status.getBoundingClientRect()
+            return wide ? menu.right <= content.left : menu.bottom <= content.top
+        }, { button: await button('Decision model').elementHandle(), status: await text('Ready').elementHandle(),
+            wide: width === 1280 }, { timeout: 5000 })
         const menu = await button('Decision model').boundingBox()
         const content = await text('Ready').boundingBox()
         assert.ok(width === 1280 ? menu.x + menu.width <= content.x : menu.y + menu.height <= content.y)

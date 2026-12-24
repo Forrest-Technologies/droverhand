@@ -116,7 +116,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
             supportedOrientations={['portrait', 'landscape']}
         >
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
-                <View style={[s.fill, { width: '100%', maxWidth: 790, alignSelf: 'center' }]}>
+                <View style={[s.fill, { width: '100%', maxWidth: c.settings?.page.maxWidth ?? 790, alignSelf: 'center' }]}>
                     <View style={[s.bar, { borderColor: c.line }]}>
                         <Button
                             icon="‹"
@@ -143,7 +143,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                         key={selected?.id || 'crew'}
                         data={result?.empty ? [] : (result?.rows ?? [])}
                         keyExtractor={(row) => row.id}
-                        contentContainerStyle={s.inset}
+                        contentContainerStyle={[s.inset, c.settings?.inset]}
                         ListHeaderComponent={
                             <View style={s.group}>
                                 <T kind="sub">Period in {zone}</T>

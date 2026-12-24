@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
-import { Platform, View } from 'react-native'
+import { View } from 'react-native'
+import { movesFocus } from './Feedback'
 import { type Request, failure } from './client'
 import type { BotRule } from './botRules'
 import type { BotRoutine, RoutineOptions } from './botRoutines'
@@ -128,7 +129,7 @@ export default function BotAutomation({
         report('')
         expand(false)
         show(false)
-        focusEditor.current = Platform.OS === 'web' && target !== editing
+        focusEditor.current = movesFocus && target !== editing
         edit(target)
     }
     function cancel() {
@@ -216,7 +217,7 @@ export default function BotAutomation({
     const subject = editing === 'new' ? undefined : editing
     return (
         <>
-            <View ref={top} {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})} style={s.group}>
+            <View ref={top} {...(movesFocus ? { tabIndex: -1 as const } : {})} style={s.group}>
                 {editing ? (
                     rules ? (
                         <RuleEditor

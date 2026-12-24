@@ -5,11 +5,20 @@ static BOOL sessionOnly = NO;
 static BOOL storeLocked = NO;
 static BOOL probed = NO;
 static NSMutableDictionary<NSString *, NSString *> *memory;
+static NSMutableDictionary<NSString *, NSString *> *nativeMemory;
 static NSLock *gate;
 
 static NSString *Service(void) {
   NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
   return bundle.length ? bundle : @"ai.droverhand.client.dev";
+}
+
+static NSString *NativeService(void) {
+  return [Service() stringByAppendingString:@".native"];
+}
+
+static NSMutableDictionary<NSString *, NSString *> *MemoryOf(NSString *service) {
+  return [service isEqualToString:NativeService()] ? nativeMemory : memory;
 }
 
 static NSString *ProbeAccount(void) {
@@ -30,16 +39,17 @@ static BOOL Transient(OSStatus status) {
 
 static void EnsureMemory(void) {
   if (!memory) memory = [NSMutableDictionary new];
+  if (!nativeMemory) nativeMemory = [NSMutableDictionary new];
 }
 
 static void EnsureGate(void) {
   if (!gate) gate = [NSLock new];
 }
 
-static NSMutableDictionary *Query(NSString *key) {
+static NSMutableDictionary *Query(NSString *service, NSString *key) {
   return [@{
     (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-    (__bridge id)kSecAttrService : Service(),
+    (__bridge id)kSecAttrService : service,
     (__bridge id)kSecAttrAccount : key,
   } mutableCopy];
 }
@@ -56,9 +66,15 @@ static void EnsureFake(void) {
   if (!fakeItems) fakeItems = [NSMutableDictionary new];
 }
 
+static NSString *FakePrefix(NSString *service) {
+  return [service stringByAppendingString:@"\n"];
+}
+
+/// The name of the item in the stand-in, which keeps the services apart as the Keychain does.
 static NSString *AccountOf(NSDictionary *query) {
   id account = query[(__bridge id)kSecAttrAccount];
-  return [account isKindOfClass:NSString.class] ? account : nil;
+  if (![account isKindOfClass:NSString.class]) return nil;
+  return [FakePrefix(query[(__bridge id)kSecAttrService]) stringByAppendingString:account];
 }
 
 static OSStatus TestCopy(NSDictionary *query, CFTypeRef *result) {
@@ -82,20 +98,15 @@ static OSStatus TestCopy(NSDictionary *query, CFTypeRef *result) {
     }
     return errSecSuccess;
   }
-  if (fakeItems.count == 0) return errSecItemNotFound;
-  if (!result) return errSecSuccess;
-  if (all || fakeItems.count > 1) {
-    NSMutableArray *items = [NSMutableArray new];
-    for (NSString *key in fakeItems) {
-      if (wantData) [items addObject:fakeItems[key]];
-      else [items addObject:@{(__bridge id)kSecAttrAccount : key}];
-    }
-    *result = CFBridgingRetain(items);
-    return errSecSuccess;
+  NSString *prefix = FakePrefix(query[(__bridge id)kSecAttrService]);
+  NSMutableArray *items = [NSMutableArray new];
+  for (NSString *key in fakeItems) {
+    if (![key hasPrefix:prefix]) continue;
+    if (wantData) [items addObject:fakeItems[key]];
+    else [items addObject:@{(__bridge id)kSecAttrAccount : [key substringFromIndex:prefix.length]}];
   }
-  NSString *only = fakeItems.allKeys.firstObject;
-  if (wantData) *result = CFBridgingRetain(fakeItems[only]);
-  else *result = CFBridgingRetain(@{(__bridge id)kSecAttrAccount : only});
+  if (items.count == 0) return errSecItemNotFound;
+  if (result) *result = CFBridgingRetain(all || items.count > 1 ? items : items.firstObject);
   return errSecSuccess;
 }
 
@@ -179,7 +190,7 @@ static void NoteStatus(OSStatus status) {
 
 static BOOL WriteProbeItem(void) {
   NSData *marker = [@"probe" dataUsingEncoding:NSUTF8StringEncoding];
-  NSMutableDictionary *query = Query(ProbeAccount());
+  NSMutableDictionary *query = Query(Service(), ProbeAccount());
   NSDictionary *attributes = @{
     (__bridge id)kSecValueData : marker,
     (__bridge id)kSecAttrAccessible : (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -189,13 +200,13 @@ static BOOL WriteProbeItem(void) {
     query[(__bridge id)kSecValueData] = marker;
     query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
     status = ItemAdd(query);
-    if (status == errSecDuplicateItem) status = ItemUpdate(Query(ProbeAccount()), attributes);
+    if (status == errSecDuplicateItem) status = ItemUpdate(Query(Service(), ProbeAccount()), attributes);
   }
   if (status != errSecSuccess) {
     NoteStatus(status);
     return NO;
   }
-  ItemDelete(Query(ProbeAccount()));
+  ItemDelete(Query(Service(), ProbeAccount()));
   storeLocked = NO;
   probed = YES;
   return YES;
@@ -234,9 +245,9 @@ static BOOL Ready(NSError **error, NSString *message) {
 }
 
 @interface DroverKeychain ()
-+ (BOOL)getUnlocked:(NSString *)key value:(NSString **)value error:(NSError **)error;
-+ (BOOL)setUnlocked:(NSString *)key value:(NSString *)value error:(NSError **)error;
-+ (BOOL)removeUnlocked:(NSString *)key error:(NSError **)error;
++ (BOOL)getUnlocked:(NSString *)key service:(NSString *)service value:(NSString **)value error:(NSError **)error;
++ (BOOL)setUnlocked:(NSString *)key service:(NSString *)service value:(NSString *)value error:(NSError **)error;
++ (BOOL)removeUnlocked:(NSString *)key service:(NSString *)service error:(NSError **)error;
 + (BOOL)clearPrefixUnlocked:(NSString *)prefix error:(NSError **)error;
 @end
 
@@ -261,24 +272,32 @@ static BOOL Ready(NSError **error, NSString *message) {
 }
 
 + (nullable NSString *)get:(NSString *)key error:(NSError **)error {
+  return [self get:key service:Service() error:error];
+}
+
++ (nullable NSString *)getNative:(NSString *)key error:(NSError **)error {
+  return [self get:key service:NativeService() error:error];
+}
+
++ (nullable NSString *)get:(NSString *)key service:(NSString *)service error:(NSError **)error {
   [gate lock];
   NSString *value = nil;
-  if (![self getUnlocked:key value:&value error:error]) value = nil;
+  if (![self getUnlocked:key service:service value:&value error:error]) value = nil;
   [gate unlock];
   return value;
 }
 
-+ (BOOL)getUnlocked:(NSString *)key value:(NSString **)value error:(NSError **)error {
++ (BOOL)getUnlocked:(NSString *)key service:(NSString *)service value:(NSString **)value error:(NSError **)error {
   if (sessionOnly) {
-    if (value) *value = memory[key];
+    if (value) *value = MemoryOf(service)[key];
     return YES;
   }
   if (!Ready(error, @"Couldn’t read secure storage.")) return NO;
   if (sessionOnly) {
-    if (value) *value = memory[key];
+    if (value) *value = MemoryOf(service)[key];
     return YES;
   }
-  NSMutableDictionary *query = Query(key);
+  NSMutableDictionary *query = Query(service, key);
   query[(__bridge id)kSecReturnData] = @YES;
   query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
   CFTypeRef result = NULL;
@@ -286,7 +305,7 @@ static BOOL Ready(NSError **error, NSString *message) {
   if (MissingStore(status)) {
     if (result) CFRelease(result);
     NoteStatus(status);
-    if (value) *value = memory[key];
+    if (value) *value = MemoryOf(service)[key];
     return YES;
   }
   if (Transient(status)) {
@@ -315,20 +334,28 @@ static BOOL Ready(NSError **error, NSString *message) {
 }
 
 + (BOOL)set:(NSString *)key value:(NSString *)value error:(NSError **)error {
+  return [self set:key service:Service() value:value error:error];
+}
+
++ (BOOL)setNative:(NSString *)key value:(NSString *)value error:(NSError **)error {
+  return [self set:key service:NativeService() value:value error:error];
+}
+
++ (BOOL)set:(NSString *)key service:(NSString *)service value:(NSString *)value error:(NSError **)error {
   [gate lock];
-  BOOL ok = [self setUnlocked:key value:value error:error];
+  BOOL ok = [self setUnlocked:key service:service value:value error:error];
   [gate unlock];
   return ok;
 }
 
-+ (BOOL)setUnlocked:(NSString *)key value:(NSString *)value error:(NSError **)error {
++ (BOOL)setUnlocked:(NSString *)key service:(NSString *)service value:(NSString *)value error:(NSError **)error {
   if (sessionOnly) {
-    memory[key] = value;
+    MemoryOf(service)[key] = value;
     return YES;
   }
   if (!Ready(error, @"Couldn’t update secure storage.")) return NO;
   if (sessionOnly) {
-    memory[key] = value;
+    MemoryOf(service)[key] = value;
     return YES;
   }
   NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -336,7 +363,7 @@ static BOOL Ready(NSError **error, NSString *message) {
     if (error) *error = Fail(@"Couldn’t update secure storage.");
     return NO;
   }
-  NSMutableDictionary *query = Query(key);
+  NSMutableDictionary *query = Query(service, key);
   NSDictionary *attributes = @{
     (__bridge id)kSecValueData : data,
     (__bridge id)kSecAttrAccessible : (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -346,11 +373,11 @@ static BOOL Ready(NSError **error, NSString *message) {
     query[(__bridge id)kSecValueData] = data;
     query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
     status = ItemAdd(query);
-    if (status == errSecDuplicateItem) status = ItemUpdate(Query(key), attributes);
+    if (status == errSecDuplicateItem) status = ItemUpdate(Query(service, key), attributes);
   }
   if (MissingStore(status)) {
     NoteStatus(status);
-    memory[key] = value;
+    MemoryOf(service)[key] = value;
     if (error) *error = Fail(@"Couldn’t update secure storage.");
     return NO;
   }
@@ -367,18 +394,26 @@ static BOOL Ready(NSError **error, NSString *message) {
 }
 
 + (BOOL)remove:(NSString *)key error:(NSError **)error {
+  return [self remove:key service:Service() error:error];
+}
+
++ (BOOL)removeNative:(NSString *)key error:(NSError **)error {
+  return [self remove:key service:NativeService() error:error];
+}
+
++ (BOOL)remove:(NSString *)key service:(NSString *)service error:(NSError **)error {
   [gate lock];
-  BOOL ok = [self removeUnlocked:key error:error];
+  BOOL ok = [self removeUnlocked:key service:service error:error];
   [gate unlock];
   return ok;
 }
 
-+ (BOOL)removeUnlocked:(NSString *)key error:(NSError **)error {
-  [memory removeObjectForKey:key];
++ (BOOL)removeUnlocked:(NSString *)key service:(NSString *)service error:(NSError **)error {
+  [MemoryOf(service) removeObjectForKey:key];
   if (sessionOnly) return YES;
   if (!Ready(error, @"Couldn’t clear secure storage entry.")) return NO;
   if (sessionOnly) return YES;
-  OSStatus status = ItemDelete(Query(key));
+  OSStatus status = ItemDelete(Query(service, key));
   if (MissingStore(status)) {
     NoteStatus(status);
     return YES;
@@ -439,7 +474,7 @@ static BOOL Ready(NSError **error, NSString *message) {
   for (NSDictionary *item in items) {
     NSString *account = item[(__bridge id)kSecAttrAccount];
     if (![account hasPrefix:prefix]) continue;
-    if (![self removeUnlocked:account error:error]) return NO;
+    if (![self removeUnlocked:account service:Service() error:error]) return NO;
   }
   return YES;
 }
@@ -461,6 +496,7 @@ void DroverKeychainTestingReset(void) {
   forcedUpdate = errSecSuccess;
   forcedDelete = errSecSuccess;
   [memory removeAllObjects];
+  [nativeMemory removeAllObjects];
   [fakeItems removeAllObjects];
   [gate unlock];
 }
@@ -473,6 +509,7 @@ void DroverKeychainTestingRelaunch(void) {
   storeLocked = NO;
   probed = NO;
   [memory removeAllObjects];
+  [nativeMemory removeAllObjects];
   [gate unlock];
 }
 
@@ -494,6 +531,6 @@ void DroverKeychainTestingForceDelete(OSStatus status) {
 
 BOOL DroverKeychainTestingHasItem(NSString *key) {
   EnsureFake();
-  return fakeItems[key] != nil;
+  return fakeItems[[FakePrefix(Service()) stringByAppendingString:key]] != nil;
 }
 #endif

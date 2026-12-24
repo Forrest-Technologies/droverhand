@@ -65,6 +65,7 @@ class CatalystSigningTest(SigningCase):
         shutil.copy(self.notices["mac"], resources / "THIRD-PARTY-NOTICES.txt")
         for name in FRAMEWORKS:
             self.write_framework(contents / "Frameworks", name)
+        self.write_desktop(self.app)
         write_entitlements(self.candidate / "Catalyst.entitlements")
 
     def sign(self, **env):
@@ -107,7 +108,10 @@ class CatalystSigningTest(SigningCase):
         signed = self.signatures()
         self.assertEqual(
             [Path(call[-1]).name for call in signed],
-            [*(f"{name}.framework" for name in FRAMEWORKS), "DroverHand.app", self.signed.name],
+            [
+                "libpython3.13.dylib", "DroverHandDesktop",
+                *(f"{name}.framework" for name in FRAMEWORKS), "DroverHand.app", self.signed.name,
+            ],
         )
         for call in signed:
             self.assertIn("--timestamp", call)
@@ -222,6 +226,19 @@ class CatalystSigningTest(SigningCase):
 
         cases = {
             "loose code": (add("Resources/extra.dylib"), "unexpected code"),
+            "another program in the desktop helper": (add("Resources/Desktop/packages/bin/tool"), "unexpected code in the desktop helper"),
+            "another library in the desktop helper": (add("Resources/Desktop/packages/more.so"), "unexpected code in the desktop helper"),
+            "a link in the desktop helper": (
+                lambda: (contents / "Resources/Desktop/packages/link.py").symlink_to("/tmp/other.py"),
+                "must hold no links",
+            ),
+            "no desktop helper": (lambda: (contents / "Resources/Desktop/DroverHandDesktop").unlink(), "Missing or unexpected code in the desktop helper: DroverHandDesktop"),
+            "an unlisted Python package": (add("Resources/Desktop/packages/more-2.dist-info/METADATA", b"Name: more\n"), "outside licenses/allowed.json"),
+            "changed Python in the desktop helper": (add("Resources/Desktop/drover/connector_cli/loop.py", b"other"), "another version: drover/connector_cli/loop.py"),
+            "a changed driver pin in the desktop helper": (add("Resources/Desktop/drover/desktop_screen/driver.json", b"{}"), "another version: drover/desktop_screen/driver.json"),
+            "more Python in the desktop helper": (add("Resources/Desktop/drover/more.py", b"other"), "another version: drover/more.py"),
+            "a module beside the desktop helper": (add("Resources/Desktop/ssl.py", b"other"), "another version: ssl.py"),
+            "missing Python in the desktop helper": (lambda: (contents / "Resources/Desktop/helper.py").unlink(), "another version: helper.py"),
             "code inside a framework": (add("Frameworks/React.framework/helper"), "unexpected code"),
             "an extra framework": (add("Frameworks/Other.framework/note.txt", b"x"), "unexpected items in Frameworks"),
             "a changed framework": (add("Frameworks/React.framework/React", MACHO + b"x"), f"audited {CATALYST_SLICE} slice"),

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { FlatList, SafeAreaView, ScrollView, View } from 'react-native'
+import { Modal } from './Modal'
 import { openExternal } from './bridge'
 import Copy from './Copy'
 import { FoundWords, Marked, useCurrentMatch } from './findMarks'

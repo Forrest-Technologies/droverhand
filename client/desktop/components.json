@@ -1,0 +1,13 @@
+{
+  "grantsApproval": false,
+  "components": [
+    { "ref": "cpython", "name": "CPython", "version": "3.13.18", "terms": ["Python-2.0", "CNRI-Python"], "texts": ["cpython.txt"] },
+    { "ref": "openssl", "name": "OpenSSL", "version": "3.5.10", "terms": ["Apache-2.0"], "texts": ["openssl-3.txt"] },
+    { "ref": "bzip2", "name": "bzip2", "version": "1.0.8", "terms": ["bzip2-1.0.6"], "texts": ["bzip2.txt"] },
+    { "ref": "expat", "name": "Expat", "version": "2.11.0", "terms": ["MIT"], "texts": ["expat.txt"] },
+    { "ref": "libffi", "name": "libffi", "version": "as built into the pinned CPython", "terms": ["MIT"], "texts": ["libffi.txt"] },
+    { "ref": "liblzma", "name": "liblzma", "version": "5.8.5", "terms": ["0BSD"], "texts": ["liblzma.txt"] },
+    { "ref": "libuuid", "name": "libuuid", "version": "as built into the pinned CPython", "terms": ["BSD-3-Clause"], "texts": ["libuuid.txt"] },
+    { "ref": "mpdecimal", "name": "mpdecimal", "version": "4.0.0", "terms": ["BSD-2-Clause"], "texts": ["mpdecimal.txt"] }
+  ]
+}

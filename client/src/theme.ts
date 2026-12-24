@@ -1,4 +1,4 @@
-import type { Desktop } from './desktop'
+import type { Desktop, SettingsLayout } from './desktop'
 import day from '../assets/daybreak.json'
 import { createContext, useContext } from 'react'
 import { builtinTheme, builtinThemes, defaultThemeId } from './palette'
@@ -57,7 +57,7 @@ export const previewImageHeight = 690
 // Isolated HTML has its own default ink and cannot inherit the surrounding app theme.
 export const documentSurface = { backgroundColor: day.light.color['bg-1'], height: '65dvh' }
 
-export const Theme = createContext<Colors & { desktop?: Desktop }>(palette(initial, [], false))
+export const Theme = createContext<Colors & { desktop?: Desktop; settings?: SettingsLayout }>(palette(initial, [], false))
 export const useTheme = () => useContext(Theme)
 
 export const cardLayout = {

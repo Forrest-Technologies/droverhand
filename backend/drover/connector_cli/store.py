@@ -27,6 +27,35 @@ class TokenStore(Protocol):
     async def delete(self) -> None: ...
 
 
+_UNREADABLE = "The credential file could not be read. Pair this computer again."
+_NAMES = {
+    "origin": "origin",
+    "refreshToken": "refresh_token",
+    "connectorId": "connector_id",
+    "connectorName": "connector_name",
+    "accountName": "account_name",
+    "spaceName": "space_name",
+}
+
+
+def credential_text(credential: ConnectorCredential) -> str:
+    """The credential as a store keeps it."""
+    values = {name: getattr(credential, field) for name, field in _NAMES.items()}
+    return json.dumps(values, ensure_ascii=False, indent=2)
+
+
+def read_credential(text: str) -> ConnectorCredential:
+    """The credential that ``credential_text`` wrote."""
+    try:
+        value = json_object(json.loads(text))
+    except json.JSONDecodeError as error:
+        raise ConnectorRefusedError(_UNREADABLE) from error
+    fields = {field: value.get(name) for name, field in _NAMES.items()}
+    if not all(isinstance(item, str) for item in fields.values()):
+        raise ConnectorRefusedError(_UNREADABLE)
+    return ConnectorCredential(**cast("dict[str, str]", fields))
+
+
 def default_config_folder() -> Path:
     """The connector's own settings folder, which no job can reach."""
     override = os.environ.get("DROVER_CONNECTOR_HOME")
@@ -73,52 +102,17 @@ class FileTokenStore:
                     f'Run: chmod 600 "{self._path}", then start the connector again.'
                 )
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ConnectorRefusedError(
-                "The credential file could not be read. Pair this computer again."
-            ) from error
-        value = json_object(raw)
-        try:
-            origin = value["origin"]
-            refresh = value["refreshToken"]
-            connector_id = value["connectorId"]
-            connector_name = value["connectorName"]
-            account_name = value["accountName"]
-            space_name = value["spaceName"]
-        except KeyError as error:
-            raise ConnectorRefusedError(
-                "The credential file could not be read. Pair this computer again."
-            ) from error
-        if not all(
-            isinstance(item, str)
-            for item in (origin, refresh, connector_id, connector_name, account_name, space_name)
-        ):
-            raise ConnectorRefusedError(
-                "The credential file could not be read. Pair this computer again."
-            )
-        return ConnectorCredential(
-            origin=cast("str", origin),
-            refresh_token=cast("str", refresh),
-            connector_id=cast("str", connector_id),
-            connector_name=cast("str", connector_name),
-            account_name=cast("str", account_name),
-            space_name=cast("str", space_name),
-        )
+            text = self._path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise ConnectorRefusedError(_UNREADABLE) from error
+        return read_credential(text)
 
     def _save_sync(self, credential: ConnectorCredential) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temporary = Path(f"{self._path}.new")
         if temporary.exists():
             temporary.unlink()
-        payload = {
-            "origin": credential.origin,
-            "refreshToken": credential.refresh_token,
-            "connectorId": credential.connector_id,
-            "connectorName": credential.connector_name,
-            "accountName": credential.account_name,
-            "spaceName": credential.space_name,
-        }
+        text = credential_text(credential)
         if os.name == "nt":
             descriptor = os.open(
                 temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, stat.S_IRUSR | stat.S_IWUSR
@@ -127,7 +121,7 @@ class FileTokenStore:
                 _restrict_windows_file(temporary)
                 with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                     descriptor = -1
-                    json.dump(payload, handle, ensure_ascii=False, indent=2)
+                    handle.write(text)
             finally:
                 if descriptor >= 0:
                     os.close(descriptor)
@@ -137,7 +131,7 @@ class FileTokenStore:
                 os.fchmod(descriptor, 0o600)
                 with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                     descriptor = -1
-                    json.dump(payload, handle, ensure_ascii=False, indent=2)
+                    handle.write(text)
             finally:
                 if descriptor >= 0:
                     os.close(descriptor)

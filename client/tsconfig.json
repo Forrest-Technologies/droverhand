@@ -13,5 +13,6 @@
     "allowImportingTsExtensions": true,
     "types": ["react", "react-native"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["src/**/*.windows.ts", "src/**/*.windows.tsx"]
 }

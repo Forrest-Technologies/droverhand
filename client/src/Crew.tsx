@@ -776,7 +776,7 @@ function Profile({
             }
         }
         return (
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                 <T kind="title">Bot saved</T>
                 <T>Pending grants — {Object.keys(pending).length}</T>
                 {!!error && <Problem text={error} />}
@@ -824,7 +824,7 @@ function Profile({
             copy = decision === 'duplicate',
             stop = decision === 'pause'
         return (
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                 <T kind="title">
                     {discard
                         ? 'Discard changes?'
@@ -834,7 +834,7 @@ function Profile({
                     {discard
                         ? 'The edits you made here have not been saved.'
                         : copy
-                          ? 'This creates an active top-level bot with a new handle, even if the original is paused. It copies instructions, model settings, eligible tool grants and sandbox sharing. Chats, schedules and direct reports stay with the original.'
+                          ? 'This creates an active top-level bot with a new handle, even if the original is paused. It copies instructions, model settings, eligible tool grants and sandbox settings. Chats, schedules, direct reports and the bots chosen to share its sandbox stay with the original.'
                           : stop
                             ? 'For everyone in this space, the bot can’t start new runs or use tools until an admin resumes it. Chat history stays available.'
                             : 'This bot can start new runs and use its granted tools again for everyone in this space.'}
@@ -916,6 +916,7 @@ function Profile({
     const portraitAt = (size: number) => bot &&
         (picture && !broken ? (
             <Image
+                accessible
                 accessibilityLabel="Picture preview"
                 source={{ uri: picture }}
                 resizeMode="cover"
@@ -945,8 +946,15 @@ function Profile({
         <Input
             label="What should this bot do?"
             multiline
-            style={{ minHeight: 125, maxHeight: 270, textAlignVertical: 'top' }}
+            style={[{ textAlignVertical: 'top' }, c.settings
+                ? { height: c.settings.instructions }
+                : { minHeight: 125, maxHeight: 270 }]}
             value={instructions}
+            // The default detail has no selection until it is used. Native
+            // text fields can take focus without a parent capture event.
+            onFocus={() => {
+                if (panel.view === 'edit' && !section) navigateSection('instructions')
+            }}
             onChangeText={setInstructions}
             editable={!saving}
         />
@@ -1107,8 +1115,10 @@ function Profile({
                 case 'instructions':
                     return (
                         <>
-                            <T kind="name">What should this bot do?</T>
-                            {writing}
+                            <View style={s.group}>
+                                <T kind="name">What should this bot do?</T>
+                                {writing}
+                            </View>
                             {changeSwitch(
                                 'ignoresSpaceInstructions',
                                 'Ignore shared space instructions',
@@ -1579,7 +1589,7 @@ function Profile({
         )
     }
     return (
-        <View style={[s.fill, { maxWidth: layout.page, width: '100%', alignSelf: 'center' }]}>
+        <View style={[s.fill, { maxWidth: c.settings?.page.maxWidth ?? layout.page, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button title="Back to crew" icon="‹" disabled={saving || choosing} press={() => leave()} />
                 <View style={s.fill}>
@@ -1599,7 +1609,7 @@ function Profile({
                 <ScrollView
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="interactive"
-                    contentContainerStyle={s.inset}
+                    contentContainerStyle={[s.inset, c.settings?.inset]}
                 >
                     {move ? (
                         <View style={s.row}>

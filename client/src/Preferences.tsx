@@ -1,8 +1,9 @@
 import { Pending } from './Feedback'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
-import { Alert, Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
+import { Keyboard, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request } from './client'
+import { confirm } from './confirm'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
 import SpaceVoice from './SpaceVoice'
@@ -23,7 +24,6 @@ const labels = {
 }
 type Panel = keyof typeof labels
 const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
-const writing = { minHeight: 120, textAlignVertical: 'top' } as const
 
 export default function Preferences(props: Props & { crew?: () => void }) {
     const { panel: selected, choose: open } = useSettings()
@@ -66,6 +66,7 @@ function SettingsEditor({
     close,
 }: Props & { panel: Panel; close: () => void }) {
     const c = useTheme()
+    const writing = { minHeight: c.settings?.description ?? 120, textAlignVertical: 'top' } as const
     const [error, problem] = useState(''),
         [retry, refresh] = useState(0),
         [saving, busy] = useState(false)
@@ -115,10 +116,7 @@ function SettingsEditor({
             close()
             return
         }
-        Alert.alert('Discard changes?', undefined, [
-            { text: 'Keep editing', style: 'cancel' },
-            { text: 'Discard', style: 'destructive', onPress: close },
-        ])
+        confirm({ title: 'Discard changes?', keep: 'Keep editing', action: 'Discard' }, close)
     }
     function patch(i: number, change: Partial<Block>) {
         setBlocks(blocks.map((v, j) => (j === i ? { ...v, ...change } : v)))
@@ -132,10 +130,12 @@ function SettingsEditor({
             setBlocks(blocks.filter((_, j) => i !== j))
             expand(undefined)
         }
-        Alert.alert('Remove this instruction?', 'Saving will remove it for everyone in this space.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Remove', style: 'destructive', onPress: drop },
-        ])
+        confirm({
+            title: 'Remove this instruction?',
+            detail: 'Saving will remove it for everyone in this space.',
+            keep: 'Cancel',
+            action: 'Remove',
+        }, drop)
     }
     async function save() {
         if (!dirty || invalid || saving) return
@@ -189,7 +189,7 @@ function SettingsEditor({
                     )
                 )}
                 <ScrollView
-                    contentContainerStyle={s.page}
+                    contentContainerStyle={[s.page, c.settings?.page]}
                     automaticallyAdjustKeyboardInsets
                     keyboardDismissMode="interactive"
                     keyboardShouldPersistTaps="handled"
@@ -315,7 +315,7 @@ function SettingsEditor({
                                                 />
                                                 <Input
                                                     label="Shared instruction"
-                                                    style={writing}
+                                                    style={[writing, c.settings && { minHeight: c.settings.instructions }]}
                                                     multiline
                                                     value={entry.text}
                                                     maxLength={original.textLimit}

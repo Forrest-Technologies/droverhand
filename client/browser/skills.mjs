@@ -96,6 +96,33 @@ async function exercise(page, size) {
         await field('When to use it').fill('Exports the monthly sales report. Use when someone asks for the report, its numbers or the file.')
         await text('Write the steps.').waitFor()
         await capture('editor-new')
+        if (!narrow) {
+            const steps = field('Steps')
+            const draft = 'Review the latest report before exporting the file.\n'.repeat(30)
+            await steps.fill(draft)
+            await steps.evaluate(node => node.setSelectionRange(10, 17))
+            const fields = { name: await field('Name').elementHandle(), steps: await steps.elementHandle(),
+                description: await field('When to use it').elementHandle() }
+            for (const size of [width, 1024, 820, width]) {
+                await page.setViewportSize({ width: size, height: 800 })
+                await page.waitForFunction(({ name, steps, description, size }) => {
+                    const left = name.getBoundingClientRect()
+                    const right = steps.getBoundingClientRect()
+                    const usage = description.getBoundingClientRect()
+                    if (size === 1280) return right.left > left.right && right.height >= 500 && left.top === right.top
+                    if (size === 1024) return usage.left > left.right && right.top > usage.bottom && right.width >= 650
+                    return usage.top > left.bottom && right.top > usage.bottom && right.width >= 500 && right.right <= innerWidth
+                }, { ...fields, size })
+                assert.equal(await focused(steps), true)
+                assert.equal(await steps.inputValue(), draft)
+                assert.deepEqual(await steps.evaluate(node => [node.selectionStart, node.selectionEnd]), [10, 17])
+            }
+            assert.ok(await steps.evaluate(node => {
+                const style = getComputedStyle(node)
+                return parseFloat(style.fontSize) >= 17 && parseFloat(style.lineHeight) >= 26
+            }))
+            await capture('editor-resized')
+        }
         await field('Steps').fill('1. Open the reports page.\n2. Choose last month.\n3. Export the file and post its link.')
         refuse = 'Another skill is already named export-report.'
         await act('Save skill')
@@ -156,6 +183,22 @@ async function exercise(page, size) {
 
         // One bot's switches, then its limit.
         await page.goto(origin + '/crew/' + bot.id)
+        if (!narrow) {
+            const instructions = field('What should this bot do?')
+            await instructions.waitFor()
+            assert.ok(await instructions.evaluate(node => {
+                const style = getComputedStyle(node)
+                return node.clientHeight >= 320 && node.clientWidth >= 550 &&
+                    parseFloat(style.fontSize) >= 17 && parseFloat(style.lineHeight) >= 26
+            }))
+            await instructions.focus()
+            await page.setViewportSize({ width: 820, height: 800 })
+            await button('Back to profile').waitFor()
+            assert.ok(await focused(instructions))
+            await page.setViewportSize({ width, height: 800 })
+            await button('Back to crew').waitFor()
+            assert.ok(await focused(instructions))
+        }
         await act(/^Skills, 1 skill$/)
         await page.getByRole('switch', { name: 'triage-new-issues for ' + bot.name, exact: true }).press('Space')
         await page.waitForFunction(() => document.querySelectorAll('[role=switch][aria-checked=true]').length === 2)

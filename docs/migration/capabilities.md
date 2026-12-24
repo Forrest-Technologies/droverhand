@@ -126,7 +126,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
-- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
+- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/MessageRow.tsx](../../client/src/MessageRow.tsx), [client/src/MessageRow.windows.tsx](../../client/src/MessageRow.windows.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
 - Server operations: `ChangeMessage`, `EditMessage`, `DeleteMessage`, `RestoreMessage`, `RegenerateReply`, `ShowMessageVersion`, `RetryRun`
 - Client actions: `rewrite`, `resend`, `regenerate`, `removeTurn`, `undoTurn`, `showVersion`, `retryRun`
 
@@ -1145,7 +1145,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-22: Chromium exercised browser history, signed-out return, legacy bookmarks, inaccessible conversations and section tabs in Projects and Connections at 360, 820 and 1280 px in light and dark. An unsaved memory note survived resizing from 1280 to 820 px. [client/browser/screenNavigation.mjs](../../client/browser/screenNavigation.mjs)
 - Tests: [client/tests/androidBackStack.test.mjs](../../client/tests/androidBackStack.test.mjs)
-- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Feedback.tsx](../../client/src/Feedback.tsx), [client/src/SectionPane.tsx](../../client/src/SectionPane.tsx), [client/src/ui.tsx](../../client/src/ui.tsx)
+- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Feedback.tsx](../../client/src/Feedback.tsx), [client/src/Modal.tsx](../../client/src/Modal.tsx), [client/src/Modal.windows.tsx](../../client/src/Modal.windows.tsx), [client/src/Pressable.tsx](../../client/src/Pressable.tsx), [client/src/Pressable.windows.tsx](../../client/src/Pressable.windows.tsx), [client/src/TextField.tsx](../../client/src/TextField.tsx), [client/src/TextField.windows.tsx](../../client/src/TextField.windows.tsx), [client/src/SectionPane.tsx](../../client/src/SectionPane.tsx), [client/src/ui.tsx](../../client/src/ui.tsx)
 - Old source: [src/Drover.Native/Shell/ShellView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Shell/ShellView.cs), [src/Drover.Native/Platforms/Android/BackButton.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/BackButton.cs), [src/Drover.Native/Platforms/Android/SafeArea.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/SafeArea.cs), [src/Drover.Native/Platforms/iOS/SafeArea.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/SafeArea.cs)
 - Related issues: [#1829](https://github.com/Forrest-Technologies/droverhand/issues/1829)
 
@@ -1194,7 +1194,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-19: The server handoff lists the checks that are still open. [docs/python-backend/HANDOFF.md](../../docs/python-backend/HANDOFF.md)
 - Evidence, 2026-12-21: Wave 55 Chromium played synthetic JPEG avatar frames over a loopback call at 360 and 1280 px in light and dark, including recovery, keyboard, pointer and reduced motion. No physical device or live avatar provider. [client/browser/liveAvatar.mjs](../../client/browser/liveAvatar.mjs)
 - Tests: [client/tests/live-avatar-metro.test.mjs](../../client/tests/live-avatar-metro.test.mjs), [client/tests/browser-avatar.test.mjs](../../client/tests/browser-avatar.test.mjs), [client/tests/avatar-canvas.test.mjs](../../client/tests/avatar-canvas.test.mjs), [client/tests/android-avatar.test.mjs](../../client/tests/android-avatar.test.mjs), [client/browser/liveAvatar.mjs](../../client/browser/liveAvatar.mjs), [backend/tests/test_avatar_sessions.py](../../backend/tests/test_avatar_sessions.py), [backend/tests/test_avatar_video.py](../../backend/tests/test_avatar_video.py), [backend/tests/test_call_video.py](../../backend/tests/test_call_video.py)
-- Current source: [client/src/LiveAvatar.tsx](../../client/src/LiveAvatar.tsx), [client/src/LiveAvatar.apple.tsx](../../client/src/LiveAvatar.apple.tsx), [client/src/LiveAvatar.web.tsx](../../client/src/LiveAvatar.web.tsx), [client/src/LiveAvatar.android.tsx](../../client/src/LiveAvatar.android.tsx), [client/src/call/browserAvatar.ts](../../client/src/call/browserAvatar.ts), [client/src/call/androidAvatar.ts](../../client/src/call/androidAvatar.ts), [client/apple/Media/DroverAvatar.mm](../../client/apple/Media/DroverAvatar.mm), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverLiveAvatarView.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverLiveAvatarView.kt)
+- Current source: [client/src/LiveAvatar.tsx](../../client/src/LiveAvatar.tsx), [client/src/LiveAvatar.apple.tsx](../../client/src/LiveAvatar.apple.tsx), [client/src/LiveAvatar.web.tsx](../../client/src/LiveAvatar.web.tsx), [client/src/LiveAvatar.android.tsx](../../client/src/LiveAvatar.android.tsx), [client/src/LiveAvatar.windows.tsx](../../client/src/LiveAvatar.windows.tsx), [client/src/call/browserAvatar.ts](../../client/src/call/browserAvatar.ts), [client/src/call/androidAvatar.ts](../../client/src/call/androidAvatar.ts), [client/apple/Media/DroverAvatar.mm](../../client/apple/Media/DroverAvatar.mm), [client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverLiveAvatarView.kt](../../client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverLiveAvatarView.kt)
 - Client actions: `videoCall`
 - Related issues: [#1848](https://github.com/Forrest-Technologies/droverhand/issues/1848), [#1853](https://github.com/Forrest-Technologies/droverhand/issues/1853), [#1637](https://github.com/Forrest-Technologies/droverhand/issues/1637), [#1472](https://github.com/Forrest-Technologies/droverhand/issues/1472), [#1265](https://github.com/Forrest-Technologies/droverhand/issues/1265), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830)
 
@@ -1328,13 +1328,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.windows
 
-**Windows app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Windows app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No maintained Windows app. The browser client is the current path. The host document is a proposal.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
-- Current source: [client/windows/README.md](../../client/windows/README.md)
+- Tests: [client/windows/tools/journey.ps1](../../client/windows/tools/journey.ps1), [client/tests/windowsRuntime.test.mjs](../../client/tests/windowsRuntime.test.mjs)
+- Current source: [client/windows/README.md](../../client/windows/README.md), [client/index.windows.js](../../client/index.windows.js), [client/windows/app/DroverHand/main.cpp](../../client/windows/app/DroverHand/main.cpp)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopServices.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopServices.cs), [src/Drover.Native/Platforms/Desktop/Program.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Program.cs)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285)
 
 ### host.linux
@@ -1391,12 +1393,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### connector.desktop-screen
 
-**Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: missing. Tested: none.
+**Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No current app or program offers a desktop screen. #1861 names the CLI only.
+- Gap: The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.
 - Work package: [connector](work-packages.md#connector)
 - Decision: [decide-desktop-connector](decisions.md#decide-desktop-connector)
+- Tests: [client/desktop/test_helper.py](../../client/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs), [client/apple/Desktop/tests/DroverDesktopCheck.mm](../../client/apple/Desktop/tests/DroverDesktopCheck.mm)
+- Current source: [client/desktop/helper.py](../../client/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx), [client/apple/Desktop/DroverDesktop.mm](../../client/apple/Desktop/DroverDesktop.mm)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopConnector.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopConnector.cs), [src/Drover.Native/Platforms/Desktop/Screen](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen), [src/Drover.Native/Platforms/Desktop/ScreenPictures.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenPictures.cs), [src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599)
 
 ### connector.browser-extension
@@ -1612,12 +1617,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.windows-installer
 
-**Windows installer.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Windows installer.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: Old unsigned installers remain on the releases page and get no fixes.
+- Gap: Both installers are built and checked together. They are not signed.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
 - Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Tests: [client/windows/tools/install-check.ps1](../../client/windows/tools/install-check.ps1)
+- Current source: [client/windows/installer/DroverHand.iss](../../client/windows/installer/DroverHand.iss), [.github/workflows/windows-app.yml](../../.github/workflows/windows-app.yml)
+- Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.linux-appimage

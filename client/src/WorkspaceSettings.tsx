@@ -39,7 +39,7 @@ export default function WorkspaceSettings({ request, manage, space }: {
                             </View>
                         </View>
                         {panel === 'Status' ? (
-                            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+                            <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
                                 <SystemStatus {...{ request, manage }} />
                             </ScrollView>
                         ) : <SpaceFallbacks {...{ request, manage, guard }} />}

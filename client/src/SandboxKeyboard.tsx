@@ -1,8 +1,11 @@
 import React, { useRef, useState } from 'react'
-import { Platform, TextInput, View } from 'react-native'
+import { Platform, type TextInput, View } from 'react-native'
+import { movesFocus } from './Feedback'
 import { cardLayout, editor, useTheme } from './theme'
 import { Button, s, T } from './ui'
+import { TextField } from './TextField'
 import type { Key } from './sandboxKeys'
+import { useScreenKeys } from './screenKeys'
 
 export type KeyboardRef = React.ComponentRef<typeof TextInput>
 
@@ -29,7 +32,7 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
     const releasing = useRef(false)
     React.useLayoutEffect(() => {
         active.current = true
-        if (Platform.OS === 'web') field.current?.focus()
+        if (movesFocus) field.current?.focus()
         return () => { active.current = false }
     }, [field])
     function key(event: Key) {
@@ -58,6 +61,11 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
             releasing.current = false
         },
     } : {}
+    function typed(value: string) {
+        if ((ctrl || alt) && [...value].length === 1) key({ key: value })
+        else text(value)
+    }
+    const keys = useScreenKeys({ send: key, text: typed, leave })
     const clipboard = (globalThis as { navigator?: { clipboard?: { readText?(): Promise<string> } } }).navigator?.clipboard
     async function paste() {
         report('')
@@ -74,21 +82,20 @@ export function SandboxKeyboard({ field, label, send, text, leave, terminal }: {
         <View style={s.group}>
             <View style={[s.row, { flexWrap: 'wrap', gap: cardLayout.space }]}>
                 <View {...web as React.ComponentProps<typeof View>}>
-                    <TextInput ref={field} accessibilityLabel={label} placeholder="Keyboard"
+                    <TextField ref={field} accessibilityLabel={label} placeholder="Keyboard"
                         placeholderTextColor={c.sub} secureTextEntry autoCorrect={false}
                         autoComplete="off" textContentType="none" importantForAutofill="no"
                         spellCheck={false} autoCapitalize="none" submitBehavior="submit"
                         style={[s.input, { borderColor: c.edge, color: c.ink, width: editor.profile * 2 }]}
                         onBlur={() => { releasing.current = false }}
                         onSubmitEditing={() => key({ key: 'Enter' })}
-                        onKeyPress={Platform.OS === 'web' ? undefined : e => {
+                        {...keys}
+                        onKeyPress={Platform.OS === 'web' || keys ? undefined : e => {
                             if (e.nativeEvent.key === 'Backspace') key({ key: 'Backspace' })
                         }}
                         onChangeText={value => {
                             field.current?.clear()
-                            if (!value) return
-                            if ((ctrl || alt) && [...value].length === 1) key({ key: value })
-                            else text(value)
+                            if (value) typed(value)
                         }} />
                 </View>
                 <Button title="Ctrl" active={ctrl} press={() => { control(!ctrl); field.current?.focus() }} />

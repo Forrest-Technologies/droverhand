@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
-import { Platform, Pressable, ScrollView, View } from 'react-native'
+import { AccessibilityInfo, Platform, ScrollView, View } from 'react-native'
+import { Pressable } from './Pressable'
 import type { BotSkill } from './skills'
 import { useTheme } from './theme'
 import { T, s } from './ui'
@@ -29,6 +30,11 @@ export default function ComposerSkills({ skills, active, choose }: {
         else if (row.y + row.height > y + height)
             list.current?.scrollTo({ y: row.y + row.height - height, animated: false })
     }, [current?.id])
+    const spoken = current && `@${current.name}, ${current.description}, ${active + 1} of ${skills.length}`
+    useEffect(() => {
+        // The Windows field cannot name its active option, and the focus never reaches it.
+        if (Platform.OS === 'windows' && spoken) AccessibilityInfo.announceForAccessibility(spoken)
+    }, [spoken])
     return (
         <ScrollView
             ref={list}
@@ -45,7 +51,8 @@ export default function ComposerSkills({ skills, active, choose }: {
                 <Pressable
                     key={skill.id}
                     nativeID={skillOptionId(skill)}
-                    role="option"
+                    // Windows does not know the option role and would call each row a group.
+                    role={Platform.OS === 'windows' ? 'button' : 'option'}
                     aria-selected={index === active}
                     accessibilityLabel={'@' + skill.name + ', ' + skill.description}
                     {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})}

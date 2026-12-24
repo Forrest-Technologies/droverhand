@@ -1320,14 +1320,23 @@ def _default_start(program_file: str, arguments: tuple[str, ...]) -> None:
     if not _safe_arguments(arguments):
         raise ValueError("Unsafe program arguments.")
     if sys.platform == "win32":
-        _ = subprocess.Popen(  # noqa: S603 - validated file and args, shell=False
-            [program_file, *arguments],
-            shell=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
+        # The person keeps using the program, so it must outlive a job object around this one.
+        # Windows refuses the flag when that job does not allow it.
+        for flags in (getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), 0):
+            try:
+                _ = subprocess.Popen(  # noqa: S603 - validated file and args, shell=False
+                    [program_file, *arguments],
+                    shell=False,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    creationflags=flags,
+                )
+                return
+            except PermissionError:
+                if not flags:
+                    raise
     else:
         _ = subprocess.Popen(  # noqa: S603 - validated file and args, shell=False
             [program_file, *arguments],

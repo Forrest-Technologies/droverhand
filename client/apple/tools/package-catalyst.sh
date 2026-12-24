@@ -63,7 +63,7 @@ if [[ -n ${DROVER_APPLE_RUN_WIDGET_PROFILE:-} ]]; then
   echo "Mac Catalyst does not package RunWidget." >&2
   exit 1
 fi
-sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm" "$apple_root/RunStatus/DroverRunStatusNotice.mm")
+sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm" "$apple_root/RunStatus/DroverRunStatusNotice.mm" "$apple_root/Desktop/DroverDesktop.mm" "$apple_root/Desktop/DroverDesktopHelper.mm")
 shopt -s nullglob
 for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm "$apple_root"/Sharing/*.mm; do
   sources+=("$extra")
@@ -121,6 +121,7 @@ PYTHON
 ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Contents/Frameworks/hermesvm.framework"
 ditto "$apple_root/PrivacyInfo.xcprivacy" "$app/Contents/Resources/PrivacyInfo.xcprivacy"
 install -m 0644 "$repo_root/assets/brandkit/03-platforms/macos/DroverHand.icns" "$app/Contents/Resources/DroverHand.icns"
+python3 -B "$client_root/desktop/build.py" "$app/Contents/Resources/Desktop"
 
 xcrun --sdk "$sdkname" clang++ \
   -target "$target" -isysroot "$sysroot" "${catalyst[@]}" \

@@ -1,0 +1,14 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <RnwNewArch>true</RnwNewArch>
+    <UseExperimentalNuget>true</UseExperimentalNuget>
+    <ReactExperimentalFeaturesSet>true</ReactExperimentalFeaturesSet>
+    <!-- The installer carries every runtime file, so the app never downloads or registers a framework package. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- tools/build.ps1 bundles with bundle.cjs, which resolves the shared source and checks licenses. -->
+    <UseBundle>false</UseBundle>
+    <RunCodegenWindows>false</RunCodegenWindows>
+    <RunAutolinkCheck>false</RunAutolinkCheck>
+  </PropertyGroup>
+</Project>

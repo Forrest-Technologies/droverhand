@@ -60,6 +60,7 @@ import { placeFixes, proposesSkill, type SkillFix } from './skillProposals'
 import { useConversationFind } from './useConversationFind'
 import { useDreams } from './useDreams'
 import { useSkillFixes } from './useSkillFixes'
+import { MessageActions, MessageRow } from './MessageRow'
 import MessagePanel from './MessagePanel'
 import {
     canCopy,
@@ -85,6 +86,7 @@ import {
     suggestionFor,
     type Decision,
 } from './conversationDecisions'
+import { composerKeys } from './composerKeys'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
 import {
@@ -104,6 +106,7 @@ import LookupCard, { type LookupLinks } from './LookupCard'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+const scrollKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ']
 type MessageContextEvent = {
     target?: {
         closest(query: string): unknown
@@ -327,15 +330,18 @@ export default function Chat({
                       if (e.nativeEvent.buttons === 1) webScroll()
                   },
                   onKeyDown: (e: { nativeEvent: { key: string } }) => {
-                      if (
-                          ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(
-                              e.nativeEvent.key,
-                          )
-                      )
-                          webScroll()
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
                   },
               }
-            : {}
+            : Platform.OS === 'windows' ? {
+                  // Dragging the scroll bar moves the mouse with its button down.
+                  onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
+                      if (e.nativeEvent.buttons === 1) webScroll()
+                  },
+                  onKeyDown: (e: { nativeEvent: { key: string } }) => {
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
+                  },
+              } : {}
     useEffect(() => () => clearTimeout(gesture.current), [])
     const input = useRef<Draft>(emptyDraft),
         caret = useRef<number | undefined>(undefined),
@@ -442,7 +448,7 @@ export default function Chat({
     }
     function scrollToNewest() {
         if (!follow.current || dragging.current) return
-        const native = list.current?.getScrollResponder()
+        const native = list.current?.getScrollResponder() as { scrollToEnd(options: { animated: boolean }): void } | null | undefined
         if (native) native.scrollToEnd({ animated: false })
         else list.current?.scrollToEnd({ animated: false })
     }
@@ -976,6 +982,8 @@ export default function Chat({
         setOutgoing(draft)
         submitting.current = true
         show(emptyDraft)
+        // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
+        if (Platform.OS === 'windows') composer.current?.focus()
         try {
             const result = await ordered(key, async () => {
                 let accepted = false
@@ -1273,8 +1281,8 @@ export default function Chat({
         const readingAloud = audio.phase === 'playing' && audio.id === m.id
         const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
         const buttons = (
-            <View
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { actions: 'message' } } : {})}
+            <MessageActions
+                quiet={contextual}
                 style={[
                     s.row,
                     {
@@ -1334,21 +1342,26 @@ export default function Chat({
                         </View>}
                     </Button>
                 </View>
-            </View>
+            </MessageActions>
         )
         return (
-            <View
+            <MessageRow
+                quiet={contextual}
                 ref={node => {
                     if (!node || m.id !== chosen || !choosing.current) return
                     choosing.current = false
                     focusControl(node)
                 }}
                 {...(Platform.OS === 'web' && m.id === chosen ? { tabIndex: -1 as const } : {})}
-                {...(Platform.OS === 'web' && !sending && !fileBusy ? {
+                {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: MessageContextEvent) => {
-                        if (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString()) return
+                        if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
                         event.preventDefault()
                         setActionId(m.id)
+                    },
+                    // Windows has no context menu event. It reports the right button on its own.
+                    onAuxClick: (event: { nativeEvent: { button: number } }) => {
+                        if (Platform.OS === 'windows' && event.nativeEvent.button === 2) setActionId(m.id)
                     },
                     onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
                         if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
@@ -1356,7 +1369,6 @@ export default function Chat({
                         setActionId(m.id)
                     },
                 } : {})}
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { message: 'row' } } : {})}
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
                     maxWidth: bubble ? '85%' : measure ?? '100%',
@@ -1481,12 +1493,21 @@ export default function Chat({
                 {rule && (
                     <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
                 )}
-            </View>
+            </MessageRow>
         )
     }
     const reconnecting = !!run && !!activity?.reconnecting
     const offered = choices(written, skills)
     const highlighted = Math.min(pointed, offered.length - 1)
+    /** Moves through the skills an @ word could mean, picks one or closes the list. */
+    function steer(key: string) {
+        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+        if (step) point((highlighted + step + offered.length) % offered.length)
+        else if (key === 'Enter' || key === 'Tab') pick(offered[highlighted])
+        else if (key === 'Escape') show(closeList(input.current))
+        else return false
+        return true
+    }
     const onHardwareReturn = React.useEffectEvent((text: string) => {
         if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
         if (
@@ -1862,7 +1883,7 @@ export default function Chat({
                             if (dragging.current || !follow.current)
                                 place.heard(contentOffset.y, dragging.current)
                             if (dragging.current) {
-                                if (Platform.OS === 'web') webScroll()
+                                if (Platform.OS === 'web' || Platform.OS === 'windows') webScroll()
                                 if (run) pastStart.current = run
                                 const near =
                                     !older &&
@@ -2126,6 +2147,11 @@ export default function Chat({
                             onBlur={() => editFocus(false)}
                             label={'Message ' + name}
                             multiline
+                            {...composerKeys(prefs.shortcut, () => {
+                                if (enable) send(run ? preferred : undefined)
+                            }, () => {
+                                if (parts.quote && !sending && !fileBusy) saveParts({ ...parts, quote: undefined })
+                            }, offered.length ? steer : undefined)}
                             onKeyPress={(event) => {
                                 if (Platform.OS !== 'web') return
                                 const press = event.nativeEvent as {
@@ -2139,15 +2165,9 @@ export default function Chat({
                                     repeat?: boolean
                                 }
                                 if (offered.length && !press.isComposing && press.keyCode !== 229 &&
-                                    !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey) {
-                                    const step = press.key === 'ArrowDown' ? 1 : press.key === 'ArrowUp' ? -1 : 0
-                                    if (step) point((highlighted + step + offered.length) % offered.length)
-                                    else if (press.key === 'Enter' || press.key === 'Tab') pick(offered[highlighted])
-                                    else if (press.key === 'Escape') show(closeList(input.current))
-                                    if (step || ['Enter', 'Tab', 'Escape'].includes(press.key)) {
-                                        event.preventDefault()
-                                        return
-                                    }
+                                    !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey && steer(press.key)) {
+                                    event.preventDefault()
+                                    return
                                 }
                                 if (
                                     press.key === 'Escape' &&

@@ -145,7 +145,7 @@ class GovernedSandbox:
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
                       g.effect,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,
-                      b.sandbox_policy,b.sandbox_settings,
+                      b.sandbox_policy,o.sandbox_settings,
                       (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
                        OR (s.kind='personal' AND
                          (SELECT count(*)=1 FROM memberships one WHERE one.space_id=s.id)))
@@ -183,6 +183,8 @@ class GovernedSandbox:
                   AND root.lease_expires_at>clock_timestamp()
                  JOIN threads h ON h.id=r.thread_id AND h.bot_id=r.bot_id
                  JOIN bots b ON b.id=r.bot_id AND b.space_id=r.space_id AND b.status='active'
+                 -- Its network and screen are the sandbox's own, so its owner's.
+                 JOIN bots o ON o.id=sandbox_owner($2) AND o.space_id=r.space_id
                  JOIN memberships m ON m.space_id=r.space_id AND m.user_id=r.principal_user_id
                  JOIN spaces s ON s.id=r.space_id
                  JOIN tools t ON t.id=tc.tool_id AND t.space_id=tc.space_id
@@ -213,7 +215,7 @@ class GovernedSandbox:
         )
         if row is None or not _authorized(cast(dict[str, object], row), stamp, tool):
             raise SandboxAuthorizationError("This sandbox call is no longer authorized.")
-        _environment(arguments)
+        await _environment(work, context.bot_id, arguments)
         item = cast(dict[str, object], row)
         if tool.sensitivity == "Write" and item["audience_covers"] is not True:
             raise SandboxAuthorizationError(
@@ -342,14 +344,8 @@ class GovernedSandbox:
         if tool is None or tool.definitionHash != stamp.definition_hash:
             raise SandboxAuthorizationError("This sandbox hold is no longer authorized.")
         row = await work.connection.fetchrow(
-            """WITH owner AS (
-                 SELECT coalesce((SELECT ancestor_bot_id FROM bot_ancestors a
-                   JOIN bots above ON above.id=a.ancestor_bot_id
-                   WHERE a.descendant_bot_id=b.id AND above.sandbox_policy='subtree'
-                   ORDER BY a.distance DESC LIMIT 1),b.id) id
-                 FROM bots b WHERE b.id=$2 AND b.status='active')
-               SELECT tc.status,t.definition_hash,t.state,t.reviewed_definition,g.effect,
-                      b.sandbox_policy,b.sandbox_settings,s.id AS sandbox_id,
+            """SELECT tc.status,t.definition_hash,t.state,t.reviewed_definition,g.effect,
+                      b.sandbox_policy,o.sandbox_settings,s.id AS sandbox_id,
                       NOT EXISTS (
                         SELECT 1 FROM tool_grants review
                         JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
@@ -366,7 +362,8 @@ class GovernedSandbox:
                   AND h.audience_user_id=tc.audience_user_id
                  JOIN tools t ON t.id=tc.tool_id AND t.source_kind='builtin'
                  JOIN effective_grants($2) g ON g.tool_id=t.id
-                 JOIN owner ON true JOIN sandboxes s ON s.owner_bot_id=owner.id
+                 JOIN bots o ON o.id=sandbox_owner($2) AND o.space_id=b.space_id
+                 JOIN sandboxes s ON s.owner_bot_id=o.id
                   AND s.state IN ('running','paused')
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4 AND tc.tool_id=$5
                   AND tc.tool_name IN ($6::text,replace($6::text,'.','_')) AND tc.tool_definition_hash=$7 AND tc.arguments=$8::jsonb
@@ -568,24 +565,13 @@ async def _screen_held(work: TenantWork, run_id: UUID, call_id: UUID) -> bool:
     return bool(
         await work.connection.fetchval(
             """WITH current AS (
-                 SELECT coalesce(
-                   (SELECT path.ancestor_bot_id FROM bot_ancestors path
-                    JOIN bots above ON above.id=path.ancestor_bot_id
-                    WHERE b.sandbox_policy='subtree' AND path.descendant_bot_id=b.id
-                      AND above.sandbox_policy='subtree'
-                    ORDER BY path.distance DESC LIMIT 1), b.id) AS owner_id
-                 FROM runs r JOIN bots b ON b.id=r.bot_id
-                 WHERE r.id=$1
+                 SELECT sandbox_owner(r.bot_id) AS owner_id FROM runs r WHERE r.id=$1
                )
                SELECT EXISTS(
                  SELECT 1 FROM current
                  JOIN runs held ON held.status='waiting' AND held.status_reason='awaiting_takeover'
                    AND held.cancel_requested_at IS NULL
-                 JOIN bots hb ON hb.id=held.bot_id
-                  AND (hb.id=current.owner_id OR (hb.sandbox_policy='subtree' AND EXISTS (
-                    SELECT 1 FROM bot_ancestors share
-                    WHERE share.descendant_bot_id=hb.id
-                      AND share.ancestor_bot_id=current.owner_id)))
+                   AND sandbox_owner(held.bot_id)=current.owner_id
                  WHERE held.id<>$1 OR EXISTS (
                    SELECT 1 FROM tool_calls hold WHERE hold.run_id=held.id AND hold.id<>$2
                      AND hold.tool_name IN ('computer.handover','computer.ask_secret',
@@ -607,10 +593,23 @@ def _encoded_arguments(arguments: dict[str, object], *, maximum: int = _MAX_ARGU
     return encoded
 
 
-def _environment(arguments: dict[str, object]) -> None:
+async def _environment(work: TenantWork, bot_id: UUID, arguments: dict[str, object]) -> None:
+    """A bot works in the sandbox it shares already, so naming a bot it shares with is allowed
+    and changes nothing. Any other bot's sandbox is out of reach."""
     value = arguments.get("environment")
-    if value is not None and value != "":
-        raise SandboxAuthorizationError("Shared sandbox environments are not available.")
+    if value is None or value == "":
+        return
+    if not isinstance(value, str) or not await work.connection.fetchval(
+        """SELECT EXISTS(SELECT 1 FROM bots b
+           WHERE b.handle=$2 AND b.status<>'removed' AND b.sandbox_policy<>'none'
+             AND sandbox_owner(b.id)=sandbox_owner($1))""",
+        bot_id,
+        value.removeprefix("@"),
+    ):
+        raise SandboxAuthorizationError(
+            "This bot does not share a sandbox with that one. "
+            "Leave environment out to work in this bot's sandbox."
+        )
 
 
 def _validate_arguments(

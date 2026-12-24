@@ -32,10 +32,14 @@ export async function openScreen({ request, bot, signal, receive, onClose }: Sub
 
 // One queue per confirmed grant. Never replay a pending gesture into the next grant.
 const maxPending = 64
+// Scrolling comes faster than a sandbox answers, and more of it is of no use once this much waits.
+const maxScrolls = 8
 export function screenQueue(session: ScreenSession, failed: () => void) {
     let active = true
     let releasing = false
     let pending = 0
+    let long = 0
+    let cut = false
     let tail = Promise.resolve()
     function stop() {
         if (!active) return
@@ -43,15 +47,34 @@ export function screenQueue(session: ScreenSession, failed: () => void) {
         failed()
     }
     return {
-        send(event: ScreenInput) {
-            if (!active || releasing) return
-            if (pending >= maxPending) return stop()
+        /**
+         * Events sent together are one long text and count once. Until it is entered, more than the queue
+         * holds is refused with false instead of ending the session. Scrolling that can't keep up is left out.
+         */
+        send(...events: ScreenInput[]) {
+            if (!active || releasing) return true
+            if (events[0]?.kind === 'scroll' && (long || pending >= maxScrolls)) return true
+            if (pending >= maxPending) {
+                if (long) return false
+                stop()
+                return true
+            }
+            const text = events.length > 1
+            if (text) long++
             pending++
             tail = tail.then(async () => {
-                if (active) await session.input(event)
+                for (const event of events) {
+                    // Nothing may follow half a text, such as the key that would run it.
+                    if (releasing && text) cut = true
+                    if (active && !cut) await session.input(event)
+                }
                 pending--
+                if (text) long--
             }).catch(stop)
+            return true
         },
+        /** Whether handing back ended a long text early. */
+        wasCut: () => cut,
         cancel() { active = false },
         async release() {
             if (releasing) return false

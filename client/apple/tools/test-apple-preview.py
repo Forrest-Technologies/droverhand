@@ -14,7 +14,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "desktop"))
 
+import package
 from signing_fixtures import FINGERPRINT, REPO, SigningCase
 
 
@@ -316,6 +318,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.preview["true"]["push"]["branches"], ["develop"])
         self.assertNotIn("tags", self.preview["true"]["push"])
         self.assertEqual(self.preview["permissions"], {})
+
+    def test_a_change_to_the_backend_that_a_desktop_app_ships_builds_it_again(self):
+        shipped = {f"backend/drover/{name}/**" for name in package.FOLDERS}
+        shipped |= {f"backend/drover/{name}" for name in package.FILES} | {"backend/uv.lock"}
+        windows = self.workflows["windows-app.yml"]["true"]
+        for trigger in (self.preview["true"]["push"], windows["push"], windows["pull_request"]):
+            self.assertEqual({path for path in trigger["paths"] if path.startswith("backend/")}, shipped)
 
     def test_pull_request_jobs_hold_no_secret_and_no_environment(self):
         for name, workflow in self.workflows.items():

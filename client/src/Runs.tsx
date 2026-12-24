@@ -29,6 +29,7 @@ import SkillProposal from './SkillProposal'
 import { proposesSkill } from './skillProposals'
 import type { WaitingCallView as Call } from './runDetail'
 import { useTheme } from './theme'
+import { useWheelHeld } from './wheel'
 
 type RowInfo = {
     id: string
@@ -631,6 +632,7 @@ function Decision({
     const c = useTheme(),
         [busy, work] = useState(false),
         [error, problem] = useState('')
+    const held = useWheelHeld()
     async function decide(approve?: boolean) {
         if (busy) return
         work(true)
@@ -656,7 +658,7 @@ function Decision({
                     </T>
                 </View>
             </View>
-            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" scrollEnabled={!held}>
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
                 {!!call.since && <TimestampLabel prefix="Waiting since " at={call.since} />}
                 {proposesSkill(call.toolName) ? (

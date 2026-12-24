@@ -600,16 +600,12 @@
       ]
     },
     "decide-windows-app": {
-      "status": "open",
-      "title": "Does Windows get an app, or stay on the browser?",
-      "detail": "ADR 0058 removed the only Windows app and does not say what replaces it. A new ADR should settle this before any host work.",
+      "status": "settled",
+      "title": "Windows gets a native app",
+      "detail": "ADR 0061 adds a React Native for Windows app for x64 and ARM64 with its own package versions. It draws the shared screens and includes desktop control.",
       "sources": [
+        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md",
         "client/windows/README.md"
-      ],
-      "options": [
-        "Stay on the browser client",
-        "Build the proposed small host that shows the React build",
-        "Wait for a compatible React Native release on Windows"
       ]
     },
     "decide-linux-app": {
@@ -627,15 +623,16 @@
     "decide-desktop-connector": {
       "status": "open",
       "title": "What offers a desktop screen and folders to a bot?",
-      "detail": "The old desktop app did both. The planned command-line port covers folders and commands. The screen driver has no new home.",
+      "detail": "The Windows app does both under ADR 0063, and the Mac app under ADR 0064. The command-line connector offers folders, commands and the screen on every desktop. A Linux app has no answer yet.",
       "sources": [
         "docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md",
-        "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md"
+        "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md",
+        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md",
+        "docs/adr/0064-the-mac-app-controls-the-computer-itself.md"
       ],
       "options": [
-        "Extend the ported connector program",
-        "Give each desktop host the job",
-        "Retire desktop screen use in an ADR"
+        "Give each desktop app the job, as on Windows and macOS",
+        "Keep the command-line connector on Linux"
       ]
     },
     "decide-push-channels": {
@@ -1500,6 +1497,8 @@
       ],
       "sources": [
         "client/src/MessagePanel.tsx",
+        "client/src/MessageRow.tsx",
+        "client/src/MessageRow.windows.tsx",
         "client/src/Copy.tsx"
       ],
       "tests": [
@@ -5117,6 +5116,12 @@
       "sources": [
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
+        "client/src/Modal.tsx",
+        "client/src/Modal.windows.tsx",
+        "client/src/Pressable.tsx",
+        "client/src/Pressable.windows.tsx",
+        "client/src/TextField.tsx",
+        "client/src/TextField.windows.tsx",
         "client/src/SectionPane.tsx",
         "client/src/ui.tsx"
       ],
@@ -5276,6 +5281,7 @@
         "client/src/LiveAvatar.apple.tsx",
         "client/src/LiveAvatar.web.tsx",
         "client/src/LiveAvatar.android.tsx",
+        "client/src/LiveAvatar.windows.tsx",
         "client/src/call/browserAvatar.ts",
         "client/src/call/androidAvatar.ts",
         "client/apple/Media/DroverAvatar.mm",
@@ -5840,28 +5846,38 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Drover.Native/Platforms/Desktop/DesktopServices.cs",
         "src/Drover.Native/Platforms/Desktop/Program.cs"
       ],
       "sources": [
-        "client/windows/README.md"
+        "client/windows/README.md",
+        "client/index.windows.js",
+        "client/windows/app/DroverHand/main.cpp"
       ],
       "issues": [
         {
           "number": 285,
           "role": "related"
+        },
+        {
+          "number": 1996,
+          "role": "tracks"
         }
       ],
-      "gap": "No maintained Windows app. The browser client is the current path. The host document is a proposal.",
+      "gap": "Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.",
       "package": "desktop-direction",
       "decision": "decide-windows-app",
       "platforms": [
         "windows"
+      ],
+      "tests": [
+        "client/windows/tools/journey.ps1",
+        "client/tests/windowsRuntime.test.mjs"
       ]
     },
     {
@@ -6041,10 +6057,10 @@
       "scope": "connector",
       "states": {
         "dotnet": "partial",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Drover.Native/Platforms/Desktop/DesktopConnector.cs",
         "src/Drover.Native/Platforms/Desktop/Screen",
@@ -6075,11 +6091,25 @@
         {
           "number": 1599,
           "role": "related"
+        },
+        {
+          "number": 1996,
+          "role": "tracks"
         }
       ],
-      "gap": "No current app or program offers a desktop screen. #1861 names the CLI only.",
+      "gap": "The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.",
       "package": "connector",
-      "decision": "decide-desktop-connector"
+      "decision": "decide-desktop-connector",
+      "sources": [
+        "client/desktop/helper.py",
+        "client/src/ThisComputer.tsx",
+        "client/apple/Desktop/DroverDesktop.mm"
+      ],
+      "tests": [
+        "client/desktop/test_helper.py",
+        "client/tests/desktopSharing.test.mjs",
+        "client/apple/Desktop/tests/DroverDesktopCheck.mm"
+      ]
     },
     {
       "id": "connector.browser-extension",
@@ -6693,10 +6723,10 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "evidence": [
         "releases"
       ],
@@ -6708,13 +6738,24 @@
         {
           "number": 611,
           "role": "related"
+        },
+        {
+          "number": 1996,
+          "role": "tracks"
         }
       ],
-      "gap": "Old unsigned installers remain on the releases page and get no fixes.",
+      "gap": "Both installers are built and checked together. They are not signed.",
       "package": "desktop-direction",
       "decision": "decide-windows-app",
       "platforms": [
         "windows"
+      ],
+      "sources": [
+        "client/windows/installer/DroverHand.iss",
+        ".github/workflows/windows-app.yml"
+      ],
+      "tests": [
+        "client/windows/tools/install-check.ps1"
       ]
     },
     {

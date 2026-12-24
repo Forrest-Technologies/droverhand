@@ -32,6 +32,7 @@ def copy_repo_slice(target: Path) -> None:
         ".github/workflows/security.yml",
         "client/package-lock.json",
         "client/browser/scratch/package-lock.json",
+        "client/windows/package-lock.json",
     ):
         source = REPO / relative
         dest = target / relative

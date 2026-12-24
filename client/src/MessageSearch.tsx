@@ -16,7 +16,7 @@ import { filterChips } from './searchFilters'
 import { FilterChips, FilterPanel } from './SearchPanel'
 import { recentRows, resultRows, searchState, type RecentRow, type ResultRow } from './searchResults'
 import { cardLayout, layout, searchLayout, useTheme } from './theme'
-import { Button, Face, Icon, Input, Problem, T, s } from './ui'
+import { Button, Face, Icon, Input, Problem, T, ringRoom, s } from './ui'
 import { mayTakeFocus } from './searchPlatform'
 import { useSearchView, type SearchStore } from './useConversationSearch'
 import { useRowFocus } from './useRowFocus'
@@ -197,7 +197,8 @@ export default function MessageSearch(props: Props) {
                     }}><Icon name="Search" color={c.sub} /></Button>
                 </> : (
                     <View style={[s.row, { flexGrow: 1, flexShrink: 1, flexBasis: searchLayout.field, minWidth: 0, gap: layout.small,
-                        paddingLeft: layout.inset, backgroundColor: c.card, borderRadius: layout.control, borderWidth: layout.line, borderColor: c.edge },
+                        // The Windows field is square and would cover the rounded edge.
+                        paddingLeft: layout.inset, paddingRight: Platform.OS === 'windows' ? layout.inset : 0, backgroundColor: c.card, borderRadius: layout.control, borderWidth: layout.line, borderColor: c.edge },
                         typing && { outlineStyle: 'solid', outlineWidth: cardLayout.focus, outlineColor: c.sub }]}>
                         <Icon name="Search" color={c.sub} />
                         <Input
@@ -244,8 +245,8 @@ export default function MessageSearch(props: Props) {
                 {view.open ? <Button ref={filters} title="Filters" expanded={view.panel} press={() => search.showFilters(!view.panel)} /> : aside}
             </View>
             {!taken ? children : (
-                <FlatList {...list} data={rows} keyExtractor={row => row.key} keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{ gap: layout.small, paddingBottom: layout.gap }}
+                <FlatList {...list} style={ringRoom?.list} data={rows} keyExtractor={row => row.key} keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: layout.small, paddingBottom: layout.gap, ...ringRoom?.content }}
                     ListHeaderComponent={
                         <View style={{ gap: layout.inset, paddingTop: layout.gap }}>
                             {view.panel && <FilterPanel filters={view.filters} change={search.filter} {...{ bots, request }} />}

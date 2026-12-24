@@ -1,10 +1,10 @@
 import { useBackAction } from './bridge'
 import React, { useEffect, useRef, useState } from 'react'
-import { FlatList, Platform, ScrollView, View } from 'react-native'
+import { FlatList, ScrollView, View } from 'react-native'
 import { Button, T, Input, Problem, Row, s } from './ui'
 import { type Bot, type Request, failure } from './client'
 import { useTheme } from './theme'
-import { Disclosure, FocusTarget, Pending, Recovery } from './Feedback'
+import { Disclosure, FocusTarget, Pending, Recovery, movesFocus } from './Feedback'
 import { Confirmation } from './AutomationControls'
 import { useEditorExit, type Guard } from './useEditorExit'
 
@@ -57,7 +57,7 @@ export default function Tools({
     const { leave, discard } = useEditorExit(guard, dirty, busy && !!(selected || groupId),
         () => ask(false), () => ask(true))
     useEffect(() => {
-        if (!selected && returning && Platform.OS === 'web') {
+        if (!selected && returning && movesFocus) {
             const frame = requestAnimationFrame(() => origin.current?.focus())
             return () => cancelAnimationFrame(frame)
         }
@@ -163,7 +163,7 @@ export default function Tools({
         setItems((rows) => rows.map((row) => changed.get(row.toolId) ?? row))
     }
     return (
-        <View style={[s.page, s.fill]}>
+        <View style={[s.page, c.settings?.page, s.fill]}>
             <View style={s.row}>
                 <Button
                     title={

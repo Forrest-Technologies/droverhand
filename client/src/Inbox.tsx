@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { FlatList, Keyboard, View } from 'react-native'
 import type { Bot, Thread, Request } from './client'
-import { Button, Face, Icon, T, s } from './ui'
+import { Button, Face, Icon, T, ringRoom, s } from './ui'
 import { activityTime, chatSections, inbox } from './chatIndex'
 import Runs from './Runs'
 import { crewTree } from './crewTree'
@@ -54,10 +54,11 @@ export default function Inbox(props: Props) {
                 }
             >
                 <FlatList
+                    style={ringRoom?.list}
                     data={rows}
                     keyExtractor={(v) => v.id}
                     keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{ gap: 3, paddingBottom: 8 }}
+                    contentContainerStyle={{ gap: 3, paddingBottom: 8, ...ringRoom?.content }}
                     renderItem={({ item: r }) => {
                         const active = !!current && current.id === r.thread?.id
                         const secondary = r.detailText

@@ -59,10 +59,15 @@ export function Disclosure({ title, label = title, children }: {
     )
 }
 
+/** Browsers and Windows leave the keyboard nowhere when a focused control goes away. */
+export const movesFocus = Platform.OS === 'web' || Platform.OS === 'windows'
+
 // Restore focus only to a mounted control. Passive refreshes must not move it.
-export function focusControl(node: React.ComponentRef<typeof View> | null) {
+export function focusControl(target: object | null) {
+    // React Native 0.85 types a scroll view's ref as a component. It is a host view at run time.
+    const node = target as React.ComponentRef<typeof View> | null
     if (!node) return
-    if (Platform.OS === 'web') node.focus()
+    if (movesFocus) node.focus()
     else AccessibilityInfo.sendAccessibilityEvent(node, 'focus')
 }
 
@@ -70,10 +75,10 @@ export function focusControl(node: React.ComponentRef<typeof View> | null) {
 export function FocusTarget({ label, children }: { label: string; children: React.ReactNode }) {
     const ref = useRef<React.ComponentRef<typeof View>>(null)
     useLayoutEffect(() => {
-        if (Platform.OS === 'web') ref.current?.focus()
+        if (movesFocus) ref.current?.focus()
     }, [])
     return (
-        <View ref={ref} accessibilityLabel={label} {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})}>
+        <View ref={ref} accessibilityLabel={label} {...(movesFocus ? { tabIndex: -1 as const } : {})}>
             {children}
         </View>
     )

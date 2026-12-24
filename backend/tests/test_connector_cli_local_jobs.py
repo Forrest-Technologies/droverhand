@@ -13,6 +13,7 @@ from typing import cast
 
 import pytest
 
+from drover.connector_cli import local_process
 from drover.connector_cli.folder_guard import OUTSIDE_SENTENCE, FolderGuard
 from drover.connector_cli.local_jobs import (
     NO_AGENT_SENTENCE,
@@ -42,6 +43,55 @@ def _jobs(tmp_path: Path) -> LocalJobs:
     site.mkdir(exist_ok=True)
     guard = FolderGuard([ConnectorFolder("site", str(site))], str(tmp_path / "config"))
     return LocalJobs(guard)
+
+
+@pytest.mark.asyncio
+async def test_a_started_command_is_reported_and_a_refusal_stops_it(tmp_path: Path) -> None:
+    seen: list[int] = []
+    site = _site(tmp_path)
+    guard = FolderGuard([ConnectorFolder("site", str(site))], str(tmp_path / "config"))
+    request = {"command": "echo hello", "timeoutSeconds": 30}
+    done = await LocalJobs(guard, started=seen.append).do("run", request, Collector())
+    assert not done.is_error and len(seen) == 1
+
+    def refuse(_process: int) -> None:
+        raise OSError("no group")
+
+    request = {"command": "sleep 30", "timeoutSeconds": 60}
+    begun = time.monotonic()
+    stopped = await LocalJobs(guard, started=refuse).do("run", request, Collector())
+    assert stopped.is_error and time.monotonic() - begun < 20
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows starts a command suspended")
+async def test_a_command_waits_until_it_is_known(tmp_path: Path) -> None:
+    site = _site(tmp_path)
+    mark = site / "ran"
+    guard = FolderGuard([ConnectorFolder("site", str(site))], str(tmp_path / "config"))
+    seen: list[bool] = []
+
+    def started(_process: int) -> None:
+        time.sleep(0.2)
+        seen.append(mark.exists())
+
+    request = {"command": f"touch '{mark}'; read line || echo empty", "timeoutSeconds": 30}
+    output = Collector()
+    done = await LocalJobs(guard, started=started).do("run", request, output)
+
+    assert seen == [False] and mark.exists()
+    assert not done.is_error and output.text() == "empty\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows starts a command suspended")
+def test_a_command_that_nobody_knows_never_runs(tmp_path: Path) -> None:
+    mark = tmp_path / "ran"
+    command = [*local_process._HELD, "/usr/bin/touch", str(mark)]
+
+    # The connector ended before it could say that the command may run.
+    subprocess.run(command, input=b"", check=False)  # noqa: S603 - fixed system program
+    assert not mark.exists()
+    subprocess.run(command, input=b"go\n", check=True)  # noqa: S603 - fixed system program
+    assert mark.exists()
 
 
 def _site(tmp_path: Path) -> Path:
@@ -254,8 +304,8 @@ async def test_cancel_kills_the_whole_process_tree(tmp_path: Path) -> None:
             Collector(),
         )
     )
-    await _until(marker.exists, 8)
-    assert marker.exists()
+    # The file is there a moment before its text.
+    await _until(lambda: marker.exists() and bool(marker.read_text(encoding="ascii").strip()), 8)
     pid = int(marker.read_text(encoding="ascii").strip())
 
     task.cancel()

@@ -11,5 +11,5 @@ Programs that offer a computer to a bot. Nothing published. The old extension pa
 | Capability | State | What is missing | Work package |
 | --- | --- | --- | --- |
 | [drover-connector program: folders and commands](../capabilities.md#connectorcli) | Missing | Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported. | [connector](../work-packages.md#connector) |
-| [Desktop app offers its folders and screen](../capabilities.md#connectordesktop-screen) | Missing | No current app or program offers a desktop screen. #1861 names the CLI only. | [connector](../work-packages.md#connector) |
+| [Desktop app offers its folders and screen](../capabilities.md#connectordesktop-screen) | Partial | The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build. | [connector](../work-packages.md#connector) |
 | [Chromium extension for the person's browser](../capabilities.md#connectorbrowser-extension) | Partial | The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device. | [connector](../work-packages.md#connector) |

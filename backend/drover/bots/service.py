@@ -523,17 +523,6 @@ class Bots:
             await self._add_tree(work.connection, access.space_id, identifier, None)
             await work.connection.execute(
                 """
-                INSERT INTO bot_sandbox_shares(space_id, bot_id, shared_with_bot_id)
-                SELECT s.space_id, $2, s.shared_with_bot_id
-                  FROM bot_sandbox_shares s
-                  JOIN bots b ON b.id=s.shared_with_bot_id AND b.status <> 'removed'
-                 WHERE s.bot_id=$1
-                """,
-                bot_id,
-                identifier,
-            )
-            await work.connection.execute(
-                """
                 INSERT INTO tool_grants
                     (space_id, bot_id, tool_id, effect, review_state, granted_by_user_id)
                 SELECT g.space_id, $2, g.tool_id,
@@ -789,6 +778,8 @@ class Bots:
             policy = request.sandboxPolicy or row["sandbox_policy"]
             if policy not in {"none", "private", "subtree", "named"}:
                 raise BotProblem("Choose how the sandbox is shared.")
+            if policy == "named" and row["sandbox_policy"] != "named":
+                await self._refuse_listed(work.connection, bot_id)
             approval = request.approvalLevel
             if approval is not None and approval not in {
                 "space",
@@ -991,12 +982,14 @@ class Bots:
                 stored_approval,
                 voice,
             )
-            if request.sandboxSharedWith is not None:
+            was_named = row["sandbox_policy"] == "named"
+            if policy == "named" and (request.sandboxSharedWith is not None or not was_named):
                 await self._replace_shares(
-                    work.connection,
-                    access.space_id,
-                    bot_id,
-                    request.sandboxSharedWith if policy == "named" else [],
+                    work.connection, access.space_id, bot_id, request.sandboxSharedWith or []
+                )
+            elif policy != "named" and was_named:
+                await work.connection.execute(
+                    "DELETE FROM bot_sandbox_shares WHERE bot_id=$1", bot_id
                 )
             released = None
             if previous and previous != avatar.get("fileId"):
@@ -1278,6 +1271,20 @@ class Bots:
             )
 
     @staticmethod
+    async def _refuse_listed(connection: DbConnection, bot_id: UUID) -> None:
+        """A bot works in one sandbox: one that uses another bot's cannot share its own."""
+        owner = await connection.fetchval(
+            """SELECT o.name FROM bot_sandbox_shares s JOIN bots o ON o.id=s.bot_id
+                WHERE s.shared_with_bot_id=$1 AND o.sandbox_policy='named'
+                  AND o.status <> 'removed' ORDER BY o.id LIMIT 1""",
+            bot_id,
+        )
+        if owner is not None:
+            raise BotProblem(
+                f"This bot uses {owner}'s sandbox. Take it off {owner}'s list before it shares its own."
+            )
+
+    @staticmethod
     async def _replace_shares(
         connection: DbConnection, space_id: UUID, bot_id: UUID, shared: list[UUID]
     ) -> None:
@@ -1289,6 +1296,26 @@ class Bots:
         )
         if found != len(unique):
             raise BotProblem("Choose bots of this space for sandbox sharing.")
+        taken = await connection.fetchrow(
+            """SELECT b.name, o.name AS owner FROM bots b
+                 LEFT JOIN LATERAL (
+                   SELECT o.name FROM bot_sandbox_shares s JOIN bots o ON o.id=s.bot_id
+                    WHERE s.shared_with_bot_id=b.id AND s.bot_id<>$2
+                      AND o.sandbox_policy='named' AND o.status <> 'removed'
+                    ORDER BY o.id LIMIT 1) o ON true
+                WHERE b.id=ANY($1::uuid[]) AND (b.sandbox_policy='named' OR o.name IS NOT NULL)
+                ORDER BY b.name, b.id LIMIT 1""",
+            unique,
+            bot_id,
+        )
+        if taken is not None:
+            raise BotProblem(
+                f"{taken['name']} chooses which bots share its own sandbox. "
+                "Change its sandbox policy before it uses this one."
+                if taken["owner"] is None
+                else f"{taken['name']} already uses {taken['owner']}'s sandbox. "
+                f"Take it off {taken['owner']}'s list first."
+            )
         await connection.execute("DELETE FROM bot_sandbox_shares WHERE bot_id=$1", bot_id)
         await connection.executemany(
             "INSERT INTO bot_sandbox_shares VALUES ($1,$2,$3)",

@@ -5,12 +5,18 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final, cast
 
 from drover.connector_cli.errors import ConnectorRefusedError
 from drover.connector_cli.folder_guard import FolderGuard
-from drover.connector_cli.local_process import OutputCallback, platform_name, run_command
+from drover.connector_cli.local_process import (
+    POSIX_SHELL,
+    OutputCallback,
+    StartedCallback,
+    platform_name,
+    run_command,
+)
 from drover.connector_cli.models import (
     MAX_COMMAND_CHARACTERS,
     MAX_FILE_BYTES,
@@ -40,10 +46,14 @@ class LocalJobs:
         *,
         screen: ScreenHost | None = None,
         caller: ScreenCaller | None = None,
+        started: StartedCallback | None = None,
+        shell: Sequence[str] = POSIX_SHELL,
     ) -> None:
         self._guard = guard
         self._screen = screen
         self._caller = caller
+        self._started = started
+        self._shell = shell
 
     async def do(self, kind: str, request: object, output: OutputCallback) -> JobOutcome:
         try:
@@ -87,7 +97,7 @@ class LocalJobs:
         timeout = (
             None if timeout_value <= 0 or timeout_value == 2_147_483_647 else float(timeout_value)
         )
-        result = await run_command(command, folder, timeout, output)
+        result = await run_command(command, folder, timeout, output, self._started, self._shell)
         return _ok(
             {
                 "exitCode": result.exit_code,

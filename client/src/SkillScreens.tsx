@@ -196,6 +196,11 @@ type EditorProps = {
 function Editor({ request, space, limit, saved, beforeLeave, back }: EditorProps) {
     const c = useTheme()
     const { height } = useWindowDimensions()
+    const [width, measure] = useState(0)
+    const split = c.settings && width >= c.settings.twoColumns
+    // With room for two short fields, keep the full measure for the steps below.
+    const paired = c.settings && !split && width >= c.settings.pairedFields
+    const stepsHeight = split ? c.settings?.steps : paired ? c.settings?.stepsBelow : undefined
     const [current, keep] = useState(saved)
     const [name, setName] = useState(saved?.name ?? '')
     const [description, describe] = useState(saved?.description ?? '')
@@ -227,34 +232,41 @@ function Editor({ request, space, limit, saved, beforeLeave, back }: EditorProps
         }, failure)
     }
     return (
-        <ServiceScreen space={space} title={current ? 'Edit ' + current.name : 'New skill'} back={close}
+        <ServiceScreen columns space={space} title={current ? 'Edit ' + current.name : 'New skill'} back={close}
             backTitle="Back to skills">
             {prompt}
             {current && <SkillFacts skill={current} />}
-            <View>
-                <Field label="Name" value={name} onChangeText={change(text => setName(skillName(text)))} editable={!busy}
-                    autoCapitalize="none" autoCorrect={false} spellCheck={false} />
-                <T kind="sub">
-                    Lowercase letters, numbers and hyphens. People type @{name || 'name'} to use it.
-                </T>
-            </View>
-            <View>
-                <Field label="When to use it" multiline value={description} onChangeText={change(describe)}
-                    editable={!busy} maxLength={descriptionLimit}
-                    style={{ minHeight: layout.target * 2, textAlignVertical: 'top' }} />
-                <T kind="sub">A bot reads this to decide whether to load the skill.</T>
-            </View>
-            <View>
-                <Field label="Steps" multiline value={steps} onChangeText={change(write)} editable={!busy}
-                    style={{ height: Math.max(s.rail.width, height * 0.4), textAlignVertical: 'top' }} />
-                {count && <T kind="sub" color={count.over ? c.error : undefined}>
-                    {count.used.toLocaleString()} of {count.limit.toLocaleString()} characters
-                </T>}
+            <View onLayout={event => measure(event.nativeEvent.layout.width)}
+                style={{ flexDirection: split ? 'row' : 'column', gap: split ? layout.gutter : layout.inset }}>
+                <View style={{ width: split ? '34%' : '100%', gap: c.settings?.inset.gap ?? layout.inset,
+                    flexDirection: paired ? 'row' : 'column' }}>
+                    <View style={[c.settings && s.group, paired && { width: '40%' }]}>
+                        <Field label="Name" value={name} onChangeText={change(text => setName(skillName(text)))} editable={!busy}
+                            autoCapitalize="none" autoCorrect={false} spellCheck={false} />
+                        <T kind="sub">
+                            Lowercase letters, numbers and hyphens. People type @{name || 'name'} to use it.
+                        </T>
+                    </View>
+                    <View style={[c.settings && s.group, paired && s.fill]}>
+                        <Field label="When to use it" multiline value={description} onChangeText={change(describe)}
+                            editable={!busy} maxLength={descriptionLimit}
+                            style={{ minHeight: split ? c.settings?.description : c.settings?.shortDescription ?? layout.target * 2,
+                                textAlignVertical: 'top' }} />
+                        <T kind="sub">A bot reads this to decide whether to load the skill.</T>
+                    </View>
+                </View>
+                <View style={split && s.fill}>
+                    <Field label="Steps" multiline value={steps} onChangeText={change(write)} editable={!busy}
+                        style={{ height: stepsHeight ?? Math.max(s.rail.width, height * 0.4), textAlignVertical: 'top' }} />
+                    {count && <T kind="sub" color={count.over ? c.error : undefined}>
+                        {count.used.toLocaleString()} of {count.limit.toLocaleString()} characters
+                    </T>}
+                </View>
             </View>
             {feedback}
             {done && !dirty && <FocusTarget label="Skill saved"><T>Skill saved.</T></FocusTarget>}
             {needs && <View accessibilityLiveRegion="polite"><T kind="sub">{needs}</T></View>}
-            <View style={[s.row, { flexWrap: 'wrap' }]}>
+            <View style={[s.row, { flexWrap: 'wrap' }, c.settings && { justifyContent: 'flex-end' }]}>
                 <Button title="Cancel" disabled={busy} press={close} />
                 <Button title="Save skill" primary disabled={busy || !!needs || !dirty} press={save} />
             </View>

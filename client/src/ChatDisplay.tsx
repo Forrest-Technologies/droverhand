@@ -107,7 +107,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                             <Button title="Close chat preferences" icon="×" press={() => open(false)} />
                             <T kind="name">Chat on this device</T>
                         </View>
-                        <ScrollView contentContainerStyle={s.page}>
+                        <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                             {error && (
                                 <View accessibilityRole="alert">
                                     <T kind="sub" color={c.error}>

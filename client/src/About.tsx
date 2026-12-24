@@ -1,6 +1,7 @@
 import { Inspector } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, SafeAreaView, ScrollView, View } from 'react-native'
+import { movesFocus } from './Feedback'
 import AppInstall from './AppInstall'
 import { buildInfo, notices, platformName } from './deviceSettings'
 import { noticeBlocks } from './noticeText'
@@ -40,7 +41,7 @@ function AboutScreen({ close }: { close: () => void }) {
     const wasReading = useRef(false)
     React.useLayoutEffect(() => {
         // Restore focus before a subsequent key press can land on another control.
-        if (Platform.OS === 'web' && wasReading.current && !reading) opener.current?.focus()
+        if (movesFocus && wasReading.current && !reading) opener.current?.focus()
         wasReading.current = reading
     }, [reading])
     function leave() {

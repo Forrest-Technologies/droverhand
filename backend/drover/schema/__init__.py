@@ -44,6 +44,7 @@ _PYTHON = (
     ("20261221120000_SandboxScreenControls", True),
     ("20261221130000_SandboxScreenViewer", True),
     ("20261222100000_Skills", True),
+    ("20261223100000_SandboxOwner", True),
     ("20261223100000_SummaryWanted", True),
     ("20261223110000_SearchEntries", True),
     ("20261223120000_SearchEntryIds", True),
