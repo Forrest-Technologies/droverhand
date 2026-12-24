@@ -74,8 +74,6 @@ class SignInRenewal:
                 now - _MODEL_RETRY,
                 _MODEL_LIMIT,
             )
-            # The function writes its own audit row, which a rollback would take with it.
-            await work.commit()
         renewed = 0
         for row in rows:
             try:
@@ -152,7 +150,6 @@ class SignInRenewal:
                 not_renewed_since,
                 limit,
             )
-            await work.commit()
         unanswering: set[UUID] = set()
         renewed = 0
         for row in rows:
