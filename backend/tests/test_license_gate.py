@@ -283,3 +283,13 @@ def test_an_installed_wheel_that_is_not_the_locked_version_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match="Installed version mismatch for plainpackage"):
         check(tmp_path, monkeypatch, Wheel("plainpackage", "1.0.0", "MIT", installed="1.0.1"))
+
+
+def test_a_license_field_that_says_mit_license_is_read_as_mit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    info = Message()
+    info["Version"] = "1.0.0"
+    info["License"] = "MIT License"
+    monkeypatch.setattr(gate, "metadata", lambda name: info)
+    assert gate.license_expression("spelled", "1.0.0") == "MIT"

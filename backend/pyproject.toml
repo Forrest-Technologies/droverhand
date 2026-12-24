@@ -17,6 +17,9 @@ dependencies = [
     "pillow==13.0.0",
     "pypdf==7.4.1",
     "websockets==17.4",
+    # The event loop and HTTP parser uvicorn serves with. The server runs without them on Windows.
+    "httptools>=0.7,<1; sys_platform != 'win32'",
+    "uvloop>=0.22,<1; sys_platform != 'win32'",
 ]
 
 [project.scripts]

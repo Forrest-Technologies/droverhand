@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+from collections.abc import Callable
 
 import asyncpg
 import uvicorn
@@ -202,12 +203,21 @@ async def run() -> int:
         await pool.close()
 
 
+def _loop_factory() -> Callable[[], asyncio.AbstractEventLoop] | None:
+    """uvloop where it is installed, which is everywhere but Windows, else the standard loop."""
+    try:
+        import uvloop
+    except ImportError:
+        return None
+    return uvloop.new_event_loop
+
+
 def main() -> int:
     try:
         # Before anything reads the environment, so a reference server's names are honored.
         accept_reference_names(os.environ)
         require_settings(os.environ)
-        return asyncio.run(run())
+        return asyncio.run(run(), loop_factory=_loop_factory())
     except UpgradeRequired as refused:
         sys.stderr.write(f"Drover startup failed. {refused}\n")
         return 1
