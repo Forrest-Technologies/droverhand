@@ -391,12 +391,18 @@ class Runner:
     async def run_claimed(self, claim: Claim) -> None:
         """Execute a claimed root run, then the work that follows a run that was not taken over."""
         await self.run(claim)
+        await self.follow_up(claim)
+
+    async def follow_up(self, claim: Claim) -> None:
+        """The memory write and the summary after a run. The run has ended and holds no lease, so
+        what fails here is logged and changes nothing about it, and neither waits for the other."""
         followups = [
             *(self.memory.remember(claim) for _ in [0] if self.memory is not None),
             *(self.after_complete(claim) for _ in [0] if self.after_complete is not None),
         ]
-        if followups:
-            await asyncio.gather(*followups)
+        for failed in await asyncio.gather(*followups, return_exceptions=True):
+            if isinstance(failed, Exception):
+                _LOG.warning("The work after run %s failed (%s)", claim.run, type(failed).__name__)
 
     async def run(self, claim: Claim) -> None:
         """Execute the run while watching its row. A child writes through its root's stream.

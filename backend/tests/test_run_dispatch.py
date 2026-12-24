@@ -13,7 +13,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -37,6 +37,7 @@ from drover.worker import execute as execute_module
 from drover.worker import stream as stream_module
 from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
+from drover.worker.feed import MemoryFeed
 from drover.worker.host import periodic, supervised
 from drover.worker.ledger import (
     Claim,
@@ -1336,3 +1337,212 @@ async def test_the_run_listener_reconnects_after_its_connection_drops(
     finally:
         await stop(listening)
     assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()
+
+
+# region What follows an ended run
+
+
+class _Afterwards:
+    """Work after each run that ends when the test lets it: what a slow summary is."""
+
+    def __init__(self) -> None:
+        self.begun: list[Claim] = []
+        self.ended: list[UUID] = []
+        self.cancelled: list[UUID] = []
+        self.open = asyncio.Event()
+
+    async def __call__(self, claim: Claim) -> None:
+        self.begun.append(claim)
+        try:
+            await self.open.wait()
+        except asyncio.CancelledError:
+            self.cancelled.append(claim.run)
+            raise
+        self.ended.append(claim.run)
+
+
+async def _says_done(claim: Claim) -> AsyncIterator[AgentEvent]:
+    del claim
+    yield TextDelta("Done", None)
+    yield RunFinished("completed")
+
+
+def _dispatcher(pool: DatabasePool, after: Any, workers: int) -> Dispatcher:
+    options = RunOptions(workers=workers, poll_interval=3600)
+    return Dispatcher(
+        pool, Runner(pool, stores_replies(_says_done), options=options, after_complete=after)
+    )
+
+
+async def test_an_ended_run_frees_its_slot_before_its_summary_ends(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database, 2)
+    after = _Afterwards()
+    dispatcher = _dispatcher(app_pool, after, 1)
+    task = asyncio.create_task(dispatcher.run())
+    try:
+
+        async def both_done() -> bool:
+            # The worker has one slot, and the first run's summary is still being written.
+            return await statuses(database) == ["completed"] * 2
+
+        async with asyncio.timeout(DEADLINE):
+            await settled(both_done)
+            assert not after.ended
+            after.open.set()
+
+            async def summarized() -> bool:
+                return len(after.ended) == 2
+
+            await settled(summarized)
+    finally:
+        await stop(task)
+    assert not after.cancelled
+
+
+async def test_work_after_runs_does_not_pile_up(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database, 7)
+    after = _Afterwards()
+    dispatcher = _dispatcher(app_pool, after, 2)
+    task = asyncio.create_task(dispatcher.run())
+    try:
+
+        async def full() -> bool:
+            done = (await statuses(database)).count("completed")
+            assert done <= 4 and len(after.begun) <= 2
+            return done == 4 and len(after.begun) == 2
+
+        async with asyncio.timeout(DEADLINE):
+            # Two runs are followed up, and the two that ended next keep both slots.
+            await settled(full)
+            assert dispatcher.running == 2
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                assert await full()
+            after.open.set()
+
+            async def summarized() -> bool:
+                return len(after.ended) == 7
+
+            await settled(summarized)
+    finally:
+        await stop(task)
+    assert await statuses(database) == ["completed"] * 7
+
+
+async def test_the_work_after_two_runs_of_one_conversation_keeps_their_order(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    [first] = seed.runs
+    after = _Afterwards()
+    task = asyncio.create_task(_dispatcher(app_pool, after, 3).run())
+    try:
+
+        async def done(count: int) -> bool:
+            return (await statuses(database)).count("completed") == count
+
+        async with asyncio.timeout(DEADLINE):
+            await settled(lambda: done(1))
+            async with database.transaction():
+                second = await queue_run(database, seed, notify=True)
+                await database.execute(
+                    "UPDATE runs SET thread_id=(SELECT thread_id FROM runs WHERE id=$1) WHERE id=$2",
+                    first,
+                    second,
+                )
+            await settled(lambda: done(2))
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                assert [claim.run for claim in after.begun] == [first]
+            after.open.set()
+
+            async def summarized() -> bool:
+                return len(after.ended) == 2
+
+            await settled(summarized)
+    finally:
+        await stop(task)
+    assert after.ended == [first, second]
+
+
+async def test_a_worker_that_stops_abandons_the_work_after_an_ended_run(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    after = _Afterwards()
+    task = asyncio.create_task(_dispatcher(app_pool, after, 1).run())
+
+    async def begun() -> bool:
+        return bool(after.begun)
+
+    async with asyncio.timeout(DEADLINE):
+        await settled(begun)
+        await stop(task)
+    # It ended with the worker, and the run it followed is as it was: ended and held by nobody.
+    assert after.cancelled == [seed.runs[0]] and not after.ended
+    row = await database.fetchrow("SELECT status,lease_owner,lease_expires_at,attempt FROM runs")
+    assert row and tuple(row) == ("completed", None, None, 0)
+
+
+async def test_work_after_a_run_that_fails_is_logged_and_changes_nothing(
+    database: asyncpg.Connection, app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    await seed_runs(database, 3)
+    called = 0
+
+    async def failing(claim: Claim) -> None:
+        nonlocal called
+        del claim
+        called += 1
+        # Neither the memory feed nor the summarizer expects this one.
+        raise asyncpg.InterfaceError("words nobody should read: secret")
+
+    dispatcher = _dispatcher(app_pool, failing, 1)
+    task = asyncio.create_task(dispatcher.run())
+    try:
+
+        async def followed() -> bool:
+            return called == 3 and dispatcher.running == 0
+
+        async with asyncio.timeout(DEADLINE):
+            await settled(followed)
+    finally:
+        await stop(task)
+    assert await statuses(database) == ["completed"] * 3
+    assert caplog.text.count("The work after run") == 3
+    assert "InterfaceError" in caplog.text and "secret" not in caplog.text
+
+
+async def test_memory_is_kept_when_the_summary_beside_it_fails(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+    failed, remembered = asyncio.Event(), asyncio.Event()
+
+    class Memory:
+        async def remember(self, claim: Claim) -> None:
+            del claim
+            await failed.wait()
+            await asyncio.sleep(0)
+            remembered.set()
+
+    async def failing(claim: Claim) -> None:
+        del claim
+        failed.set()
+        raise asyncpg.InterfaceError("connection is closed")
+
+    runner = Runner(
+        app_pool,
+        stores_replies(_says_done),
+        memory=cast("MemoryFeed", Memory()),
+        after_complete=failing,
+    )
+    assert await runner.run_one()
+    assert remembered.is_set(), "nothing after a run outlives the wait for it"
+
+
+# endregion
