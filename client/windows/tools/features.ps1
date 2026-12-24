@@ -266,6 +266,10 @@ try {
             Save-Screen 'knowledge-links'
             Turn-Wheel -1
             Wait-For 'the drawing to shrink' { (Measure-Distance $north $south) -lt $apart * 1.1 } | Out-Null
+            # Each page is where it is drawn.
+            Click $north
+            Find 'Open page' 'Button' | Out-Null
+            Find 'Linked from 1 page' | Out-Null
             $north.SetFocus()
             Push-Keys 0x1B
             Wait-Gone 'Zoom in'
