@@ -1,6 +1,6 @@
 # 18. The native client
 
-> **Retired.** [ADR 0058](../adr/0058-retire-the-uno-client.md) retired this .NET native client. This page is kept as migration history; its build commands are not part of the current repository. The current clients are the React web, Android and Apple apps and the Kotlin Android companion.
+> **Migration history.** [ADR 0058](../adr/0058-droverhand-is-react-clients-and-a-python-server.md) records the switch to React and React Native. For current build commands and platform guides, see the [architecture index](README.md#find-the-code-and-the-tests).
 
 One codebase that draws DroverHand's interface natively on the web, on Android, and on desktop. It replaced the Razor component library and its two hosts. The decision is [ADR 0015](../adr/0015-one-native-client.md). This section is the working manual: a person or an agent changing a screen should need nothing else.
 
