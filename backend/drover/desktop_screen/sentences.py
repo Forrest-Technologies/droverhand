@@ -51,6 +51,10 @@ UNKNOWN_FIELD_SENTENCE: Final = (
     "This computer cannot tell whether that is a password field, so nothing is typed there. "
     "Look at the window again and name an element from its tree, or ask the person to type it."
 )
+SAME_FIELDS_SENTENCE: Final = (
+    "Several fields of that program look the same, so this computer cannot tell which one is "
+    "meant. Click the field, then type without naming an element."
+)
 UNIDENTIFIED_APP_SENTENCE: Final = (
     "This computer could not tell which app that window belongs to, so no bot is let into it."
 )

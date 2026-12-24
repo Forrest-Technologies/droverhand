@@ -64,7 +64,7 @@ Open **Computers** and choose **Pair this computer**. It works as in the [Window
 - **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
 - **Esc pauses the screen** from any app while a bot uses it.
 - **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act.
-- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program confirms that the screen shows exactly those words.
+- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program confirms that the screen shows exactly those words. DroverHand types into such a field itself, because the driver picks another field when the one it was given takes no text.
 
 `DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.
 
@@ -87,7 +87,9 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 
 - No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
 - Notifications arrive only while the app is open. Pressing one shows the app, but does not open its chat.
-- An empty password field of a GTK 4 program gives no sign of what it is. Until a second character is in it, only words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English. While a field of the program hides its text, a bot also cannot type into its fields without a name.
+- An empty password field of a GTK 4 program gives no sign of what it is. Words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English. Without them a bot can start to type there, and its text is taken back as soon as the field hides it. While a field of the program hides its text, a bot also cannot type into its fields without a name.
+- A bot cannot name one of several GTK 4 fields that look the same, such as two empty fields without a name. It has to click the field first and then type.
+- In a program that is not made with GTK 4, text for a field that takes none, such as a read-only one, goes to the field that has the keyboard. The driver does not say that it will.
 - A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.
 - Files cannot be dropped on the window or pasted into a message yet. Use the attach button.
