@@ -94,6 +94,24 @@ function Save-Picture([string]$Name) {
     $bitmap.Dispose()
 }
 
+# How light a saved picture is, from 0 to 1: its title bar, and all of it.
+function Measure-Light([string]$Name) {
+    $bitmap = [Drawing.Bitmap]::new((Join-Path $Pictures "$Mode-$Name.png"))
+    $all = foreach ($x in 1..19) { foreach ($y in 1..19) { $bitmap.GetPixel($bitmap.Width * $x / 20, $bitmap.Height * $y / 20).GetBrightness() } }
+    $bitmap.GetPixel($bitmap.Width / 2, 16).GetBrightness()
+    ($all | Measure-Object -Average).Average
+    $bitmap.Dispose()
+}
+
+# Each value that the app keeps encrypted, as it is in its file and as this Windows account can read it.
+function Read-Secrets {
+    Get-ChildItem "$env:LOCALAPPDATA\DroverHand\App\Secrets" -Filter *.bin -ErrorAction SilentlyContinue | ForEach-Object {
+        $sealed = [IO.File]::ReadAllBytes($_.FullName)
+        $plain = [Security.Cryptography.ProtectedData]::Unprotect($sealed, $null, 'CurrentUser')
+        [pscustomobject]@{ Name = $_.Name; Sealed = [Text.Encoding]::Latin1.GetString($sealed); Plain = [Text.Encoding]::UTF8.GetString($plain) }
+    }
+}
+
 # A dialog and the window behind it, as a person sees them.
 function Save-Screen([string]$Name) {
     Start-Sleep -Seconds 1

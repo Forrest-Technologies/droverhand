@@ -542,6 +542,58 @@ try {
         Press 'Remove dropped.txt' 'Button'
     }
 
+    Check 'a file sent from Explorer goes into a draft' {
+        $sent = Join-Path (New-Item (Join-Path $env:TEMP 'drover-files') -ItemType Directory -Force).FullName 'sent.txt'
+        [IO.File]::WriteAllText($sent, 'sent words')
+        # The shortcut in Send to starts the app with the file, and the open app takes it.
+        $again = Start-Process (Join-Path $Stage 'DroverHand.exe') "`"$sent`"" -PassThru
+        if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
+        Find 'sent.txt' | Out-Null
+        Press 'Sample Planner, planner' 'Button'
+        Save-Screen 'sent-file'
+        Press 'Add to draft' 'Button'
+        Wait-Server 'uploaded "sent.txt" "sent words"'
+        Press 'Remove sent.txt' 'Button'
+        Wait-Gone 'Remove sent.txt'
+    }
+
+    Check 'the sign-in is kept encrypted' {
+        $kept = @(Read-Secrets)
+        $signIn = @($kept | Where-Object { $_.Plain.StartsWith("drover.native.refresh:http://127.0.0.1:$Port/") })
+        if ($signIn.Count -ne 1) { throw "The app keeps $($signIn.Count) sign-ins." }
+        $token = $signIn[0].Plain.Split([char]0)[1]
+        if ($token.Length -lt 20) { throw 'The sign-in is empty.' }
+        foreach ($value in $kept) {
+            if ($value.Sealed -match 'drover\.|127\.0\.0\.1') { throw "$($value.Name) can be read without Windows." }
+        }
+        # Nothing else that the app writes holds it either.
+        foreach ($file in Get-ChildItem "$env:LOCALAPPDATA\DroverHand" -Recurse -File) {
+            $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+            $copy = [IO.MemoryStream]::new()
+            $stream.CopyTo($copy)
+            $stream.Dispose()
+            $bytes = $copy.ToArray()
+            if ([Text.Encoding]::Latin1.GetString($bytes).Contains($token) -or [Text.Encoding]::Unicode.GetString($bytes).Contains($token)) {
+                throw "$($file.Name) holds the sign-in as it is."
+            }
+        }
+    }
+
+    Check 'About names the version and opens the notices' {
+        Press 'Settings' 'Button'
+        Press 'About' 'Button'
+        Find (Get-Item (Join-Path $Stage 'DroverHand.exe')).VersionInfo.ProductVersion | Out-Null
+        $first = Get-Content (Join-Path $Stage 'THIRD-PARTY-NOTICES.txt') | Where-Object { $_.Trim() } | Select-Object -First 1
+        $shown = "*$([Management.Automation.WildcardPattern]::Escape($first.Trim()))*"
+        Press 'Read third-party notices' 'Button'
+        Find $shown | Out-Null
+        Save-Screen 'notices'
+        Push-Keys 0x1B
+        Wait-Gone $shown
+        if (Get-Elements | Where-Object { $_.Current.Name -eq 'Close About' }) { Press 'Close About' 'Button' }
+        Wait-Gone 'Close About'
+    }
+
     Check 'the window comes back where it was' {
         $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
         [Drover.Native]::MoveWindow($handle, 40, 30, 900, 640, $true) | Out-Null
@@ -595,6 +647,16 @@ try {
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         Find '*northern trail is closed*' | Out-Null
+
+        # With notifications on, the button in the taskbar shows that a bot works. Only the picture can tell.
+        $replies = @(Select-String -Path $serverLog -Pattern 'reply streamed').Count
+        Enter 'Message*' 'long'
+        Click (Find 'Send' 'Button')
+        Start-Sleep -Seconds 2
+        Save-Screen 'run-status'
+        Wait-For 'the reply to end' { @(Select-String -Path $serverLog -Pattern 'reply streamed').Count -gt $replies } | Out-Null
+        Start-Sleep -Seconds 1
+        Save-Screen 'run-status-ended'
     }
 
     Check 'the app starts and ends beside the clock' {

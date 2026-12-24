@@ -27,6 +27,8 @@ try {
     Find 'Chats' 'Button' | Out-Null
     Start-Sleep -Seconds 1
     Save-Picture '03-chats'
+    $bar, $all = Measure-Light '03-chats'
+    if (($Mode -eq 'dark') -ne ($bar -lt 0.4) -or ($Mode -eq 'dark') -ne ($all -lt 0.4)) { throw "The $Mode window is $all light, and its title bar $bar." }
 
     Press '*Sample Planner*' 'Button'
     Find '*northern trail is closed*' | Out-Null
@@ -115,6 +117,7 @@ try {
     Press 'Settings' 'Button'
     Press 'Sign out' 'Button'
     Find 'Server address' | Out-Null
+    Wait-For 'the sign-in to be forgotten' { !(Read-Secrets | Where-Object { $_.Plain -like 'drover.native.refresh:*' }) } | Out-Null
     Write-Output "The $Mode journey passed."
 }
 finally { Stop-Everything }
