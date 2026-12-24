@@ -51,7 +51,7 @@ export function holdFocus() {
     const field = TextInput.State.currentlyFocusedInput()
     return () => {
         // Leaving the screen can have taken the field with it.
-        if (!field || !TextInput.State.isTextInput(field)) return false
+        if (!field?.isConnected) return false
         field.focus()
         return true
     }
