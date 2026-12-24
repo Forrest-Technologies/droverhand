@@ -1730,7 +1730,7 @@ async def _conversation(
     stop = asyncio.Event()
     sender = asyncio.create_task(_send_inputs(wire, incoming, stop, cellular=cellular))
     spoken: list[str] = []
-    deadline = plan.max_seconds
+    limit = asyncio.timeout(plan.max_seconds)
     receiving = None
     ended_by_user = False
     ended_by_server = False
@@ -1741,7 +1741,7 @@ async def _conversation(
             "voice": plan.voice,
             "maxMinutes": plan.max_minutes,
         }
-        async with asyncio.timeout(deadline):
+        async with limit:
             while not stop.is_set():
                 receiving = asyncio.create_task(wire.receive())
                 done, _ = await asyncio.wait(
@@ -1789,6 +1789,9 @@ async def _conversation(
                 if ended_by_server:
                     break
     except TimeoutError:
+        if not limit.expired():
+            # Something in the call took too long, such as a send to the provider.
+            raise
         yield {"type": "ended", "reason": "time_limit"}
         return
     finally:
