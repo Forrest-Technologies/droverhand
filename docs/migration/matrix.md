@@ -33,6 +33,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [React to a message](capabilities.md#chatreactions) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Side chats: create, fork, move and delete](capabilities.md#chatside-chats) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Inbox and message search](capabilities.md#chatinbox-search) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
+| [Find in a conversation](capabilities.md#chatfind) | Missing | Missing | Missing | Sample in an app | No | [#359](https://github.com/Forrest-Technologies/droverhand/issues/359) | [bot-extras](work-packages.md#bot-extras) |
 | [Summary, clear context and restore it](capabilities.md#chatcontext-summary) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Export a conversation as Markdown or JSON](capabilities.md#chatexport) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Use another model in one conversation](capabilities.md#chatmodel-override) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
@@ -85,7 +86,8 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Choose how a bot sounds](capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Grant tools, set approvals and review changed tools](capabilities.md#botstools) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Write, test and switch rules for a bot](capabilities.md#botsrules) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Write skills and give them to bots](capabilities.md#botsskills) | Missing | Missing | Missing | Sample in an app | No | [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | [bot-extras](work-packages.md#bot-extras) |
+| [Write skills and give them to bots](capabilities.md#botsskills) | Missing | Missing | Missing | Sample in an app | No | None | [bot-extras](work-packages.md#bot-extras) |
+| [Knowledge bases of linked pages](capabilities.md#botsknowledge) | Missing | Missing | Missing | Sample in an app | No | None | [bot-extras](work-packages.md#bot-extras) |
 | [Memory, compaction and note limits](capabilities.md#botsmemory-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Read, change, forget and restore memory notes](capabilities.md#botsmemory-notes) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |

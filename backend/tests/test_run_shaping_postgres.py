@@ -28,7 +28,7 @@ from drover.memory.honcho import MemoryRefused
 from drover.providers.openai_compatible import says_too_long
 from drover.vault import Vault
 from drover.worker.execute import Runner
-from drover.worker.feed import MemoryFeed, unavailable_reason
+from drover.worker.feed import Facts, MemoryFeed, unavailable_reason
 from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
 from drover.worker.shaping import applied
@@ -40,7 +40,7 @@ class _Refusing(MemoryFeed):
         self.status = status
         self.calls = 0
 
-    async def _recall(self, c: Claim) -> str:
+    async def _recall(self, c: Claim) -> Facts | None:
         self.calls += 1
         raise MemoryRefused(self.status)
 

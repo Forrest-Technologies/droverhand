@@ -1,7 +1,7 @@
 import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
 import { connections, type ConnectionTab } from './screenRoutes'
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
 import GitAccounts from './GitAccounts'
@@ -10,6 +10,7 @@ import Extensions from './ExtensionLibrary'
 import Skills from './SkillScreens'
 import ToolServers from './ToolServers'
 import type { ModelInfo } from './catalog'
+import { loadingModels, modelChoices } from './modelChoice'
 import ModelList, { useFavorites } from './ModelList'
 import ModelDetail from './ModelDetail'
 import { Button, Icon, Problem, Row, T, s } from './ui'
@@ -29,7 +30,7 @@ type Props = {
     space: string
     manage: boolean
     section?: ConnectionTab
-    choose?: (tab: ConnectionTab) => void
+    choose?: (tab: ConnectionTab, item?: string) => void
     /** The skill a person followed from a message. */
     skill?: string
     /** Setup shows only models and lets the person continue with a ready connection. */
@@ -60,6 +61,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
         source ? { connection: source.id } : null,
     )
     const entries = fetched ?? catalog.data ?? catalog.previous ?? []
+    const offered = useMemo(() => modelChoices(entries), [entries])
     const favorites = useFavorites(request, source?.id)
     const canEdit = manage && modelsOpen
     const busy = !!working
@@ -175,7 +177,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
         if (section === 'Git') return <GitAccounts {...props} />
         if (section === 'Phone') return <PhoneProviders {...props} />
         if (section === 'Skills') return <Skills {...{ beforeLeave, skill }} {...props} />
-        if (section === 'Extensions') return <Extensions {...props} />
+        if (section === 'Extensions') return <Extensions {...props} openSkill={choose && (id => choose('Skills', id))} />
     }
 
     if (entry && model && !missing) {
@@ -302,12 +304,12 @@ export default function Connections({ beforeLeave, request, space, manage, secti
                 ) : (
                     <ModelList
                         key={source.id}
-                        items={entries}
+                        rows={offered}
                         refreshing={models.loading || catalog.loading}
                         favorites={favorites}
                         query={query}
                         search={search}
-                        choose={show}
+                        choose={row => show(entries.find(item => item.model === row.key))}
                         header={
                             <View style={s.group}>
                                 {model ? (
@@ -360,7 +362,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
                             </View>
                         }
                         empty={catalog.loading && !fetched ? (
-                            <Pending>Loading saved models…</Pending>
+                            <Pending>{loadingModels}</Pending>
                         ) : catalog.notice ?? (
                             <T>No models are saved in this catalog.</T>
                         )}

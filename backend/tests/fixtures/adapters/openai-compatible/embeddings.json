@@ -1,0 +1,51 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the public embeddings reference (https://developers.openai.com/api/reference/resources/embeddings/methods/create, read 2026-11-20). Three texts and their vectors. The model id and every number are made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/embeddings",
+      "status": 200,
+      "body": {
+        "object": "list",
+        "data": [
+          {
+            "object": "embedding",
+            "index": 0,
+            "embedding": [
+              0.25,
+              -0.5,
+              0.125,
+              1.0
+            ]
+          },
+          {
+            "object": "embedding",
+            "index": 1,
+            "embedding": [
+              -0.75,
+              0.0625,
+              0.5,
+              0.0
+            ]
+          },
+          {
+            "object": "embedding",
+            "index": 2,
+            "embedding": [
+              0.375,
+              0.875,
+              -0.25,
+              -1.0
+            ]
+          }
+        ],
+        "model": "local-embedder",
+        "usage": {
+          "prompt_tokens": 21,
+          "total_tokens": 21
+        }
+      }
+    }
+  ]
+}

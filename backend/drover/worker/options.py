@@ -31,6 +31,9 @@ class RunOptions:
     delta_flush_characters: int = 512
     """UTF-16 code units of buffered model text that are written at once."""
 
+    summary_wanted_for_days: int = 30
+    """Days a conversation's summary is kept up after a person last opened it. 0 is for good."""
+
     def __post_init__(self) -> None:
         intervals = (
             self.poll_interval,
@@ -42,17 +45,21 @@ class RunOptions:
         if (
             self.workers < 0
             or self.delta_flush_characters < 1
+            or self.summary_wanted_for_days < 0
             or any(not math.isfinite(value) or value <= 0 for value in intervals)
         ):
             raise ValueError("Invalid run engine settings")
 
     @classmethod
     def load(cls, environ: Mapping[str, str]) -> "RunOptions":
-        """Read Runs:Workers and Runs:PollSeconds, the settings the reference server binds."""
+        """Read Runs:Workers, Runs:PollSeconds and Runs:SummaryWantedForDays."""
         try:
             return cls(
                 workers=int(environ.get("Runs__Workers", "8")),
                 poll_interval=float(environ.get("Runs__PollSeconds", "5")),
+                summary_wanted_for_days=int(environ.get("Runs__SummaryWantedForDays", "30")),
             )
         except ValueError:
-            raise ValueError("Invalid Runs__Workers or Runs__PollSeconds") from None
+            raise ValueError(
+                "Invalid Runs__Workers, Runs__PollSeconds or Runs__SummaryWantedForDays"
+            ) from None

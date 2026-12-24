@@ -8,6 +8,7 @@ import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
 import SpaceVoice from './SpaceVoice'
 import Notifications from './Notifications'
+import { AboutYouSettings } from './AboutYou'
 import BotDefaultsSettings from './BotDefaultsSettings'
 import SpaceRules from './SpaceRules'
 import { useTheme } from './theme'
@@ -34,6 +35,7 @@ export default function Preferences(props: Props & { crew?: () => void }) {
                 detail="Your account across all spaces"
                 press={() => open('replyStyle')}
             />
+            <AboutYouSettings request={props.request} space={props.space} />
             <Row title={labels.instructions} detail={props.space} press={() => open('instructions')} />
             <BotDefaultsSettings request={props.request} manage={props.manage} space={props.space} />
             {props.manage && <SpaceRules request={props.request} space={props.space} />}

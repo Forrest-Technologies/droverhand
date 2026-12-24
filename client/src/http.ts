@@ -15,6 +15,17 @@ export class ApiError extends Error {
     }
 }
 
+/** A body that is the text itself, not JSON. */
+export class TextBody {
+    readonly text: string
+    readonly type: 'text/plain' | 'text/markdown'
+
+    constructor(text: string, type: TextBody['type'] = 'text/plain') {
+        this.text = text
+        this.type = type
+    }
+}
+
 export function isAbort(error: unknown): boolean {
     return error instanceof Error && error.name === 'AbortError'
 }
@@ -118,7 +129,8 @@ export async function openHttp(
         response = await request.fetch(url, {
             method: request.method,
             headers: headersOf(request),
-            body: request.body === undefined ? undefined : JSON.stringify(request.body),
+            body: request.body === undefined ? undefined
+                : request.body instanceof TextBody ? request.body.text : JSON.stringify(request.body),
             redirect: 'manual',
             credentials: request.credentials,
             signal: gate.signal,
@@ -163,7 +175,8 @@ async function drain(response: FetchResponse) {
 function headersOf(request: HttpRequest): Headers {
     const headers = new Headers()
     headers.set('Accept', request.accept ?? 'application/json')
-    if (request.body !== undefined) headers.set('Content-Type', 'application/json')
+    if (request.body !== undefined) headers.set('Content-Type',
+        request.body instanceof TextBody ? request.body.type + '; charset=utf-8' : 'application/json')
     // A native bearer skips the antiforgery check, so the token is not sent beside it.
     if (request.bearer) headers.set('Authorization', `Bearer ${request.bearer}`)
     else if (request.antiforgery) headers.set('X-XSRF-TOKEN', request.antiforgery)

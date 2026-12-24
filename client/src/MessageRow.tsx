@@ -2,6 +2,7 @@ import React from 'react'
 import { Platform, View, type ViewProps } from 'react-native'
 
 type Props = ViewProps & {
+    ref?: React.Ref<React.ComponentRef<typeof View>>
     /** Shows the actions only while a mouse or the focus is on the message. */
     quiet?: boolean
 }

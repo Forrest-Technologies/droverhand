@@ -253,11 +253,30 @@ Honcho can learn from a bot's private conversations and bring relevant facts int
 | `DROVER_HONCHO_BASE_URL` | `Drover__Memory__Honcho__BaseUrl` | The server URL, for example `https://api.honcho.dev`, without `/v3`. |
 | `DROVER_HONCHO_API_KEY` | `Drover__Memory__Honcho__ApiKey` | The Honcho key. Leave this empty for a self-hosted instance with authentication disabled. |
 
-Honcho receives the latest user message as a search query. After a qualifying run, it receives each new eligible user message that run consumed, followed by the bot's final reply. DroverHand sends each consumed message with that run only, withholds the reply from tainted runs, and excludes attachments, tool calls, tool results, and approval answers. Honcho processes the text using the models configured on that instance. DroverHand uses separate Honcho workspaces for each person in each DroverHand space. Recall uses the bot's own perspective and facts from up to 1,000 of its most recently active private conversations with that person. It blends a bounded share of semantically relevant and frequently derived facts with recent facts, keeps the recalled text inside the configured character allowance, and reports when facts do not fit. Honcho may take time to derive facts after receiving a message.
+Honcho receives the first 4,000 characters of the latest user message as a search query. After a qualifying run, it receives each new eligible user message that run consumed, followed by the bot's final reply. DroverHand sends each consumed message with that run only, withholds the reply from tainted runs, and excludes attachments, tool calls, tool results, and approval answers. Honcho processes the text using the models configured on that instance. DroverHand uses separate Honcho workspaces for each person in each DroverHand space. Recall uses the bot's own perspective and facts from up to 1,000 of its most recently active private conversations with that person. It blends a bounded share of semantically relevant and frequently derived facts with recent facts, keeps the recalled text inside the configured character allowance, and reports when facts do not fit. Honcho may take time to derive facts after receiving a message.
 
-The engine's conversation deletion and member removal hooks ask Honcho to forget the corresponding data. Honcho accepts deletion before it finishes physical cleanup. To remove data directly as an operator, [delete the session or workspace in Honcho](https://honcho.dev/docs/v3/documentation/features/advanced/deleting-data). A workspace belongs to one person in one DroverHand space. Turning off bot memory stops future recall and writes for that bot.
+The engine's conversation deletion and member removal hooks ask Honcho to forget the corresponding data. The request is sent within a minute, and one Honcho does not accept is sent again every half hour until it does. Honcho accepts deletion before it finishes physical cleanup. To remove data directly as an operator, [delete the session or workspace in Honcho](https://honcho.dev/docs/v3/documentation/features/advanced/deleting-data). A workspace belongs to one person in one DroverHand space. Turning off bot memory stops future recall and writes for that bot.
 
-The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply.
+The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply. After Honcho times out or cannot be reached, bots answer without it for 30 seconds before it is asked again, so an outage does not slow every message.
+
+## Search by meaning
+
+A bot can find what it was told in other words: "the invoice layout we agreed on" finds a message that says "put the logo at the top". It searches its past conversations with the person who asks, its notes about them, and the pages of its knowledge bases. It is off until you choose a model for it.
+
+1. The database needs the `vector` extension of [pgvector](https://github.com/pgvector/pgvector). The PostgreSQL image in `compose.yaml` has it, and database setup turns it on. On a PostgreSQL of your own, install pgvector and run `CREATE EXTENSION vector SCHEMA public;` in the DroverHand database as a superuser. Without the extension everything else works, and **Status** says that search by meaning is off.
+2. Open a model connection of the kind **Another compatible server** (or a named provider that speaks the same way), choose a model that makes embeddings, and say so in its model settings. The first model marked is the one the space uses. A model on your own computer works too ([local model servers](#local-model-servers)).
+3. **Status** says how many messages still wait. A new index is filled in the background, newest first.
+
+**What leaves your server.** The text of the messages, notes and knowledge pages in the space, private conversations included, is sent to the connection you chose, once for each text, and so is every question a bot searches with. Files, tool results and removed messages are not sent. Take the mark off the model to stop: the numbers are deleted, and the messages stay.
+
+**What it costs.** The provider bills for every text. The spend is in **Usage**, under the bot whose text was read. Another model means that everything is read again.
+
+| Server environment variable | Default | What it does |
+| --- | --- | --- |
+| `Drover__Models__Embeddings__BatchSize` | 96 | How many texts one request holds. Lower it when your model server refuses a request as too large. |
+| `Drover__Models__Embeddings__MaxTextCharacters` | 8000 | The most characters of one text. |
+| `Drover__Policy__Rules__AllowMemorySearch` | `true` | `false` turns the search off for every space. |
+| `Drover__Policy__Rules__MaxIndexedMessagesPerSpace` | no limit | The newest messages of a space that are kept searchable. A search compares every vector it may read, so this also bounds how long one takes. |
 
 ## Backup
 

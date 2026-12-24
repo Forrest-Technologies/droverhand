@@ -80,8 +80,8 @@ class Branch:
         await db.execute("UPDATE threads SET last_activity_at=$2 WHERE id=$1", self.id, self.now)
         if position is not None:
             await db.execute(
-                """UPDATE threads SET summary=NULL,summary_through_position=NULL,summary_updated_at=NULL
-             WHERE id=$1 AND summary_through_position>=$2""",
+                """UPDATE threads SET summary=NULL,summary_through_position=NULL,summary_updated_at=NULL,
+             starts_from_summary=false WHERE id=$1 AND summary_through_position>=$2""",
                 self.id,
                 position,
             )

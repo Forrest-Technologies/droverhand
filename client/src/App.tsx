@@ -55,18 +55,26 @@ import FirstAccount from './FirstAccount'
 import { Connect, ServerChoice } from './ServerChoice'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
+import { useConversationSearch } from './useConversationSearch'
+import type { ProjectHit } from './search'
+import KnowledgeScreen, { type KnowledgePlace } from './KnowledgeScreen'
+import { PageLinks } from './pageLinks'
+import { pagePlace } from './lookups'
 import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
 import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
+import type { FindRequest } from './conversationFind'
+import { watchFindKeys } from './findPlatform'
+import { createFindShortcuts } from './findShortcuts'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
 import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
 import { ScreenNavigation } from './ScreenNavigation'
 import {
-    chatPath, connections, crewPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    chatPath, connections, crewPath, knowledgePath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
     type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
 } from './screenRoutes'
 
@@ -493,11 +501,16 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         [thread, setThread] = useState<Thread>()
     const [recent, setRecent] = useState<Thread[]>([]),
         [focus, setFocus] = useState<string>(),
+        [wanted, want] = useState<FindRequest>(),
         [error, setError] = useState(''),
         [loading, setLoading] = useState(!guide)
     const [projects, setProjects] = useState<Project[]>([])
     const [project, setProject] = useState<Project>()
+    // A new object for each request to show a file, so that the same file can be asked for again.
+    const [projectFile, setProjectFile] = useState<{ id: string }>()
+    const search = useConversationSearch(request)
     const [removedProject, setRemovedProject] = useState('')
+    const [book, setBook] = useState<KnowledgePlace>({})
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
@@ -527,6 +540,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setSection(next)
         setSkill(item)
         visit(connections[next])
+    }
+    function read(next: KnowledgePlace, replace = false) {
+        setBook(next)
+        visit(knowledgePath(next), replace)
     }
     function configure(next?: CrewPanel, replace = false) {
         if (!next && closing.current) return closing.current()
@@ -572,12 +589,14 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(undefined)
         setPicker(undefined)
         setProject(undefined)
+        setProjectFile(undefined)
         setCreating(false)
         setName('')
         setFocus(undefined)
         ++serial.current
         setLoading(false)
         visit(path ?? '/' + next.toLowerCase(), replace)
+        setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
         if (incoming?.tab === 'Settings') {
             if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
             else setPanel(incoming.panel)
@@ -625,7 +644,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             setProjects(rows)
             if (incoming?.tab !== 'Projects' || !incoming.project) return
             const found = rows.find(p => p.id === incoming.project)
-            if (found) setProject(found)
+            if (found) {
+                setProject(found)
+                if (incoming.file) setProjectFile({ id: incoming.file })
+            }
             else setUnavailable('This project isn’t available in this space.')
         }, incoming?.tab === 'Projects' && !!incoming.project)
     }
@@ -757,7 +779,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
     }, [request, watching, alerts])
     const bot = bots.find((b) => b.id === thread?.botId)
-    function show(t: Thread, focus?: string, replace = false) {
+    /** With `words`, find opens on them at the focused message. They stay in memory, never in the address. */
+    function show(t: Thread, focus?: string, replace = false, words?: string) {
         ++serial.current
         setLoading(false)
         setUnavailable('')
@@ -765,6 +788,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setCreating(false)
         setName('')
         setFocus(focus)
+        want(focus && words ? { text: words, message: focus } : undefined)
         setThread(t)
         setTab('Chats')
         setPicker(undefined)
@@ -800,9 +824,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setError('')
         setRevision((v) => v + 1)
     }
-    function explore(p: Project) {
-        visit('/projects/' + p.id)
+    function explore(p: Project, file?: string) {
+        visit(projectPath(p.id, file))
         setProject(p)
+        setProjectFile(file ? { id: file } : undefined)
         setCreating(false)
         setName('')
     }
@@ -837,6 +862,41 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         if (beforeLeave.current) beforeLeave.current(leave)
         else leave()
     }
+    function openKnowledge(place: KnowledgePlace) {
+        navigate(() => {
+            load('Knowledge')
+            read(place)
+        })
+    }
+    function openProject({ projectId, name }: ProjectHit, file?: string) {
+        navigate(() => {
+            load('Projects')
+            // The project reads the rest of itself.
+            explore({ id: projectId, name, description: '', instructions: '' }, file)
+        })
+    }
+    function openMessage({ thread, id }: { thread: string; id?: string }) {
+        navigate(() => work<Thread>(() => request('thread', { thread }), found => show(found, id)))
+    }
+    const followPage = useCallback((target: string) => {
+        const place = pagePlace(target)
+        return place && { press: () => openPage.current(place) }
+    }, [])
+    const openPage = React.useRef(openKnowledge)
+    React.useLayoutEffect(() => { openPage.current = openKnowledge })
+    const [shortcuts] = useState(createFindShortcuts)
+    const [seeking, seek] = useState(false)
+    const findChats = React.useEffectEvent(() => {
+        if (wide) {
+            collapse(false)
+            seek(true)
+        } else navigate(() => {
+            load('Chats')
+            seek(true)
+        })
+    })
+    useEffect(() => watchFindKeys(shortcuts), [shortcuts])
+    useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
     const canStepBack =
         creating ||
         (tab === 'Projects' && !!project) ||
@@ -887,7 +947,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             role={space.role}
             {...{ bots, request, loading, wide }}
             open={(bot) => navigate(() => open(bot))}
-            show={(thread, focus) => navigate(() => show(thread, focus))}
+            show={(thread, focus, words) => navigate(() => show(thread, focus, false, words))}
+            {...{ seeking, search, openProject }}
+            sought={() => seek(false)}
             threads={recent}
             current={tab === 'Chats' ? thread : undefined}
         />
@@ -896,10 +958,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    const nav = choices.map((t) => (
+    // The bar at the bottom has no room for Knowledge, so Settings leads there.
+    const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
+    const nav = choices.filter(t => wide || t !== 'Knowledge').map((t) => (
         <Button
             key={t}
-            active={tab === t && !(wide && !compact && t === 'Chats' && !!thread)}
+            active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
             title={t}
             press={() => navigate(() => {
                 if (compact && t === 'Chats') collapse(false)
@@ -909,25 +973,25 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 wide
                     ? { flexDirection: 'row', justifyContent: compact ? 'center' : 'flex-start', gap: layout.inset, paddingHorizontal: compact ? 0 : layout.gap }
                     : {
-                          flex: width / fontScale < 480 && tab === t ? 1.65 : 1,
+                          flex: width / fontScale < 480 && at === t ? 1.65 : 1,
                           paddingHorizontal: 1,
                           minHeight: 56,
                       }
             }
         >
             <Icon
-                name={t}
-                color={tab === t ? c.ink : c.sub}
+                name={t === 'Knowledge' ? 'File' : t}
+                color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
-            {!compact && (wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
+            {!compact && (wide || width / fontScale >= 480 || (at === t && width / fontScale >= 305)) && (
                 <Text
                     numberOfLines={1}
                     style={{
                         fontSize: wide ? desktop?.text.body.fontSize ?? layout.label : layout.inset,
                         flexShrink: 1,
-                        fontWeight: tab === t ? '600' : '400',
-                        color: tab === t ? c.ink : c.sub,
+                        fontWeight: at === t ? '600' : '400',
+                        color: at === t ? c.ink : c.sub,
                     }}
                 >
                     {t}
@@ -1008,6 +1072,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             create={() => setCreating(true)}
             key={revision}
             bot={picker}
+            person={person.displayName}
             scope={person.account + space.id}
             request={request}
             show={show}
@@ -1053,6 +1118,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             })}
             connections={() => navigate(() => load('Connections'))}
             skills={() => openSkills()}
+            knowledge={bot => openKnowledge({ bot })}
         />
     ) : tab === 'Settings' ? (
         <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns, settingsSize?.columns]}>
@@ -1080,6 +1146,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
                         last until sign-out or quit.
                     </T>
+                )}
+                {!wide && (
+                    <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                        press={() => load('Knowledge')} />
                 )}
                 <WorkspaceSettings request={request} manage={canManage} space={space.name} />
                 <Usage request={request} manage={canManage} bots={bots} show={show} />
@@ -1209,6 +1279,20 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
                                 <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} skill={skill} request={request} space={space.name} manage={canManage} />
+                            ) : tab === 'Knowledge' ? (
+                                <KnowledgeScreen
+                                    request={request}
+                                    manage={canManage}
+                                    origin={address}
+                                    place={book}
+                                    go={read}
+                                    beforeLeave={beforeLeave}
+                                    openMessage={openMessage}
+                                    createBot={canManage ? () => navigate(() => {
+                                        load('Crew')
+                                        configure({ view: 'create' })
+                                    }) : undefined}
+                                />
                             ) : project && tab === 'Projects' ? (
                                 <ProjectView
                                     key={project.id + space.role}
@@ -1221,7 +1305,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     short={short}
                                     beforeLeave={beforeLeave}
                                     crewPage={() => load('Crew')}
+                                    openKnowledge={base => openKnowledge({ base })}
                                     project={project}
+                                    opening={projectFile}
                                     manage={canManage}
                                     request={request}
                                     back={() => load('Projects')}
@@ -1232,7 +1318,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     }}
                                 />
                             ) : thread && tab === 'Chats' ? (
-                                <Theme.Provider value={workspace}>
+                                <Theme.Provider value={workspace}><PageLinks.Provider value={followPage}>
                                     <Chat
                                         previewText={setPreview}
                                         delivery={shared.delivery}
@@ -1246,12 +1332,19 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         places={places}
                                         scope={person.account + space.id}
                                         key={thread.id + (focus || '')}
-                                        {...{ thread, bot, bots, request, focus, updated }}
+                                        {...{ thread, bot, bots, request, focus, updated, shortcuts, wanted }}
+                                        took={() => want(undefined)}
+                                        memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {
+                                            load('Crew')
+                                            configure({ view: 'edit', bot, behavior: true })
+                                        } } : { title: 'What ' + bot.name + ' remembers', open: () => side(bot, 'Memory') })}
                                         back={() => load('Chats')}
                                         details={() => bot && side(bot)}
                                         openSkill={openSkills}
+                                        openPage={openKnowledge}
+                                        openMessage={openMessage}
                                     />
-                                </Theme.Provider>
+                                </PageLinks.Provider></Theme.Provider>
                             ) : (
                                 <>
                                     {tab !== 'Crew' && head}

@@ -37,10 +37,54 @@ class MemoryNoteResponse(WireModel):
     origin: MemoryNoteOrigin | None = None
 
 
+class BotMemoryNote(MemoryNoteResponse):
+    given: bool
+    """Whether the bot's next run is given this note, or it is one of those that do not fit."""
+
+
 class BotMemoryResponse(WireModel):
     enabled: bool
     nearlyFull: bool
+    givenCharacters: int
+    allowanceCharacters: int
+    notes: list[BotMemoryNote]
+
+
+class SharedMemoryResponse(WireModel):
     notes: list[MemoryNoteResponse]
+    used: int
+    limit: int
+
+
+class ChangeSharedNoteRequest(WireModel):
+    text: str
+    expectedUpdatedAt: WireDatetime
+
+
+class ImportCandidate(WireModel):
+    text: str
+    fits: bool
+
+
+class ImportProposalResponse(WireModel):
+    candidates: list[ImportCandidate]
+    maxNoteCharacters: int | None
+    """The most characters one note may hold here, or none for no limit."""
+
+
+class SaveImportRequest(WireModel):
+    target: str
+    texts: list[str]
+
+
+class RefusedImport(WireModel):
+    text: str
+    reason: str
+
+
+class SaveImportResponse(WireModel):
+    saved: list[MemoryNoteResponse]
+    refused: list[RefusedImport]
 
 
 class WriteNoteRequest(WireModel):

@@ -22,7 +22,13 @@ async def test_a_skill_is_stored_as_one_skill_md(
 ) -> None:
     async with studio(database, app_pool) as s:
         empty = (await s.member.get(s.path + "/skills")).json()
-        assert empty == {"skills": [], "maxCharacters": 20000, "maxSkills": None}
+        assert empty == {
+            "skills": [],
+            "maxCharacters": 20000,
+            "maxSkills": None,
+            "botsMayPropose": False,
+            "botsMayProposeAllowed": True,
+        }
 
         made = await s.owner.post(s.path + "/skills", json=BODY)
 
@@ -63,7 +69,10 @@ async def test_member_reads_and_cannot_change(
         assert (await s.member.get(one)).json() == (await s.owner.get(one)).json()
         assert (await s.member.get(one)).json()["botIds"] == [str(s.bot)]
         assert (await s.member.get(f"{s.path}/bots/{s.bot}/skills")).json() == {
-            "skills": [{k: skill[k] for k in ("id", "name", "description")}],
+            "skills": [
+                {k: skill[k] for k in ("id", "name", "description")}
+                | {"trusted": True, "missingKeys": [], "missingTools": []}
+            ],
             "maxSkills": None,
         }
         packed = await s.member.get(one + "/download")

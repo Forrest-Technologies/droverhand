@@ -5,19 +5,15 @@ import { ApiError } from '../src/http.ts'
 import {
     ConversationProblem,
     messageIdOf,
-    mineOnlyOf,
     reactionKeyOf,
     readReactions,
-    readSearchResults,
     readSummary,
     readThread,
     removeReactionOf,
-    searchCursorOf,
-    searchQueryLimit,
-    searchQueryOf,
     threadIdOf,
 } from '../src/conversation.ts'
 import { conversationActions, handleConversation } from '../src/conversationHandlers.ts'
+import { readSearchResults, searchBody } from '../src/search.ts'
 
 const ids = {
     bot: '11111111-1111-4111-8111-111111111111',
@@ -99,13 +95,12 @@ function thread(overrides = {}) {
 test('conversation projections keep the Inbox, Summary, Options, and Chat shapes', () => {
     assert.equal(threadIdOf({ thread: ids.thread }), ids.thread)
     assert.equal(messageIdOf({ message: ids.message }), ids.message)
-    assert.equal(searchQueryOf({ query: '  saffron salt  ' }), 'saffron salt')
-    assert.equal(mineOnlyOf({ mine: true }), true)
-    assert.equal(mineOnlyOf({}), false)
-    assert.deepEqual(searchCursorOf({ before: { sentAt: '2026-12-18T11:00:00Z', messageId: ids.older } }), {
-        sentAt: '2026-12-18T11:00:00Z',
-        messageId: ids.older,
-    })
+    assert.equal(searchBody({ query: '  saffron salt  ' }).query, 'saffron salt')
+    assert.equal(searchBody({ query: 'saffron', mine: true }).mineOnly, true)
+    assert.equal(searchBody({ query: 'saffron' }).mineOnly, false)
+    const older = { sentAt: '2026-12-18T11:00:00Z', messageId: ids.older }
+    assert.deepEqual(searchBody({ query: 'saffron', before: older }).before, older)
+    assert.throws(() => searchBody({ query: 'saffron', before: { sentAt: older.sentAt } }), /could not continue/)
     assert.equal(reactionKeyOf({ reaction: 'love' }), 'love')
     assert.equal(removeReactionOf({ remove: true }), true)
     const page = readSearchResults({
@@ -122,8 +117,9 @@ test('conversation projections keep the Inbox, Summary, Options, and Chat shapes
         fromBot: false,
         sentAt: '2026-12-18T12:00:00Z',
         snippet: 'saffron salt',
+        matches: [{ start: 0, length: 7 }],
+        delegated: false,
     })
-    assert.equal('matches' in page.hits[0], false)
     assert.deepEqual(page.older, { sentAt: '2026-12-18T11:00:00Z', messageId: ids.older })
     const summary = readSummary({ text: 'They planned supper.', messagesCovered: '4', updatedAt: '2026-12-18T12:05:00Z', serverWrites: true })
     assert.deepEqual(summary, {
@@ -272,7 +268,6 @@ test('tenant switching keeps conversation reads inside the chosen space', async 
     })
     await assert.rejects(request('search', { ...scope, space: 'outside', query: 'saffron' }), /another space/)
     await assert.rejects(request('search', { ...scope, query: '   ' }), /Say what to look for/)
-    await assert.rejects(request('search', { ...scope, query: 'a'.repeat(searchQueryLimit + 1) }), /at most 200/)
     await assert.rejects(request('summary', { ...scope, thread: 'not-a-thread' }), /conversation first/)
     await assert.rejects(request('react', { ...scope, thread: ids.thread, message: ids.message, reaction: 'sparkle' }), /reaction first/)
     const pending = request('search', { ...scope, query: 'saffron' })
@@ -343,5 +338,5 @@ test('unreadable conversation answers fail closed and unknown actions stay unmap
     await assert.rejects(handleConversation(http, 'summary', { thread: ids.thread }), ConversationProblem)
     await assert.rejects(handleConversation(http, 'reactions', { thread: ids.thread, message: ids.message }), ConversationProblem)
     await assert.rejects(handleConversation(http, 'fork', { thread: ids.thread }), /no HTTP mapping/)
-    assert.throws(() => searchCursorOf({ before: { sentAt: 'now' } }), ConversationProblem)
+    assert.throws(() => searchBody({ query: 'saffron', before: { sentAt: 'now' } }), ConversationProblem)
 })

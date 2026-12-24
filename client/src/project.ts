@@ -9,6 +9,7 @@ export function projectChanges(p: Project, next: Project) {
     const before = p.botIds ?? [],
         after = next.botIds ?? []
     if (before.length !== after.length || after.some((id) => !before.includes(id))) result.botIds = after
+    if ((p.knowledgeBaseId ?? null) !== (next.knowledgeBaseId ?? null)) result.knowledgeBaseId = next.knowledgeBaseId ?? null
     return result
 }
 

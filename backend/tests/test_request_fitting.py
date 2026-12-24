@@ -244,6 +244,19 @@ def test_a_reference_message_is_never_dropped_as_an_exchange() -> None:
     assert messages[2] not in compact
 
 
+def test_reference_material_takes_no_place_in_the_recent_window() -> None:
+    messages = [
+        _text("user", "Start"),
+        _text("assistant", "y" * 4_000),
+        _text("assistant", "z" * 400),
+        _text("user", "[Facts]", reference=True),
+        _text("user", "Continue"),
+    ]
+    compact = _fit(messages, 400, 50, 2)
+    assert messages[2] in compact and messages[3] in compact
+    assert messages[1] not in compact
+
+
 def test_oversized_history_loses_a_tool_exchange_and_keeps_the_original_transcript() -> None:
     messages = [
         _text("system", "Follow the rules."),

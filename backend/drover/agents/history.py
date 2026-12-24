@@ -10,7 +10,8 @@ from uuid import UUID, uuid4
 
 from agent_framework import Content, HistoryProvider, InMemoryHistoryProvider, Message
 
-from drover.agents.fitting import REFERENCE_PROPERTY, RUN_PROPERTY
+from drover.agents.context import ContextPart
+from drover.agents.fitting import PART_PROPERTY, REFERENCE_PROPERTY, RUN_PROPERTY
 from drover.agents.governance import (
     ERROR_PROPERTY,
     JsonValue,
@@ -21,6 +22,7 @@ from drover.agents.governance import (
 from drover.agents.sessions import SessionKey
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
+from drover.skills.document import quoted as quoted_skill
 from drover.threads.handoff import reference_text
 
 # A call's row that is not settled yet: it waits for a person, or runs.
@@ -84,6 +86,8 @@ class CanonicalMessage:
     # Text from outside the conversation (a referenced conversation, a handoff, a call's body, a
     # mention's answer, or a tainted pass's outreach): the run that reads it is tainted.
     untrusted: bool = False
+    # The part of the model's context it counts as; without one its role says it.
+    part: ContextPart | None = None
 
 
 _UNTRUSTED_PARTS = frozenset({"thread_reference", "handoff", "call_body"})
@@ -95,6 +99,8 @@ def untrusted_parts(parts: Sequence[object]) -> bool:
         isinstance(part, dict)
         and (
             part.get("type") in _UNTRUSTED_PARTS
+            or part.get("type") == "skill_reference"
+            and part.get("untrusted") is True
             or part.get("type") == "tool_call"
             and str(part.get("call_id", "")).startswith("mention-")
         )
@@ -136,7 +142,7 @@ class PostgresCanonicalHistory:
         async with self._scope().begin() as work:
             thread = await work.connection.fetchrow(
                 """SELECT t.is_main,t.summary,t.summary_through_position,t.context_from_position,
-                          b.memory_settings::text
+                          t.starts_from_summary,b.memory_settings::text
                      FROM threads t JOIN bots b ON b.id=t.bot_id
                     WHERE t.id=$1 AND b.id=$2""",
                 UUID(self._key.thread_id),
@@ -148,7 +154,10 @@ class PostgresCanonicalHistory:
             summary = (
                 thread["summary"]
                 if thread["is_main"]
-                and memory.get("compaction", "summarization") == "summarization"
+                and (
+                    thread["starts_from_summary"]
+                    or memory.get("compaction", "summarization") == "summarization"
+                )
                 and thread["summary"] is not None
                 and thread["summary_through_position"] is not None
                 and thread["summary_through_position"] >= (thread["context_from_position"] or 0)
@@ -221,6 +230,7 @@ class PostgresCanonicalHistory:
                         )
                     ],
                     reference=True,
+                    part="summary",
                 ),
             )
         return messages
@@ -507,6 +517,8 @@ def _to_framework(message: CanonicalMessage) -> Message:
         properties[RUN_PROPERTY] = message.run_id
     if message.reference:
         properties[REFERENCE_PROPERTY] = True
+    if message.part is not None:
+        properties[PART_PROPERTY] = message.part
     return Message(
         role=message.role,
         contents=contents,
@@ -583,7 +595,10 @@ def _parts(
             parts.append(TextPart("@" + str(value["name"])))
             if isinstance(value.get("document"), str):
                 asked.append(
-                    f"[The person asked you to use the skill {value['name']}. Its steps:]\n"
+                    f"[The person asked you to use the skill {value['name']}.]\n"
+                    + quoted_skill(str(value["name"]), value["document"])
+                    if value.get("untrusted") is True
+                    else f"[The person asked you to use the skill {value['name']}. Its steps:]\n"
                     + value["document"]
                 )
         elif kind == "handoff":

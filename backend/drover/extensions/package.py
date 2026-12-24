@@ -8,11 +8,13 @@ from urllib.parse import urlsplit
 from pydantic import Field, ValidationError
 
 from drover.bots.contracts import WireModel
+from drover.bots.transfer import show_hidden
 from drover.http import Problem
 from drover.policy import Policy
 from drover.providers.transport import address_literal, is_refused_address, outbound_host
 from drover.rules.store import validate
 from drover.rules.types import RuleBody, RuleCondition
+from drover.skills.document import read as read_skill
 
 _VAR = re.compile(r"\{([a-z][a-z0-9-]{0,39})\}")
 _RESERVED = {
@@ -146,15 +148,22 @@ class Template(WireModel):
         return RuleBody.model_validate({"enabled": True, **self.model_dump(exclude={"kind"})})
 
 
+class SkillPart(WireModel):
+    """One SKILL.md. It joins the space's library only after a person reviews it there."""
+
+    kind: Literal["skill"]
+    document: str
+
+
 class Package(WireModel):
     version: Literal[2]
     id: str = Field(pattern="^[a-z0-9][a-z0-9.-]{2,99}$")
     name: str = Field(min_length=1, max_length=200)
     description: str = Field("", max_length=2000)
     settings: list[Setting] = Field(default_factory=list, max_length=20)
-    contents: list[Annotated[Recipe | Theme | Template, Field(discriminator="kind")]] = Field(
-        max_length=29
-    )
+    contents: list[
+        Annotated[Recipe | Theme | Template | SkillPart, Field(discriminator="kind")]
+    ] = Field(max_length=49)
 
     @property
     def recipe(self) -> Recipe | None:
@@ -167,6 +176,10 @@ class Package(WireModel):
     @property
     def rules(self) -> list[Template]:
         return [item for item in self.contents if isinstance(item, Template)]
+
+    @property
+    def skills(self) -> list[SkillPart]:
+        return [item for item in self.contents if isinstance(item, SkillPart)]
 
     def defaults(self) -> dict[str, str]:
         return {
@@ -182,6 +195,10 @@ class Package(WireModel):
                 "settings": [s.model_dump() for s in self.settings],
                 "themes": [t.summary() for t in self.themes],
                 "rules": [r.body().model_dump(by_alias=True) for r in self.rules],
+                "skills": [
+                    {"name": s.name, "description": show_hidden(s.description)[0]}
+                    for s in (read_skill(part.document) for part in self.skills)
+                ],
             },
         }
 
@@ -191,8 +208,11 @@ class Package(WireModel):
             or not self.contents
             or len(self.themes) > 8
             or len(self.rules) > 20
-            or len(self.contents) - len(self.themes) - len(self.rules) > 1
+            or len(self.skills) > 20
+            or sum(isinstance(item, Recipe) for item in self.contents) > 1
         ):
+            raise ValueError
+        if len({read_skill(part.document).name for part in self.skills}) != len(self.skills):
             raise ValueError
         if len({r.name.strip().casefold() for r in self.rules}) != len(self.rules):
             raise ValueError

@@ -12,7 +12,9 @@ from pydantic.alias_generators import to_camel
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.meaning.index import keep_index
 from drover.policy import DEFAULT, Policy
+from drover.providers.embeddings import EMBEDDERS, NO_EMBEDDER
 
 _EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
 
@@ -32,6 +34,7 @@ class Abilities(Wire):
     reasoning_efforts: list[str] | None = None
     structured_output: StrictBool | None = None
     image_generation: StrictBool | None = None
+    embeddings: StrictBool | None = None
 
 
 class Pricing(Wire):
@@ -91,6 +94,7 @@ def project(row: asyncpg.Record) -> dict[str, object]:
         "structured_output": False,
         "web_search": False,
         "image_generation": False,
+        "embeddings": False,
         "speech_to_text": False,
         "text_to_speech": False,
         "realtime_voice": False,
@@ -235,6 +239,8 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
                 discovered.update(flags, voice_set_by_operator=any(flags.values()))
             else:
                 abilities, prices = ({}, {}) if isinstance(body, str) else _settings(body, entry)
+                if abilities.get("embeddings") and kind not in EMBEDDERS:
+                    raise Problem(400, NO_EMBEDDER)
                 await db.execute(
                     """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
                  VALUES($1,$2,'user',$3,'model.settings_changed','model_connection',$4,
@@ -260,6 +266,8 @@ def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DE
             )
             if not result:
                 raise Problem(409)
+            if isinstance(body, (Settings, str)):
+                await keep_index(work, space)
             await work.commit()
             return project(result)
 

@@ -16,7 +16,17 @@ from drover.threads.deletion import delete_side_chat
 from drover.threads.idempotency import read_request_key, send_payload_hash
 from drover.threads.outreach import Dismiss, Feedback, respond
 from drover.threads.parts import Quote, Reference
-from drover.threads.search import Search, SearchLimiter, search
+from drover.threads.recent_searches import (
+    RECENT_SHOWN,
+    RecentSearch,
+    RecordRecentSearch,
+    clear,
+    delete_one,
+    list_recent,
+    record,
+)
+from drover.threads.search import Search, search
+from drover.threads.search_limits import SearchLimiter
 from drover.threads.service import Threads
 
 
@@ -62,7 +72,29 @@ def thread_routes(
 
     @router.post("/threads/search")
     async def find(request: Request, space_id: UUID, body: Search) -> dict[str, object]:
-        return await search(await service(request, space_id), body, limiter)
+        return await search(await service(request, space_id), body, policy, limiter)
+
+    @router.get("/searches/recent", response_model=list[RecentSearch])
+    async def recent_searches(
+        request: Request, space_id: UUID, limit: int = RECENT_SHOWN
+    ) -> list[dict[str, object]]:
+        return await list_recent(await service(request, space_id), policy, limit)
+
+    @router.post("/searches/recent", response_model=RecentSearch)
+    async def record_recent_search(
+        request: Request, space_id: UUID, body: RecordRecentSearch
+    ) -> dict[str, object]:
+        return await record(await service(request, space_id), policy, body)
+
+    @router.delete("/searches/recent/{search_id:uuid}")
+    async def delete_recent_search(request: Request, space_id: UUID, search_id: UUID) -> Response:
+        await delete_one(await service(request, space_id), search_id)
+        return Response(status_code=204)
+
+    @router.delete("/searches/recent")
+    async def clear_recent_searches(request: Request, space_id: UUID) -> Response:
+        await clear(await service(request, space_id))
+        return Response(status_code=204)
 
     @router.get("/threads")
     async def owned(request: Request, space_id: UUID) -> list[dict[str, object]]:

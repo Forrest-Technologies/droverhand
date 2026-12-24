@@ -240,7 +240,7 @@ class Journey:
         self.press("Send", "button")
         self.wait_server("message names a skill")
 
-        for tab in ("Projects", "Crew", "Connections", "Settings", "Computers"):
+        for tab in ("Projects", "Knowledge", "Crew", "Connections", "Settings", "Computers"):
             self.press(tab, "button")
             time.sleep(1)
             self.picture(f"06-{tab.lower()}")
@@ -251,7 +251,7 @@ class Journey:
         self.press("Settings", "button")
         for opens, closes, name in (
             ("Change password*", "Keep password", "password"),
-            ("About*", "Close About", "about"),
+            ("About", "Close About", "about"),
         ):
             self.press(opens, "button")
             self.find(closes, "button")

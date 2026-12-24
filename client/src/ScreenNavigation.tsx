@@ -31,9 +31,13 @@ export function useSettings() {
 
 // Browser Back asks the open screen to close just as Escape does. Its own busy,
 // nested-view and unsaved-change checks still decide whether that closes it.
-export function ScreenModal(props: Omit<React.ComponentProps<typeof Modal>, 'onRequestClose'> & { onRequestClose: () => void }) {
+export function useDismissal(close: () => void) {
     const navigation = useContext(NavigationContext)
-    useImperativeHandle(navigation?.dismiss, () => props.onRequestClose)
+    useImperativeHandle(navigation?.dismiss, () => close)
+}
+
+export function ScreenModal(props: Omit<React.ComponentProps<typeof Modal>, 'onRequestClose'> & { onRequestClose: () => void }) {
+    useDismissal(props.onRequestClose)
     return <Inspector {...props} />
 }
 

@@ -11,6 +11,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -76,12 +77,19 @@ def test_run_options_mirror_the_reference_defaults_and_settings() -> None:
         lease_renew_interval=15.0,
         delta_flush_interval=0.1,
         delta_flush_characters=512,
+        summary_wanted_for_days=30,
     )
     assert RunOptions.load({}) == RunOptions()
     loaded = RunOptions.load({"Runs__Workers": "3", "Runs__PollSeconds": "0.5"})
     assert (loaded.workers, loaded.poll_interval) == (3, 0.5)
     assert RunOptions.load({"Runs__Workers": "0"}).workers == 0
-    for bad in ({"Runs__Workers": "-1"}, {"Runs__Workers": "many"}, {"Runs__PollSeconds": "0"}):
+    assert RunOptions.load({"Runs__SummaryWantedForDays": "0"}).summary_wanted_for_days == 0
+    for bad in (
+        {"Runs__Workers": "-1"},
+        {"Runs__Workers": "many"},
+        {"Runs__PollSeconds": "0"},
+        {"Runs__SummaryWantedForDays": "-1"},
+    ):
         with pytest.raises(ValueError, match="Runs__|run engine"):
             RunOptions.load(bad)
 
@@ -455,6 +463,53 @@ async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
     assert await database.fetchval("SELECT status FROM runs WHERE id=$1", seed.runs[0]) == "running"
     assert "an error the runner did not handle (KeyError)" in caplog.text
     assert "synthetic-secret" not in caplog.text
+
+
+async def test_a_run_that_ends_while_its_lease_is_read_is_still_followed_up(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claim = await claim_next(app_pool)
+    assert claim
+    looked = asyncio.Event()
+    followed: list[UUID] = []
+    read = LeaseWatch.read
+
+    async def late(watch: LeaseWatch) -> LeaseState:
+        looked.set()
+
+        async def completed() -> bool:
+            return await statuses(database) == ["completed"]
+
+        await settled(completed)
+        return await read(watch)
+
+    monkeypatch.setattr(LeaseWatch, "read", late)
+
+    async def reply(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        await looked.wait()
+        yield TextDelta("Done.", None)
+        yield RunFinished("completed")
+
+    async def follow(claim: Claim) -> None:
+        followed.append(claim.run)
+
+    async def at_once(_: float) -> None:
+        await asyncio.sleep(0)
+
+    runner = Runner(app_pool, stores_replies(reply), after_complete=follow, sleep=at_once)
+    # The commit is seen before the run's own task has gone on from it.
+    finish = runner._finish
+
+    async def slowly(*args: Any, **kwargs: Any) -> None:
+        await finish(*args, **kwargs)
+        await asyncio.sleep(0.05)
+
+    monkeypatch.setattr(runner, "_finish", slowly)
+    async with asyncio.timeout(DEADLINE):
+        await runner.run_claimed(claim)
+    assert followed == [claim.run]
 
 
 async def test_the_lease_is_read_every_tick_without_a_row_lock_and_renewed_every_fifteen_seconds(

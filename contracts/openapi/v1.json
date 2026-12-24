@@ -141,6 +141,18 @@
         ],
         "type": "object"
       },
+      "ApproveKnowledgePage": {
+        "properties": {
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedUpdatedAt"
+        ],
+        "type": "object"
+      },
       "AttachmentRules": {
         "description": "What a conversation's bot can take, so the composer can say before sending why a file cannot go. The server\ndecides again when the file is uploaded and when the message is sent. bool AttachmentRules.HasSandbox is whether files\ncan go to the bot's sandbox from this conversation: never from a private one in a space where others can reach the\nsandbox.",
         "properties": {
@@ -193,6 +205,21 @@
         "required": [
           "currency",
           "amount"
+        ],
+        "type": "object"
+      },
+      "BaseBot": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "canWrite": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "botId"
         ],
         "type": "object"
       },
@@ -444,6 +471,16 @@
           "instructions": {
             "type": "string"
           },
+          "memoryService": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryServiceBody"
+              }
+            ]
+          },
           "memorySettings": {
             "$ref": "#/components/schemas/MemorySettingsBody"
           },
@@ -534,7 +571,8 @@
           "buildLimits",
           "runLimits",
           "createdByUserId",
-          "createdByBotId"
+          "createdByBotId",
+          "memoryService"
         ],
         "type": "object"
       },
@@ -870,18 +908,67 @@
         ],
         "type": "object"
       },
+      "BotMemoryNote": {
+        "description": "One note about the person, and whether the bot's next run is given it.",
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "given": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryNoteOrigin"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "writtenBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "writtenBy",
+          "changedAt",
+          "origin",
+          "given"
+        ],
+        "type": "object"
+      },
       "BotMemoryResponse": {
         "description": "What a bot remembers about the person asking: whether memory is on for it, and every note it keeps about them,\nnewest first. bool BotMemoryResponse.NearlyFull is true once the notes come close to what they may hold, which is when the\nperson can act on it. The notes are listed with memory off too, so a person can always remove what is kept.",
         "properties": {
+          "allowanceCharacters": {
+            "format": "int32",
+            "type": "integer"
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "givenCharacters": {
+            "format": "int32",
+            "type": "integer"
           },
           "nearlyFull": {
             "type": "boolean"
           },
           "notes": {
             "items": {
-              "$ref": "#/components/schemas/MemoryNoteResponse"
+              "$ref": "#/components/schemas/BotMemoryNote"
             },
             "type": "array"
           }
@@ -889,7 +976,9 @@
         "required": [
           "enabled",
           "nearlyFull",
-          "notes"
+          "notes",
+          "givenCharacters",
+          "allowanceCharacters"
         ],
         "type": "object"
       },
@@ -1633,14 +1722,43 @@
             "format": "uuid",
             "type": "string"
           },
+          "missingKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "missingTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
-          "description"
+          "description",
+          "trusted",
+          "missingKeys",
+          "missingTools"
+        ],
+        "type": "object"
+      },
+      "BotSkillProposals": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -1998,6 +2116,30 @@
         ],
         "type": "object"
       },
+      "ChangeKnowledgePage": {
+        "description": "expectedUpdatedAt is updatedAt of the page as the person read it.",
+        "properties": {
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "expectedUpdatedAt"
+        ],
+        "type": "object"
+      },
       "ChangeMessageRequest": {
         "description": "Rewrites the words of a reply in place, with no new version and no new run. string? ChangeMessageRequest.Was is the text the\ncaller saw; when it is no longer the text, nothing changes (409), so two screens cannot overwrite each other.",
         "properties": {
@@ -2141,6 +2283,49 @@
           "scope",
           "botIds",
           "projectId"
+        ],
+        "type": "object"
+      },
+      "ChangeSharedNoteRequest": {
+        "properties": {
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "expectedUpdatedAt"
+        ],
+        "type": "object"
+      },
+      "ChangedPage": {
+        "description": "changeId is what Undo takes, or null when nothing changed.",
+        "properties": {
+          "changeId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "page": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/KnowledgePage"
+              }
+            ]
+          }
+        },
+        "required": [
+          "page",
+          "changeId"
         ],
         "type": "object"
       },
@@ -2762,6 +2947,71 @@
         ],
         "type": "object"
       },
+      "ContextPartUse": {
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "tokens": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "ContextRing": {
+        "description": "How much of the model's context the last run filled.",
+        "properties": {
+          "contextSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "percent": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contextSize",
+          "percent"
+        ],
+        "type": "object"
+      },
+      "ConversationContext": {
+        "description": "The last run's reported input tokens and the parts they add up from. ring is null when no run has reported any, or when the size of the model's context is not known.",
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ContextPartUse"
+            },
+            "type": "array"
+          },
+          "ring": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContextRing"
+              }
+            ]
+          },
+          "tokens": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tokens",
+          "parts",
+          "ring"
+        ],
+        "type": "object"
+      },
       "ConversationModelChoice": {
         "description": "The models a conversation may answer with. string ConversationModelChoice.BotModel is the bot's own model, named\nstring ConversationModelChoice.BotModelName; it answers while string? ConversationModelChoice.Chosen is null. string? ConversationModelChoice.Chosen is the model the\nconversation answers with in its place. IReadOnlyList&lt;ConversationModelOption&gt; ConversationModelChoice.Models are the models it may choose. Newer clients ask for\nall connections; older clients receive the bot connection they have always received.\nstring? ConversationModelChoice.ReasoningEffort and string? ConversationModelChoice.WebSearch are the conversation's own values: null follows the bot's\nsetting, an empty effort is the model's default (no effort is sent), and any other effort is one level; web search is\n`off`, `automatic` or `on`. string? ConversationModelChoice.BotReasoningEffort and string ConversationModelChoice.BotWebSearch are the\nbot's own, so a client can show what \"follows the bot\" means. These four are filled only for a client that asked\nfor all connections.",
         "properties": {
@@ -2971,6 +3221,24 @@
         ],
         "type": "object"
       },
+      "CreateKnowledgePage": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title"
+        ],
+        "type": "object"
+      },
       "CreateModelConnectionRequest": {
         "description": "Input only: a new model connection, with the key if the provider needs one. Never part of a response.",
         "properties": {
@@ -3028,6 +3296,13 @@
             ]
           },
           "instructions": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "knowledgeBaseId": {
+            "format": "uuid",
             "type": [
               "null",
               "string"
@@ -3481,6 +3756,170 @@
         ],
         "type": "object"
       },
+      "Dream": {
+        "description": "One line in the main conversation and the card behind it. leftOut counts the changes that an edit since the dream left out, and kept those that an edit kept from being undone.",
+        "properties": {
+          "canUndo": {
+            "type": "boolean"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/DreamChange"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kept": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "leftOut": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "line": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "unchanged": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "undoUntil": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "line",
+          "changes",
+          "leftOut",
+          "kept",
+          "unchanged",
+          "tainted",
+          "canUndo",
+          "undoUntil",
+          "createdAt",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "DreamChange": {
+        "description": "One change. list names the list of a plan entry, and is null for a note. source is the message an added entry came from, while the person can still open it.",
+        "properties": {
+          "after": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DreamEntry"
+              }
+            ]
+          },
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/DreamEntry"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "list": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryNoteOrigin"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "list",
+          "before",
+          "after",
+          "source"
+        ],
+        "type": "object"
+      },
+      "DreamDecision": {
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approved"
+        ],
+        "type": "object"
+      },
+      "DreamEntry": {
+        "properties": {
+          "due": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "due"
+        ],
+        "type": "object"
+      },
+      "Dreams": {
+        "properties": {
+          "dreams": {
+            "items": {
+              "$ref": "#/components/schemas/Dream"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dreams"
+        ],
+        "type": "object"
+      },
       "EditMessageRequest": {
         "description": "A new version of a person's message: string? EditMessageRequest.Text replaces its words, and any files sent with it go with it.\nThe message and everything after it are kept as the earlier version, and a new run answers the edit.",
         "properties": {
@@ -3686,6 +4125,12 @@
             },
             "type": "array"
           },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ExtensionSkill"
+            },
+            "type": "array"
+          },
           "themes": {
             "description": "The themes it offers the space's members.",
             "items": {
@@ -3765,6 +4210,21 @@
           "key",
           "label",
           "type"
+        ],
+        "type": "object"
+      },
+      "ExtensionSkill": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
         ],
         "type": "object"
       },
@@ -4046,6 +4506,39 @@
         },
         "required": [
           "text"
+        ],
+        "type": "object"
+      },
+      "FoundSkill": {
+        "description": "One of several skills in a source. problem says why it cannot be imported.",
+        "properties": {
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "folder": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "problem": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "folder",
+          "name",
+          "description",
+          "problem"
         ],
         "type": "object"
       },
@@ -4437,6 +4930,31 @@
         ],
         "type": "object"
       },
+      "GraphLink": {
+        "description": "to is null when no page is at the path.",
+        "properties": {
+          "from": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "to": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "path"
+        ],
+        "type": "object"
+      },
       "HandoffPartResponse": {
         "description": "The fields of a handoff note that the conversation needs to show and link.",
         "properties": {
@@ -4535,6 +5053,130 @@
         },
         "type": "object"
       },
+      "ImportCandidate": {
+        "properties": {
+          "fits": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "fits"
+        ],
+        "type": "object"
+      },
+      "ImportProposalResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ImportCandidate"
+            },
+            "type": "array"
+          },
+          "maxNoteCharacters": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          }
+        },
+        "required": [
+          "candidates",
+          "maxNoteCharacters"
+        ],
+        "type": "object"
+      },
+      "ImportReview": {
+        "description": "What an import would do. reviewed goes back with the confirmation.",
+        "properties": {
+          "otherFiles": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedPage"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reviewed": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewed",
+          "pages",
+          "otherFiles",
+          "problem"
+        ],
+        "type": "object"
+      },
+      "Imported": {
+        "properties": {
+          "changeId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "created": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "leftOut": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "replaced": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "replaced",
+          "leftOut",
+          "changeId"
+        ],
+        "type": "object"
+      },
+      "ImportedSkills": {
+        "description": "What was kept, or a new review when the source or the library changed after the last one.",
+        "properties": {
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SkillReview"
+              }
+            ]
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDetail"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills",
+          "review"
+        ],
+        "type": "object"
+      },
       "InitiativeKindsBody": {
         "properties": {
           "headsUp": {
@@ -4596,6 +5238,201 @@
         "type": "object"
       },
       "JsonElement": {},
+      "KnowledgeBase": {
+        "description": "botId is set for the base that is one bot's own, and name for a shared one. unchecked counts the pages from outside that no person has checked.",
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "bots": {
+            "items": {
+              "$ref": "#/components/schemas/BaseBot"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pages": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "unchecked": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "botId",
+          "bots",
+          "pages",
+          "unchecked",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "KnowledgeBases": {
+        "description": "maxPages and maxPageCharacters are null where the server sets no limit.",
+        "properties": {
+          "bases": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeBase"
+            },
+            "type": "array"
+          },
+          "maxPageCharacters": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "maxPages": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bases",
+          "pages",
+          "maxPages",
+          "maxPageCharacters"
+        ],
+        "type": "object"
+      },
+      "KnowledgeGraph": {
+        "properties": {
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLink"
+            },
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageListed"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pages",
+          "links"
+        ],
+        "type": "object"
+      },
+      "KnowledgePage": {
+        "properties": {
+          "baseId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "linkedFrom": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedFrom"
+            },
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/PageLink"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PageSource"
+              }
+            ]
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "baseId",
+          "path",
+          "title",
+          "text",
+          "tainted",
+          "source",
+          "links",
+          "linkedFrom",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "LinkedFrom": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "title"
+        ],
+        "type": "object"
+      },
       "LiveAvatarSettings": {
         "properties": {
           "available": {
@@ -4670,6 +5507,57 @@
         ],
         "type": "object"
       },
+      "MemorySearchResponse": {
+        "properties": {
+          "connectionId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sentence": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "waiting": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "sentence",
+          "waiting",
+          "connectionId",
+          "model"
+        ],
+        "type": "object"
+      },
+      "MemoryServiceBody": {
+        "description": "The memory service this server uses, by the name people see, and whether it answers.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "working": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "working"
+        ],
+        "type": "object"
+      },
       "MemorySettingsBody": {
         "description": "Whether the bot keeps notes about the person it works for, how long a note and all of them together may be (a null\nleaves the server's limit), and how it keeps a long thread inside the model's context: the strategy, where it starts\n(a token count, which wins, or a percent of the model's usable input), and how many newest messages it leaves alone.",
         "properties": {
@@ -4723,6 +5611,37 @@
               "integer",
               "string"
             ]
+          },
+          "maxSearchCharacters": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "maxSearchResults": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "skillReviewMinutes": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "skillReviewTurns": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "useMemoryService": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5108,6 +6027,23 @@
             "format": "uuid",
             "type": "string"
           },
+          "origin": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "rootBotId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "sentAt": {
             "format": "date-time",
             "type": "string"
@@ -5136,7 +6072,10 @@
           "fromBot",
           "sentAt",
           "snippet",
-          "matches"
+          "matches",
+          "projectId",
+          "origin",
+          "rootBotId"
         ],
         "type": "object"
       },
@@ -5149,6 +6088,9 @@
             },
             "type": "array"
           },
+          "indexed": {
+            "type": "boolean"
+          },
           "older": {
             "oneOf": [
               {
@@ -5157,6 +6099,32 @@
               {
                 "$ref": "#/components/schemas/SearchCursor"
               }
+            ]
+          },
+          "projectFileTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "projectFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFileHit"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "projectTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectHit"
+            },
+            "type": [
+              "null",
+              "array"
             ]
           },
           "window": {
@@ -5171,7 +6139,8 @@
         "required": [
           "hits",
           "window",
-          "older"
+          "older",
+          "indexed"
         ],
         "type": "object"
       },
@@ -5185,6 +6154,12 @@
               "null",
               "integer",
               "string"
+            ]
+          },
+          "embeddings": {
+            "type": [
+              "null",
+              "boolean"
             ]
           },
           "imageGeneration": {
@@ -5248,6 +6223,9 @@
               "integer",
               "string"
             ]
+          },
+          "embeddings": {
+            "type": "boolean"
           },
           "imageGeneration": {
             "default": false,
@@ -6284,6 +7262,285 @@
         ],
         "type": "object"
       },
+      "PageChange": {
+        "description": "One line of the history. pageId may be of a page that is gone. Lines with the same operationId were made together and are undone together.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "botId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "operationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "pageId",
+          "operationId",
+          "kind",
+          "path",
+          "title",
+          "userId",
+          "botId",
+          "threadId",
+          "at"
+        ],
+        "type": "object"
+      },
+      "PageChangeDetail": {
+        "description": "The page before and after the change. Null means that there was no page.",
+        "properties": {
+          "after": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PageVersion"
+              }
+            ]
+          },
+          "before": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PageVersion"
+              }
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/PageChange"
+          }
+        },
+        "required": [
+          "change",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
+      "PageFound": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SearchMatch"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "title",
+          "tainted",
+          "snippet",
+          "matches"
+        ],
+        "type": "object"
+      },
+      "PageHistory": {
+        "description": "older is the before of the next page of lines, or null at the end.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PageChange"
+            },
+            "type": "array"
+          },
+          "older": {
+            "format": "int64",
+            "type": [
+              "null",
+              "integer"
+            ]
+          }
+        },
+        "required": [
+          "changes",
+          "older"
+        ],
+        "type": "object"
+      },
+      "PageLink": {
+        "description": "A link in the text. id and title are null when no page is at the path.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PageListed": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "title",
+          "tainted",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PageSource": {
+        "description": "Where a page came from, as far as the reader may see it.",
+        "properties": {
+          "fileId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fileName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "messageId",
+          "fileId",
+          "fileName"
+        ],
+        "type": "object"
+      },
+      "PageVersion": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "text",
+          "tainted"
+        ],
+        "type": "object"
+      },
       "PairConnectorRequest": {
         "description": "Sent by a connector to exchange a one-time pairing code for its bearer credential. Prints only the type name so\nthe code never reaches a log.",
         "properties": {
@@ -6554,6 +7811,41 @@
         ],
         "type": "object"
       },
+      "ProjectFileHit": {
+        "properties": {
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "uploadedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "projectId",
+          "projectName",
+          "fileName",
+          "sizeBytes",
+          "uploadedAt"
+        ],
+        "type": "object"
+      },
       "ProjectFileResponse": {
         "description": "A file shared in a project: the stored file's details, the project it belongs to, and when it was uploaded.",
         "properties": {
@@ -6573,6 +7865,22 @@
           "file",
           "projectId",
           "uploadedAt"
+        ],
+        "type": "object"
+      },
+      "ProjectHit": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "name"
         ],
         "type": "object"
       },
@@ -6603,6 +7911,13 @@
           },
           "instructions": {
             "type": "string"
+          },
+          "knowledgeBaseId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "name": {
             "type": "string"
@@ -6858,6 +8173,54 @@
         ],
         "type": "object"
       },
+      "RecentSearch": {
+        "description": "What the person searched for lately, newest first.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "searchedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "query",
+          "searchedAt"
+        ],
+        "type": "object"
+      },
+      "RecordRecentSearch": {
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "RefusedImport": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "reason"
+        ],
+        "type": "object"
+      },
       "RegisterRequest": {
         "description": "Input only: a person registering themselves. `AcceptedTermsVersion` is the version they were shown, and is\nrequired only where the deployment requires acceptance. Never part of a response.",
         "properties": {
@@ -6974,6 +8337,38 @@
         ],
         "type": "object"
       },
+      "ReplacedSkill": {
+        "description": "The skill with this name now. No changes means that the import holds the same files.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SkillChange"
+            },
+            "type": "array"
+          },
+          "document": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "trusted",
+          "source",
+          "document",
+          "changes"
+        ],
+        "type": "object"
+      },
       "ResetPasswordRequest": {
         "description": "Input only: the one-time reset code the operator read from the server log, and the new password. Never part of a\nresponse.",
         "properties": {
@@ -7005,6 +8400,144 @@
         },
         "required": [
           "undo"
+        ],
+        "type": "object"
+      },
+      "ReviewedFile": {
+        "description": "text is null for a file that is not text.",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ReviewedPage": {
+        "description": "One page as it would be kept. text is its start, and cut says there is more.",
+        "properties": {
+          "change": {
+            "type": "string"
+          },
+          "cut": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "problem": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "text",
+          "cut",
+          "change",
+          "problem"
+        ],
+        "type": "object"
+      },
+      "ReviewedSkill": {
+        "description": "Everything in one skill. A character that cannot be seen is written as its code.",
+        "properties": {
+          "asksFor": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "compatibility": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "contentHash": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedFile"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "hiddenCharacters": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "license": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReplacedSkill"
+              }
+            ]
+          }
+        },
+        "required": [
+          "folder",
+          "name",
+          "description",
+          "document",
+          "files",
+          "hiddenCharacters",
+          "contentHash",
+          "license",
+          "compatibility",
+          "asksFor",
+          "needs",
+          "replaces"
         ],
         "type": "object"
       },
@@ -8525,6 +10058,63 @@
         ],
         "type": "object"
       },
+      "SaveImportRequest": {
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "target",
+          "texts"
+        ],
+        "type": "object"
+      },
+      "SaveImportResponse": {
+        "properties": {
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedImport"
+            },
+            "type": "array"
+          },
+          "saved": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNoteResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "saved",
+          "refused"
+        ],
+        "type": "object"
+      },
+      "SaveKnowledgeBase": {
+        "description": "name is left out for a bot's own base, which is called after its bot.",
+        "properties": {
+          "bots": {
+            "items": {
+              "$ref": "#/components/schemas/BaseBot"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SaveSkillRequest": {
         "description": "What a person writes. The server builds the SKILL.md from it, and an edit keeps every other frontmatter value.",
         "properties": {
@@ -8682,6 +10272,13 @@
             "format": "uuid",
             "type": "string"
           },
+          "rank": {
+            "format": "double",
+            "type": [
+              "null",
+              "number"
+            ]
+          },
           "sentAt": {
             "format": "date-time",
             "type": "string"
@@ -8690,6 +10287,32 @@
         "required": [
           "sentAt",
           "messageId"
+        ],
+        "type": "object"
+      },
+      "SearchKnowledge": {
+        "description": "What to look for. It is sent in the body, so no address or log of addresses holds it.",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SearchMatch": {
+        "properties": {
+          "length": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "start": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "length"
         ],
         "type": "object"
       },
@@ -8706,11 +10329,65 @@
               }
             ]
           },
+          "botIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "from": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "mineOnly": {
             "default": false,
             "type": "boolean"
           },
+          "more": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "projectId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "query": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "since": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "skip": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "until": {
+            "format": "date-time",
             "type": [
               "null",
               "string"
@@ -9328,6 +11005,42 @@
         ],
         "type": "object"
       },
+      "SharedMemoryResponse": {
+        "properties": {
+          "limit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNoteResponse"
+            },
+            "type": "array"
+          },
+          "used": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "notes",
+          "used",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "ShortenedConversation": {
+        "description": "Whether older messages are still left to shorten, which another request goes on with.",
+        "properties": {
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "more"
+        ],
+        "type": "object"
+      },
       "SideChatCursor": {
         "description": "The stable position immediately after one page of a bot's side chats.",
         "properties": {
@@ -9419,6 +11132,61 @@
         ],
         "type": "object"
       },
+      "SkillBody": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "SkillChange": {
+        "properties": {
+          "change": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "change"
+        ],
+        "type": "object"
+      },
+      "SkillDecision": {
+        "description": "The answer, and when approving the three values as the person left them.",
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approved"
+        ],
+        "type": "object"
+      },
       "SkillDetail": {
         "description": "One skill. document is the whole stored SKILL.md; name, description and steps are read from it. botIds are the bots that have it on.",
         "properties": {
@@ -9435,15 +11203,33 @@
           "document": {
             "type": "string"
           },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SkillFile"
+            },
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
           },
+          "missingKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
+          "origin": {
+            "$ref": "#/components/schemas/SkillOrigin"
+          },
           "steps": {
             "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
           },
           "updatedAt": {
             "format": "date-time",
@@ -9457,13 +11243,74 @@
           "steps",
           "document",
           "botIds",
-          "updatedAt"
+          "updatedAt",
+          "trusted",
+          "origin",
+          "files",
+          "missingKeys"
+        ],
+        "type": "object"
+      },
+      "SkillFile": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size"
+        ],
+        "type": "object"
+      },
+      "SkillImport": {
+        "description": "The same source, with the reviewed value of the review the person confirms.",
+        "properties": {
+          "extensionId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "part": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "reviewed": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewed"
         ],
         "type": "object"
       },
       "SkillLibrary": {
         "description": "The space's skills, by name. maxCharacters bounds a skill's whole SKILL.md and maxSkills how many the space may have; each is null when there is no limit.",
         "properties": {
+          "botsMayPropose": {
+            "type": "boolean"
+          },
+          "botsMayProposeAllowed": {
+            "type": "boolean"
+          },
           "maxCharacters": {
             "format": "int32",
             "type": [
@@ -9488,7 +11335,112 @@
         "required": [
           "skills",
           "maxCharacters",
-          "maxSkills"
+          "maxSkills",
+          "botsMayPropose",
+          "botsMayProposeAllowed"
+        ],
+        "type": "object"
+      },
+      "SkillOrigin": {
+        "description": "Where a skill came from: a person, a bot's proposal, or an import. The person is the one who approved it. A name is null once its bot or person cannot be read here. cameFrom is an import's address without its https://, or the name of the file or extension it was in.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "bot": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cameFrom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "commit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "person": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "bot",
+          "person",
+          "at",
+          "cameFrom",
+          "url",
+          "commit"
+        ],
+        "type": "object"
+      },
+      "SkillProposal": {
+        "description": "What the card shows. before is the skill as it is now, for a change that waits.",
+        "properties": {
+          "before": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SkillBody"
+              }
+            ]
+          },
+          "canSave": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "skillId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "toolCallId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "values": {
+            "$ref": "#/components/schemas/SkillBody"
+          }
+        },
+        "required": [
+          "toolCallId",
+          "kind",
+          "state",
+          "canSave",
+          "skillId",
+          "values",
+          "before"
         ],
         "type": "object"
       },
@@ -9509,6 +11461,178 @@
         ],
         "type": "object"
       },
+      "SkillReview": {
+        "description": "found lists a source's skills when there are several and none was picked. reviewed goes back with the confirmation, and holds only while everything shown here does.",
+        "properties": {
+          "cameFrom": {
+            "type": "string"
+          },
+          "commit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "found": {
+            "items": {
+              "$ref": "#/components/schemas/FoundSkill"
+            },
+            "type": "array"
+          },
+          "reviewed": {
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedSkill"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cameFrom",
+          "commit",
+          "found",
+          "skills",
+          "reviewed"
+        ],
+        "type": "object"
+      },
+      "SkillReviewProposal": {
+        "description": "One line in a conversation and the card behind it. values are the words proposed, or once applied the words saved. before is the skill as it was. A problem has no words to save.",
+        "properties": {
+          "before": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SkillBody"
+              }
+            ]
+          },
+          "canDecide": {
+            "type": "boolean"
+          },
+          "canUndo": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "messageIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skillId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "undoUntil": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "values": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SkillBody"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "line",
+          "skillId",
+          "values",
+          "before",
+          "messageIds",
+          "canDecide",
+          "canUndo",
+          "undoUntil",
+          "createdAt",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "SkillReviewProposals": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/SkillReviewProposal"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposals"
+        ],
+        "type": "object"
+      },
+      "SkillSource": {
+        "description": "A link, or one skill of an installed extension. folders picks among several skills.",
+        "properties": {
+          "extensionId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "part": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "SkillSummary": {
         "description": "One skill of the space and how many bots have it.",
         "properties": {
@@ -9523,15 +11647,30 @@
             "format": "uuid",
             "type": "string"
           },
+          "missingKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/SkillOrigin"
+          },
+          "trusted": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "description",
-          "botCount"
+          "botCount",
+          "trusted",
+          "origin",
+          "missingKeys"
         ],
         "type": "object"
       },
@@ -9990,6 +12129,9 @@
               "null",
               "string"
             ]
+          },
+          "guide": {
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -11034,6 +13176,13 @@
             ]
           },
           "instructions": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "knowledgeBaseId": {
+            "format": "uuid",
             "type": [
               "null",
               "string"
@@ -13167,6 +15316,40 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/bots/{botId}/dreams": {
+      "get": {
+        "operationId": "ListDreams",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dreams"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "DreamEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/bots/{botId}/duplicate": {
       "post": {
         "operationId": "DuplicateBot",
@@ -13436,6 +15619,41 @@
         },
         "tags": [
           "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/knowledge": {
+      "post": {
+        "operationId": "OpenBotKnowledge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBase"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "The bot's own base, made when a person writes in it before the bot does.",
+        "tags": [
+          "KnowledgeEndpoints"
         ]
       }
     },
@@ -16519,6 +18737,93 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/dreams/{dreamId}/decision": {
+      "post": {
+        "operationId": "DecideDream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dreamId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DreamDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dream"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "DreamEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/dreams/{dreamId}/undo": {
+      "post": {
+        "operationId": "UndoDream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dreamId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dream"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "DreamEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/extensions": {
       "get": {
         "operationId": "ListExtensions",
@@ -17184,6 +19489,988 @@
         "summary": "Replaces the space's instruction blocks and, when given, its default style.",
         "tags": [
           "InstructionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge": {
+      "get": {
+        "operationId": "ListKnowledgeBases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBases"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "CreateKnowledgeBase",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveKnowledgeBase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBase"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}": {
+      "delete": {
+        "operationId": "RemoveKnowledgeBase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SaveKnowledgeBase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveKnowledgeBase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBase"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/changes": {
+      "get": {
+        "operationId": "ListKnowledgeChanges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageHistory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/changes/{changeId}": {
+      "get": {
+        "operationId": "GetKnowledgeChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "changeId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChangeDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/changes/{changeId}/undo": {
+      "post": {
+        "operationId": "UndoKnowledgeChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "changeId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/export": {
+      "get": {
+        "operationId": "ExportKnowledgeBase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/graph": {
+      "get": {
+        "operationId": "GetKnowledgeGraph",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeGraph"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/import-file": {
+      "post": {
+        "operationId": "ImportKnowledge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reviewed",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "replace",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Imported"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "413": {
+            "description": "Content Too Large"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/import-file/review": {
+      "post": {
+        "operationId": "ReviewKnowledgeImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "413": {
+            "description": "Content Too Large"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/pages": {
+      "get": {
+        "operationId": "ListKnowledgePages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PageListed"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "CreateKnowledgePage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateKnowledgePage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedPage"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/pages/{pageId}": {
+      "delete": {
+        "operationId": "RemoveKnowledgePage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      },
+      "get": {
+        "operationId": "GetKnowledgePage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SaveKnowledgePage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeKnowledgePage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/pages/{pageId}/approve": {
+      "post": {
+        "operationId": "ApproveKnowledgePage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveKnowledgePage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangedPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/knowledge/{baseId}/search": {
+      "post": {
+        "operationId": "SearchKnowledge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "baseId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchKnowledge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PageFound"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "tags": [
+          "KnowledgeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory": {
+      "get": {
+        "operationId": "ListSharedNotes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedMemoryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/import/propose": {
+      "post": {
+        "operationId": "ProposeImportedNotes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProposalResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/import/save": {
+      "post": {
+        "operationId": "SaveImportedNotes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveImportResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/notes": {
+      "post": {
+        "operationId": "AddSharedNote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNoteResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/notes/{noteId}": {
+      "delete": {
+        "operationId": "RemoveSharedNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "ChangeSharedNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSharedNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNoteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/memory-search": {
+      "get": {
+        "operationId": "GetMemorySearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "tags": [
+          "SearchEndpoints"
         ]
       }
     },
@@ -19240,6 +22527,108 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/searches/recent": {
+      "delete": {
+        "operationId": "ClearRecentSearches",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": [
+          "SearchEndpoints"
+        ]
+      },
+      "get": {
+        "operationId": "ListRecentSearches",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecentSearch"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "tags": [
+          "SearchEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "RecordRecentSearch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRecentSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentSearch"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        },
+        "tags": [
+          "SearchEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/searches/recent/{searchId}": {
+      "delete": {
+        "operationId": "DeleteRecentSearch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "searchId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SearchEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/secrets": {
       "get": {
         "operationId": "ListSecrets",
@@ -19260,6 +22649,99 @@
         },
         "tags": [
           "SpaceEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skill-proposals/{proposalId}/decision": {
+      "post": {
+        "operationId": "DecideSkillReviewProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposalId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReviewProposal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skill-proposals/{proposalId}/undo": {
+      "post": {
+        "operationId": "UndoSkillReviewProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposalId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReviewProposal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
         ]
       }
     },
@@ -19317,6 +22799,218 @@
           }
         },
         "summary": "Adds a skill. Owners and admins.",
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/bot-proposals": {
+      "put": {
+        "operationId": "LetBotsProposeSkills",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BotSkillProposals"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSkillProposals"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/import": {
+      "post": {
+        "operationId": "ImportSkills",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedSkills"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/import-file": {
+      "post": {
+        "operationId": "ImportSkillFile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reviewed",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folders",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedSkills"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/import-file/review": {
+      "post": {
+        "operationId": "ReviewSkillFile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folders",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/skills/import/review": {
+      "post": {
+        "operationId": "ReviewSkillImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
         "tags": [
           "SkillEndpoints"
         ]
@@ -19735,6 +23429,40 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/threads/{threadId}/context": {
+      "get": {
+        "operationId": "GetConversationContext",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationContext"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "ContextEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/threads/{threadId}/context/clear": {
       "post": {
         "operationId": "ClearConversationContext",
@@ -19802,6 +23530,49 @@
         "summary": "Gives the model the whole conversation again after its context was cleared. Only the conversation's owner may, while no run works on the thread.",
         "tags": [
           "ThreadEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/context/shorten": {
+      "post": {
+        "operationId": "ShortenConversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortenedConversation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Bad Gateway"
+          }
+        },
+        "tags": [
+          "ContextEndpoints"
         ]
       }
     },
@@ -20838,6 +24609,40 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/threads/{threadId}/skill-proposals": {
+      "get": {
+        "operationId": "ListSkillReviewProposals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReviewProposals"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/threads/{threadId}/summary": {
       "get": {
         "operationId": "GetConversationSummary",
@@ -21005,6 +24810,93 @@
         "summary": "Answers a call that asked a person to take over the screen: done, or could not with an optional line for the bot. The run's own person or a space admin may, if they can see the call.",
         "tags": [
           "RunEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-calls/{toolCallId}/skill-decision": {
+      "post": {
+        "operationId": "DecideSkillProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolCallId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillProposal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-calls/{toolCallId}/skill-proposal": {
+      "get": {
+        "operationId": "GetSkillProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolCallId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillProposal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "SkillEndpoints"
         ]
       }
     },

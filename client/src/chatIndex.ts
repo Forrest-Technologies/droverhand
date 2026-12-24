@@ -32,20 +32,6 @@ export function inbox(bots: Bot[], threads: Thread[], query: string) {
     return rows
 }
 
-export type Hit = {
-    messageId: string
-    threadId: string
-    botId: string
-    botName: string
-    threadTitle?: string
-    inMainConversation: boolean
-    fromBot: boolean
-    sentAt: string
-    snippet: string
-}
-export type Cursor = { sentAt: string; messageId: string }
-export type Results = { hits: Hit[]; older?: Cursor }
-
 export function activityTime(value: string, now: Date) {
     const when = new Date(value)
     if (!Number.isFinite(when.getTime())) return ''
@@ -77,7 +63,7 @@ export function stateOf(t: Thread) {
                 : undefined
 }
 
-type ChatRow = ReturnType<typeof inbox>[number]
+export type ChatRow = ReturnType<typeof inbox>[number]
 type BotPosition = { bot: Bot; depth: number }
 export type ListedChat = ChatRow & {
     heading?: string
@@ -86,7 +72,7 @@ export type ListedChat = ChatRow & {
     statusText?: string
 }
 
-export function chatSections(rows: ChatRow[], tree: BotPosition[], searching: boolean): ListedChat[] {
+export function chatSections(rows: ChatRow[], tree: BotPosition[]): ListedChat[] {
     const positions = new Map(tree.map((item, index) => [item.bot.id, { index, depth: item.depth }]))
     const waiting: ChatRow[] = [],
         failed: ChatRow[] = [],
@@ -119,8 +105,7 @@ export function chatSections(rows: ChatRow[], tree: BotPosition[], searching: bo
             const state = row.status === 'Approval' ? 'Waiting for you' : row.status
             const statusText =
                 [state, paused ? 'Paused' : undefined].filter(Boolean).join(', ') || undefined
-            const depth =
-                !searching && items === crew ? (positions.get(row.bot?.id ?? '')?.depth ?? 0) : 0
+            const depth = items === crew ? (positions.get(row.bot?.id ?? '')?.depth ?? 0) : 0
             const parent = depth && row.bot?.parentBotId ? positions.get(row.bot.parentBotId) : undefined
             const detailText = parent ? 'Reports to ' + tree[parent.index].bot.name : row.detail
             result.push({
@@ -128,7 +113,7 @@ export function chatSections(rows: ChatRow[], tree: BotPosition[], searching: bo
                 detailText,
                 statusText,
                 depth,
-                heading: multiple && !index && !searching ? group : undefined,
+                heading: multiple && !index ? group : undefined,
             })
         })
     }

@@ -1,4 +1,6 @@
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
+import { attachSkillAnswers } from './skillProposals.ts'
+import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readCard, validId } from './agentCards.ts'
 import { readCharacter } from './character.ts'
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
@@ -102,6 +104,8 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
         tool.state = data.outcome
         if (isCard(tool.toolName) && validId(toolId) && tool.state === 'completed' && data.isError === false)
             tool.card = readCard(toolId, data.preview)
+        if (isLookup(tool.toolName) && validId(toolId))
+            tool.lookup = readLookup(toolId, tool.toolName, data.preview, tool.arguments)
     } else return 'cursor'
     return 'view'
 }
@@ -240,6 +244,8 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
         messages: record.messages.map((item) => projectMessage(item, userId)),
     }
     attachCards(thread, history.messages, record.messages)
+    attachSkillAnswers(history.messages, record.messages)
+    attachLookups(history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
 }

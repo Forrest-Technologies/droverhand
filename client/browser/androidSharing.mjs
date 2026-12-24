@@ -105,6 +105,7 @@ async function check(width, colorScheme) {
         }
         if (path.endsWith('/signals')) return route.fulfill({ contentType: 'text/event-stream', body: '' })
         if (path.endsWith('/voice/options')) return reply({ listen: {}, speak: {}, live: {}, limits: {} })
+        if (path.endsWith('/skill-proposals')) return reply({ proposals: [] })
         return reply([])
     })
     const button = name => page.getByRole('button', { name, exact: true })

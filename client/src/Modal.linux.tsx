@@ -1,5 +1,7 @@
 import React from 'react'
 import { Modal as Base, type ModalProps } from 'react-native'
+import { Found } from './findMarks'
+import { PageLinks } from './pageLinks'
 import { NavigationContext } from './ScreenNavigation'
 import { Theme } from './theme'
 import { Characters, Pictures } from './ui'
@@ -36,6 +38,8 @@ export function Modal({ visible = true, ...props }: ModalProps) {
     const characters = React.useContext(Characters)
     const pictures = React.useContext(Pictures)
     const navigation = React.useContext(NavigationContext)
+    const found = React.useContext(Found)
+    const links = React.useContext(PageLinks)
     const id = React.useId()
     React.useLayoutEffect(() => {
         put(id, visible && (
@@ -43,7 +47,11 @@ export function Modal({ visible = true, ...props }: ModalProps) {
                 <Characters.Provider value={characters}>
                     <Pictures.Provider value={pictures}>
                         <NavigationContext.Provider value={navigation}>
-                            <Base {...props} />
+                            <Found.Provider value={found}>
+                                <PageLinks.Provider value={links}>
+                                    <Base {...props} />
+                                </PageLinks.Provider>
+                            </Found.Provider>
                         </NavigationContext.Provider>
                     </Pictures.Provider>
                 </Characters.Provider>

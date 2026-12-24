@@ -45,6 +45,18 @@ _PYTHON = (
     ("20261221130000_SandboxScreenViewer", True),
     ("20261222100000_Skills", True),
     ("20261223100000_SandboxOwner", True),
+    ("20261223100000_SummaryWanted", True),
+    ("20261223110000_SearchEntries", True),
+    ("20261223120000_SearchEntryIds", True),
+    ("20261223130000_RecentSearches", True),
+    ("20261223140000_SharedMemories", True),
+    ("20261223145000_MemoryServiceStatus", True),
+    ("20261223146000_RunContext", True),
+    ("20261223150000_MemoryVectors", True),
+    ("20261223160000_SkillSources", True),
+    ("20261223170000_SkillProposals", True),
+    ("20261223180000_Dreams", True),
+    ("20261223190000_Knowledge", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

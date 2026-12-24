@@ -56,6 +56,16 @@ test('HTML stays literal regardless of tag case', () => {
     }
 })
 
+test('a link to a knowledge page names the page, and no other link does', () => {
+    const links = source => replyBlocks(source)[0].spans.map(span => [span.text, span.page])
+    assert.deepEqual(links('See [the **plan**](work/plan.md#dates).'),
+        [['See ', undefined], ['the ', 'work/plan.md#dates'], ['plan', 'work/plan.md#dates'], ['.', undefined]])
+    const page = '/knowledge/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222'
+    assert.deepEqual(links(`[Plan](${page})`), [['Plan', page]])
+    for (const target of ['https://example.com/a.md', '//example.com/knowledge/a.md', '/settings', 'javascript:a.md', 'data:a.md', 'plan.txt'])
+        assert.ok(links(`[Plan](${target})`).every(([, found]) => found === undefined), target)
+})
+
 test('remote images and unsafe link targets render only their labels', () => {
     const [paragraph] = replyBlocks('![map](https://example.test/image) [note](javascript:alert(1))')
     assert.equal(content(paragraph), 'map note')

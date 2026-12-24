@@ -299,6 +299,7 @@ def _columns(table: str, privilege: str, names: str) -> set[str]:
 SYSTEM_ROLE_TABLE_PRIVILEGES = {
     "sys.audit INSERT",
     "public.expo_push_registrations DELETE",
+    "public.memory_vectors DELETE",
     "public.oauth_flows DELETE",
     "public.sandboxes DELETE",
     "public.tool_connection_credentials DELETE",
@@ -318,7 +319,7 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("tool_calls", "SELECT", "space_id run_id status sandbox_id")
     | _columns("users", "SELECT", "id normalized_email")
     | _columns("memberships", "SELECT", "space_id user_id role")
-    | _columns("spaces", "SELECT", "id kind name slug")
+    | _columns("spaces", "SELECT", "id kind name slug search_backfilled_at")
     | _columns(
         "oauth_flows",
         "SELECT",
@@ -352,6 +353,14 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
         "id space_id audience_user_id model_connection_id status expires_at renewed_at renew_attempted_at",
     )
     | _columns("memory_forget_requests", "SELECT", "id space_id attempted_at created_at")
+    | _columns("memory_indexes", "SELECT", "space_id due_at filled_at")
+    | _columns("memory_indexes", "UPDATE", "due_at")
+    # Never the vector: its numbers say what a message is about.
+    | _columns(
+        "memory_vectors",
+        "SELECT",
+        "space_id audience_user_id message_id said_at passage model",
+    )
     | _columns("secrets", "SELECT", "id space_id")
     | _columns("tool_connections", "SELECT", "id space_id auth_kind status")
     | _columns(
@@ -360,8 +369,20 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
         "id user_id token pending_ticket_id ticketed_at",
     )
     | _columns("expo_push_registrations", "UPDATE", "ticketed_at")
-    | _columns("threads", "SELECT", "id space_id project_id")
+    | _columns(
+        "threads",
+        "SELECT",
+        "id space_id project_id audience_user_id bot_id owner_user_id archived_at",
+    )
     | _columns("threads", "UPDATE", "project_id")
+    | _columns(
+        "search_entries",
+        "SELECT",
+        "space_id id audience_user_id thread_id kind message_id file_id created_at document",
+    )
+    # Never messages.parts: the search function ranks from search_entries and returns ids.
+    | _columns("messages", "SELECT", "id space_id role position shelved_at")
+    | _columns("bots", "SELECT", "id space_id status")
     | _columns(
         "bot_schedules", "SELECT", "id space_id owner_user_id enabled next_run_at call_key trigger"
     )

@@ -47,7 +47,8 @@ export function messagePreview(last?: Message) {
 function toolsOnly(m: Message, active?: string) {
     return m.role === 'assistant' && m.runId && m.runId !== active && m.tools.length &&
         !m.pending && !m.withheld && !m.text && !m.files.length && !m.quote && !m.links?.length &&
-        !m.reactions?.length && !m.cards?.length && !m.handoffs?.length && !m.outreach && !m.suggestion
+        !m.reactions?.length && !m.cards?.length && !m.handoffs?.length && !m.lookups?.length && !m.outreach && !m.suggestion &&
+        !m.skillAnswers?.length
 }
 
 // Only adjacent history rows from the same run share a disclosure. Keep each

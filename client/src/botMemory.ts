@@ -29,6 +29,10 @@ export const compactAtTokensLabel = 'Start at this many tokens'
 export const keepRecentLabel = 'Always keep the newest messages'
 export const noteLimitLabel = 'Characters in one note'
 export const notesLimitLabel = 'Characters in one person\'s notes'
+export const searchResultsLabel = 'Passages in one search'
+export const searchCharactersLabel = 'Characters in one search'
+export const skillReviewMinutesLabel = 'Minutes of quiet before a skill review'
+export const skillReviewTurnsLabel = 'Messages before a skill review'
 export const followsDefaultLabel = 'Space default'
 export const useDefaultLabel = 'Use the space default'
 
@@ -64,6 +68,10 @@ export type MemoryProjection = {
     keepRecentMessages: MemoryField<number | null> & { text: string; placeholder: string; hint: string }
     maxNoteCharacters: MemoryField<number | null> & { text: string }
     maxNotesCharacters: MemoryField<number | null> & { text: string }
+    maxSearchResults: MemoryField<number | null> & { text: string }
+    maxSearchCharacters: MemoryField<number | null> & { text: string }
+    skillReviewMinutes: MemoryField<number | null> & { text: string }
+    skillReviewTurns: MemoryField<number | null> & { text: string }
     startTokens: number | null
 }
 
@@ -77,6 +85,10 @@ export type MemoryEdit = {
     keepRecentMessages?: number | string | null
     maxNoteCharacters?: number | string | null
     maxNotesCharacters?: number | string | null
+    maxSearchResults?: number | string | null
+    maxSearchCharacters?: number | string | null
+    skillReviewMinutes?: number | string | null
+    skillReviewTurns?: number | string | null
     useDefaultStart?: boolean
     useDefaultKeepRecent?: boolean
     useDefaultNoteLimits?: boolean
@@ -157,8 +169,16 @@ export function projectMemory(bot: BotDefinition, context: MemoryContext = {}): 
             inherited: memory.maxNotesCharacters == null,
             shown: true,
         },
+        maxSearchResults: searchLimit(memory.maxSearchResults),
+        maxSearchCharacters: searchLimit(memory.maxSearchCharacters),
+        skillReviewMinutes: searchLimit(memory.skillReviewMinutes),
+        skillReviewTurns: searchLimit(memory.skillReviewTurns),
         startTokens,
     }
+}
+
+function searchLimit(value: number | null | undefined): MemoryField<number | null> & { text: string } {
+    return { value: value ?? null, text: value == null ? '' : String(value), inherited: value == null, shown: value !== undefined }
 }
 
 export function memoryEditsFrom(edit: MemoryEdit): DefinitionEdits {
@@ -181,6 +201,10 @@ export function memoryEditsFrom(edit: MemoryEdit): DefinitionEdits {
     }
     if ('maxNoteCharacters' in edit) memory.maxNoteCharacters = edit.maxNoteCharacters ?? null
     if ('maxNotesCharacters' in edit) memory.maxNotesCharacters = edit.maxNotesCharacters ?? null
+    if ('maxSearchResults' in edit) memory.maxSearchResults = edit.maxSearchResults ?? null
+    if ('maxSearchCharacters' in edit) memory.maxSearchCharacters = edit.maxSearchCharacters ?? null
+    if ('skillReviewMinutes' in edit) memory.skillReviewMinutes = edit.skillReviewMinutes ?? null
+    if ('skillReviewTurns' in edit) memory.skillReviewTurns = edit.skillReviewTurns ?? null
     return Object.keys(memory).length > 0 ? { memorySettings: memory } : {}
 }
 

@@ -1,8 +1,10 @@
 """Vendor-free events emitted by the built-in agent runtime."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
+
+from drover.agents.context import ContextUse
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,8 @@ class UsageRecorded:
     output_tokens: int
     cached_input_tokens: int
     reasoning_tokens: int
+    # What the input was made of, when the call's request was measured.
+    context: ContextUse | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

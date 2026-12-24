@@ -78,6 +78,7 @@ async function exercise(page, width, mode, fresh) {
         if (path.endsWith('/messages/page')) return reply({ messages, hasEarlier: false })
         if (path.endsWith('/models')) return reply({ botModel: 'sample', botModelName: 'Sample model', models: [] })
         if (path.endsWith('/stream')) return route.fulfill({ contentType: 'text/event-stream', body: ': sample\n\n' })
+        if (path.endsWith('/skill-proposals')) return reply({ proposals: [] })
         for (const thread of threads) {
             if (path.endsWith(thread.id) || path.endsWith(thread.botId + '/main-thread')) return reply(thread)
         }
@@ -190,13 +191,12 @@ async function exercise(page, width, mode, fresh) {
         await model.waitFor()
         assert.match(await composer.inputValue(), /latest trail conditions/)
         if (width >= 800) {
-            await button('Find chats').press('Enter')
-            const search = page.getByLabel('Search chats', { exact: true })
+            await button('Search messages').press('Enter')
+            const search = page.getByRole('textbox', { name: 'Search messages', exact: true })
             await search.fill('Sample Scout')
-            await button('Search messages').waitFor()
             await search.press('Escape')
-            await button('Find chats').waitFor()
-            assert.ok(await button('Find chats').evaluate(node => node === document.activeElement))
+            await button('Search messages').waitFor()
+            assert.ok(await button('Search messages').evaluate(node => node === document.activeElement))
         }
         await composer.fill('')
     }

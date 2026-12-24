@@ -16,6 +16,11 @@ import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
 import { connectorActions } from '../src/connectorHandlers.ts'
 import { botNotifyActions } from '../src/botNotifyHandlers.ts'
 import { skillActions } from '../src/skillHandlers.ts'
+import { knowledgeActions } from '../src/knowledgeHandlers.ts'
+import { sharedMemoryActions } from '../src/sharedMemoryHandlers.ts'
+import { dreamActions } from '../src/dreamHandlers.ts'
+import { contextActions } from '../src/contextHandlers.ts'
+import { recentSearchActions } from '../src/recentSearchHandlers.ts'
 import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
 import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
@@ -509,6 +514,11 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...connectorActions,
         ...botNotifyActions,
         ...skillActions,
+        ...knowledgeActions,
+        ...sharedMemoryActions,
+        ...dreamActions,
+        ...contextActions,
+        ...recentSearchActions,
         ...botInitiativeActions,
         ...extensionActions,
         ...catalogSettingsActions,

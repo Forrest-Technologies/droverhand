@@ -118,9 +118,9 @@ try {
         Wait-Announced 'Zoom 100 percent'
     }
 
-    Check 'Escape closes the chat search' {
+    Check 'Escape closes the search' {
         Open-Chat
-        Click (Find 'Find chats' 'Button')
+        Click (Find 'Search messages' 'Button')
         Find 'Close search' 'Button' | Out-Null
         Push-Keys 0x1B
         Wait-Gone 'Close search'
@@ -162,7 +162,7 @@ try {
             Push-Keys 0x1B
             Wait-Gone 'Keep password'
         }
-        Press 'About*' 'Button'
+        Press 'About' 'Button'
         Find 'Read third-party notices*' | Out-Null
         Start-Sleep -Seconds 1
         Push-Keys 0x1B

@@ -15,9 +15,10 @@ export const extensionFileVersion = 2
 export const extensionFileMaxBytes = 256 * 1024
 export const extensionMaxNestingDepth = 16
 export const extensionMaxSettings = 20
-export const extensionMaxContents = 29
+export const extensionMaxContents = 49
 export const extensionMaxThemes = 8
 export const extensionMaxRules = 20
+export const extensionMaxSkills = 20
 export const extensionMaxSuggestedTools = 50
 export const extensionMaxChoices = 50
 export const extensionMaxNameLength = 200
@@ -64,7 +65,11 @@ export type ExtensionParts = {
     settings: ExtensionSetting[]
     themes: ExtensionThemeSummary[]
     rules: BotRuleBody[]
+    /** Their order numbers them for a review. */
+    skills: ExtensionSkill[]
 }
+
+export type ExtensionSkill = { name: string; description: string }
 
 export type ExtensionSuggestedTool = {
     name: string
@@ -194,6 +199,7 @@ const allowedRecipeKeys = new Set<string>([
 const allowedSuggestedKeys = new Set<string>(['name', 'why'])
 const allowedThemePartKeys = new Set<string>(['kind', 'theme'])
 const allowedRulePartKeys = new Set<string>(['kind', 'name', 'checkpoint', 'effect', 'conditions'])
+const allowedSkillPartKeys = new Set<string>(['kind', 'document'])
 
 export { encodeUtf8, utf8ByteLength }
 
@@ -415,7 +421,19 @@ export function readExtensionParts(value: unknown): ExtensionParts {
         record.rules === undefined
             ? []
             : arrayOf(record.rules, 'extension rules').map((item) => readExtensionRule(item))
-    return { settings, themes, rules }
+    const skills =
+        record.skills === undefined
+            ? []
+            : arrayOf(record.skills, 'extension skills').map((item) => readExtensionSkill(item))
+    return { settings, themes, rules, skills }
+}
+
+function readExtensionSkill(value: unknown): ExtensionSkill {
+    const record = objectOf(value, 'extension skill')
+    return {
+        name: requiredText(record, 'name', 'extension skill'),
+        description: requiredText(record, 'description', 'extension skill'),
+    }
 }
 
 function readExtensionSetting(value: unknown): ExtensionSetting {
@@ -702,6 +720,7 @@ function validatePackageObject(record: Record<string, unknown>) {
     let recipes = 0
     let themes = 0
     let rules = 0
+    let skills = 0
     for (const part of record.contents) {
         if (!isPlainObject(part) || typeof part.kind !== 'string') {
             throw new ExtensionProblem('The extension file is invalid or uses an unsupported feature.')
@@ -797,6 +816,14 @@ function validatePackageObject(record: Record<string, unknown>) {
             }
             continue
         }
+        if (part.kind === 'skill') {
+            skills += 1
+            assertAllowedKeys(part, allowedSkillPartKeys)
+            if (skills > extensionMaxSkills || typeof part.document !== 'string' || !part.document.trim()) {
+                throw new ExtensionProblem('The extension file is invalid or uses an unsupported feature.')
+            }
+            continue
+        }
         throw new ExtensionProblem('The extension file is invalid or uses an unsupported feature.')
     }
 }
@@ -850,7 +877,7 @@ function looksLikeBotFile(record: Record<string, unknown>): boolean {
 }
 
 function emptyParts(): ExtensionParts {
-    return { settings: [], themes: [], rules: [] }
+    return { settings: [], themes: [], rules: [], skills: [] }
 }
 
 function rejectSecretFields(

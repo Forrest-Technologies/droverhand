@@ -18,8 +18,11 @@ from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool, TenantWork
 from drover.files.settings import FileSettings
 from drover.http import Problem
+from drover.knowledge import tools as knowledge
 from drover.mcp import GovernedMcp, McpCallStamp, McpError, McpRunContext
 from drover.mcp.names import names
+from drover.meaning import search as meaning
+from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.policy import Policy
 from drover.sandboxes import (
     ALL_SANDBOX_NAMES,
@@ -27,13 +30,17 @@ from drover.sandboxes import (
     SandboxAuthorizationError,
     SandboxBroker,
     SandboxCallStamp,
+    SandboxInvocationResult,
     SandboxRunContext,
 )
+from drover.sandboxes.transcript import OnOutput
+from drover.skills.service import LOAD_IMPORTED, RUN_SCRIPT
 from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
 from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
 from drover.websearch import tool as web_search
+from drover.worker import imported_skills
 from drover.worker.browser_pilot import is_browser_pilot, prepare_browser_pilot
 from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
@@ -52,7 +59,8 @@ SCREEN = LOCAL - {
 EXTERNAL = (
     set(ALL_SANDBOX_NAMES)
     | LOCAL
-    | {"web.fetch", web_search.NAME, "image.create"}
+    | {"web.fetch", web_search.NAME, meaning.NAME, knowledge.SEARCH, "image.create"}
+    | imported_skills.NAMES
     | set(PHONE_TOOL_NAMES)
 )
 type Operation = Callable[[], Awaitable[ToolOutcome | PendingFile]]
@@ -143,6 +151,11 @@ class Remote:
         self.policy = policy
         self.vault = vault
 
+    def _embeddings(self) -> EmbeddingService:
+        return EmbeddingService(
+            self.pool, self.vault, self.policy, EmbeddingOptions.load(os.environ)
+        )
+
     async def prepare(
         self,
         work: TenantWork,
@@ -201,15 +214,10 @@ class Remote:
             )
 
             async def execute_sandbox() -> ToolOutcome | PendingFile:
-                if self.live and tool.name == "sandbox.run":
-                    output = LiveToolOutput(self.pool, c, call)
-                    try:
-                        answer = await executor.invoke(job, output.take, self.secrets)
-                    except BaseException:
-                        output.cancel()
-                        raise
-                    await output.close()
-                    self.streamed = True
+                if tool.name == "sandbox.run":
+                    answer = await self._with_output(
+                        c, call, lambda output: executor.invoke(job, output, self.secrets)
+                    )
                 else:
                     answer = await executor.invoke(job)
                 # The sandbox layer marks a failure that carries what the sandbox printed.
@@ -221,6 +229,8 @@ class Remote:
                 return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
 
             return execute_sandbox
+        if tool.name in imported_skills.NAMES:
+            return await self._skill(work, c, tool.name, request, call)
         if tool.name == "image.create":
             self.taints = False
             image = ImageTool(self.pool, self.vault, FileSettings.from_environment(), self.policy)
@@ -338,6 +348,30 @@ class Remote:
                 return outcome
 
             return read_page
+        if tool.name == knowledge.SEARCH:
+            self.taints = False
+            lookup = await knowledge.prepare(work, c, self.policy, request.arguments)
+            reader = self._embeddings()
+
+            async def search_knowledge() -> ToolOutcome:
+                if isinstance(lookup, ToolOutcome):
+                    return lookup
+                outcome, self.taints = await knowledge.find(self.pool, reader, c, lookup)
+                return outcome
+
+            return search_knowledge
+        if tool.name == meaning.NAME:
+            self.taints = False
+            search = await meaning.prepare(work, c, self.policy, request.arguments)
+            embeddings = self._embeddings()
+
+            async def search_memory() -> ToolOutcome:
+                if isinstance(search, ToolOutcome):
+                    return search
+                outcome, self.taints = await meaning.run(self.pool, embeddings, c, search)
+                return outcome
+
+            return search_memory
         if tool.name == web_search.NAME:
 
             async def search_web() -> ToolOutcome:
@@ -348,3 +382,58 @@ class Remote:
 
             return search_web
         raise ValueError("Unknown external tool")
+
+    async def _with_output(
+        self,
+        c: Claim,
+        call: UUID,
+        run: Callable[[OnOutput | None], Awaitable[SandboxInvocationResult]],
+    ) -> SandboxInvocationResult:
+        """Runs a command with its output going to the log as it comes, where that is allowed."""
+        if not self.live:
+            return await run(None)
+        output = LiveToolOutput(self.pool, c, call)
+        try:
+            answer = await run(output.take)
+        except BaseException:
+            output.cancel()
+            raise
+        await output.close()
+        self.streamed = True
+        return answer
+
+    async def _skill(
+        self, work: TenantWork, c: Claim, tool: str, request: ToolCallRequest, call: UUID
+    ) -> Operation:
+        sandbox = GovernedSandbox(self.sandbox) if self.sandbox else None
+        found = await imported_skills.find(work, c, sandbox, tool, request.arguments)
+        if sandbox is not None and tool == RUN_SCRIPT:
+            await sandbox.check_screen_free(work, c.run, call)
+
+        async def use() -> ToolOutcome:
+            self.taints = False
+            if isinstance(found, str):
+                return imported_skills.refused(found)
+            try:
+                if tool != RUN_SCRIPT:
+                    outcome = (
+                        imported_skills.loaded(found)
+                        if tool == LOAD_IMPORTED
+                        else await imported_skills.read(found, c.space)
+                    )
+                    # A refusal is this server's own sentence. Everything else is outside text.
+                    self.taints = not outcome.is_error
+                    return outcome
+                script = await imported_skills.script(found, c.space)
+            except imported_skills.SkillFilesMissing as missing:
+                return imported_skills.refused(str(missing))
+            if sandbox is None:
+                raise SandboxAuthorizationError("Sandbox unavailable")
+            where = SandboxRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt)
+            answer = await self._with_output(
+                c, call, lambda output: sandbox.run_script(where, script, output, self.secrets)
+            )
+            self.taints = answer.taints_run
+            return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
+
+        return use

@@ -81,6 +81,8 @@ export type Message = {
     tools: string[]
     edited: boolean
     cards?: import('./agentCards').AgentCard[]
+    skillAnswers?: import('./skillProposals').SkillAnswer[]
+    lookups?: import('./lookups').Lookup[]
     answerTo?: string
     handoffs?: import('./richHistory').Handoff[]
     outreach?: OutreachCard
@@ -99,6 +101,8 @@ export type Project = {
     name: string
     description: string
     instructions: string
+    /** Its bots see the pages of this knowledge base first. Left out by a server that has no knowledge bases. */
+    knowledgeBaseId?: string | null
 }
 export type Connection = {
     id: string
@@ -124,6 +128,7 @@ export type Activity = {
         effect: string
         handoff?: import('./richHistory').Handoff
         card?: import('./agentCards').AgentCard
+        lookup?: import('./lookups').Lookup
         approvalRequestedAt?: string
         canApproveFor15Minutes?: boolean
         consent?: string

@@ -43,6 +43,9 @@ import { phoneConnectionActions } from './phoneConnectionHandlers.ts'
 import { connectorActions } from './connectorHandlers.ts'
 import { botNotifyActions } from './botNotifyHandlers.ts'
 import { skillActions } from './skillHandlers.ts'
+import { knowledgeActions } from './knowledgeHandlers.ts'
+import { sharedMemoryActions } from './sharedMemoryHandlers.ts'
+import { dreamActions } from './dreamHandlers.ts'
 import { readMarks, references } from './composerReferences.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
@@ -50,6 +53,8 @@ import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandl
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
 import { conversationActions } from './conversationHandlers.ts'
+import { contextActions } from './contextHandlers.ts'
+import { recentSearchActions } from './recentSearchHandlers.ts'
 import { conversationExportActions } from './conversationExport.ts'
 import { typingActions } from './chatTyping.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
@@ -101,12 +106,17 @@ export const implementedActions = [
     ...connectorActions,
     ...botNotifyActions,
     ...skillActions,
+    ...knowledgeActions,
+    ...sharedMemoryActions,
+    ...dreamActions,
     ...extensionActions,
     ...chatCardActions,
     ...systemStatusActions,
     ...pictureActions,
     ...botPictureOptionsActions,
     ...conversationActions,
+    ...recentSearchActions,
+    ...contextActions,
     ...conversationExportActions,
     ...typingActions,
     'address',
@@ -242,6 +252,11 @@ async function dispatch(
         ...connectorActions,
         ...botNotifyActions,
         ...skillActions,
+        ...knowledgeActions,
+        ...sharedMemoryActions,
+        ...dreamActions,
+        ...contextActions,
+        ...recentSearchActions,
         ...botInitiativeActions,
         'myRoutines',
         'spaceRoutines',
@@ -309,6 +324,9 @@ async function dispatch(
     if (connectorActions.some((name) => name === action)) return client.connectors(action, args)
     if (botNotifyActions.some((name) => name === action)) return client.botNotify(action, args)
     if (skillActions.some((name) => name === action)) return client.skills(action, args)
+    if (knowledgeActions.some((name) => name === action)) return client.knowledge(action, args)
+    if (sharedMemoryActions.some((name) => name === action)) return client.sharedMemory(action, args)
+    if (dreamActions.some((name) => name === action)) return client.dreams(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
     if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
@@ -319,6 +337,8 @@ async function dispatch(
     if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (turnActions.some((name) => name === action)) return client.turnAction(action, args)
     if (conversationActions.some((name) => name === action)) return client.conversation(action, args)
+    if (recentSearchActions.some((name) => name === action)) return client.recentSearches(action, args)
+    if (contextActions.some((name) => name === action)) return client.context(action, args)
     if (conversationExportActions.some((name) => name === action)) return client.exportConversation(args)
     if (action === 'picture') return client.picture(args)
     if (action === 'choosePortrait') return client.choosePortrait(args)

@@ -129,7 +129,7 @@ async def test_first_account(database: asyncpg.Connection, app_pool: DatabasePoo
         assert (await client.get(path + "/secrets")).json() == []
         assert (await client.get(f"/api/spaces/{uuid4()}")).status_code == 404
         assert (
-            await database.fetchval("SELECT count(*) FROM tools WHERE source_kind='builtin'") == 47
+            await database.fetchval("SELECT count(*) FROM tools WHERE source_kind='builtin'") == 57
         )
         assert (await client.get("/api/setup")).status_code == 404
         assert (await client.get("/api/agent-runtimes")).json()[0]["kind"] == "built_in"

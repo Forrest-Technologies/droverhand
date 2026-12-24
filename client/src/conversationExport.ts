@@ -47,6 +47,8 @@ export type Download = {
     accepts: (type: string) => boolean
     contentType: string
     fallbackName: string
+    /** Names the saved file instead of the server's name. */
+    name?: string
 }
 
 export async function saveDownload(
@@ -85,7 +87,7 @@ export async function saveDownload(
         }
         if (bytes.byteLength > file.limit) throw new ApiError(413, file.tooLarge)
         ensure(gateway, scope)
-        const name = safeName(fileNameOf(response.headers.get('content-disposition')), file.fallbackName)
+        const name = file.name ?? safeName(fileNameOf(response.headers.get('content-disposition')), file.fallbackName)
         await files.save({ name, contentType: type || file.contentType, bytes })
         ensure(gateway, scope)
         return `Saved ${name}.`

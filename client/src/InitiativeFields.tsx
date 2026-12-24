@@ -246,6 +246,9 @@ export function SettingsFields({
                 value={draft.dreamApply}
                 choose={dreamApply => update({ dreamApply })}
             />
+            <T kind="sub">{hours.start === hours.end
+                ? 'Set quiet hours to let the bot tidy its notes and plan at night.'
+                : 'Once a night, after quiet hours start, the bot tidies its notes and plan if something changed. You can undo it for 7 days.'}</T>
         </>
     )
 }

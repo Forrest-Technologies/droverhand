@@ -40,12 +40,17 @@ export function Recovery({ text, action }: {
     )
 }
 
-export function Disclosure({ title, children }: { title: string; children: React.ReactNode }) {
+export function Disclosure({ title, label = title, children }: {
+    title: string
+    /** Tells it apart for a screen reader when others have the same title. */
+    label?: string
+    children: React.ReactNode
+}) {
     const [open, toggle] = useState(false)
     const c = useTheme()
     return (
         <View style={s.group}>
-            <Button title={title} expanded={open} press={() => toggle(!open)}
+            <Button title={label} expanded={open} press={() => toggle(!open)}
                 style={[s.row, { backgroundColor: c.panel }]}>
                 <View style={s.fill}><T kind="name">{title}</T></View>
                 <T kind="sub" color={c.intent}>{open ? 'Hide' : 'Show'}</T>

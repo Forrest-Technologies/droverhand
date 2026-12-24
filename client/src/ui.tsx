@@ -106,13 +106,15 @@ type Words = {
     lines?: number
     select?: boolean
     center?: boolean
+    ref?: React.Ref<React.ComponentRef<typeof Text>>
 }
 const Disabled = React.createContext(false)
-export function T({ children, kind = 'body', color, one, lines, select, center }: Words) {
+export function T({ children, kind = 'body', color, one, lines, select, center, ref }: Words) {
     const c = useTheme()
     const disabled = React.useContext(Disabled)
     return (
         <Text
+            ref={ref}
             selectable={select}
             numberOfLines={one ? 1 : lines}
             accessibilityRole={kind === 'title' ? 'header' : undefined}
@@ -180,6 +182,7 @@ export function Button({
     destructive,
     mark,
     label,
+    tabIndex,
     style,
     children,
 }: {
@@ -196,6 +199,8 @@ export function Button({
     destructive?: boolean
     mark?: keyof typeof glyphs
     label?: string
+    /** Out of the browser's Tab order. Only for an action that has a key of its own. */
+    tabIndex?: -1
     style?: StyleProp<ViewStyle>
     children?: React.ReactNode
 }) {
@@ -210,7 +215,7 @@ export function Button({
             accessibilityRole="button"
             disabled={disabled}
             {...(Platform.OS === 'web'
-                ? { 'aria-pressed': active, 'aria-expanded': expanded }
+                ? { 'aria-pressed': active, 'aria-expanded': expanded, tabIndex }
                 : { accessibilityState: { disabled, selected: active, expanded } })}
             onLongPress={hold}
             onPress={press}
