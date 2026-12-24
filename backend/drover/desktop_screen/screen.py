@@ -76,8 +76,16 @@ class Screen(Protocol):
     async def set_value(self, window: str, element: str, value: str) -> ScreenAct: ...
 
     async def type_text(
-        self, window: str, element: str | None, text: str, foreground: bool
-    ) -> ScreenAct: ...
+        self,
+        window: str,
+        element: str | None,
+        text: str,
+        foreground: bool,
+        *,
+        more: bool = False,
+    ) -> ScreenAct:
+        """Types a piece of text. More says that the piece before it went to the same place."""
+        ...
 
     async def key(self, window: str, keys: Sequence[str], foreground: bool) -> ScreenAct: ...
 

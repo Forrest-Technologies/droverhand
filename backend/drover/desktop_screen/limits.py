@@ -257,6 +257,7 @@ _REFUSED_MENU_NAMES: Final[frozenset[str]] = frozenset(
     {
         "clear browsing data",
         "clear history",
+        "clear recent history",
         "delete browsing data",
         "delete immediately",
         "empty trash",

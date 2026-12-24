@@ -47,6 +47,10 @@ SECURE_FIELD_SENTENCE: Final = (
     "That is a password field, and a bot never types into one. Ask the person to type it on "
     "their own screen, then continue."
 )
+SECURE_MENU_SENTENCE: Final = (
+    "A password field may have the keyboard in that window, and a menu item can put text in it. "
+    "Click in another field first, or ask the person to finish with the password."
+)
 UNKNOWN_FIELD_SENTENCE: Final = (
     "This computer cannot tell whether that is a password field, so nothing is typed there. "
     "Look at the window again and name an element from its tree, or ask the person to type it."

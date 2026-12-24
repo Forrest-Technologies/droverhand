@@ -107,6 +107,8 @@ data class ScreenQueueSpec(
     val picture: Boolean,
     val side: Int?,
     val quality: Int?,
+    /** Reading numbers the elements anew, so a server can ask for the steps alone. */
+    val read: Boolean,
 )
 
 internal object ScreenQueueRequest {
@@ -125,7 +127,8 @@ internal object ScreenQueueRequest {
         val picture = optionalBoolean(request, "picture") ?: false
         val side = optionalInt(request, "side")
         val quality = optionalInt(request, "quality")
-        ScreenQueueSpec(window, steps, settleMs, picture, side, quality)
+        val read = optionalBoolean(request, "read") ?: true
+        ScreenQueueSpec(window, steps, settleMs, picture, side, quality, read)
     } catch (_: BadRequest) {
         null
     }

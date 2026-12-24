@@ -28,11 +28,13 @@ _HOLDERS = frozenset({"AXCell", "AXRow"})
 _VALUE_ROLES = frozenset({"AXPopUpButton", "AXSlider"})
 _TEXT_LINE = re.compile(r'^(\s*- )((AX\w+) (?:= )?"(.*)"(?: [\[(].*)?)$')
 _MENU_NOTE = re.compile(
-    r"^(\s*- \[\d+\] AXMenuBar\b.*?) \(menus collapsed: [^\n]*\)$", re.MULTILINE
+    r"^([^\S\n]*- \[\d+\] AXMenuBar\b.*?) \(menus collapsed: [^()\n]*\)$", re.MULTILINE
 )
 # The driver never names a text itself, so an app wrote this.
-_FORGED = re.compile(r"^(\s*- )\[(t\d+)\]", re.MULTILINE)
-_CUT_NOTE = re.compile(r"\n+\S* ?PARTIAL TREE: [^\n]*\s*\Z")
+_FORGED = re.compile(r"^([^\S\n]*(?:-[^\S\n]*)?)\[(t\d+)\]", re.MULTILINE)
+# What ends a line for Python and not in a tree, so that no reader finds a line that is none.
+_LINE_ENDS = dict.fromkeys(map(ord, "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"), " ")
+_CUT_NOTE = re.compile(r"\S* ?PARTIAL TREE: ")
 _LIST = re.compile(r': \[?(?=")')
 _LISTED = re.compile(r'"([^"\n]{1,200})"')
 
@@ -106,7 +108,7 @@ def box(holder: object, name: str) -> Box | None:
 def read_window(data: Mapping[str, object], tree: str | None) -> tuple[MacWindow, str | None]:
     """The places of a window that one read tells about, and its tree with the names of its texts."""
     if tree is not None:
-        tree = _FORGED.sub(r"\1(\2)", tree)
+        tree = _FORGED.sub(r"\1(\2)", tree.translate(_LINE_ENDS))
     # The driver tells the bounds of the window itself only together with a picture.
     rows = (*_rows(data, "elements"), *_rows(data, "observations"))
     window = next(
@@ -168,7 +170,9 @@ def _named(tree: str, names: Mapping[tuple[str, str], list[str | None]]) -> str:
 
 def without_notes(tree: str) -> str:
     """The tree without what the driver tells its caller to do, which means nothing to a bot."""
-    return _CUT_NOTE.sub("", _MENU_NOTE.sub(r"\1", tree))
+    tree = _MENU_NOTE.sub(r"\1", tree)
+    kept, _, last = tree.rstrip().rpartition("\n")
+    return kept.rstrip("\n") if _CUT_NOTE.match(last) else tree
 
 
 def listed_items(message: str | None) -> list[str]:

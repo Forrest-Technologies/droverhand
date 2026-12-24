@@ -253,6 +253,8 @@ class _QueueJob(_BaseJob):
     window: str | None = None
     steps: tuple[_QueueStepSpec, ...] = ()
     settle_ms: int | None = None
+    # Reading numbers the elements anew, so a server can ask for the steps alone.
+    read: bool = True
     picture: bool = False
     side: int | None = None
     quality: int | None = None
@@ -663,6 +665,7 @@ def _parse_queue(raw: Mapping[str, object]) -> _QueueJob | None:
         window=_opt_str(raw, "window"),
         steps=steps,
         settle_ms=_opt_int(raw, "settleMs"),
+        read=raw.get("read") is not False,
         picture=_bool(raw, "picture"),
         side=_opt_int(raw, "side"),
         quality=_opt_int(raw, "quality"),
@@ -1247,7 +1250,7 @@ class ScreenJobs:
         if find is not None and not found and _is_cut(tree):
             try:
                 tree = await self._screen.read_whole_tree(window) or tree
-            except DriverFailedError:
+            except (DriverFailedError, TimeoutError):
                 # The first reading still says that nothing was found in a window that was cut.
                 self._logger.info("The whole window could not be read.")
             found = self._found(tree, find)
@@ -1258,7 +1261,7 @@ class ScreenJobs:
     def _found(self, tree: str, find: str) -> str:
         return "\n".join(
             line
-            for line in (self._cut(tree) or "").splitlines()
+            for line in (self._cut(tree) or "").split("\n")
             if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
         )
 
@@ -1385,9 +1388,10 @@ class ScreenJobs:
         )
 
     async def _secure_refusal(self, window: str) -> str | None:
-        """A menu can paste or fill in, so it waits while a password field has the keyboard."""
+        """A menu can paste or fill in, so it waits while a password field can have the keyboard."""
         field = await self._screen.field(window, None)
-        return msg.SECURE_FIELD_SENTENCE if field is ScreenField.SECURE else None
+        secure = (ScreenField.SECURE, ScreenField.MAY_BE_SECURE)
+        return msg.SECURE_MENU_SENTENCE if field in secure else None
 
     def _type(self, job: _TypeJob) -> _Checked:
         if job.window is None:
@@ -1405,7 +1409,8 @@ class ScreenJobs:
         text = job.text or ""
         listed = self._listed(window)
         steps: list[Callable[[bool], Awaitable[ScreenAct]]] = [
-            self._type_step(window, element, chunk) for chunk in _chunks(text)
+            self._type_step(window, element, chunk, more=number > 0)
+            for number, chunk in enumerate(_chunks(text))
         ]
 
         async def choose(_: bool) -> ScreenAct:
@@ -1426,11 +1431,11 @@ class ScreenJobs:
         return _Checked(work=work, app=listed)
 
     def _type_step(
-        self, window: str, element: str | None, chunk: str
+        self, window: str, element: str | None, chunk: str, *, more: bool
     ) -> Callable[[bool], Awaitable[ScreenAct]]:
         async def run(foreground: bool) -> ScreenAct:
             try:
-                came = await self._screen.type_text(window, element, chunk, foreground)
+                came = await self._screen.type_text(window, element, chunk, foreground, more=more)
             except TextLeftError as error:
                 self._remember(window, error.text)
                 raise
@@ -1883,7 +1888,7 @@ class ScreenJobs:
 
     async def _ended(self, job: _QueueJob, ran: int, end: _QueueEnd) -> LocalJobOutcome:
         window = job.window or ""
-        if end.reason in (REFUSAL_PAUSED, REFUSAL_NEEDS_PERSON):
+        if not job.read or end.reason in (REFUSAL_PAUSED, REFUSAL_NEEDS_PERSON):
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
         if end.reason is None and ran > 0 and await self._locked_safe():
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))

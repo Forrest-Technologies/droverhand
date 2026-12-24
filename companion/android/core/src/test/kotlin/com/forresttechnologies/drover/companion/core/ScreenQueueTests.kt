@@ -1022,6 +1022,16 @@ class ScreenQueueTests {
     }
 
     @Test(groups = ["ScreenQueueTests"])
+    fun aServerCanAskForTheStepsAlone() = runTest {
+        val harness = Harness()
+        val outcome = runQueue(harness, """[{"do":"click","element":"e12"}]""", ""","read":false,"settleMs":400""")
+        assertEquals(text(outcome, "stop"), "done")
+        assertEquals(text(outcome, "tree"), null)
+        assertEquals(harness.screen.treeReads, 0)
+        assertEquals(harness.now, 0L)
+    }
+
+    @Test(groups = ["ScreenQueueTests"])
     fun wordsReadBeforeAnEarlierActionDoNotShortenTheWait() = runTest {
         val harness = Harness()
         harness.screen.onTree = { read -> if (read == 1) TREE else "e1 Text \"First answer\" at 1,1" }

@@ -68,7 +68,7 @@ class Check:
         print(f"{'ok' if passed else 'FAILED':13} {name}", flush=True)
 
     async def step(self, name: str, wanted: str, **step: object) -> None:
-        """Does one step. Wanted is what the window logs, or the words that refuse the step."""
+        """Does one step. Wanted is what the window logs last, or words that refuse the step."""
         self.log.write_text("")
         began = time.monotonic()
         request = {**ROOT, "window": self.window, "steps": [step], "settleMs": 250}
@@ -80,7 +80,9 @@ class Check:
         names = answer.result.get("names") or []
         note = " ".join([str(answer.result.get("note") or ""), *map(str, names)]).strip()
         # The last thing the window noticed is what was asked for, or nothing reached it at all.
-        passed = wanted in note and not logged if note else logged[-1:] == [wanted]
+        passed = (
+            wanted in note and not logged if note else logged[-1:] == ([wanted] if wanted else [])
+        )
         self.failed += not passed
         print(f"{'ok' if passed else 'FAILED':6} {took:5.2f}s {name}", flush=True)
         if not passed:
@@ -114,7 +116,7 @@ async def use(check: Check) -> None:
     secret = check.named("(Secret)")
     long = "".join(f" {number}" for number in range(150))
     await check.step(
-        "type a long text",
+        "type a long text in a text view",
         f"Notes one/two{long}",
         do="type",
         element=notes,
@@ -196,12 +198,25 @@ async def use(check: Check) -> None:
         element=check.named("(Name)"),
         text=".",
     )
+    # Each piece of a long text lands behind the one before it.
+    rest = " and more of it" * 6
+    await check.step(
+        "type a long text in a field",
+        f"Name Ada L.{rest}",
+        do="type",
+        element=check.named("(Name)"),
+        text=rest,
+    )
+    await use_another_app()
+    await check.step("leave the field", "Press me 1", do="click", element=check.named('"Press me"'))
+    await check.step("click in a field", "", do="click", element=check.named("(Name)"))
+    await check.step("type where that click went", f"Name Ada L.{rest}?", do="type", text="?")
     check.jobs.take_over = False
     await use_another_app()
     await check.look()
     await check.step(
         "type behind another app",
-        "Name Ada L.!",
+        f"Name Ada L.{rest}?!",
         do="type",
         element=check.named("(Name)"),
         text="!",

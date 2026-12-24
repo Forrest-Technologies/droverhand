@@ -135,6 +135,8 @@ _MAC_MODIFIERS = {"ctrl": "ctrl", "alt": "option", "shift": "shift", "super": "c
 _MAC_SECURE_SUBROLE = "AXSecureTextField"
 # The driver chooses in a page of these in whichever window is in front, not in the one it is given.
 _FRONT_PAGE_APPS = frozenset({"com.apple.safari", "com.apple.safaritechnologypreview"})
+# Safari makes an app of its own of a page that the person adds to the Dock.
+_FRONT_PAGE_APP = "com.apple.safari.webapp"
 _MAC_LINES = frozenset({"axcombobox", "axtextfield"})
 # What can have the keyboard without being a password field. In anything else, such as a web page
 # that keeps its fields to itself, the text may land where nobody can tell.
@@ -300,8 +302,9 @@ class ScreenSystem:
     # of a program, the second is what a program shows at a place on the screen.
     focused_kind: Callable[[int, int], tuple[str, str] | None] | None = None
     words_at: Callable[[int, float, float], frozenset[str]] | None = None
-    # Whether a program has an element of this role at the middle of this part of the screen.
-    is_at: Callable[[int, str, Box], bool] | None = None
+    # Whether a window of a program shows an element of this role that fills this part of the
+    # screen, at the middle of it.
+    is_at: Callable[[int, int, str, Box], bool] | None = None
     # Gives the keyboard to a line of text of a window, behind what it holds, and says whether text
     # typed there now is added. A line that has the keyboard already stays as it is.
     go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool] | None = None
@@ -521,6 +524,8 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.UNKNOWN
         given = element is not None and (not self._on_linux or _takes_text(aimed[0]))
         if not given:
+            if self._on_mac and read.hide:
+                return ScreenField.MAY_BE_SECURE
             # The text lands in the field that has the keyboard, and the driver does not say which.
             if not read.whole or read.hide or not await self._others_are_open(target):
                 return ScreenField.UNKNOWN
@@ -690,6 +695,8 @@ class CuaDriverScreen(ScreenBase):
         element: str | None,
         text: str,
         foreground: bool,
+        *,
+        more: bool = False,
     ) -> ScreenAct:
         arguments = await self._aimed(window, ScreenTarget(element, None, None), required=False)
         arguments["text"] = text
@@ -710,7 +717,8 @@ class CuaDriverScreen(ScreenBase):
             finally:
                 # A person can take the screen back while the thread still waits for the program.
                 stopped.set()
-            if not added:
+            # The line kept the keyboard since the piece before, so the text goes on behind it.
+            if not added and not more:
                 raise ConnectorRefusedError(msg.FILLED_LINE_SENTENCE)
         return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
@@ -954,7 +962,8 @@ class CuaDriverScreen(ScreenBase):
         mac = MacWindow()
         if data is not None and self._on_mac:
             mac, tree = read_window(data, tree)
-            if (self._system.app_of(target.pid) or "").casefold() in _FRONT_PAGE_APPS:
+            app = (self._system.app_of(target.pid) or "").casefold()
+            if app in _FRONT_PAGE_APPS or app.startswith(_FRONT_PAGE_APP):
                 mac = replace(mac, values=frozenset())
         cut = DriverAnswer.flag(data, "truncated") is True
         tree = None if tree is None else without_notes(tree)
@@ -1108,7 +1117,9 @@ class CuaDriverScreen(ScreenBase):
             there = place.words in await asyncio.to_thread(self._system.words_at, target.pid, x, y)
         elif self._system.is_at is not None:
             part = Box(x - place.width / 2, y - place.height / 2, place.width, place.height)
-            there = await asyncio.to_thread(self._system.is_at, target.pid, place.kind, part)
+            there = await asyncio.to_thread(
+                self._system.is_at, target.pid, target.window_id, place.kind, part
+            )
         if not there:
             raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
         width, height = png_size(answer.picture)

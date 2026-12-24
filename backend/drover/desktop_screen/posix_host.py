@@ -174,7 +174,7 @@ class MacApi(Protocol):
 
     def words_at(self, pid: int, x: float, y: float) -> frozenset[str]: ...
 
-    def is_at(self, pid: int, role: str, part: Box) -> bool: ...
+    def is_at(self, pid: int, window_id: int, role: str, part: Box) -> bool: ...
 
     def go_to_end(
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
@@ -398,6 +398,9 @@ class _CtypesMacApi:
         self._ax_value_read = hiservices.AXValueGetValue
         self._ax_value_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
         self._ax_value_read.restype = ctypes.c_ubyte
+        hiservices.AXValueGetTypeID.argtypes = []
+        hiservices.AXValueGetTypeID.restype = ctypes.c_ulong
+        self._ax_value_type_id = int(hiservices.AXValueGetTypeID())
         # Apple does not document this one. Without it nobody knows which window has the keyboard.
         self._ax_window = getattr(hiservices, "_AXUIElementGetWindow", None)
         if self._ax_window is not None:
@@ -664,11 +667,14 @@ class _CtypesMacApi:
     def _pair(self, element: int, name: str, kind: int) -> tuple[float, float] | None:
         pair = (ctypes.c_double * 2)()
         with self._attribute(element, name) as value:
-            if value is None or not self._ax_value_read(value, kind, pair):
+            # An app can answer with anything, and only this type can be read as a pair.
+            if value is None or int(self._cf_get_type_id(value)) != self._ax_value_type_id:
+                return None
+            if not self._ax_value_read(value, kind, pair):
                 return None
         return pair[0], pair[1]
 
-    def _is_part(self, element: int, role: str, part: Box, levels: int) -> bool:
+    def _is_part(self, element: int, role: str, part: Box, levels: int, until: float) -> bool:
         """Whether this is the element that fills that part of the screen, or something in it."""
         if self._words(element, "AXRole") == role:
             corner = self._pair(element, "AXPosition", _AX_POINT)
@@ -679,14 +685,20 @@ class _CtypesMacApi:
                 )
                 if all(abs(found - wanted) <= 1 for found, wanted in sides):
                     return True
-        if not levels:
+        if not levels or time.monotonic() > until:
             return False
         with self._attribute(element, "AXParent") as parent:
-            return parent is not None and self._is_part(parent, role, part, levels - 1)
+            return parent is not None and self._is_part(parent, role, part, levels - 1, until)
 
-    def is_at(self, pid: int, role: str, part: Box) -> bool:
+    def is_at(self, pid: int, window_id: int, role: str, part: Box) -> bool:
+        # Each question has its own limit, and a program that answers slowly gets many of them.
+        until = time.monotonic() + _AX_WAIT_SECONDS
         with self._at(pid, *part.middle) as element:
-            return element is not None and self._is_part(element, role, part, _AX_LEVELS)
+            return (
+                element is not None
+                and self._window_of(element) == window_id
+                and self._is_part(element, role, part, _AX_LEVELS, until)
+            )
 
     def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
         with self._at(pid, x, y) as element:
@@ -698,6 +710,7 @@ class _CtypesMacApi:
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
     ) -> bool:
         true = _symbol_pointer(self._cf, "kCFBooleanTrue")
+        false = _symbol_pointer(self._cf, "kCFBooleanFalse")
         with self._at(pid, line.x, line.y) as found:
             if (
                 found is None
@@ -718,11 +731,14 @@ class _CtypesMacApi:
             if not behind:
                 return False
             try:
-                return (
-                    not stopped()
-                    and self._change(found, "AXFocused", true)
-                    and self._change(found, "AXSelectedTextRange", behind)
-                )
+                if stopped() or not self._change(found, "AXFocused", true):
+                    return False
+                if any(self._change(found, "AXSelectedTextRange", behind) for _ in range(2)):
+                    return True
+                # All of the text is selected now, and the next text must not replace it.
+                if false is not None:
+                    self._change(found, "AXFocused", false)
+                return False
             finally:
                 self._cf_release(behind)
 
@@ -820,13 +836,15 @@ def macos_words_at(pid: int, x: float, y: float, *, api: MacApi | None = None) -
         return frozenset()
 
 
-def macos_is_at(pid: int, role: str, part: Box, *, api: MacApi | None = None) -> bool:
+def macos_is_at(
+    pid: int, window_id: int, role: str, part: Box, *, api: MacApi | None = None
+) -> bool:
     """Whether this program has an element of this role in this part of the screen, uncovered."""
     backend = _mac_backend(api)
     if backend is None or not _valid_pid(pid):
         return False
     try:
-        return backend.is_at(pid, role, part)
+        return backend.is_at(pid, window_id, role, part)
     except Exception:  # noqa: BLE001 - fail closed: what cannot be read is not there
         return False
 
@@ -970,7 +988,7 @@ def macos_screen_system(*, api: MacApi | None = None) -> ScreenSystem:
         elevated=lambda pid: macos_is_elevated(pid, api=backend),
         focused_kind=lambda pid, window: macos_focused_kind(pid, window, api=backend),
         words_at=lambda pid, x, y: macos_words_at(pid, x, y, api=backend),
-        is_at=lambda pid, role, part: macos_is_at(pid, role, part, api=backend),
+        is_at=lambda pid, window, role, part: macos_is_at(pid, window, role, part, api=backend),
         go_to_end=lambda pid, window, line, stopped: macos_go_to_end(
             pid, window, line, stopped, api=backend
         ),

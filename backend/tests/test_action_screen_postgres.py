@@ -457,7 +457,13 @@ async def test_more_than_a_click_without_leave_to_read_keeps_the_screen_back(
     outcome, jobs = await phone.run(call, lambda kind, request: _DONE)
     ((kind, request),) = jobs
     assert kind == "screen_queue" and request["picture"] is False
+    # Another call of the same reply may name an element by the numbers of the last look.
+    assert request["read"] is False and "settleMs" not in request
     assert _value(outcome)["done"] is True
+    # This computer read the window all the same.
+    assert "Look at it again" in _value(outcome)["note"]
+    kept, _ = await phone.run(call, lambda kind, request: ({"ran": 1, "stop": "done"}, False))
+    assert _value(kept) == {"computer": "Mac mini", "done": True}
     assert outcome.picture is None and _TREE not in str(outcome.result)
 
 
@@ -497,9 +503,11 @@ async def test_extras_that_are_null_leave_a_plain_click(
 ) -> None:
     phone = await _phone(database, app_pool, "local.click", platform="macos")
     given: dict[str, object] = {"window": "7", "element": "4", "toElement": None, "menu": None}
+    given |= {"x": None, "y": None, "toX": None}
     _, jobs = await phone.run(phone.call("local.click", given), lambda kind, request: _DONE)
     ((_, request),) = jobs
     assert request["steps"] == [{"do": "click", "element": "4"}]
+    assert request["picture"] is False
 
 
 async def test_a_computer_that_does_not_know_the_step_says_to_update(
@@ -533,6 +541,8 @@ async def test_an_older_computer_never_does_a_plain_click_instead(
         ("macos", {"element": "4", "menu": ["File", "Save"]}),
         ("macos", {"menu": ["File", "Save"], "double": True}),
         ("macos", {"toElement": "5"}),
+        ("macos", {"element": "", "toElement": "5"}),
+        ("macos", {"element": "4", "toElement": " "}),
         ("macos", {"element": "4", "toElement": "5", "button": "right"}),
         ("macos", {"element": "4", "holding": ["super"], "button": "right"}),
         ("android", {"element": "4", "holding": ["super"]}),

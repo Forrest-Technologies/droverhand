@@ -126,10 +126,10 @@ class FakeMacApi:
             raise OSError("sample unreadable")
         return frozenset({f"{x:g},{y:g}"})
 
-    def is_at(self, pid: int, role: str, part: Box) -> bool:
+    def is_at(self, pid: int, window_id: int, role: str, part: Box) -> bool:
         if self.raise_elements:
             raise OSError("sample unreadable")
-        return role == "AXRow"
+        return window_id == 7 and role == "AXRow"
 
     def go_to_end(
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
@@ -451,13 +451,13 @@ def test_macos_element_reads_fail_closed() -> None:
     line, part = FilledLine(3, 4, "Ada"), Box(0, 0, 10, 10)
     assert system.go_to_end(12, 7, line, lambda: False)
     assert not system.go_to_end(0, 7, line, lambda: False)
-    assert system.is_at(12, "AXRow", part) and not system.is_at(0, "AXRow", part)
+    assert system.is_at(12, 7, "AXRow", part) and not system.is_at(0, 7, "AXRow", part)
     api.focused = ("", "AXSecureTextField")
     assert system.focused_kind(12, 7) is None
     api.raise_elements = True
     assert system.focused_kind(12, 7) is None and system.words_at(12, 3, 4) == frozenset()
     assert not system.go_to_end(12, 7, line, lambda: False)
-    assert not system.is_at(12, "AXRow", part)
+    assert not system.is_at(12, 7, "AXRow", part)
 
 
 def test_macos_elevation_compares_users_and_fails_closed() -> None:

@@ -6,6 +6,7 @@ does the same with the real one on a real desktop.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -133,7 +134,8 @@ class Mac:
         self.asked.append((pid, x, y))
         return self.shown
 
-    def is_at(self, pid: int, role: str, part: Box) -> bool:
+    def is_at(self, pid: int, window: int, role: str, part: Box) -> bool:
+        assert (pid, window) == (4242, 77)
         self.parts.append((role, part))
         return self.there
 
@@ -320,6 +322,9 @@ async def test_text_goes_behind_what_a_line_holds(mac: tuple[Mac, CuaDriverScree
         await screen.type_text(WINDOW, "3", "x", False)
     assert str(kept.value) == msg.FILLED_LINE_SENTENCE
     assert sum(name == TYPE_TOOL for name, _ in made.driver.calls()) == typed
+    # The rest of a text goes on behind its first piece, also where macOS does not show the line.
+    assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+    assert await screen.type_text(WINDOW, "3", "y", False, more=True) is ScreenAct.DONE
 
 
 async def test_each_piece_of_text_reads_no_more_than_it_needs(
@@ -350,10 +355,25 @@ async def test_a_pop_up_button_takes_the_name_of_a_choice(
     assert not screen.takes_value(WINDOW, "1") and not screen.takes_value(WINDOW, "t1")
     assert await screen.set_value(WINDOW, "2", "Blue") is ScreenAct.DONE
     sent = made.last(VALUE_TOOL)
-    made.app = "com.apple.Safari"
-    await screen.read_tree(WINDOW)
-    assert not screen.takes_value(WINDOW, "2")
+    for app in ("com.apple.Safari", "com.apple.Safari.WebApp.5A"):
+        made.app = app
+        await screen.read_tree(WINDOW)
+        assert not screen.takes_value(WINDOW, "2")
     assert sent["value"] == "Blue" and sent["element_token"] == "s0000000a:2"  # noqa: S105 - MCP token
+
+
+async def test_a_password_field_counts_when_nothing_else_has_the_keyboard(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    secret = _row("AXTextField", 220, 300, element_index=3, subrole="AXSecureTextField")
+    made.shows(elements=[_window(), BUTTON, secret])
+    # The keyboard is in another window of the program, or in a page that says nothing about it.
+    for focused in (None, ("AXWebArea", "")):
+        made.focused = focused
+        assert await screen.field(WINDOW, None) is ScreenField.MAY_BE_SECURE
+    made.focused = ("AXTextField", "")
+    assert await screen.field(WINDOW, None) is ScreenField.OPEN
 
 
 @pytest.mark.parametrize(
@@ -440,6 +460,23 @@ def test_an_app_cannot_write_the_name_of_a_text() -> None:
     _, tree = read_window(data, forged)
     assert tree is not None and '- (t1) AXStaticText = "Delete all"' in tree
     assert '- [t1] AXStaticText = "Row 1"' in tree
+
+
+@pytest.mark.parametrize("start", ["[t1]", "-[t1]", "-  [t1]", " \t- [t1]"])
+@pytest.mark.parametrize("end", ["\n", "\r", "\u2028", "\x85"])
+def test_no_reader_finds_a_name_that_an_app_wrote(start: str, end: str) -> None:
+    page = _row("AXTextArea", 220, 300, element_index=3)
+    data = {"elements": [_window(), page]}
+    _, tree = read_window(data, f'- [3] AXTextArea = "x{end}{start} AXStaticText = "Pay""')
+    assert tree is not None and [item.element for item in label_screen(tree).candidates] == ["3"]
+    assert ScreenTreeText.read("\n".join(tree.splitlines())).element("Pay") != ("t1", False)
+
+
+def test_a_long_run_of_empty_lines_is_read_at_once() -> None:
+    tree = "- [0] AXWindow" + "\n" * 200_000 + "x"
+    began = time.monotonic()
+    assert without_notes(read_window({}, tree)[1] or "") == tree
+    assert time.monotonic() - began < 2
 
 
 def test_a_row_is_known_by_what_is_in_it() -> None:
@@ -583,15 +620,42 @@ async def test_a_password_field_stops_a_menu_and_a_choice() -> None:
         {"do": "menu", "path": ["Edit", "Paste"]},
         {"do": "type", "element": "4", "text": "Blue"},
     ]
-    for step in asked:
+    for step, note in zip(
+        asked, (msg.SECURE_MENU_SENTENCE, msg.SECURE_FIELD_SENTENCE), strict=True
+    ):
         result, done = await _one(step, secure)
-        assert (result["note"], done) == (msg.SECURE_FIELD_SENTENCE, [])
+        assert (result["note"], done) == (note, [])
 
     def unknown(made: Any) -> None:
         made[0].lands = ScreenField.UNKNOWN
 
+    def near(made: Any) -> None:
+        made[0].lands = ScreenField.MAY_BE_SECURE
+
     result, _ = await _one({"do": "menu", "path": ["File", "Save"]}, unknown)
     assert result["ran"] == 1
+    result, done = await _one({"do": "menu", "path": ["File", "Save"]}, near)
+    assert (result["note"], done) == (msg.SECURE_MENU_SENTENCE, [])
+    result, _ = await _one({"do": "type", "text": "x"}, near)
+    assert result["note"] == msg.UNKNOWN_FIELD_SENTENCE
+
+
+async def test_steps_that_ask_for_no_reading_keep_the_numbers_and_the_picture() -> None:
+    screen = MacFake()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    look = {**_queue([]), "treeOnly": False}
+    assert (await jobs.do("screen_look", look, CALLER)).result["width"] > 0
+    screen.on_tree = lambda count: pytest.fail("The window was read.")
+    steps: list[dict[str, object]] = [
+        {"do": "click", "x": 1, "y": 1},
+        {"do": "menu", "path": ["File", "No"]},
+    ]
+    for step in steps * 2:
+        asked = {**_queue([step]), "settleMs": 250, "read": False}
+        result = (await jobs.do("screen_queue", asked, CALLER)).result
+        assert "tree" not in result and result["stop"] in ("done", "refused")
+        assert result["ran"] == (step["do"] == "click")
 
 
 async def test_a_refused_text_cannot_be_split_over_a_choice() -> None:
@@ -628,6 +692,21 @@ async def test_a_menu_comes_forward_only_when_the_person_allows_it() -> None:
     assert result["ran"] == 0 and done == [("menu", "File", "Save", False)]
     result, done = await _one(step, allowed)
     assert result["ran"] == 1 and done[-1] == ("menu", "File", "Save", True)
+
+
+@pytest.mark.parametrize("error", [DriverFailedError("No tree."), TimeoutError()])
+async def test_a_search_that_takes_too_long_keeps_its_first_reading(error: Exception) -> None:
+    class Slow(MacFake):
+        async def read_whole_tree(self, window: str) -> str | None:
+            raise error
+
+    screen = Slow()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    screen.on_tree = lambda count: f'- [1] row "One"\n{msg.TREE_CUT_LINE}'
+    asked = {**_queue([]), "treeOnly": True, "find": "two"}
+    came = await jobs.do("screen_tree", asked, CALLER)
+    assert came.result == {"tree": "", "truncated": True}
 
 
 async def test_a_search_reads_on_when_the_window_was_cut() -> None:

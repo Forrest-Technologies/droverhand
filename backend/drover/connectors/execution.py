@@ -92,6 +92,9 @@ NO_QUEUE = (
 )
 # What a computer answers that knows queues and not this step.
 _UNKNOWN_STEP = "The job came without what it needs."
+_RENUMBERED = (
+    "The element ids of this window may be new now. Look at it again before you name an element."
+)
 _OLD_COMPUTER = (
     "Update DroverHand on this computer to drag, hold keys during a click or use a menu."
 )
@@ -286,7 +289,7 @@ class ConnectorExecution:
         with no element may follow a picture, so it stays an ordinary job too.
         """
         given = call.arguments
-        point = {key: given[key] for key in ("x", "y") if key in given}
+        point = {key: given[key] for key in ("x", "y") if given.get(key) is not None}
         if not isinstance(given.get("window"), str) or (point and not call.shows_picture):
             return None
         element = given.get("element")
@@ -323,7 +326,8 @@ class ConnectorExecution:
         because the computer does not know how."""
         window = call.arguments["window"]
         # Reading a window forgets its last picture, so a bot that goes by one gets the next.
-        picture = call.shows_picture and not {"x", "toX"}.isdisjoint(call.arguments)
+        given = call.arguments
+        picture = call.shows_picture and any(given.get(at) is not None for at in ("x", "toX"))
         settle = _SETTLE_MS
         if computer.platform == "android":
             settle = _ANDROID_SIGHT_SETTLE_MS if picture else _ANDROID_SETTLE_MS
@@ -339,7 +343,8 @@ class ConnectorExecution:
                 "bot": computer.bot_name,
                 "picture": picture,
                 **({"quality": _PICTURE_QUALITY} if picture else {}),
-                "settleMs": settle,
+                # Calls side by side name elements by the numbers of one look, so none may read.
+                **({"settleMs": settle} if call.shows_screen else {"read": False}),
             },
             call.wait_seconds,
         )
@@ -372,6 +377,12 @@ class ConnectorExecution:
                 output[key] = value[key]
         if isinstance(value.get("names"), list):
             output["names"] = value["names"]
+        if not call.shows_screen:
+            # An older computer has read the window all the same.
+            note = output.get("note")
+            if "tree" in value and note != _UNKNOWN_STEP:
+                output["note"] = f"{note} {_RENUMBERED}" if note else _RENUMBERED
+            return ToolOutcome(cast("JsonValue", output))
         output.update(_shown(window, value, result.truncated))
         seen = await _picture_of(result) if picture else None
         if stop == "done" and "screen" not in output and not picture and call.shows_picture:
@@ -659,6 +670,8 @@ def _more_than_a_click(given: Mapping[str, object], platform: str) -> dict[str, 
         if given.get(name) is not None
     }
     holding, menu = given.get("holding"), given.get("menu")
+    if any(not str(place.get("element", "-")).strip() for place in (places, ends)):
+        return "Name an element by its number in the window's tree."
     if sum((bool(ends), holding is not None, menu is not None)) != 1:
         return "Give one of a place to drag to, keys to hold, or a menu item."
     plain = given.get("button") in (None, "left") and not given.get("double")
