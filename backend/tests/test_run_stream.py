@@ -112,6 +112,33 @@ async def queue_run(database: asyncpg.Connection, seed: Seed, *, notify: bool = 
     return run
 
 
+async def add_child(database: asyncpg.Connection, seed: Seed, root: Claim) -> Claim:
+    """A running child of ``root``, held by the same worker."""
+    child_run, child_thread = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
+           VALUES($1,$2,$3,$4,$3,'delegation',now())""",
+        child_thread,
+        seed.space,
+        seed.user,
+        seed.bot,
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
+           root_run_id,depth,status,tainted,attempt,lease_owner,lease_expires_at,last_event_seq)
+           VALUES($1,$2,$3,$4,$5,'delegation',$6,$6,1,'running',false,$7,$8,now()+interval '45 seconds',0)""",
+        child_run,
+        seed.space,
+        child_thread,
+        seed.bot,
+        seed.user,
+        root.run,
+        root.attempt,
+        root.owner,
+    )
+    return replace(root, run=child_run, thread=child_thread, root=root.run)
+
+
 async def events(database: asyncpg.Connection, run: UUID) -> list[tuple[str, dict[str, object]]]:
     rows = await database.fetch(
         "SELECT seq,type,data FROM run_events WHERE root_run_id=$1 ORDER BY seq", run
@@ -369,6 +396,100 @@ async def test_an_emoji_sent_in_two_halves_is_kept_whole(
     assert [part["text"] for part in json.loads(stored)] == ["\U0001f600"]
 
 
+HALF, OTHER = "\ud83d", "\ude00"
+
+
+async def test_an_emoji_cut_by_the_size_limit_is_shown_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    script = scripted(
+        TextDelta("a" * 511 + HALF, None), TextDelta(OTHER + " b", None), RunFinished("completed")
+    )
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["a" * 511, "\U0001f600 b"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["a" * 511 + "\U0001f600 b"]
+
+
+async def test_an_emoji_cut_by_the_flush_interval_is_shown_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    timers = Timers()
+
+    async def stored() -> bool:
+        return bool(
+            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        )
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Hi " + HALF, None)
+        await timers.asked(0.1)
+        timers.fire(0.1)
+        await until(stored)
+        yield TextDelta(OTHER, None)
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["Hi ", "\U0001f600"]
+
+
+@pytest.mark.parametrize("then", ["another part", "the end"])
+async def test_half_an_emoji_whose_part_ends_without_the_rest_is_shown_as_a_replacement(
+    database: asyncpg.Connection, app_pool: DatabasePool, then: str
+) -> None:
+    seed = await seed_runs(database)
+    more = [ReasoningDelta("Hm.", None)] if then == "another part" else []
+    script = scripted(TextDelta("a" * 511 + HALF, None), *more, RunFinished("completed"))
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    found = await events(database, seed.runs[0])
+    assert deltas(found) == ["a" * 511, "\ufffd", *(event.text for event in more)]
+    assert [data["partIndex"] for kind, data in found if kind == "message.delta"] == [
+        0,
+        0,
+        *(1 for _ in more),
+    ]
+    assert [kind for kind, _ in found][-2:] == ["message.completed", "run.completed"]
+
+
+async def test_an_emoji_is_shown_whole_when_another_run_of_the_tree_writes_between_its_halves(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    root = replace(claimed, stream=stream)
+    child = await add_child(database, seed, root)
+    first, second = uuid4(), uuid4()
+    try:
+        await stream.delta(child, first, 0, "text", "one " + HALF)
+        await stream.delta(root, second, 0, "text", "root" + HALF)
+        await stream.delta(child, first, 0, "text", OTHER + " two " + HALF)
+        async with root.begin(app_pool) as work:
+            await append(work, root, "usage.recorded", {"step": 1})
+            # Left without a commit: all it carried is still owed.
+        async with root.begin(app_pool) as work:
+            await append(work, root, "usage.recorded", {"step": 1})
+            await work.commit()
+        await stream.delta(child, first, 0, "text", OTHER)
+        async with child.begin(app_pool) as work:
+            await append(work, child, "usage.recorded", {"step": 1})
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    found = await events(database, root.run)
+    assert deltas(found) == ["one ", "root", "\ufffd", "\U0001f600 two ", "\U0001f600"]
+
+
 async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_starts_a_part(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
@@ -540,29 +661,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
     assert claimed
     stream = RunStream(app_pool, sleep=Timers().sleep)
     root = replace(claimed, stream=stream)
-    child_run, child_thread = uuid4(), uuid4()
-    await database.execute(
-        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
-           VALUES($1,$2,$3,$4,$3,'delegation',now())""",
-        child_thread,
-        seed.space,
-        seed.user,
-        seed.bot,
-    )
-    await database.execute(
-        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
-           root_run_id,depth,status,tainted,attempt,lease_owner,lease_expires_at,last_event_seq)
-           VALUES($1,$2,$3,$4,$5,'delegation',$6,$6,1,'running',false,$7,$8,now()+interval '45 seconds',0)""",
-        child_run,
-        seed.space,
-        child_thread,
-        seed.bot,
-        seed.user,
-        root.run,
-        root.attempt,
-        root.owner,
-    )
-    child = replace(root, run=child_run, thread=child_thread, root=root.run)
+    child = await add_child(database, seed, root)
     first, second = uuid4(), uuid4()
     try:
         await stream.delta(child, first, 0, "text", "child ")
@@ -573,7 +672,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
             await work.commit()
         # A child that ended without its text does not take the tree down with it.
         await stream.delta(child, first, 0, "text", "never stored")
-        await database.execute("UPDATE runs SET status='cancelled' WHERE id=$1", child_run)
+        await database.execute("UPDATE runs SET status='cancelled' WHERE id=$1", child.run)
         async with root.begin(app_pool) as work:
             await append(work, root, "usage.recorded", {"step": 2})
             await work.commit()
@@ -584,7 +683,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
         "SELECT run_id,type,data FROM run_events WHERE root_run_id=$1 ORDER BY seq", root.run
     )
     assert [(row["run_id"], row["type"], json.loads(row["data"]).get("text")) for row in rows] == [
-        (child_run, "message.delta", "child says"),
+        (child.run, "message.delta", "child says"),
         (root.run, "message.delta", "root says"),
         (root.run, "usage.recorded", None),
         (root.run, "usage.recorded", None),
