@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from http import HTTPStatus
@@ -96,6 +96,14 @@ class Stopping:
             yield
         finally:
             self._wakes.discard(wake)
+
+    async def pause(self, seconds: float) -> None:
+        """Wait ``seconds``, or not at all once the server is told to stop."""
+        woken = asyncio.Event()
+        with self.waking(woken.set):
+            if not self.asked:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(woken.wait(), seconds)
 
 
 def import_too_long(characters: int) -> Problem:

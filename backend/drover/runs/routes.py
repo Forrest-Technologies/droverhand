@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
@@ -14,6 +16,7 @@ from starlette.types import Receive, Scope, Send
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.data.pool import PoolBusyError
 from drover.http import Problem, Stopping, problem_reply
 from drover.runs import feed
 from drover.runs.contracts import RunEvent, RunPage, RunSummary, UserSignal, WaitingPage
@@ -30,6 +33,7 @@ _KEEP_ALIVE = b": keep-alive\n\n"
 MAX_STREAMS = 2048
 """Live streams one process answers at once. Each holds its connection for as long as a tab is
 open, so they have a limit of their own, below what the server takes in all."""
+_LOG = logging.getLogger(__name__)
 
 
 class _Places:
@@ -37,13 +41,24 @@ class _Places:
         self.free = free
 
 
+async def _ending_when_busy(content: AsyncGenerator[bytes]) -> AsyncIterator[bytes]:
+    """``content``, ended where the pool had no connection for it. The response has started, so
+    no 503 can be sent; a stream that ends is opened again by its client."""
+    async with aclosing(content):
+        try:
+            async for chunk in content:
+                yield chunk
+        except PoolBusyError:
+            _LOG.warning("A live stream ended: no database connection came free in time")
+
+
 class _EventStream(StreamingResponse):
     """A live stream. It holds one of the process's places while it is answered, and is refused
     with a 503, which the client tries again, when none is free."""
 
-    def __init__(self, content: AsyncIterator[bytes], places: _Places) -> None:
+    def __init__(self, content: AsyncGenerator[bytes], places: _Places) -> None:
         super().__init__(
-            content,
+            _ending_when_busy(content),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
         )
@@ -203,9 +218,10 @@ def run_routes(
         guard = Guard(
             lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
+            stopping=stopping,
         )
 
-        async def stream() -> AsyncIterator[bytes]:
+        async def stream() -> AsyncGenerator[bytes]:
             nonlocal first
             async with (
                 feeds.join(space_id, user_id, run_id) as watcher,
@@ -223,9 +239,14 @@ def run_routes(
                         if reading:
                             # Replay, and catching up when the shared feed cannot answer for us,
                             # read the table in pages, each in a short tenant transaction.
-                            events, ended, last_event = first or await runs.event_page(
-                                space_id, user_id, run_id, watcher.seen
-                            )
+                            try:
+                                events, ended, last_event = first or await runs.event_page(
+                                    space_id, user_id, run_id, watcher.seen
+                                )
+                            except PoolBusyError:
+                                # Nothing is passed over: the same page is asked for again.
+                                await stopping.pause(feed.BUSY_RETRY_SECONDS)
+                                continue
                             # Let go of: a stream lasts long after its first page is sent.
                             first = None
                             short = len(events) < EVENT_PAGE_SIZE
@@ -268,9 +289,10 @@ def run_routes(
         guard = Guard(
             lambda: _still_allowed(request, auth, space_id),
             interval=feed.CHECK_SECONDS,
+            stopping=stopping,
         )
 
-        async def stream() -> AsyncIterator[bytes]:
+        async def stream() -> AsyncGenerator[bytes]:
             heard = asyncio.Event()
             getting: asyncio.Task[UserSignal] | None = None
             async with (

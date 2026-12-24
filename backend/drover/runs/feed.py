@@ -28,6 +28,8 @@ from uuid import UUID
 
 from anyio import CancelScope
 
+from drover.data.pool import PoolBusyError
+from drover.http import Stopping
 from drover.runs.contracts import RunEvent
 from drover.runs.repository import EVENT_PAGE_SIZE, Runs
 from drover.runs.signals import Notifications
@@ -40,6 +42,12 @@ CHECK_SECONDS = 15.0
 
 CAPACITY = 512
 """Events a tree keeps for its watchers. A watcher further behind reads the table."""
+
+BUSY_RETRY_SECONDS = 1.0
+"""How long a read of the table that found no database connection free waits to be made again."""
+
+UNDECIDED_CHECKS = 3
+"""Access checks in a row that may find no connection free before the stream they are for ends."""
 
 _LOG = logging.getLogger(__name__)
 
@@ -173,9 +181,10 @@ class _Tree:
 
     async def _read_forever(self) -> None:
         await self._started.wait()
+        wait = self._poll_seconds
         while not self.ended and not self._stopping:
             try:
-                await asyncio.wait_for(self._wake.wait(), self._poll_seconds)
+                await asyncio.wait_for(self._wake.wait(), wait)
             except TimeoutError:
                 # A notification can be lost; the table cannot. This is also how a reader on
                 # one server sees what a writer on a server it shares no listener with wrote.
@@ -183,8 +192,16 @@ class _Tree:
             self._wake.clear()
             if self._stopping:
                 return
+            wait, through = self._poll_seconds, self.through
             try:
                 changed = await self._read()
+            except PoolBusyError:
+                # Nothing is wrong with the tree or its watchers: the read is made again shortly.
+                _LOG.warning(
+                    "Reading run %s waited too long for a database connection", self._root_run_id
+                )
+                wait = min(BUSY_RETRY_SECONDS, self._poll_seconds)
+                changed = self.through != through  # Pages before the busy one were kept.
             except Exception as error:  # noqa: BLE001 - every watcher of the read ends with it.
                 _LOG.warning(
                     "Reading run %s for its watchers failed with %s",
@@ -308,6 +325,12 @@ class Guard:
     or at once when a session of the person ended anywhere. The check covers the session
     and the space membership, so it ends a stream no later than the reference, which
     checks the session alone.
+
+    A check that finds no database connection free decides nothing. Nothing is written until
+    one is made, so what is sent never outlives a revocation by more than ``interval``, busy
+    database or not. The connection itself can stay open and silent longer: after
+    ``UNDECIDED_CHECKS`` such checks in a row, ``interval`` apart, the stream ends. With the
+    API's 10 seconds of waiting and the default interval that is a minute from the first.
     """
 
     def __init__(
@@ -316,10 +339,12 @@ class Guard:
         *,
         interval: float = CHECK_SECONDS,
         clock: Clock = time.monotonic,
+        stopping: Stopping | None = None,
     ) -> None:
         self._check = check
         self._interval = interval
         self._clock = clock
+        self._stopping = stopping or Stopping()
         self._checked = clock()
         self.heard = False
 
@@ -334,7 +359,18 @@ class Guard:
         return await self.check()
 
     async def check(self) -> bool:
-        self.heard = False
-        allowed = await self._check()
-        self._checked = self._clock()
-        return allowed
+        """Whether the stream goes on: False when access has ended, or could not be checked."""
+        for attempt in range(UNDECIDED_CHECKS):
+            if attempt:
+                await self._stopping.pause(self._interval)
+                if self._stopping.asked:
+                    break
+            self.heard = False
+            try:
+                allowed = await self._check()
+            except PoolBusyError:
+                _LOG.warning("A live stream's access check found no database connection free")
+                continue
+            self._checked = self._clock()
+            return allowed
+        return False

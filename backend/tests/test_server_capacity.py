@@ -29,6 +29,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from drover import __main__ as entry
 from drover.accounts.credentials import Identity, Tickets
 from drover.app import create_app
+from drover.claude_runner import RunnerOptions
 from drover.claude_runner import __main__ as runner
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.data.pool import PoolBusyError
@@ -239,9 +240,9 @@ def test_the_api_parses_http_with_h11_whatever_else_is_installed() -> None:
 
 def test_the_claude_runner_parses_http_with_h11(monkeypatch: pytest.MonkeyPatch) -> None:
     served: list[dict[str, Any]] = []
-    monkeypatch.setattr(runner.RunnerOptions, "from_environment", lambda: object())
+    monkeypatch.setattr(RunnerOptions, "from_environment", lambda: object())
     monkeypatch.setattr(runner, "create_app", lambda _: FastAPI())
-    monkeypatch.setattr(runner.uvicorn, "run", lambda app, **settings: served.append(settings))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **settings: served.append(settings))
 
     runner.main()
 
