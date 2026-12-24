@@ -326,9 +326,7 @@ async def test_a_tunnel_carrying_one_direction_stays_open_until_both_are_quiet(
         )
     )
     source, target = (
-        (client_reader, upstream_writer)
-        if sender == "client"
-        else (upstream_reader, client_writer)
+        (client_reader, upstream_writer) if sender == "client" else (upstream_reader, client_writer)
     )
     # Twice the idle limit of traffic, none of it in the other direction.
     for _ in range(5):

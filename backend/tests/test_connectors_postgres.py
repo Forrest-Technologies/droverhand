@@ -1347,9 +1347,7 @@ async def test_a_poll_that_dropped_takes_no_job(
     tickets = Tickets([Fernet.generate_key()])
     token = ConnectorAuthentication(app_pool, tickets).issue(paired.identity)["accessToken"]
     broker = ConnectorBroker(app_pool, ScreenPreviews())
-    app = _app(
-        app_pool, tickets, Identity(seed.owner, uuid4(), "owner"), ScreenPreviews(), broker
-    )
+    app = _app(app_pool, tickets, Identity(seed.owner, uuid4(), "owner"), ScreenPreviews(), broker)
     server = uvicorn.Server(
         uvicorn.Config(Boundary(app), lifespan="off", ws="none", log_config=None)
     )
@@ -1359,7 +1357,7 @@ async def test_a_poll_that_dropped_takes_no_job(
         serving = asyncio.create_task(server.serve(sockets=[listener]))
         try:
             async with asyncio.timeout(10):
-                while not server.started:
+                while not server.started:  # noqa: ASYNC110 - the server has no event to wait on.
                     await asyncio.sleep(0.01)
             _, writer = await asyncio.open_connection("127.0.0.1", port)
             writer.write(

@@ -15,7 +15,6 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 
-
 _PROJECT = f"projects/{UUID(int=1)}"
 
 

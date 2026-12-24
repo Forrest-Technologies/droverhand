@@ -1025,7 +1025,7 @@ async def _flood(opened: _Opened) -> None:
     for _ in range(_QUEUE * 2):
         opened.shell.output.put_nowait(b"line\n")
     async with asyncio.timeout(10):
-        while not opened.shell.output.empty():
+        while not opened.shell.output.empty():  # noqa: ASYNC110 - the queue has no empty event.
             await asyncio.sleep(0.01)
 
 
@@ -1049,7 +1049,7 @@ async def test_a_shell_that_ended_while_the_socket_was_behind_still_says_so(
     await _flood(opened)
     opened.shell.output.put_nowait(None)
     async with asyncio.timeout(10):
-        while _LIVE:
+        while _LIVE:  # noqa: ASYNC110 - the session table has no event.
             await asyncio.sleep(0.01)
 
     # Keys typed after the end do not take the ending away from the reader of the output.
@@ -1094,7 +1094,7 @@ async def test_reading_a_terminal_that_has_ended_gives_what_it_said_and_returns(
     assert live is not None
     await service.write(live, b"exit\n")
     async with asyncio.timeout(5):
-        while _LIVE:
+        while _LIVE:  # noqa: ASYNC110 - the session table has no event.
             await asyncio.sleep(0.01)
 
     async with asyncio.timeout(5):

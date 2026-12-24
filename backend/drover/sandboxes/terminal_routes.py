@@ -248,7 +248,7 @@ def sandbox_terminal_routes(
             pass
         except SandboxRefusal as error:
             await end(_REFUSAL_CODES.get(error.status, 1008))
-        except Exception:
+        except Exception:  # noqa: BLE001 - whatever failed, the socket still closes with a code.
             _LOG.exception("A sandbox terminal socket failed.")
             await end(1011)
         finally:
