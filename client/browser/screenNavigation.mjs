@@ -118,6 +118,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
                 parts: [{ kind: 'text', text: chat.isMain ? 'Sample main reply' : 'Sample private reply' }],
             }] })
         }
+        if (endpoint === '/skills') return reply({ skills: [], maxCharacters: null, maxSkills: null })
         if (endpoint === '/projects') return reply(empty ? [] : [project])
         if (endpoint === '/projects/' + project.id) return reply(project)
         if (endpoint.endsWith('/skill-proposals')) return reply({ proposals: [] })
@@ -158,6 +159,13 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await page.reload()
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await capture('chat')
+        await key('Skills')
+        await button('New skill').waitFor()
+        await at('/skills')
+        await capture('skills')
+        await act('Back to conversation')
+        await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
+        await at(chat)
         await key(/^Chat settings/)
         await act('Export')
         await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {

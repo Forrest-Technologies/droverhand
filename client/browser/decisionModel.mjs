@@ -190,10 +190,11 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         assert.equal(await button(title).count(), 0)
     }
     // The other sections stay in reach, in the same menu as everywhere else in Connections.
-    const sections = ['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Skills', 'Extensions']
+    const sections = ['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Extensions']
     for (const width of [360, 1280]) {
         await page.setViewportSize({ width, height: 800 })
         for (const section of sections) assert.ok(await button(section).isVisible(), `${section} at ${width}`)
+        assert.equal(await button('Skills').count(), width === 1280 ? 1 : 0)
         assert.equal(await button('All connections').count(), 0)
         // SectionPane measures the space left by the rail after the window changes.
         // The old buttons stay mounted and visible throughout this layout pass.

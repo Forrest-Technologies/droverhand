@@ -11,7 +11,7 @@ The last column identifies relevant checks in [browser](../../client/browser/) a
 | Choose a server, check the address, change it and retry | Server choice before sign-in | `serverChoice` |
 | Set up the owner, connect a model and start a conversation | Setup, first bot or Finish later, then the empty Chats view | `firstRun`, `run` |
 | Register, sign in, recover access, change a password or switch spaces | Account forms, then Settings and Current space | `accountAccess`, `workspaceSettings`, `live` |
-| Reach the six destinations, follow old links, return to a draft | Chats above the inbox, other destinations below it, or the phone dock. Check the collapsed rail and Back | `screenNavigation`, `desktopReading`, `chatContinuity` |
+| Reach the workspace destinations, follow old links, return to a draft | Chats above the inbox, other destinations below it, or the phone dock. Check the collapsed rail and Back | `screenNavigation`, `desktopReading`, `chatContinuity` |
 | Find a message, page through history and return to the latest reply | Search messages above the chats, with Filters, recent searches and results that open at their message. Check earlier messages and Jump to latest | `search`, `chatContinuity`, `conversation-continuity`, `desktopReading` |
 | Attach, dictate, send, queue, steer or stop | Composer. Open the model name or Chat settings when the label is hidden | `run`, `chatSpeech`, `chat-typing`, `conversation-model` |
 | Read, copy, quote, react, inspect versions, edit, undo or fork | Message actions by touch, pointer, keyboard or context menu. Check the timestamp and read-aloud control | `desktopReading`, `run`, `conversation`, `richChat` |
@@ -22,7 +22,7 @@ The last column identifies relevant checks in [browser](../../client/browser/) a
 | Add, import, move, transfer or edit a bot, including its saved look | Crew tree and the searchable [editor sections](../../client/src/editorSections.ts). Check every entry against the [inventory](../../client/bot-editor-inventory.json) | `crewManagement`, `characterDesigner`, `bot-editor-react-audit`, `bot-editor-parity` |
 | Review grants, rules, initiative and routine delivery | Crew, Edit, Tool permissions, Rules, Memory and initiative or Routines | `toolAccess`, `spaceRules`, `initiativeRoutines`, `routineDeliveries` |
 | Configure the sandbox, manage secrets, use the terminal or control a screen | Crew, Sandbox and the console. Test denied access and disconnected screens | `sandboxManagement`, `sandboxLive`, `sandbox-live-screen` |
-| Write or import a skill, switch it on for a bot and name it in a message | Connections, then Skills. The bot editor's Skills section, and `@` in the composer | `skills` |
+| Write or import a skill, switch it on for a bot and name it in a message | Skills in the sidebar or, on phones, in Crew and the composer. Use the bot editor’s Skills section to assign a skill and `@` to mention it | `skills` |
 | Answer a skill that a bot proposes | The conversation, or Runs, then Waiting for me | `skills` |
 | Configure providers and review access | Connections, then Models, Tools, Decision model, Git, Phone or Extensions | `modelManagement`, `toolServers`, `decisionModel`, `serviceConnections`, `connectionAccess` |
 | Pair a computer, select bots, review changes and cancel removal | Computers, then the named machine and its access review | `screenNavigation`, `connectors`, `screen-access` |
