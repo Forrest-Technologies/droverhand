@@ -2,17 +2,14 @@ import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import {
     messageIdOf,
-    mineOnlyOf,
     reactionKeyOf,
     readReactions,
-    readSearchResults,
     readSummary,
     readThread,
     removeReactionOf,
-    searchCursorOf,
-    searchQueryOf,
     threadIdOf,
 } from './conversation.ts'
+import { readSearchResults, searchBody } from './search.ts'
 
 export const conversationActions = [
     'search',
@@ -25,13 +22,7 @@ export const conversationActions = [
 
 export async function handleConversation(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'search') {
-        const body: Record<string, unknown> = {
-            query: searchQueryOf(args),
-            mineOnly: mineOnlyOf(args),
-        }
-        const before = searchCursorOf(args)
-        if (before) body.before = before
-        return readSearchResults(await call(http, 'POST', spacePath(http, '/threads/search'), body))
+        return readSearchResults(await call(http, 'POST', spacePath(http, '/threads/search'), searchBody(args)))
     }
     if (action === 'summary') {
         const threadId = threadIdOf(args)

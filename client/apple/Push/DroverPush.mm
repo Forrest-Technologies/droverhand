@@ -161,8 +161,8 @@ NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completionHandler {
     (void)center;
-    // A run-status tap opens the app. It is not a wake and carries no route.
-    if (![response.notification.request.identifier isEqualToString:DroverRunStatusNoticeId]) {
+    // A tap on a notice of this app itself opens the app. It is not a wake and carries no route.
+    if ([response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]]) {
         DroverPushDidReceive(response.notification.request.content.userInfo);
     }
     completionHandler();

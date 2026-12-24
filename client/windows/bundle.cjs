@@ -8,6 +8,7 @@ const host = join(__dirname, 'node_modules')
 const replacements = [
     [join(__dirname, 'View.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]View[/\\]View\.windows\.js$/],
     [join(__dirname, 'Text.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Text[/\\]Text\.windows\.js$/],
+    [join(__dirname, 'ScrollViewNativeComponent.js'), /[/\\]react-native-windows[/\\]Libraries[/\\]Components[/\\]ScrollView[/\\]ScrollViewNativeComponent\.windows\.js$/],
 ]
 
 // Shared source sits outside this package. Its bare imports must still load this
@@ -38,7 +39,7 @@ function checkLicenses(map) {
     return [...inputs].sort()
 }
 
-async function bundle(out) {
+async function bundle(out, entry = join(client, 'index.windows.js')) {
     const config = getDefaultConfig(__dirname)
     config.watchFolders = [client]
     config.maxWorkers = 4
@@ -54,7 +55,7 @@ async function bundle(out) {
     ]
     config.serializer.getPolyfills = () => require('react-native-windows/rn-get-polyfills')()
     const { code, map } = await runBuild(config, {
-        entry: join(client, 'index.windows.js'),
+        entry,
         platform: 'windows',
         dev: false,
         minify: true,
@@ -71,7 +72,8 @@ async function bundle(out) {
     console.log('windows', packages.length, 'runtime packages checked')
 }
 
-bundle(resolve(process.argv[2] ?? join(__dirname, 'dist/index.windows.bundle'))).catch((error) => {
+const [out = join(__dirname, 'dist/index.windows.bundle'), entry] = process.argv.slice(2)
+bundle(resolve(out), entry && resolve(entry)).catch((error) => {
     console.error(error)
     process.exitCode = 1
 })

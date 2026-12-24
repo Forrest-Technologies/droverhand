@@ -16,6 +16,7 @@ from drover.agents import (
     TextPart,
 )
 from drover.agents.attachments import FileChecks, hydrate_documents
+from drover.agents.context import ContextPart
 from drover.agents.events import (
     ReasoningDelta,
     RunFinished,
@@ -29,7 +30,11 @@ from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
 from drover.files.settings import FileSettings
+from drover.knowledge.recall import LISTED as KNOWLEDGE
+from drover.knowledge.recall import knowledge_reference
+from drover.knowledge.tools import MODEL_NAMES as KNOWLEDGE_TOOLS
 from drover.limits import Selection
+from drover.memory.dreams import prepare as prepare_dream
 from drover.models.catalog import project
 from drover.models.connections import SIGN_IN_KINDS, uses_sign_in
 from drover.models.discovery import provider_config
@@ -43,6 +48,7 @@ from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
 from drover.signins.protocols import SignInEndedError, SignInUnreachableError
+from drover.skills.reviews import prepare as prepare_skill_review
 from drover.vault import Vault
 from drover.voice.call_work import CARD_MODEL_NAME, CARD_RUN_GUIDANCE
 from drover.websearch.tool import configured as web_search_configured
@@ -54,7 +60,7 @@ from drover.worker.browser_pilot import (
 )
 from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
-from drover.worker.feed import MemoryFeed
+from drover.worker.feed import MemoryFeed, still_known
 from drover.worker.guardrails import (
     arrived_at_start,
     check_arrivals,
@@ -72,9 +78,9 @@ from drover.worker.meter import (
     MeteredUsage,
     Refused,
 )
-from drover.worker.notes import recall
+from drover.worker.notes import MODEL_NAMES as MEMORY_TOOLS
 from drover.worker.options import RunOptions
-from drover.worker.recall import recall as recall_plan
+from drover.worker.recall import Recalled, about_text, notes_text, recall
 from drover.worker.routines import is_review, run_instructions
 from drover.worker.shaping import (
     DIRECT_TOOL_LIMIT,
@@ -88,7 +94,7 @@ from drover.worker.shaping import (
     result_loader,
     unlisted_tools,
 )
-from drover.worker.skills import skill_loader, skill_words
+from drover.worker.skills import LISTED, skill_loader, skill_reference, skill_words
 from drover.worker.steering import Steering
 from drover.worker.summaries import ConversationSummarizer
 from drover.worker.tools import Governor
@@ -186,6 +192,11 @@ async def signed_in_events[T](events: AsyncIterator[T], connection: str) -> Asyn
             yield event
     except (SignInEndedError, SignInUnreachableError) as failure:
         raise _sign_in_refusal(failure, connection) from None
+
+
+def _noted(text: str) -> CanonicalMessage:
+    """Notes, facts or skills given beside the conversation, as reference material."""
+    return CanonicalMessage("user", [TextPart(text)], reference=True, part="notesAndSkills")
 
 
 def screens(claim: Claim) -> bool:
@@ -317,8 +328,8 @@ class Runtime:
         await governor.resume_reads()
         # Service memory is recalled before the run is loaded, so a failed recall is noted in the
         # load transaction, ahead of instructions.applied as the engine orders them, at no cost.
-        recalled, unavailable = (
-            await self.memory.recall_or_reason(claim) if self.memory else ("", None)
+        facts, unavailable = (
+            await self.memory.recall_or_reason(claim) if self.memory else (None, None)
         )
         async with claim.begin(self.pool) as work:
             db = work.connection
@@ -330,23 +341,24 @@ class Runtime:
             ):
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
-                """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
+                f"""SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
                 b.sandbox_settings->>'screenReader' AS screen_reader,
                 b.name AS bot_name,t.reasoning_effort,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
-                t.origin AS thread_origin,b.initiative_allowed,t.audience_user_id thread_audience,
+                t.origin AS thread_origin,t.reviews_thread_id IS NOT NULL AS reviews_skills,
+                t.origin='initiative' AND EXISTS(SELECT FROM dreams d WHERE d.thread_id=t.id) AS dreams,
+                b.initiative_allowed,t.audience_user_id thread_audience,
                 b.status='active' AS bot_active,m.user_id IS NOT NULL AS visible,
                 c.id IS NOT NULL AS connected,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style,
-                (SELECT json_agg(json_build_object('name',s.name,'description',s.description)
-                   ORDER BY s.name) FROM bot_skills e JOIN skills s ON s.id=e.skill_id
-                 WHERE e.bot_id=b.id)::text AS skills
+                {LISTED} AS skills,
+                {KNOWLEDGE} AS knowledge
                 FROM threads t
                 LEFT JOIN bots b ON b.id=t.bot_id
                 LEFT JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
                 LEFT JOIN model_connections c
                   ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
-                WHERE t.id=$1 AND t.bot_id=$2""",
+                WHERE t.id=$1 AND t.bot_id=$2""",  # noqa: S608 - fixed text.
                 claim.thread,
                 claim.bot,
                 claim.user,
@@ -400,22 +412,35 @@ class Runtime:
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )
             selected = Selection.create(row["id"], row["chosen_model"], price)
-            memory = await recall(work, claim)
-            routine_words = await run_instructions(work, run, row["thread_origin"])
-            # The plan and a planning pass's main-chat excerpt (PlanRecall, PlanningRecall).
-            planned = await recall_plan(
-                work,
-                self.policy,
-                run,
-                {
-                    "origin": row["thread_origin"],
-                    "audience_user_id": row["thread_audience"],
-                    "initiative_allowed": row["initiative_allowed"],
-                    "memory_settings": row["memory_settings_text"],
-                },
-            )
-            if not planned.notes:
-                memory = ""
+            # DailyReview.Instructions, a skill review's and a dream's replace everything else the run would
+            # be told.
+            looks_back = row["reviews_skills"] or row["dreams"]
+            own_words_only = looks_back or is_review(run["trigger"], row["thread_origin"])
+            if looks_back:
+                review = (
+                    await prepare_dream(db, claim.thread)
+                    if row["dreams"]
+                    else await prepare_skill_review(db, claim.thread, claim.bot)
+                )
+                routine_words: str | None = review.instructions
+                planned = Recalled((review.reference,), review.tainted)
+            else:
+                routine_words = await run_instructions(work, run, row["thread_origin"])
+                # The bot's notes, the plan and a planning pass's main-chat excerpt (NoteRecall,
+                # PlanRecall, PlanningRecall).
+                planned = await recall(
+                    work,
+                    self.policy,
+                    run,
+                    {
+                        "origin": row["thread_origin"],
+                        "audience_user_id": row["thread_audience"],
+                        "initiative_allowed": row["initiative_allowed"],
+                        "memory_settings": row["memory_settings_text"],
+                    },
+                )
+            if facts and not await still_known(work, claim, facts):
+                facts = None
             given = [
                 b
                 for b in instructions.blocks or []
@@ -423,39 +448,31 @@ class Runtime:
             ]
             if unavailable is not None:
                 await note_memory_unavailable(work, claim, "honcho", unavailable)
-            # A bot's request for advice and the daily review are not given the person's
-            # additions. Recorded in this transaction, so it costs no round trip of its own.
-            if not run["is_bot_request"] and not (
-                run["trigger"] == "schedule" and row["thread_origin"] == "daily_review"
-            ):
+            # A bot's request for advice and a review are not given the person's additions.
+            # Recorded in this transaction, so it costs no round trip of its own.
+            if not run["is_bot_request"] and not own_words_only:
                 await record_applied(
                     work,
                     claim,
                     applied([b.name for b in given], row["style"], instructions.defaultStyle),
                 )
-            if not (run["trigger"] == "schedule" and row["thread_origin"] == "daily_review"):
+            if not own_words_only:
                 # RunExecutor: SyncBuiltinsIfChanged before the run's tools are read.
                 await ensure_search_tool(work, claim.space, web_search_configured())
             await work.commit()
-        prompt = [b.text for b in given]
+        prompt: list[tuple[str, ContextPart]] = [(b.text or "", "spaceInstructions") for b in given]
         prompt.extend(
             [
-                row["instructions"],
-                skill_words(row["skills"]),
-                routine_words or "",
-                memory,
-                row["project_instructions"] or "",
-                row["style"] or instructions.defaultStyle or "",
+                (row["instructions"], "instructions"),
+                (skill_words(row["skills"]), "notesAndSkills"),
+                (routine_words or "", "instructions"),
+                (row["project_instructions"] or "", "instructions"),
+                (row["style"] or instructions.defaultStyle or "", "outputStyle"),
             ]
         )
-        if self.memory:
-            prompt.append(recalled)
-        if is_review(run["trigger"], row["thread_origin"]):
-            # DailyReview.Instructions replaces everything else the run would be told.
-            prompt = [routine_words or ""]
-        has_skills = row["skills"] is not None and not is_review(
-            run["trigger"], row["thread_origin"]
-        )
+        if own_words_only:
+            prompt = [(routine_words or "", "instructions")]
+        has_skills = row["skills"] is not None and not own_words_only
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         loaded = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         # The turn reads history as it was before this pass's mentions ran, with each mention's quoted
@@ -478,7 +495,9 @@ class Runtime:
                 await claim.lock(work)
                 await work.connection.execute("UPDATE runs SET tainted=true WHERE id=$1", claim.run)
                 await work.commit()
-        messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
+        messages = [
+            CanonicalMessage("system", [TextPart(text)], part=part) for text, part in prompt if text
+        ]
         settings = FileSettings.from_environment().constrained(self.policy)
         budget = ImageBudget() if model_reads_images else None
         opened, document_check = await hydrate_documents(
@@ -490,9 +509,7 @@ class Runtime:
             thread=claim.thread,
             image_budget=budget,
         )
-        messages.extend(
-            CanonicalMessage("user", [TextPart(text)], reference=True) for text in planned.messages
-        )
+        messages.extend(_noted(text) for text in planned.messages)
         hydrated = await hydrate_user_images(
             self.pool,
             settings,
@@ -504,6 +521,18 @@ class Runtime:
             model_reads_images=model_reads_images,
             budget=budget,
         )
+        if facts:
+            # Beside the message they were looked up for. They differ on every turn, so ahead of the
+            # history they would keep a provider from reusing any of it.
+            at = next(
+                (
+                    i
+                    for i, m in enumerate(hydrated)
+                    if m.message_id == str(run["trigger_message_id"])
+                ),
+                0,
+            )
+            hydrated.insert(at, _noted(facts.text))
         messages.extend(hydrated)
 
         image_check = ImagePermissionCheck.for_messages(
@@ -573,6 +602,26 @@ class Runtime:
                 guidance = f"{guidance}\n\n{BROWSER_PILOT_RUN_GUIDANCE}"
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
+        offered = {tool.name for tool in tools if not tool.defined_by_server}
+        remembered = [about_text(planned.about)]
+        if not offered.isdisjoint(MEMORY_TOOLS):
+            remembered.append(
+                notes_text(planned.notes, planned.allowance, "memory_list" in offered)
+            )
+        at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+        messages[at:at] = [_noted(text) for text in remembered if text]
+        knows = not is_review(run["trigger"], row["thread_origin"]) and not offered.isdisjoint(
+            KNOWLEDGE_TOOLS
+        )
+        if knows and (pages := knowledge_reference(row["knowledge"])):
+            # Before the notes, which change more often.
+            messages.insert(at, _noted(pages))
+        described = skill_reference(row["skills"]) if has_skills else ""
+        if described:
+            # Right after the instructions and before the notes: it is the same on every turn, so
+            # a provider can go on reusing what it has read.
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, _noted(described))
         if len(tools) > DIRECT_TOOL_LIMIT:
             async with claim.begin(self.pool) as work:
                 governor.unlisted = await unlisted_tools(
@@ -656,6 +705,7 @@ class Runtime:
                         event.cached_input_tokens,
                         event.reasoning_tokens,
                         selected,
+                        context=event.context,
                     )
                 else:
                     yield (

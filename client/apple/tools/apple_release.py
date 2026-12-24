@@ -15,7 +15,7 @@ APPLE_ROOT = Path(__file__).resolve().parents[1]
 CLIENT_ROOT = APPLE_ROOT.parent
 REPO_ROOT = CLIENT_ROOT.parent
 NOTICES = APPLE_ROOT / "notices"
-sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+sys.path[:0] = [str(CLIENT_ROOT / "audit"), str(CLIENT_ROOT / "desktop")]
 import native_notices
 import npm_notices
 import preview_approvals

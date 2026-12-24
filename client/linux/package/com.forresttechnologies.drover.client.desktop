@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DroverHand
+Comment=Chat with your bots
+Exec=droverhand %u
+Icon=com.forresttechnologies.drover.client
+Terminal=false
+StartupNotify=true
+StartupWMClass=DroverHand
+Categories=Network;Chat;
+MimeType=x-scheme-handler/com.forresttechnologies.drover.client;

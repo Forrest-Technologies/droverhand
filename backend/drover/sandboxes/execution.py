@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from drover.catalog import Builtin
 from drover.data import TenantWork
@@ -35,6 +35,17 @@ _MAX_LIST_ENTRIES = 1000
 _NEW_SANDBOX = (
     "This is a new sandbox: the one this bot used before was replaced, and its files with it."
 )
+# Unpacks a skill's folder afresh and runs one script of it. Every name and argument arrives as
+# an argument of its own, so none of them is ever read as shell text.
+_RUN_SCRIPT = """folder="/tmp/drover-skills/$1" archive="$2" script="/tmp/drover-skills/$1/$3"; shift 3
+rm -rf -- "$folder" && mkdir -p -- "$folder" && tar -xzf "$archive" -C "$folder" || exit 125
+rm -f -- "$archive"
+case "$script" in
+  *.py) exec python3 "$script" "$@" ;;
+  *.sh | *.bash) exec bash "$script" "$@" ;;
+  *.js | *.mjs | *.cjs) exec node "$script" "$@" ;;
+  *) chmod +x "$script" && exec "$script" "$@" ;;
+esac"""
 # A file's text is bounded by the server's file limit, which the runtime checks in bytes.
 _MAX_TEXT = 2_147_483_647
 
@@ -83,6 +94,17 @@ class SandboxSharedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class SandboxScript:
+    """One script of a skill, with the skill's whole folder as a gzipped tar."""
+
+    folder: str
+    archive: bytes = field(repr=False)
+    path: str
+    arguments: tuple[str, ...] = field(repr=False)
+    timeout_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
 class SandboxInvocationResult:
     result: dict[str, object]
     is_error: bool = False
@@ -123,7 +145,7 @@ class GovernedSandbox:
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
                       g.effect,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,
-                      b.sandbox_policy,b.sandbox_settings,
+                      b.sandbox_policy,o.sandbox_settings,
                       (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
                        OR (s.kind='personal' AND
                          (SELECT count(*)=1 FROM memberships one WHERE one.space_id=s.id)))
@@ -161,6 +183,8 @@ class GovernedSandbox:
                   AND root.lease_expires_at>clock_timestamp()
                  JOIN threads h ON h.id=r.thread_id AND h.bot_id=r.bot_id
                  JOIN bots b ON b.id=r.bot_id AND b.space_id=r.space_id AND b.status='active'
+                 -- Its network and screen are the sandbox's own, so its owner's.
+                 JOIN bots o ON o.id=sandbox_owner($2) AND o.space_id=r.space_id
                  JOIN memberships m ON m.space_id=r.space_id AND m.user_id=r.principal_user_id
                  JOIN spaces s ON s.id=r.space_id
                  JOIN tools t ON t.id=tc.tool_id AND t.space_id=tc.space_id
@@ -191,7 +215,7 @@ class GovernedSandbox:
         )
         if row is None or not _authorized(cast(dict[str, object], row), stamp, tool):
             raise SandboxAuthorizationError("This sandbox call is no longer authorized.")
-        _environment(arguments)
+        await _environment(work, context.bot_id, arguments)
         item = cast(dict[str, object], row)
         if tool.sensitivity == "Write" and item["audience_covers"] is not True:
             raise SandboxAuthorizationError(
@@ -214,6 +238,93 @@ class GovernedSandbox:
             self._broker.git.granted(self._broker.vault, context.space_id, item["git"]),
         )
 
+    async def script_refusal(self, work: TenantWork, run_id: UUID) -> str | None:
+        """Why the run's bot cannot run a skill's script, in a sentence, or None. A script needs
+        all that a command needs: a sandbox and a current grant for ``sandbox.run``."""
+        commands = [
+            tool
+            for tool in sandbox_tools(self._broker.provider, self._broker.policy)
+            if tool.name == "sandbox.run"
+        ]
+        if not commands:
+            return "This server has no sandbox, so no script can run."
+        row = await work.connection.fetchrow(
+            """SELECT b.sandbox_policy<>'none' AS has_sandbox,
+                      (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
+                       OR (s.kind='personal' AND
+                         (SELECT count(*)=1 FROM memberships one WHERE one.space_id=s.id)))
+                        AS audience_covers,
+                      EXISTS (
+                        SELECT 1 FROM effective_grants(b.id) g JOIN tools t ON t.id=g.tool_id
+                        WHERE t.source_kind='builtin' AND t.name=$2 AND t.definition_hash=$3
+                          AND t.state='available' AND t.reviewed_definition IS NULL
+                          AND g.effect IN ('ask','allow')
+                          AND NOT EXISTS (
+                            SELECT 1 FROM tool_grants review
+                            JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
+                             AND ancestor.space_id=review.space_id
+                            WHERE ancestor.descendant_bot_id=b.id AND review.tool_id=t.id
+                              AND review.review_state<>'current')) AS may_run
+                 FROM runs r JOIN bots b ON b.id=r.bot_id AND b.status='active'
+                 JOIN threads h ON h.id=r.thread_id JOIN spaces s ON s.id=r.space_id
+                WHERE r.id=$1""",
+            run_id,
+            commands[0].name,
+            commands[0].definitionHash,
+        )
+        if row is None or not row["has_sandbox"]:
+            return "This bot has no sandbox, so it cannot run a skill's scripts."
+        if not row["may_run"]:
+            return (
+                "This bot may not run commands in its sandbox, so it cannot run a skill's scripts. "
+                "An owner or admin can give it the tool Run a command."
+            )
+        if not row["audience_covers"]:
+            return (
+                "This conversation is private and the bot's sandbox is shared with the space, so "
+                "no script can run from here."
+            )
+        return None
+
+    async def check_screen_free(self, work: TenantWork, run_id: UUID, call_id: UUID) -> None:
+        """Refuses a script while a person has the sandbox's screen, as every sandbox call is."""
+        if await _screen_held(work, run_id, call_id) or await held_for_bot(work, run_id):
+            raise SandboxAuthorizationError("A person has control of this screen.")
+
+    async def run_script(
+        self,
+        context: SandboxRunContext,
+        script: SandboxScript,
+        on_output: OnOutput | None = None,
+        secrets: Sequence[str] = (),
+    ) -> SandboxInvocationResult:
+        """Copy a skill's folder into the bot's sandbox and run one script of it there, as a
+        command runs, but without the bot's git credentials: the script is outside code."""
+        runtime = self._broker.for_run(context.space_id, context.user_id)
+        delivered = self._broker.git.delivered(context.space_id, context.bot_id)
+        archive = f"/tmp/drover-skill-{uuid4().hex}.tar.gz"  # noqa: S108 - inside the sandbox.
+        try:
+            new = await runtime.write_file(
+                context.bot_id, archive, script.archive, sandbox_file_bytes(self._broker.policy)
+            )
+            command = Command(
+                "/bin/bash",
+                ("-l", "-c", _RUN_SCRIPT, "skill", script.folder, archive, script.path)
+                + script.arguments,
+                script.timeout_seconds,
+            )
+            result = await runtime.execute(
+                context.bot_id, command, on_output=on_output, secrets=secrets, also=delivered
+            )
+        except (HeldForBot, SandboxBusy, SandboxFileRefusal) as told:
+            return SandboxInvocationResult({"error": str(told)}, True)
+        except (SandboxRefusal, ValueError):
+            return SandboxInvocationResult(
+                {"error": "The sandbox could not complete this call."}, True
+            )
+        done = _command_result(_scrubbed(result, delivered), taints_reads=True)
+        return replace(done, result=_noted(done.result, new), taints_run=True)
+
     async def bind_pending_hold(
         self,
         work: TenantWork,
@@ -233,14 +344,8 @@ class GovernedSandbox:
         if tool is None or tool.definitionHash != stamp.definition_hash:
             raise SandboxAuthorizationError("This sandbox hold is no longer authorized.")
         row = await work.connection.fetchrow(
-            """WITH owner AS (
-                 SELECT coalesce((SELECT ancestor_bot_id FROM bot_ancestors a
-                   JOIN bots above ON above.id=a.ancestor_bot_id
-                   WHERE a.descendant_bot_id=b.id AND above.sandbox_policy='subtree'
-                   ORDER BY a.distance DESC LIMIT 1),b.id) id
-                 FROM bots b WHERE b.id=$2 AND b.status='active')
-               SELECT tc.status,t.definition_hash,t.state,t.reviewed_definition,g.effect,
-                      b.sandbox_policy,b.sandbox_settings,s.id AS sandbox_id,
+            """SELECT tc.status,t.definition_hash,t.state,t.reviewed_definition,g.effect,
+                      b.sandbox_policy,o.sandbox_settings,s.id AS sandbox_id,
                       NOT EXISTS (
                         SELECT 1 FROM tool_grants review
                         JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
@@ -257,7 +362,8 @@ class GovernedSandbox:
                   AND h.audience_user_id=tc.audience_user_id
                  JOIN tools t ON t.id=tc.tool_id AND t.source_kind='builtin'
                  JOIN effective_grants($2) g ON g.tool_id=t.id
-                 JOIN owner ON true JOIN sandboxes s ON s.owner_bot_id=owner.id
+                 JOIN bots o ON o.id=sandbox_owner($2) AND o.space_id=b.space_id
+                 JOIN sandboxes s ON s.owner_bot_id=o.id
                   AND s.state IN ('running','paused')
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4 AND tc.tool_id=$5
                   AND tc.tool_name IN ($6::text,replace($6::text,'.','_')) AND tc.tool_definition_hash=$7 AND tc.arguments=$8::jsonb
@@ -459,24 +565,13 @@ async def _screen_held(work: TenantWork, run_id: UUID, call_id: UUID) -> bool:
     return bool(
         await work.connection.fetchval(
             """WITH current AS (
-                 SELECT coalesce(
-                   (SELECT path.ancestor_bot_id FROM bot_ancestors path
-                    JOIN bots above ON above.id=path.ancestor_bot_id
-                    WHERE b.sandbox_policy='subtree' AND path.descendant_bot_id=b.id
-                      AND above.sandbox_policy='subtree'
-                    ORDER BY path.distance DESC LIMIT 1), b.id) AS owner_id
-                 FROM runs r JOIN bots b ON b.id=r.bot_id
-                 WHERE r.id=$1
+                 SELECT sandbox_owner(r.bot_id) AS owner_id FROM runs r WHERE r.id=$1
                )
                SELECT EXISTS(
                  SELECT 1 FROM current
                  JOIN runs held ON held.status='waiting' AND held.status_reason='awaiting_takeover'
                    AND held.cancel_requested_at IS NULL
-                 JOIN bots hb ON hb.id=held.bot_id
-                  AND (hb.id=current.owner_id OR (hb.sandbox_policy='subtree' AND EXISTS (
-                    SELECT 1 FROM bot_ancestors share
-                    WHERE share.descendant_bot_id=hb.id
-                      AND share.ancestor_bot_id=current.owner_id)))
+                   AND sandbox_owner(held.bot_id)=current.owner_id
                  WHERE held.id<>$1 OR EXISTS (
                    SELECT 1 FROM tool_calls hold WHERE hold.run_id=held.id AND hold.id<>$2
                      AND hold.tool_name IN ('computer.handover','computer.ask_secret',
@@ -498,10 +593,23 @@ def _encoded_arguments(arguments: dict[str, object], *, maximum: int = _MAX_ARGU
     return encoded
 
 
-def _environment(arguments: dict[str, object]) -> None:
+async def _environment(work: TenantWork, bot_id: UUID, arguments: dict[str, object]) -> None:
+    """A bot works in the sandbox it shares already, so naming a bot it shares with is allowed
+    and changes nothing. Any other bot's sandbox is out of reach."""
     value = arguments.get("environment")
-    if value is not None and value != "":
-        raise SandboxAuthorizationError("Shared sandbox environments are not available.")
+    if value is None or value == "":
+        return
+    if not isinstance(value, str) or not await work.connection.fetchval(
+        """SELECT EXISTS(SELECT 1 FROM bots b
+           WHERE b.handle=$2 AND b.status<>'removed' AND b.sandbox_policy<>'none'
+             AND sandbox_owner(b.id)=sandbox_owner($1))""",
+        bot_id,
+        value.removeprefix("@"),
+    ):
+        raise SandboxAuthorizationError(
+            "This bot does not share a sandbox with that one. "
+            "Leave environment out to work in this bot's sandbox."
+        )
 
 
 def _validate_arguments(

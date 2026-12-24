@@ -1,6 +1,6 @@
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { alertsFor, prepareAlert } from '../src/appAlerts.ts'
+import { alertState, alertsFor, prepareAlert, sendAlert, whileHidden } from '../src/appAlerts.ts'
 
 const alertFor = (...args) => alertsFor(...args)[0]
 
@@ -40,21 +40,83 @@ test('a reconnection reports only what changed while it was away', () => {
 
 test('muted bots and stopped runs are passed over for the next notice', async () => {
     const shown = []
+    let wanted = true
     const request = async (action, args) => action === 'run' ? { status: args.run === 'done' ? 'completed' : 'cancelled' }
         : args.bot === 'unknown' ? Promise.reject(new Error('offline')) : { notifies: args.bot !== 'muted' }
     const bots = [{ id: 'b1', name: 'Rowan' }, { id: 'b2', name: 'Wren' }]
     const send = async (...alerts) => {
-        const notice = await prepareAlert(request, alerts.map(a => ({ ...a, thread: a.bot })),
-            bots, alerts.map(a => ({ id: a.bot, botId: a.bot })), 'standard')
-        if (notice) shown.push([notice.title, notice.body])
+        const notice = await prepareAlert(request, alerts.map(a => ({ ...a, thread: a.chat ?? a.bot })),
+            bots, alerts.map(a => ({ id: a.chat ?? a.bot, botId: a.bot })), 'standard')
+        if (notice) sendAlert({ on: () => wanted, show: (title, body, thread) => shown.push([title, body, thread]) }, notice)
     }
     await send({ bot: 'muted', kind: 'waiting' })
     await send({ bot: 'unknown', kind: 'waiting' })
     await send({ bot: 'b1', kind: 'finished', run: 'stopped' })
     assert.deepEqual(shown, [])
-    await send({ bot: 'muted', kind: 'waiting' }, { bot: 'b1', kind: 'waiting' }, { bot: 'b2', kind: 'finished' })
-    await send({ bot: 'b2', kind: 'finished', run: 'done' })
-    assert.deepEqual(shown, [['Rowan needs your approval', 'Open DroverHand to answer.'], ['Wren finished', 'Open DroverHand to read the reply.']])
+    await send({ bot: 'muted', kind: 'waiting' }, { bot: 'b1', chat: 't1', kind: 'waiting' }, { bot: 'b2', kind: 'finished' })
+    await send({ bot: 'b2', chat: 't2', kind: 'finished', run: 'done' })
+    assert.deepEqual(shown, [['Rowan needs your approval', 'Open DroverHand to answer.', 't1'], ['Wren finished', 'Open DroverHand to read the reply.', 't2']])
+    wanted = false
+    await send({ bot: 'b1', chat: 't1', kind: 'waiting' })
+    assert.equal(shown.length, 2)
+})
+
+test('a computer that keeps the choice itself answers with what it saved', async () => {
+    let on = false
+    const host = { on: () => on, turn: async (next) => void (on = next) }
+    assert.deepEqual(await alertState(host, 'notifications'), { status: 'off', problem: null })
+    assert.equal((await alertState(host, 'enableNotifications')).status, 'on')
+    assert.equal((await alertState(host, 'disableNotifications')).status, 'off')
+    await assert.rejects(alertState({ ...host, turn: async () => { throw new Error('refused') } }, 'enableNotifications'))
+})
+
+test('an app that started before the network keeps trying until the session is back', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+        let listener
+        let tries = 0
+        let online = false
+        const results = []
+        const app = { currentState: 'background', addEventListener: (_, heard) => (listener = heard, { remove: () => (listener = undefined) }) }
+        const start = async () => {
+            ++tries
+            if (!online) throw new Error('offline')
+            return 'person'
+        }
+        const pass = async (ms) => {
+            mock.timers.tick(ms)
+            for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+        }
+        whileHidden(app, start, (result) => results.push(result), 5, 20)
+        for (const [ms, count] of [[4, 0], [1, 1], [9, 1], [1, 2], [20, 3], [20, 4]]) {
+            await pass(ms)
+            assert.equal(tries, count)
+        }
+        // A person who sees the problem decides, after one more try.
+        app.currentState = 'active'
+        listener('active')
+        await pass(100)
+        assert.equal(tries, 5)
+        app.currentState = 'background'
+        listener('background')
+        online = true
+        await pass(20)
+        assert.deepEqual(results, ['person'])
+        assert.equal(listener, undefined)
+        await pass(100)
+        assert.equal(tries, 6)
+
+        let answer
+        app.currentState = 'active'
+        const stop = whileHidden(app, () => new Promise((done) => (answer = done)), (result) => results.push(result))
+        listener('active')
+        stop()
+        answer('too late')
+        await pass(0)
+        assert.equal(results.length, 1)
+    } finally {
+        mock.timers.reset()
+    }
 })
 
 test('only Detailed reads a reply and only from the same visible conversation revision', async () => {

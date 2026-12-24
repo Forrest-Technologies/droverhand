@@ -1,5 +1,8 @@
 import React from 'react'
 import Base from 'react-native-windows/Libraries/Text/Text'
+import StyleSheet from 'react-native-windows/Libraries/StyleSheet/StyleSheet'
+import { partStyle } from '../src/windowsFill'
+import { useAnnouncement } from './LiveRegion'
 import TextAncestorContext from 'react-native-windows/Libraries/Text/TextAncestorContext'
 
 // React Native for Windows 0.85 keeps the old line breaks when only the width of a text changes.
@@ -10,7 +13,8 @@ export default function Text(props) {
     const nested = React.useContext(TextAncestorContext)
     const width = React.useRef(undefined)
     const [odd, setOdd] = React.useState(false)
-    if (nested) return <Base {...props} />
+    useAnnouncement(props, nested)
+    if (nested) return <Base {...props} style={partStyle(StyleSheet.flatten(props.style))} />
     function measure(event) {
         const next = event.nativeEvent.layout.width
         if (width.current !== undefined && width.current !== next) setOdd((value) => !value)

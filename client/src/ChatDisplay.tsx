@@ -10,7 +10,7 @@ import { keyboardShortcuts, syncShortcut } from './deviceSettings'
 export function useChatDisplay(request: Request) {
     const keyboard = keyboardShortcuts()
     // Do not submit plain Return before the saved choice has loaded.
-    const [value, set] = useState<ChatPreferences>({ ...defaults, shortcut: 'Button', statusBar: false })
+    const [value, set] = useState<ChatPreferences>({ ...defaults, shortcut: 'Button', statusBar: false, contextRing: false })
     useEffect(() => {
         syncShortcut(value.shortcut)
     }, [value.shortcut])
@@ -59,7 +59,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
     ReturnType<typeof useChatDisplay> & { sidebar?: boolean }) {
     const [visible, open] = useState(false),
         c = useTheme()
-    function group<K extends Exclude<keyof ChatPreferences, 'statusBar'>>(
+    function group<K extends Exclude<keyof ChatPreferences, 'statusBar' | 'contextRing'>>(
         name: string,
         key: K,
         choices: Record<ChatPreferences[K], string>,
@@ -107,7 +107,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                             <Button title="Close chat preferences" icon="×" press={() => open(false)} />
                             <T kind="name">Chat on this device</T>
                         </View>
-                        <ScrollView contentContainerStyle={s.page}>
+                        <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                             {error && (
                                 <View accessibilityRole="alert">
                                     <T kind="sub" color={c.error}>
@@ -147,6 +147,18 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                                     onValueChange={(next) => select('statusBar', next)}
                                 />
                             </View>
+                            <View style={s.row}>
+                                <View style={s.fill}>
+                                    <T kind="name">Show how full the context is</T>
+                                    <T kind="sub">Show a ring beside the model while the size of its context is known.</T>
+                                </View>
+                                <SettingSwitch
+                                    accessibilityLabel="Show how full the context is"
+                                    value={value.contextRing}
+                                    disabled={saving}
+                                    onValueChange={(next) => select('contextRing', next)}
+                                />
+                            </View>
                             {group('Long replies', 'scrolling', {
                                 PauseAtStart: 'Pause at the first line',
                                 FollowLatest: 'Follow the latest words',
@@ -155,13 +167,16 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                                 <View style={s.group}>
                                     {group('Send shortcut', 'shortcut', {
                                         Enter: 'Enter',
+                                        Plain: 'Enter, and Ctrl or Cmd + Enter for a new line',
                                         Modified: 'Ctrl or Cmd + Enter',
                                         Button: 'Send button only',
                                     })}
                                     <T kind="sub">
                                         {value.shortcut === 'Enter'
                                             ? 'Use Shift + Enter for a new line.'
-                                            : 'Enter starts a new line.'}
+                                            : value.shortcut === 'Plain'
+                                                ? 'Shift + Enter also starts a new line.'
+                                                : 'Enter starts a new line.'}
                                     </T>
                                 </View>
                             )}

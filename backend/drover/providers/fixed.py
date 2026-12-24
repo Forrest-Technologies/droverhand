@@ -4,8 +4,8 @@ import json
 import re
 import time
 from asyncio import CancelledError
-from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Mapping, Sequence
+from contextlib import aclosing
 from typing import Any, Literal, Self, cast
 from urllib.parse import quote
 from uuid import uuid4
@@ -45,6 +45,7 @@ from drover.providers.failures import (
     gemini_rule,
     gemini_stream_failure,
     read_json,
+    refusal_reason,
     respond,
     transport_failure,
     venice_retry_after,
@@ -281,81 +282,90 @@ class OpenAIResponsesClient(FixedProviderClient):
             body["reasoning"] = {**_object(body.get("reasoning")), "effort": effort}
         return body if self._plan is None else _plan_body(body, self._plan)
 
-    @asynccontextmanager
-    async def _send(
-        self, method: str, path: str, body: object | None
-    ) -> AsyncIterator[aiohttp.ClientResponse]:
-        # Only retry a rejected HTTP handshake. Never replay a stream once it has opened.
-        async with AsyncExitStack() as stack:
-            try:
-                response = await stack.enter_async_context(super()._send(method, path, body))
-            except _ReasoningRefused as refused:
-                request = _object(body)
-                reasoning = _object(request.get("reasoning"))
-                if not reasoning or (refused.field == "summary" and "summary" not in reasoning):
-                    raise refused.failure from None
-                # A summary alone can trigger the provider's implicit effort validation.
-                self._summary_refused = True
-                self._effort_refused |= refused.field == "effort"
-                retry = request.copy()
-                retry.pop("reasoning")
-                if refused.field == "effort":
-                    if self._default_effort == reasoning.get("effort"):
-                        self._default_effort = next(
-                            (
-                                level
-                                for level in self._api_efforts or ()
-                                if level in ("medium", "low") and level != reasoning.get("effort")
-                            ),
-                            None,
-                        )
-                    if self._default_effort:
-                        retry["reasoning"] = {"effort": self._default_effort}
-                elif "effort" in reasoning:
-                    retry["reasoning"] = {"effort": reasoning["effort"]}
-                try:
-                    response = await stack.enter_async_context(super()._send(method, path, retry))
-                except _ReasoningRefused as final:
-                    if not self._api_efforts or final.field != "effort":
-                        raise final.failure from None
-                    first = reasoning.get("effort", "omitted")
-                    second = _object(retry.get("reasoning")).get("effort", "omitted")
-                    detail = f"OpenAI API key effort attempts: {first}, {second}."
-                    raise ProviderFailure(
-                        final.kind,
-                        f"{final.message}. {detail}",
-                        status=final.status,
-                        reason=f"{final.reason or 'reasoning_effort'}. {detail}",
-                    ) from None
-            yield response
+    async def _responses(self, body: dict[str, object]) -> AsyncIterator[ChatResponseUpdate]:
+        try:
+            async with aclosing(self._attempt(body)) as updates:
+                async for update in updates:
+                    yield update
+            return
+        except _ReasoningRefused as refused:
+            reasoning = _object(body.get("reasoning"))
+            if not reasoning or (refused.field == "summary" and "summary" not in reasoning):
+                raise refused.failure from None
+            # A summary alone can trigger the provider's implicit effort validation.
+            self._summary_refused = True
+            self._effort_refused |= refused.field == "effort"
+            retry = body.copy()
+            retry.pop("reasoning")
+            if refused.field == "effort":
+                if self._default_effort == reasoning.get("effort"):
+                    self._default_effort = next(
+                        (
+                            level
+                            for level in self._api_efforts or ()
+                            if level in ("medium", "low") and level != reasoning.get("effort")
+                        ),
+                        None,
+                    )
+                if self._default_effort:
+                    retry["reasoning"] = {"effort": self._default_effort}
+            elif "effort" in reasoning:
+                retry["reasoning"] = {"effort": reasoning["effort"]}
+        try:
+            async with aclosing(self._attempt(retry)) as updates:
+                async for update in updates:
+                    yield update
+        except _ReasoningRefused as final:
+            if not self._api_efforts or final.field != "effort":
+                raise final.failure from None
+            first = reasoning.get("effort", "omitted")
+            second = _object(retry.get("reasoning")).get("effort", "omitted")
+            detail = f"OpenAI API key effort attempts: {first}, {second}."
+            raise ProviderFailure(
+                final.kind,
+                f"{final.message}. {detail}",
+                status=final.status,
+                reason=f"{final.reason or 'reasoning_effort'}. {detail}",
+            ) from None
 
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
-        if self._plan is not None:
-            # ResponsesChatClient.GatherStream: a plan only streams, so a whole answer is the stream gathered.
-            return ChatResponse.from_updates(
-                [update async for update in self._stream(messages, options)]
-            )
-        answer = await self._json(
-            "POST", self._responses_path, self._body(messages, options, stream=False)
-        )
-        answer = _object(answer)
-        if answer.get("status") == "failed":
-            raise failure_for(_object(answer.get("error")).get("code"))
-        return ChatResponse.from_updates([_responses_update(answer)])
+        body = self._body(messages, options, stream=self._plan is not None)
+        return ChatResponse.from_updates([update async for update in self._responses(body)])
 
-    async def _stream(
+    def _stream(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
+        return self._responses(self._body(messages, options, stream=True))
+
+    async def _attempt(self, body: dict[str, object]) -> AsyncGenerator[ChatResponseUpdate]:
+        if not body["stream"]:
+            answer = _object(await self._json("POST", self._responses_path, body))
+            if answer.get("status") == "failed":
+                raise _response_failure(
+                    _object(answer.get("error")), starting=not answer.get("output")
+                )
+            yield _responses_update(answer)
+            return
         completed = False
+        starting = True
         try:
-            async with self._send(
-                "POST", self._responses_path, self._body(messages, options, stream=True)
-            ) as response:
+            async with self._send("POST", self._responses_path, body) as response:
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
+                    if kind in ("response.failed", "error"):
+                        source = (
+                            _object(event.get("response")) if kind == "response.failed" else event
+                        )
+                        error = _object(source.get("error")) or source
+                        raise _response_failure(
+                            error, starting=starting and not source.get("output")
+                        )
+                    # Only opening metadata can precede a replayable refusal.
+                    if kind not in ("response.created", "response.in_progress"):
+                        starting = False
                     if kind == "response.output_text.delta" and isinstance(event.get("delta"), str):
                         yield ChatResponseUpdate(
                             role="assistant", contents=[Content.from_text(event["delta"])]
@@ -388,11 +398,6 @@ class OpenAIResponsesClient(FixedProviderClient):
                             contents=[] if usage is None else [usage],
                             finish_reason="stop",
                         )
-                    elif kind == "response.failed":
-                        failed = _object(event.get("response"))
-                        raise failure_for(_object(failed.get("error")).get("code"))
-                    elif kind == "error":
-                        raise failure_for(event.get("code"))
         except CancelledError:
             raise
         except ProviderError:
@@ -977,6 +982,30 @@ class _ReasoningRefused(ProviderFailure):
             reason=failure.reason,
         )
         self.failure = failure
+
+
+def _response_failure(error: dict[str, Any], *, starting: bool) -> ProviderFailure:
+    code = error.get("code") or error.get("type")
+    failure = failure_for(code)
+    if failure.kind != "rejected":
+        return failure
+    body = {"error": error}
+    failure = failure.with_reason(refusal_reason(body))
+    if (
+        starting
+        and error.get("param")
+        and code
+        in (
+            "invalid_request_error",
+            "unsupported_value",
+            "unsupported_parameter",
+            "invalid_value",
+        )
+    ):
+        field = _refused_reasoning(body)
+        if field:
+            return _ReasoningRefused(failure, field)
+    return failure
 
 
 def _refused_reasoning(body: object) -> str | None:

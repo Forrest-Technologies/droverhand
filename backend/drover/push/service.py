@@ -10,6 +10,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.push.channel import Channel, subscription
+from drover.skills import proposals
 
 _WORDS = {
     "run.finished": "finished.",
@@ -17,6 +18,10 @@ _WORDS = {
     "approval.waiting": "is waiting for you to approve a step.",
     "secret_input.waiting": "needs a value typed on the screen.",
     "outreach.message": "has something for you.",
+}
+# These need more than a yes, so a notification offers no button for them.
+_ANSWERED_ON_ITS_CARD = {"computer_handover", "computer_ask_secret"} | {
+    name.replace(".", "_") for name in proposals.NAMES
 }
 
 

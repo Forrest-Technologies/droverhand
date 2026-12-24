@@ -18,7 +18,7 @@ import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from drover.desktop_screen.errors import DriverFailedError
 
@@ -146,12 +146,20 @@ class DriverAnswer:
         return None
 
 
+class ChildProcess(Protocol):
+    """The parts of a started program that this client uses."""
+
+    def kill(self) -> None: ...
+
+    async def wait(self) -> int: ...
+
+
 class DriverProcess:
     def __init__(
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
-        process: asyncio.subprocess.Process | None,
+        process: ChildProcess | None,
         logger: logging.Logger | None = None,
     ) -> None:
         self._reader = reader

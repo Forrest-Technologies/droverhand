@@ -735,7 +735,11 @@ async def test_windows_link_associations_and_refusals() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_macos_bundle_resolution_and_property_list_helper(tmp_path: Path) -> None:
+async def test_macos_bundle_resolution_and_property_list_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a Mac these folders hold real apps.
+    monkeypatch.setattr("drover.desktop_screen.programs._MAC_FOLDERS", ())
     home = tmp_path / "home"
     bundle = home / "Applications" / "Sample Maps.app"
     contents = bundle / "Contents"

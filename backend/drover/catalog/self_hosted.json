@@ -188,6 +188,24 @@
       "enforcedBy": "Adding a skill"
     },
     {
+      "rule": "MaxSkillImportBytes",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Importing a skill, on what is fetched and again on what it unpacks to"
+    },
+    {
+      "rule": "MaxSkillFiles",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Importing a skill, on the files of its folder"
+    },
+    {
+      "rule": "AllowBotsProposingSkills",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "The tool gate, which offers no skill proposal tool; the handler that saves an approved proposal; the skill review"
+    },
+    {
       "rule": "LoosestApprovalLevel",
       "setting": "NeverAsk",
       "isEnforced": true,
@@ -644,10 +662,58 @@
       "enforcedBy": "MemoryService, on every note saved or changed and on every recall; BotService, when a bot is saved"
     },
     {
+      "rule": "MaxSharedMemoryCharactersPerPerson",
+      "setting": "8000",
+      "isEnforced": true,
+      "enforcedBy": "SharedNotes and MemoryImport, on every note for every bot saved or changed"
+    },
+    {
+      "rule": "MaxMemoryImportCharacters",
+      "setting": "200000",
+      "isEnforced": true,
+      "enforcedBy": "The request boundary and the import route, before a text brought in as notes is read"
+    },
+    {
       "rule": "AllowMemoryService",
       "setting": "true",
       "isEnforced": true,
       "enforcedBy": "Memory service registration at server start, MemoryFeed, and RunExecutor"
+    },
+    {
+      "rule": "AllowMemorySearch",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "The tool gate, which offers no memory.search tool; the search itself; the worker, which makes no index"
+    },
+    {
+      "rule": "MaxMemorySearchResults",
+      "setting": "10",
+      "isEnforced": true,
+      "enforcedBy": "The memory.search tool, on the passages one call returns"
+    },
+    {
+      "rule": "MaxMemorySearchCharacters",
+      "setting": "20000",
+      "isEnforced": true,
+      "enforcedBy": "The memory.search tool, on the characters of all passages one call returns"
+    },
+    {
+      "rule": "MaxIndexedMessagesPerSpace",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "The worker's index of meaning, which drops the oldest messages of the space"
+    },
+    {
+      "rule": "MaxKnowledgePageCharacters",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "KnowledgeBases, on every page written, by a bot, a person or an import"
+    },
+    {
+      "rule": "MaxKnowledgePagesPerSpace",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "KnowledgeBases, on every page added, by a bot, a person or an import"
     },
     {
       "rule": "AllowInitiative",
@@ -708,6 +774,48 @@
       "setting": "120",
       "isEnforced": true,
       "enforcedBy": "POST /api/native/refresh per client address"
+    },
+    {
+      "rule": "MaxSearchCandidates",
+      "setting": "2000",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search, on the newest messages one request reads in a space that is not indexed yet"
+    },
+    {
+      "rule": "MaxSearchSeconds",
+      "setting": "5",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search, as the time the database may spend on one statement"
+    },
+    {
+      "rule": "MaxSearchQueryLength",
+      "setting": "200",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search and recent searches, on the words asked for"
+    },
+    {
+      "rule": "MaxConcurrentSearchesPerUser",
+      "setting": "2",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search, before it reads"
+    },
+    {
+      "rule": "MaxConcurrentSearchesPerSpace",
+      "setting": "4",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search, before it reads"
+    },
+    {
+      "rule": "MaxConcurrentSearches",
+      "setting": "16",
+      "isEnforced": true,
+      "enforcedBy": "Conversation search, before it reads"
+    },
+    {
+      "rule": "MaxRecentSearchesPerPerson",
+      "setting": "20",
+      "isEnforced": true,
+      "enforcedBy": "Keeping a recent search, which removes the oldest"
     }
   ]
 }

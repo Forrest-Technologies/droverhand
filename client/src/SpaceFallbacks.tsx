@@ -91,7 +91,7 @@ export default function SpaceFallbacks({ request, manage, guard }: {
             }} />
     )
     return (
-        <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
             <T>Bots that follow this space’s list use these models in order after their primary model.</T>
             {!manage && <T kind="sub">{memberNote}</T>}
             {(busy || saved || error || stale) && <View accessibilityLiveRegion="polite">

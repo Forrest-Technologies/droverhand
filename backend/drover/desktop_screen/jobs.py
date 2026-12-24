@@ -17,6 +17,7 @@ import time
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -79,6 +80,7 @@ from drover.desktop_screen.constants import (
 )
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
+    TextLeftError,
     _ClosedError,
     _ScreenStopped,
 )
@@ -737,6 +739,9 @@ class ScreenJobs:
         self._last_job_at = 0.0
         self._running = 0
         self._paused = False
+        # Counts the pauses. A job that began before the last one does not go on after Resume.
+        self._pauses = 0
+        self._job_pauses = 0
         self._taken_back_unsaid = False
         self._brought_forward: str | None = None
         self._acting: _Acting | None = None
@@ -792,6 +797,7 @@ class ScreenJobs:
             if self._paused:
                 return
             self._paused = True
+            self._pauses += 1
             self._taken_back_unsaid = True
             acting = self._acting
         if acting is not None:
@@ -847,6 +853,8 @@ class ScreenJobs:
             return _refused(action, msg.INCOMPLETE_SENTENCE)
         asking = _Holder(caller.connector, (base.conversation or "").lower())
         bot = bot_name(base.bot)
+        with self._lock:
+            pauses = self._pauses
         busy = self._enter(asking, bot, caller, action)
         if busy is not None:
             return _refused(action, busy.sentence, busy.code)
@@ -856,6 +864,7 @@ class ScreenJobs:
             try:
                 if self._closing:
                     return _error(msg.NO_SCREEN_SENTENCE)
+                self._job_pauses = pauses
                 result = await self._run(kind, raw, asking, bot, caller, action)
                 if self._closing:
                     return _error(msg.NO_SCREEN_SENTENCE)
@@ -993,9 +1002,18 @@ class ScreenJobs:
         with self._lock:
             return self._while_paused_locked(asking, caller, action)
 
+    def _interrupted(self) -> bool:
+        """Whether the person paused the screen after the running job was asked for."""
+        with self._lock:
+            return self._paused or self._pauses != self._job_pauses
+
+    def _stop_if_interrupted(self) -> None:
+        if self._interrupted():
+            raise _ScreenStopped()
+
     def _stopped_by_the_person(self) -> bool:
         with self._lock:
-            if not self._paused:
+            if not self._interrupted():
                 return False
             self._taken_back_unsaid = False
             return True
@@ -1004,19 +1022,20 @@ class ScreenJobs:
         if self._stopped_by_the_person():
             return True
         if stop is not None:
-            focused = await self._await_stop(self._screen.focused(), stop)
+            focused = await self._await_stop(self._screen.focused, stop)
         else:
             focused = await self._screen.focused()
         with self._lock:
             if focused != self._brought_forward:
                 self._brought_forward = None
             took = not self._paused and focused == window and self._brought_forward is None
-            self._paused = self._paused or took
+            if took:
+                self._paused = True
+                self._pauses += 1
             self._taken_back_unsaid = self._taken_back_unsaid and not self._paused
         if took:
             self._announce()
-        with self._lock:
-            return self._paused
+        return self._interrupted()
 
     # -- running a job ------------------------------------------------------------
 
@@ -1043,15 +1062,28 @@ class ScreenJobs:
                 return answer(checked.refusal or msg.INCOMPLETE_SENTENCE)
             if await self._screen.locked():
                 return answer(msg.locked_sentence(caller.computer), REFUSAL_NEEDS_PERSON)
+            self._stop_if_interrupted()
             if checked.app is not None:
                 unanswered = await self._unanswered(asking, bot, caller, checked.app)
                 if unanswered is not None:
                     return answer(unanswered.sentence, unanswered.code)
+                # The answer can take a minute, and the computer can lock in that time.
+                if await self._screen.locked():
+                    return answer(msg.locked_sentence(caller.computer), REFUSAL_NEEDS_PERSON)
             if self._closing:
                 raise _ClosedError()
-            return await checked.work()
+            self._stop_if_interrupted()
+            return await (checked.work() if action else self._read(checked.work))
         except _ClosedError:
             raise
+        except _ScreenStopped:
+            if self._closing:
+                raise _ClosedError() from None
+            if not action:
+                paused = msg.paused_sentence(caller.person, caller.computer)
+                return answer(paused, REFUSAL_PAUSED)
+            self._stopped_by_the_person()
+            return answer(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
         except ConnectorRefusedError as refusal:
             return answer(str(refusal))
         except asyncio.CancelledError:
@@ -1063,6 +1095,20 @@ class ScreenJobs:
         except Exception as error:  # noqa: BLE001 - screen boundary hides driver text
             self._logger.warning("A screen job failed (%s).", type(error).__name__)
             return _unqueued(msg.FAILED_SENTENCE) if queued else _error(msg.FAILED_SENTENCE)
+
+    async def _read(self, work: Callable[[], Awaitable[LocalJobOutcome]]) -> LocalJobOutcome:
+        """Runs a job that only reads. Nothing it saw is sent after the person paused."""
+        acting = _Acting(asyncio.Event(), asyncio.get_running_loop())
+        with self._lock:
+            self._acting = acting
+        try:
+            outcome = await self._await_stop(work, acting.stop)
+        finally:
+            with self._lock:
+                if self._acting is acting:
+                    self._acting = None
+        self._stop_if_interrupted()
+        return outcome
 
     def _checked(
         self,
@@ -1214,6 +1260,7 @@ class ScreenJobs:
             kept = await self._kept_out_of_the_picture()
             if kept is not None:
                 return _error(kept)
+            self._stop_if_interrupted()
         capture = await self._screen.capture(window, ask)
         if not self._can_be_sent(capture, ask):
             return _error(msg.BAD_PICTURE_SENTENCE)
@@ -1297,7 +1344,11 @@ class ScreenJobs:
         self, window: str, element: str | None, chunk: str
     ) -> Callable[[bool], Awaitable[ScreenAct]]:
         async def run(foreground: bool) -> ScreenAct:
-            came = await self._screen.type_text(window, element, chunk, foreground)
+            try:
+                came = await self._screen.type_text(window, element, chunk, foreground)
+            except TextLeftError as error:
+                self._remember(window, error.text)
+                raise
             if came is ScreenAct.DONE:
                 self._remember(window, chunk)
             return came
@@ -1575,7 +1626,7 @@ class ScreenJobs:
             self._logger.warning(
                 "The lock could not be read between steps (%s).", type(error).__name__
             )
-            return False
+            return True
 
     async def _watch(
         self,
@@ -1748,7 +1799,7 @@ class ScreenJobs:
             await self._sleep(min(job.settle_ms, MAX_SETTLE_MS) / 1000.0)
         # A person who paused meanwhile keeps the screen to themselves. What ran is still said.
         paused = _queue_result(ran, QUEUE_REFUSED, msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-        if self.paused:
+        if self._interrupted():
             return _ok(paused)
         try:
             if job.picture:
@@ -1760,7 +1811,7 @@ class ScreenJobs:
                     job.quality if job.quality is not None and 1 <= job.quality <= 100 else None,
                 )
                 capture = await self._screen.capture(window, ask)
-                if self.paused:
+                if self._interrupted():
                     return _ok(paused)
                 if self._can_be_sent(capture, ask):
                     with self._lock:
@@ -1788,7 +1839,7 @@ class ScreenJobs:
             with self._lock:
                 self._pictures.pop(window, None)
             tree = await self._screen.read_tree(window)
-            if self.paused:
+            if self._interrupted():
                 return _ok(paused)
             return _ok(
                 _queue_result(
@@ -1847,24 +1898,35 @@ class ScreenJobs:
         with self._lock:
             self._acting = acting
         finished = False
+
+        async def may_not() -> LocalJobOutcome | None:
+            if self._closing:
+                raise _ClosedError()
+            if await self._taken_back(window, stop):
+                return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+            if lands_where_may_not is not None:
+                field = await self._await_stop(lands_where_may_not, stop)
+                if field is not None:
+                    return _not_done(field, REFUSAL_NEEDS_PERSON)
+            if self._closing:
+                raise _ClosedError()
+            return None
+
         try:
             foreground = False
             for step in steps:
-                if self._closing:
-                    raise _ClosedError()
-                if await self._taken_back(window, stop):
-                    return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-                if lands_where_may_not is not None:
-                    field = await self._await_stop(lands_where_may_not(), stop)
-                    if field is not None:
-                        return _not_done(field, REFUSAL_NEEDS_PERSON)
-                if self._closing:
-                    raise _ClosedError()
-                came = await self._await_stop(step(foreground), stop)
+                refused = await may_not()
+                if refused is not None:
+                    return refused
+                came = await self._await_stop(partial(step, foreground), stop)
                 if came is ScreenAct.NOT_IN_BACKGROUND and not foreground:
                     if not self.take_over:
                         return _not_done(msg.background_sentence(self._app_of(window)))
-                    came = await self._await_stop(step(True), stop)
+                    # The window can have changed during the first attempt.
+                    refused = await may_not()
+                    if refused is not None:
+                        return refused
+                    came = await self._await_stop(partial(step, True), stop)
                     foreground = came is ScreenAct.DONE
                     if foreground:
                         with self._lock:
@@ -1876,17 +1938,15 @@ class ScreenJobs:
         except _ScreenStopped:
             if self._closing:
                 raise _ClosedError() from None
-            if self._stopped_by_the_person():
-                return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
-            raise
+            self._stopped_by_the_person()
+            return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
         except ConnectorRefusedError:
             raise
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:
                 raise
-            if self._paused:
-                self._stopped_by_the_person()
+            if self._stopped_by_the_person():
                 return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             raise
         finally:
@@ -1896,10 +1956,21 @@ class ScreenJobs:
             if not finished:
                 await self._release()
 
-    async def _await_stop(
-        self, coro: Awaitable[ScreenAct | bool | str | None], stop: asyncio.Event
-    ) -> Any:
-        work = asyncio.ensure_future(coro)
+    async def _await_stop[Came](
+        self, start: Callable[[], Awaitable[Came]], stop: asyncio.Event
+    ) -> Came:
+        """Runs one operation. A stop ends it, and none starts after a stop.
+
+        An operation that ended together with the stop keeps its answer, because it did happen.
+        """
+
+        async def begin() -> Came:
+            # Here and not before the task is made, because a stop can come before its first step.
+            if stop.is_set() or self._interrupted():
+                raise _ScreenStopped()
+            return await start()
+
+        work = asyncio.ensure_future(begin())
         waiter = asyncio.ensure_future(stop.wait())
         try:
             done, _ = await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)

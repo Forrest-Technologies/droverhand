@@ -1,3 +1,4 @@
+import { useTheme } from './theme'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import type { Connection, Request } from './client'
@@ -16,6 +17,7 @@ type Props = {
 }
 
 export default function ModelConnectionEditor({ request, connection, cancel, saved, personalOnly }: Props) {
+    const c = useTheme()
     const providers = useOptions<ProviderOption[]>(request, 'modelProviderOptions', connection ? null : {})
     const kinds = (providers.data ?? []).filter((item) => !personalOnly || item.signIn)
     const [selected, choose] = useState<ProviderOption>()
@@ -51,7 +53,7 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
         const matches = kinds.filter((item) =>
             [item.displayName, providerMethod(item), item.preset].some((value) => value?.toLowerCase().includes(term)))
         return (
-            <ScrollView key="picker" keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+            <ScrollView key="picker" keyboardShouldPersistTaps="handled" contentContainerStyle={[s.page, c.settings?.page]}>
                 <View style={s.row}>
                     <View style={s.fill}><T kind="title">Choose a provider</T></View>
                     <Button title="Cancel" press={cancel} />
@@ -119,7 +121,7 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
     }
 
     return (
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.page, c.settings?.page]}>
             <T kind="title">{title}</T>
             {connection ? (
                 <T>{connection.name}</T>

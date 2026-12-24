@@ -100,6 +100,91 @@ test('hand back waits for ordered input, and failed input cancels all remaining 
     }
 })
 
+test('a long text goes in order before later keys and fills one place of the queue', async () => {
+    const events = []
+    const queue = screenQueue({ async input(n) { events.push(n) }, async releaseControl() {} }, () => assert.fail())
+    const text = Array.from({ length: 100 }, (_, n) => n)
+    queue.send(...text)
+    queue.send('enter')
+    while (events.length <= text.length) await Promise.resolve()
+    assert.equal(await queue.release(), true)
+    assert.deepEqual(events, [...text, 'enter'])
+})
+
+test('handing back ends a long text between two parts, and nothing follows it', async () => {
+    const events = []
+    const gate = Promise.withResolvers()
+    const queue = screenQueue({
+        async input(n) {
+            events.push(n)
+            await gate.promise
+        },
+        async releaseControl() { events.push('released') },
+    }, () => assert.fail())
+    queue.send('first', 'second', 'third')
+    queue.send('enter')
+    await Promise.resolve()
+    const released = queue.release()
+    gate.resolve()
+    assert.equal(await released, true)
+    assert.equal(queue.wasCut(), true)
+    assert.deepEqual(events, ['first', 'released'])
+})
+
+test('input during a long text never ends the session', async () => {
+    const events = []
+    const gate = Promise.withResolvers()
+    const queue = screenQueue({
+        async input(event) {
+            events.push(event)
+            await gate.promise
+        },
+        async releaseControl() {},
+    }, () => assert.fail())
+    queue.send('first', 'second')
+    for (let n = 0; n < 1000; n++) assert.equal(queue.send({ kind: 'scroll' }), true)
+    for (let n = 0; n < 63; n++) assert.equal(queue.send(n), true)
+    assert.equal(queue.send('refused'), false)
+    gate.resolve()
+    while (events.length < 65) await Promise.resolve()
+    assert.equal(queue.send({ kind: 'scroll' }), true)
+    assert.equal(await queue.release(), true)
+    assert.equal(queue.wasCut(), false)
+    assert.deepEqual(events, ['first', 'second', ...Array.from({ length: 63 }, (_, n) => n), { kind: 'scroll' }])
+})
+
+test('a long text that waits when the person hands back is never started', async () => {
+    const events = []
+    const queue = screenQueue({
+        async input(n) { events.push(n) },
+        async releaseControl() { events.push('released') },
+    }, () => assert.fail())
+    queue.send('click')
+    queue.send('first', 'second')
+    assert.equal(await queue.release(), true)
+    assert.equal(queue.wasCut(), true)
+    assert.deepEqual(events, ['click', 'released'])
+})
+
+test('scrolling never ends the session, however slowly the sandbox answers', async () => {
+    const events = []
+    const gate = Promise.withResolvers()
+    const queue = screenQueue({
+        async input(event) {
+            events.push(event)
+            await gate.promise
+        },
+        async releaseControl() {},
+    }, () => assert.fail())
+    queue.send('text')
+    for (let n = 0; n < 1000; n++) queue.send({ kind: 'scroll' })
+    queue.send('enter')
+    gate.resolve()
+    assert.equal(await queue.release(), true)
+    assert.equal(events.length, 9)
+    assert.equal(events.at(-1), 'enter')
+})
+
 test('leaving or exceeding the queue bound never sends queued keys to a later session', async () => {
     for (const cancel of [true, false]) {
         let failures = 0

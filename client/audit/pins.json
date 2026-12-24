@@ -60,7 +60,8 @@
   "lockfiles": {
     "client/package-lock.json": "db2cdcc330a5b3a6dff53022fd2fc56321307ce33ec63ebf206b2c26d5ccd244",
     "client/browser/scratch/package-lock.json": "32d0dc5e8e2ddcbeb1aef0d696e4723116dcaca1256dcaf66873ea2067d746bc",
-    "client/windows/package-lock.json": "2a2f16ca420c180c152d083881f2d3ebb52a85c8d5598d69e3956224221cfbf1"
+    "client/windows/package-lock.json": "2a2f16ca420c180c152d083881f2d3ebb52a85c8d5598d69e3956224221cfbf1",
+    "client/linux/package-lock.json": "d39129dc29d60390938a27f1b10b7c96a31cfa7af45c99dec782fb9161f73779"
   },
   "packages": {
     "caniuse-lite": {

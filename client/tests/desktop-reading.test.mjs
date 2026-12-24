@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { desktopLayout, desktopTheme } from '../src/desktop.ts'
+import { desktopLayout, desktopTheme, settingsLayout } from '../src/desktop.ts'
 import { defaults, readingStyle } from '../src/typing.ts'
 import { createChatTyping } from '../src/chatTyping.ts'
 import { memoryStore } from '../src/session.ts'
@@ -39,6 +39,29 @@ test('Catalyst zoom scales the desktop type without changing saved reading sizes
         assert.ok(sizes[0] < sizes[1] && sizes[1] < sizes[2])
         assert.ok(sizes[1] >= 21)
         assert.equal(base.type.reading.fontSize, 16 * readingScale)
+    }
+})
+
+test('settings use the window height and reserve room for text at desktop zoom', () => {
+    assert.equal(settingsLayout(360, 800, false, 1, 1), undefined)
+    const desk = settingsLayout(1280, 800, false, 1, 1)
+    const tall = settingsLayout(1440, 1080, false, 1, 1)
+    assert.ok(tall.instructions > desk.instructions && desk.instructions > 300)
+    assert.ok(tall.steps > desk.steps && desk.steps > 500)
+    assert.ok(desk.input.fontSize >= 17 && desk.writing.lineHeight >= desk.input.fontSize * 1.5)
+    assert.ok(desk.inspector > 700 && desk.inspector < desk.page.maxWidth)
+    assert.ok(settingsLayout(820, 800, false, 1, 1).inspector < 820)
+    for (const mac of [true, false]) {
+        const [small, normal, large] = [0.8, 1, 1.5].map(zoom => settingsLayout(1600, 1000, mac, zoom, 1))
+        assert.ok(small.target >= 44)
+        assert.ok(small.input.fontSize < normal.input.fontSize && normal.input.fontSize < large.input.fontSize)
+        assert.ok(normal.text.sub.fontSize >= (mac ? 18 : 15))
+        assert.ok(normal.railRatio <= 0.35)
+        assert.ok(normal.input.fontSize >= (mac ? 21 : 17))
+        assert.ok(large.inline > normal.inline && large.split > normal.split && large.twoColumns > normal.twoColumns)
+        const accessibility = settingsLayout(1600, 1000, mac, 1, 2)
+        assert.ok(accessibility.split > normal.split && accessibility.twoColumns > normal.workspace)
+        assert.equal(accessibility.input.fontSize, normal.input.fontSize)
     }
 })
 

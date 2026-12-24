@@ -106,19 +106,22 @@ type Words = {
     lines?: number
     select?: boolean
     center?: boolean
+    ref?: React.Ref<React.ComponentRef<typeof Text>>
 }
 const Disabled = React.createContext(false)
-export function T({ children, kind = 'body', color, one, lines, select, center }: Words) {
+export function T({ children, kind = 'body', color, one, lines, select, center, ref }: Words) {
     const c = useTheme()
     const disabled = React.useContext(Disabled)
     return (
         <Text
+            ref={ref}
             selectable={select}
             numberOfLines={one ? 1 : lines}
             accessibilityRole={kind === 'title' ? 'header' : undefined}
             style={[
                 s[kind],
                 kind !== 'title' && c.desktop?.text[kind],
+                c.settings?.text[kind],
                 {
                     color: disabled ? c.sub : color ?? (kind === 'sub' ? c.sub : c.ink),
                     textAlign: center ? 'center' : 'left',
@@ -153,7 +156,7 @@ export function Icon({
 }) {
     const disabled = React.useContext(Disabled)
     const c = useTheme()
-    size ??= c.desktop?.icon ?? layout.icon
+    size ??= c.settings?.icon ?? c.desktop?.icon ?? layout.icon
     const tint = disabled ? c.sub : color
     return (
         <Image
@@ -179,6 +182,7 @@ export function Button({
     destructive,
     mark,
     label,
+    tabIndex,
     style,
     children,
 }: {
@@ -195,10 +199,13 @@ export function Button({
     destructive?: boolean
     mark?: keyof typeof glyphs
     label?: string
+    /** Out of the browser's Tab order. Only for an action that has a key of its own. */
+    tabIndex?: -1
     style?: StyleProp<ViewStyle>
     children?: React.ReactNode
 }) {
     const c = useTheme()
+    const target = c.settings?.target ?? c.desktop?.target
     const ink = disabled ? c.sub : destructive ? (primary ? c.base : c.error)
         : primary ? monochrome ? c.base : c.on : active ? c.ink : icon ? c.sub : c.ink
     return (
@@ -208,13 +215,13 @@ export function Button({
             accessibilityRole="button"
             disabled={disabled}
             {...(Platform.OS === 'web'
-                ? { 'aria-pressed': active, 'aria-expanded': expanded }
+                ? { 'aria-pressed': active, 'aria-expanded': expanded, tabIndex }
                 : { accessibilityState: { disabled, selected: active, expanded } })}
             onLongPress={hold}
             onPress={press}
             style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
                 s.button,
-                c.desktop && { minHeight: c.desktop.target, minWidth: c.desktop.target },
+                target !== undefined && { minHeight: target, minWidth: target },
                 {
                     backgroundColor: primary && !disabled ? (destructive ? c.error : monochrome ? c.ink : c.intent)
                         : pressed || active || primary ? c.over : hovered && !disabled ? c.card : 'transparent',
@@ -236,7 +243,8 @@ export function Button({
                                 flexShrink: 1,
                                 textAlign: 'center',
                                 color: ink,
-                                fontSize: icon ? c.desktop?.icon ?? layout.icon : c.desktop?.text.body.fontSize ?? layout.label,
+                                fontSize: icon ? c.settings?.icon ?? c.desktop?.icon ?? layout.icon
+                                    : c.settings?.button ?? c.desktop?.text.body.fontSize ?? layout.label,
                                 fontWeight: '500',
                             }}
                         >
@@ -253,6 +261,15 @@ export function Input({
 }: TextInputProps & { label: string; ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
     const c = useTheme()
     const [focused, focus] = React.useState(false)
+    // Catalyst can scroll a prefilled text view to the last paragraph as it
+    // lays out. Start at the top once, before a person places the caret.
+    const opening = useRef<React.ComponentRef<typeof TextInput>>(null)
+    const startAtTop = c.settings && Platform.OS === 'ios' && Platform.isMacCatalyst &&
+        props.multiline && props.value && !props.autoFocus && !props.selection
+    useEffect(() => {
+        const input = opening.current
+        if (input && !input.isFocused()) input.setSelection(0, 0)
+    }, [])
     return (
         <TextField
             accessibilityLabel={label}
@@ -260,10 +277,13 @@ export function Input({
             placeholderTextColor={c.sub}
             keyboardAppearance={c.light ? 'light' : 'dark'}
             {...props}
+            ref={props.ref ?? (startAtTop ? opening : undefined)}
             onFocus={event => { focus(true); props.onFocus?.(event) }}
             onBlur={event => { focus(false); props.onBlur?.(event) }}
             style={[
                 s.input,
+                c.settings?.input,
+                props.multiline && c.settings?.writing,
                 { backgroundColor: c.card, borderColor: focused ? c.sub : c.edge, color: c.ink, outlineColor: c.sub },
                 props.style,
             ]}
@@ -342,6 +362,8 @@ export function Face({
     const fallback =
         photo && photo.id === bot?.fileId ? (
             <Image
+                // Windows keeps the size of the first picture, so another photo needs a new view.
+                key={Platform.OS === 'windows' ? photo.id : undefined}
                 accessible={false}
                 source={{ uri: photo.uri }}
                 style={{ width: size, height: size, borderRadius: size * 0.48 }}
@@ -466,7 +488,7 @@ export function Row({
             ref={ref}
             disabled={disabled}
             active={active}
-            style={[s.item, { justifyContent: 'flex-start' }]}
+            style={[s.item, c.settings && { padding: layout.inset }, { justifyContent: 'flex-start' }]}
             press={press}
         >
             {body}

@@ -640,7 +640,7 @@ _THREAD_UPDATE_COLUMNS = (
     "id", "space_id", "audience_user_id", "bot_id", "project_id", "title", "origin",
     "last_activity_at", "archived_at", "is_main", "summary", "summary_through_position",
     "summary_updated_at", "model", "model_connection_id", "reasoning_effort", "web_search",
-    "context_from_position",
+    "context_from_position", "summary_wanted_at", "starts_from_summary",
 )  # fmt: skip
 
 GRANT_CONTRACTS: Mapping[str, GrantContract] = {

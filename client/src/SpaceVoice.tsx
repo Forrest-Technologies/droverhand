@@ -126,7 +126,7 @@ export default function SpaceVoice({ request, manage, space, close, connections 
                     )}
                 </View>
                 <ScrollView
-                    contentContainerStyle={s.page}
+                    contentContainerStyle={[s.page, c.settings?.page]}
                     automaticallyAdjustKeyboardInsets
                     keyboardShouldPersistTaps="handled"
                 >

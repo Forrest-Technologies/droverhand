@@ -1,50 +1,125 @@
 import React, { useState } from 'react'
-import { View } from 'react-native'
+import { ScrollView, View } from 'react-native'
+import { modelLimit } from './botDefinition'
 import type { Request } from './client'
-import type { ModelInfo } from './catalog'
-import { Button, T, s } from './ui'
-import { useOptions } from './EditorChoices'
-import ModelList, { useFavorites } from './ModelList'
+import { Pending } from './Feedback'
+import { Sheet } from './KnowledgePieces'
+import ModelList, { Facts, useFavorites, useFirstFocus } from './ModelList'
+import { loadingModels, noModels, typeModel, typeModelHint, withValue, type ModelChoice } from './modelChoice'
+import { layout, useTheme } from './theme'
+import { Button, Icon, Input, T, s } from './ui'
 
-export default function ModelPicker({
-    connection,
-    model,
-    request,
-    choose,
-    close,
-}: {
-    connection: string
-    model: string
+type Props = {
+    label: string
+    rows: ModelChoice[]
+    /** The key of the chosen row. Nothing is chosen when it is missing. */
+    value?: string
+    choose: (key: string) => void
+    disabled?: boolean
+    /** The provider is being asked for its models. */
+    loading?: boolean
+    /** Why the models could not be read, with a way to try again. */
+    notice?: React.ReactNode
+    /** Also takes a model the list does not have. */
+    typed?: boolean
     request: Request
-    choose: (v: string) => void
+    /** The connection these models are of, for the person's favorites among them. */
+    connection?: string
+}
+
+/** Closed it says which model is chosen and the first of what is known about it. Pressed it opens the whole list. */
+export default function ModelPicker(props: Props) {
+    const { label, rows, value, disabled } = props
+    const c = useTheme()
+    const [open, show] = useState(false)
+    const row = rows.find(item => item.key === value)
+    const name = row?.name ?? value
+    const facts = row?.facts.slice(0, 2) ?? []
+    return (
+        <View style={s.group} testID="ModelPickerButton">
+            <T kind="name">{label}</T>
+            <Button title={[label, name || 'none chosen', ...facts].join(', ')} expanded={open} disabled={disabled}
+                press={() => show(true)}
+                style={[s.row, { width: '100%', justifyContent: 'flex-start', backgroundColor: c.card,
+                    borderWidth: layout.line, borderColor: c.edge, paddingHorizontal: layout.inset, paddingVertical: layout.gap }]}>
+                <View style={s.fill}>
+                    <T kind={name ? 'name' : 'body'} color={name ? undefined : c.sub}>{name || 'Choose a model'}</T>
+                    {!!facts.length && <Facts facts={facts} />}
+                </View>
+                <View style={{ transform: [{ rotate: '90deg' }] }}>
+                    <Icon name="Next" color={c.sub} size={layout.smallIcon} />
+                </View>
+            </Button>
+            {open && <Choosing {...props} close={() => show(false)} />}
+        </View>
+    )
+}
+
+function Choosing({ label, rows, value, choose, loading, notice, typed, request, connection, close }: Props & {
     close: () => void
 }) {
-    const catalog = useOptions<ModelInfo[]>(request, 'catalog', { connection })
+    const c = useTheme()
     const favorites = useFavorites(request, connection)
     const [query, search] = useState('')
+    const [typing, type] = useState(false)
+    const unlisted = !!value && !rows.some(row => row.key === value)
+    const none = !rows.length && !loading && !notice
+    function pick(key: string) {
+        choose(key)
+        close()
+    }
+    if (typed && (typing || none)) return (
+        <Sheet title={label} close={close}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+                {none ? <T>{noModels}</T>
+                    : <Button title="Back to the list" icon="‹" press={() => type(false)} style={s.listAction} />}
+                <TypedModel start={unlisted ? value : ''} use={pick} />
+            </ScrollView>
+        </Sheet>
+    )
     return (
-        <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
-            <View style={[s.row, { paddingHorizontal: s.page.padding }]}>
-                <Button title="Back to bot" icon="‹" press={close} />
-                <T kind="name">Choose a model</T>
-            </View>
+        <Sheet title={label} close={close}>
             <ModelList
-                key={connection}
-                items={catalog.data ?? []}
-                favorites={favorites}
-                current={model}
+                picking
+                // A model that nobody listed is said to be that only once the list is known.
+                rows={typed && rows.length && value ? withValue(rows, value) : rows}
+                value={value}
                 query={query}
                 search={search}
-                choose={(item) => choose(item.model)}
-                empty={
-                    catalog.notice ?? (
-                        <T>
-                            No saved models. Enter the model identifier in the bot editor or update the catalog in
-                            Connections.
-                        </T>
-                    )
-                }
+                favorites={connection ? favorites : undefined}
+                choose={row => pick(row.key)}
+                empty={loading ? <Pending>{loadingModels}</Pending> : <>{notice}</>}
             />
+            {typed && (
+                <View style={{ borderTopWidth: layout.line, borderColor: c.line, padding: layout.gap }}>
+                    <Button title={typeModel} mark="Pencil" press={() => type(true)} style={{ alignSelf: 'flex-start' }} />
+                </View>
+            )}
+        </Sheet>
+    )
+}
+
+function TypedModel({ start, use }: { start: string; use: (model: string) => void }) {
+    const field = useFirstFocus(true)
+    const [text, write] = useState(start)
+    const model = text.trim()
+    return (
+        <View style={s.group}>
+            <T kind="name">Model ID</T>
+            <Input
+                ref={field}
+                label="Model ID"
+                placeholder=""
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={modelLimit}
+                value={text}
+                onChangeText={write}
+                returnKeyType="done"
+                onSubmitEditing={() => { if (model) use(model) }}
+            />
+            <T kind="sub">{typeModelHint}</T>
+            <Button title="Use this model" primary disabled={!model} press={() => use(model)} style={s.listAction} />
         </View>
     )
 }

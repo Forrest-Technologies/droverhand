@@ -1,0 +1,29 @@
+{
+  "name": "drover-linux",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "bundle": "node bundle.cjs",
+    "check": "npm run typecheck && npm run bundle"
+  },
+  "dependencies": {
+    "basalt-core": "0.2.17",
+    "basalt-gtk": "0.2.17",
+    "marked": "18.4.4",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "devDependencies": {
+    "@react-native/babel-preset": "0.88.2",
+    "@react-native/codegen": "0.88.2",
+    "@react-native/metro-config": "0.88.2",
+    "@types/react": "19.3.4",
+    "metro": "0.87.4",
+    "typescript": "5.9.3",
+    "yarn": "1.22.22"
+  },
+  "overrides": {
+    "graceful-fs": "4.2.11"
+  }
+}

@@ -1,3 +1,4 @@
+import { useTheme } from './theme'
 import React, { useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { actions, ConfirmationBody, Field } from './AutomationControls'
@@ -18,6 +19,7 @@ type Props = {
 }
 
 export default function SpaceCallLimit({ space, bot, guard, request, close, saved }: Props) {
+    const c = useTheme()
     const options = useOptions<RoutineOptions>(request, 'routineOptions', bot ? { bot } : null)
     const [value, change] = useState('')
     const [review, ask] = useState<number | null>()
@@ -93,7 +95,7 @@ export default function SpaceCallLimit({ space, bot, guard, request, close, save
         )
     }
     return (
-        <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
             <T kind="title">Daily call limit</T>
             <T>
                 Limit how many calls each routine in {space} can accept per day. Counts reset at midnight UTC.

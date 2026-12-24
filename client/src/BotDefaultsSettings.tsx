@@ -221,7 +221,7 @@ function Editor({ request, space, manage, close }: Props & { close: () => void }
                 </View>
                 <ScrollView
                     key={screen}
-                    contentContainerStyle={s.page}
+                    contentContainerStyle={[s.page, c.settings?.page]}
                     automaticallyAdjustKeyboardInsets
                     keyboardShouldPersistTaps="handled"
                 >

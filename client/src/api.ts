@@ -28,12 +28,16 @@ import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { createBotTransferHandlers } from './botTransferHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
+import { handleSharedMemory } from './sharedMemoryHandlers.ts'
+import { handleDreams } from './dreamHandlers.ts'
 import {
     createProjectFileHandlers,
     handleProjects,
 } from './projectHandlers.ts'
 import { createProjectRemovalHandlers } from './projectRemovalHandlers.ts'
 import { handleConversation } from './conversationHandlers.ts'
+import { handleContext, shortenWaitMs } from './contextHandlers.ts'
+import { handleRecentSearches } from './recentSearchHandlers.ts'
 import { exportConversation } from './conversationExport.ts'
 import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleToolConnections } from './toolConnectionHandlers.ts'
@@ -65,6 +69,8 @@ import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { handleConnectors } from './connectorHandlers.ts'
 import { handleBotNotify } from './botNotifyHandlers.ts'
 import { downloadSkill, handleSkills } from './skillHandlers.ts'
+import { createKnowledgeImport, exportKnowledge, handleKnowledge, readKnowledgeView } from './knowledgeHandlers.ts'
+import { createSkillFileImport } from './skillImportFile.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
 import { handleChatCards } from './chatCardHandlers.ts'
 import { validateStatusTargetArgs } from './systemStatus.ts'
@@ -243,6 +249,8 @@ export function createDroverClient(options: DroverClientOptions) {
     const projectRemoval = createProjectRemovalHandlers(filesGateway, options.files)
     const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
     const extensions = createExtensionHandlers(filesGateway, scopedHttp, options.files)
+    const skillFiles = createSkillFileImport(filesGateway, options.files)
+    const knowledgeImport = createKnowledgeImport(filesGateway, options.files)
     const controls = options.speech && createSpeechControls(options.speech(session))
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     let speechCall: { thread: string } | undefined
@@ -401,6 +409,24 @@ export function createDroverClient(options: DroverClientOptions) {
         async botMemory(action: string, args: Record<string, unknown>) {
             return handleMemory(scopedHttp(), action, args)
         },
+        async sharedMemory(action: string, args: Record<string, unknown>) {
+            const generation = session.generation
+            try {
+                return await handleSharedMemory(scopedHttp(), options.files, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async dreams(action: string, args: Record<string, unknown>) {
+            const generation = session.generation
+            try {
+                return await handleDreams(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
         async toolConnections(action: string, args: Record<string, unknown> = {}) {
             return handleToolConnections(scopedHttp(), action, args)
         },
@@ -506,8 +532,25 @@ export function createDroverClient(options: DroverClientOptions) {
         async skills(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation
             try {
-                return action === 'downloadSkill' ? await downloadSkill(filesGateway, options.files, args)
-                    : await handleSkills(scopedHttp(), action, args)
+                if (action === 'downloadSkill') return await downloadSkill(filesGateway, options.files, args)
+                if (skillFiles.takes(action, args)) return await skillFiles.handle(action, args)
+                return await handleSkills(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async knowledge(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                if (action === 'exportKnowledge') return await exportKnowledge(filesGateway, options.files, args)
+                if (action === 'reviewKnowledgeImport') return await knowledgeImport.review(args)
+                if (action === 'importKnowledge') return await knowledgeImport.keep(args)
+                if (action === 'knowledgeView') {
+                    if (args.keep === undefined) return readKnowledgeView(await this.readLocal('knowledge', 'view'))
+                    return await this.writeLocal('knowledge', 'view', JSON.stringify(args.keep))
+                }
+                return await handleKnowledge(scopedHttp(), session.person?.userId ?? '', action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
@@ -606,6 +649,18 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async conversation(action: string, args: Record<string, unknown>) {
             return handleConversation(scopedHttp(), action, args)
+        },
+        async recentSearches(action: string, args: Record<string, unknown>) {
+            return handleRecentSearches(scopedHttp(), action, args)
+        },
+        async context(action: string, args: Record<string, unknown>) {
+            const generation = session.generation
+            try {
+                return await handleContext(scopedHttp(action === 'shortenContext' ? shortenWaitMs : undefined), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         exportConversation(args: Record<string, unknown>) {
             return exportConversation(filesGateway, options.files, args)
@@ -1155,7 +1210,7 @@ export function createDroverClient(options: DroverClientOptions) {
         }
     }
 
-    function scopedHttp() {
+    function scopedHttp(wait?: number) {
         const spaceId = session.spaceId
         if (!spaceId) throw new Error('Choose a space first.')
         const generation = session.generation
@@ -1166,7 +1221,7 @@ export function createDroverClient(options: DroverClientOptions) {
             spaceId,
             async request(method: string, path: string, body?: unknown) {
                 checkScope()
-                const result = await session.request(method, path, body)
+                const result = await session.request(method, path, body, undefined, wait)
                 checkScope()
                 return result
             },

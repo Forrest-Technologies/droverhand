@@ -12,13 +12,19 @@ import { useTheme, type TypeFace } from './theme'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { Modal } from './Modal'
-import { replyBlocks } from './replyBlocks'
+import { drawnBlocks } from './replyBlocks'
+import { blockPart, textPart } from './findText'
+import { Marked, useCurrentMatch, useMatchPlace } from './findMarks'
+import { bringMark } from './findPlatform'
+import { PageLinks, linkProps } from './pageLinks'
 import { s, T, Button, Icon } from './ui'
 import type { SkillMark } from './composerReferences'
 
 export type Span = {
     text: string
     style: { strong: boolean; emphasis: boolean; struck: boolean; machine: boolean }
+    /** The knowledge page these words link to. */
+    page?: string
 }
 export type ReplyBlock = {
     kind: string
@@ -46,14 +52,24 @@ function face(value?: TypeFace) {
     return metrics
 }
 
-function Inline({ spans }: { spans: Span[] }) {
+const lengthOf = (spans: Span[]) => spans.reduce((sum, { text }) => sum + text.length, 0)
+
+function Inline({ spans, part }: { spans: Span[]; part: string }) {
     const c = useTheme()
+    const follow = React.useContext(PageLinks)
+    let offset = 0
     return (
         <>
-            {spans.map(({ text, style }, i) => (
-                <Text
+            {spans.map(({ text, style, page }, i) => {
+                const at = offset
+                offset += text.length
+                const link = page ? follow?.(page) : undefined
+                return <Text
                     key={i}
+                    {...(link && linkProps(link, text))}
                     style={[
+                        link && { textDecorationLine: 'underline' },
+                        link?.missing && { textDecorationStyle: 'dotted', color: c.sub },
                         style.strong && { fontWeight: '700' },
                         style.emphasis && { fontStyle: 'italic' },
                         style.struck && { textDecorationLine: 'line-through' },
@@ -61,20 +77,44 @@ function Inline({ spans }: { spans: Span[] }) {
                         style.machine && { backgroundColor: c.over },
                     ]}
                 >
-                    {text}
+                    <Marked part={part} text={text} offset={at} />
                 </Text>
-            ))}
+            })}
         </>
     )
 }
 
-function Grid({ rows }: { rows: Span[][][] }) {
+function Cell({ part, spans, name, head }: { part: string; spans: Span[]; name: string; head: boolean }) {
+    const c = useTheme()
+    const value = spans.map((span) => span.text).join('')
+    return (
+        <Text
+            ref={useMatchPlace(part, value.length)}
+            selectable
+            accessibilityRole={head ? 'header' : 'text'}
+            accessibilityLabel={!head && name ? name + ', ' + value : undefined}
+            style={[head ? s.name : s.body,
+                face(head && c.type ? readingHeading(c.type.name, c.type.reading) : c.type?.reading), { color: c.ink }]}
+        >
+            <Inline spans={spans} part={part} />
+        </Text>
+    )
+}
+
+function Grid({ rows, block }: { rows: Span[][][]; block: number }) {
     const c = useTheme(),
         { fontScale } = useWindowDimensions()
     const [width, measure] = React.useState(0)
     const columns = rows[0].length
     const size = Math.max(Math.floor(width / columns), Math.ceil(104 * fontScale))
     const overflow = size * columns > width
+    const scroll = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
+    const match = useCurrentMatch()
+    const column = match?.part.startsWith(blockPart(block) + '/') ? Number(match.part.split('/')[2]) : undefined
+    React.useEffect(() => {
+        if (column !== undefined && overflow)
+            scroll.current?.scrollTo({ x: size * column - (width - size) / 2, animated: false })
+    }, [match?.landing, column, overflow, size, width])
     return (
         <View
             testID="reply-table"
@@ -82,6 +122,7 @@ function Grid({ rows }: { rows: Span[][][] }) {
             onLayout={(event) => measure(event.nativeEvent.layout.width)}
         >
             <ScrollView
+                ref={scroll}
                 horizontal
                 scrollEnabled={overflow}
                 {...(Platform.OS === 'web' && overflow ? { tabIndex: 0 as const } : {})}
@@ -99,32 +140,19 @@ function Grid({ rows }: { rows: Span[][][] }) {
                                 borderColor: c.line,
                             }}
                         >
-                            {row.map((cell, col) => {
-                                const name = rows[0][col].map((span) => span.text).join('')
-                                const value = cell.map((span) => span.text).join('')
-                                return (
-                                    <View
-                                        key={col}
-                                        style={{
-                                            width: size,
-                                            paddingHorizontal: 9,
-                                            paddingVertical: 10,
-                                        }}
-                                    >
-                                        <Text
-                                            selectable
-                                            accessibilityRole={r === 0 ? 'header' : 'text'}
-                                            accessibilityLabel={
-                                                r && name ? name + ', ' + value : undefined
-                                            }
-                                            style={[r === 0 ? s.name : s.body,
-                                                face(r === 0 && c.type ? readingHeading(c.type.name, c.type.reading) : c.type?.reading), { color: c.ink }]}
-                                        >
-                                            <Inline spans={cell} />
-                                        </Text>
-                                    </View>
-                                )
-                            })}
+                            {row.map((cell, col) => (
+                                <View
+                                    key={col}
+                                    style={{
+                                        width: size,
+                                        paddingHorizontal: 9,
+                                        paddingVertical: 10,
+                                    }}
+                                >
+                                    <Cell part={blockPart(block, r, col)} spans={cell} head={r === 0}
+                                        name={rows[0][col].map((span) => span.text).join('')} />
+                                </View>
+                            ))}
                         </View>
                     ))}
                 </View>
@@ -133,7 +161,7 @@ function Grid({ rows }: { rows: Span[][][] }) {
     )
 }
 
-function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
+function Code({ block, copy, part }: { block: ReplyBlock; copy: boolean; part: string }) {
     const c = useTheme()
     const [open, show] = React.useState(false)
     const [wrap, setWrap] = React.useState(true)
@@ -141,9 +169,10 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
     const caption = block.code?.open || 'Open full screen'
     const source = block.spans.map((v) => v.text).join('')
     const close = () => show(false)
+    const drawn = block.code?.preview ?? source
     const text = (
-        <Text selectable testID="code-source" style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
-            {source}
+        <Text ref={bringMark} selectable testID="code-source" style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
+            <Marked part={part} text={source} />
         </Text>
     )
     return (
@@ -163,8 +192,8 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                     )}
                 </Button>
             </View>
-            <Text selectable style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
-                {block.code?.preview ?? source}
+            <Text ref={useMatchPlace(part, drawn.length)} selectable style={[styles.code, face(c.type?.mono), { color: c.ink }]}>
+                <Marked part={part} text={drawn} />
             </Text>
             {open && (
                 <Modal presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait', 'landscape']}>
@@ -214,11 +243,13 @@ function Code({ block, copy }: { block: ReplyBlock; copy: boolean }) {
     )
 }
 
-function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
+function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index: number }) {
     const c = useTheme()
+    const part = blockPart(index)
+    const place = useMatchPlace(part, lengthOf(block.spans))
     const heading = /^h[1-6]$/.test(block.kind)
     const code = block.kind === 'pre'
-    if (block.rows?.length) return <Grid rows={block.rows} />
+    if (block.rows?.length) return <Grid rows={block.rows} block={index} />
     if (block.kind === 'hr')
         return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />
     return (
@@ -241,11 +272,14 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                 ]}
             >
                 {code ? (
-                    <Code block={block} copy={copy} />
+                    <Code block={block} copy={copy} part={part} />
                 ) : (
                     <Text
+                        ref={place}
                         selectable
                         accessibilityRole={heading ? 'header' : undefined}
+                        // The screen around the text has the first level.
+                        {...(heading ? { 'aria-level': Math.min(6, Number(block.kind[1]) + 1) } : {})}
                         style={[
                             s.body,
                             heading && styles.heading,
@@ -253,7 +287,7 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
                             { color: block.quoted ? c.sub : c.ink },
                         ]}
                     >
-                        <Inline spans={block.spans} />
+                        <Inline spans={block.spans} part={part} />
                     </Text>
                 )}
             </View>
@@ -264,10 +298,10 @@ function Block({ block, copy }: { block: ReplyBlock; copy: boolean }) {
 function named(text: string, skills: SkillMark[], open: (id: string) => void) {
     let from = 0
     const words = skills.flatMap(skill => {
-        const before = text.slice(from, skill.start)
+        const before = <Marked key={from} part={textPart} text={text.slice(from, skill.start)} offset={from} />
         from = skill.start + skill.name.length + 1
         return [before, (
-            <Text key={skill.start} role="link" accessibilityLabel={'Open the skill ' + skill.name}
+            <Text key={'skill' + skill.start} role="link" accessibilityLabel={'Open the skill ' + skill.name}
                 style={{ textDecorationLine: 'underline' }} onPress={() => open(skill.id)}
                 {...(Platform.OS === 'web' ? {
                     tabIndex: 0 as const,
@@ -275,11 +309,11 @@ function named(text: string, skills: SkillMark[], open: (id: string) => void) {
                         if (event.nativeEvent.key === 'Enter') open(skill.id)
                     },
                 } : {})}>
-                {text.slice(skill.start, from)}
+                <Marked part={textPart} text={text.slice(skill.start, from)} offset={skill.start} />
             </Text>
         )]
     })
-    return [...words, text.slice(from)]
+    return [...words, <Marked key={from} part={textPart} text={text.slice(from)} offset={from} />]
 }
 
 export default React.memo(function Reply({
@@ -299,22 +333,22 @@ export default React.memo(function Reply({
 }) {
     const [source, show] = React.useState(false)
     const c = useTheme()
-    const plain = <Text selectable style={[s.body, face(c.type?.reading), { color: c.ink }]}>
-        {skills && openSkill ? named(text, skills, openSkill) : text}
+    const match = useCurrentMatch()
+    const plain = <Text ref={useMatchPlace(textPart, text.length)} selectable
+        style={[s.body, face(c.type?.reading), { color: c.ink }]}>
+        {skills && openSkill ? named(text, skills, openSkill) : <Marked part={textPart} text={text} />}
     </Text>
-    const blocks = React.useMemo(
-        () => supplied?.length ? supplied : format ? replyBlocks(text) : [],
-        [supplied, format, text],
-    )
+    const blocks = React.useMemo(() => drawnBlocks(text, supplied, format), [supplied, format, text])
     if (!blocks.length) return plain
     const table = blocks.some((b) => b.rows?.length)
-    const raw = table && source
+    // Find marks the formatted reply, so a match in a table shows it.
+    const raw = table && source && !match
     return (
         <View style={styles.group}>
             {raw ? (
                 plain
             ) : (
-                blocks.map((block, i) => <Block copy={copy} key={i} block={block} />)
+                blocks.map((block, i) => <Block copy={copy} key={i} index={i} block={block} />)
             )}
             {table && (
                 <Button

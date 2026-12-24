@@ -29,6 +29,7 @@ async function sample(page, out) {
         if (path.endsWith('/messages/page')) return reply({ messages: [], hasEarlier: false })
         if (path.endsWith('/models')) return reply({ botModel: bot.model, botModelName: 'Sample model', models: [] })
         if (path.endsWith('/seen') || path.endsWith('/antiforgery')) return route.fulfill({ status: 204 })
+        if (path.endsWith('/skill-proposals')) return reply({ proposals: [] })
         return reply([])
     })
 }

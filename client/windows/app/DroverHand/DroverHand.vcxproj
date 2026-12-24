@@ -74,7 +74,7 @@
       </AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>bcrypt.lib;comctl32.lib;crypt32.lib;delayimp.lib;dwmapi.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;shell32.lib;shlwapi.lib;user32.lib;windowscodecs.lib;winhttp.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;comctl32.lib;crypt32.lib;delayimp.lib;dwmapi.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;shell32.lib;shlwapi.lib;user32.lib;windowscodecs.lib;winhttp.lib;windowsapp.lib;wtsapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <!-- Windows editions without media features still start the app. -->

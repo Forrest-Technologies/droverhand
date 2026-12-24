@@ -80,6 +80,19 @@ jobs:
           python3 -B test-catalyst-signing.py
           python3 -B test-apple-preview.py
           ../RunStatus/check.sh
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check desktop control in the Mac app
+        run: client/apple/Desktop/check.sh
+      - name: Test the connector and screen host on macOS
+        # These paths differ from Linux, where the backend workflow runs.
+        working-directory: backend
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv"
+          "$RUNNER_TEMP/uv/bin/pip" install --quiet --disable-pip-version-check uv==0.9.28
+          "$RUNNER_TEMP/uv/bin/uv" sync --locked --no-build --python 3.13
+          .venv/bin/python -m pytest -q --tb=short tests/test_connector_cli_folder_guard.py tests/test_connector_cli_local_jobs.py tests/test_desktop_platform.py tests/test_desktop_programs.py tests/test_desktop_screen_driver.py tests/test_macos_spawn.py tests/test_posix_host.py
 
   build-test:
     name: Build, format, test

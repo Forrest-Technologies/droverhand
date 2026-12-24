@@ -2,6 +2,6 @@
   "policy": "docs/architecture/05-dependencies.md#apple-previews",
   "previews": {
     "ios": "111b4359372546a60e61204206e0af2300298b2dbfc91952a0f07898b6f01656",
-    "mac": "c7db111fb87c3874989ccdd008e2a65e1d6902ea045c8238c636d8dcc8ad4e79"
+    "mac": "a5d41288c5ea64b190c42b1c9a642395a7954367f05875df4c9917f97c814db7"
   }
 }

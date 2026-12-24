@@ -120,6 +120,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         }
         if (endpoint === '/projects') return reply(empty ? [] : [project])
         if (endpoint === '/projects/' + project.id) return reply(project)
+        if (endpoint.endsWith('/skill-proposals')) return reply({ proposals: [] })
         if (endpoint === '/stream') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': sample\n\n' })
         if (endpoint === '/voice/options') return reply({ listen: { sources: [] }, speak: { sources: [] }, live: { sources: [] }, limits: {} })
         return reply([])
@@ -234,6 +235,10 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Status')
         await at('/settings/status')
         await button('Close status').waitFor()
+        if (width === 1280) {
+            const close = await button('Close status').boundingBox()
+            assert.ok(close.x > 0 && close.x < width - 700, 'Settings keeps a wide inspector beside the workspace')
+        }
         await capture('status')
         await page.goBack()
         await button('Close status').waitFor({ state: 'hidden' })

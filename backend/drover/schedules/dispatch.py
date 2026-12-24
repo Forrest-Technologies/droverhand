@@ -17,12 +17,14 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.mcp.client import McpClient, McpEndpoint, McpError
 from drover.mcp.execution import GovernedMcp, McpAuthorizationError, McpRunContext, _sensitivity
+from drover.memory import dreams
 from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue, Wake
 from drover.schedules import initiative as words
 from drover.schedules import outreach
 from drover.schedules.cron import CronProblem, UnknownTimeZone, next_occurrences
 from drover.schedules.service import Schedules, _queue
+from drover.skills import reviews as skill_reviews
 from drover.threads.handoff import dotnet_json, dotnet_json_string
 from drover.vault import Vault
 from drover.worker.ledger import Claim
@@ -225,6 +227,7 @@ class _Pending:
     user_id: UUID
     brief_due: bool
     feeds: list[_Feed]
+    night: datetime | None
 
 
 _UNAVAILABLE = "unavailable"
@@ -375,7 +378,10 @@ class InitiativeDispatcher:
             if pending is None:
                 return False
             hashes = {feed.tool_id: await self._read_feed(feed) for feed in pending.feeds}
-            return await self._finish(pending, hashes)
+            started = await self._finish(pending, hashes)
+            await self._review_skills(pending)
+            await self._dream(pending)
+            return started
         except asyncio.CancelledError:
             raise
         except Exception as failure:  # noqa: BLE001 - one person never ends the pass; the claim lapses.
@@ -431,7 +437,8 @@ class InitiativeDispatcher:
                 return None
             feeds = await self._feeds(work, settings, bot_id, user_id)
             await work.commit()
-        return _Pending(space_id, bot_id, user_id, holds_brief, feeds)
+        night = words.night_start(quiet if isinstance(quiet, dict) else {}, zone, now)
+        return _Pending(space_id, bot_id, user_id, holds_brief, feeds, night)
 
     async def _finish(self, pending: _Pending, hashes: dict[UUID, str]) -> bool:
         bot_id, user_id = pending.bot_id, pending.user_id
@@ -513,6 +520,63 @@ class InitiativeDispatcher:
             await _start_pass(db, pending.space_id, bot_id, user_id, reasons, now)
             await work.commit()
             return True
+
+    async def _review_skills(self, pending: _Pending) -> None:
+        """Starts one review of each conversation that went quiet after its bot used tools or skills."""
+        if not self.policy.enabled("AllowBotsProposingSkills"):
+            return
+        space_id, bot_id, user_id = pending.space_id, pending.bot_id, pending.user_id
+        async with TenantScope(
+            self.pool.raw_pool, TenantContext(space_id, user_id)
+        ).begin() as work:
+            db = work.connection
+            settings = await db.fetchrow(
+                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
+                bot_id,
+                user_id,
+            )
+            now = self.clock()
+            if settings is None or not await self._eligible(db, settings, bot_id, user_id, now):
+                return
+            for quiet in await skill_reviews.due(db, bot_id, user_id, now):
+                await _start_hidden(
+                    db,
+                    space_id,
+                    bot_id,
+                    user_id,
+                    skill_reviews.TITLE,
+                    skill_reviews.START,
+                    now,
+                    quiet,
+                )
+            await work.commit()
+
+    async def _dream(self, pending: _Pending) -> None:
+        """Once a night, starts the bot's look over what it keeps about this person, if anything
+        between them changed since the last one."""
+        if pending.night is None:
+            return
+        space_id, bot_id, user_id = pending.space_id, pending.bot_id, pending.user_id
+        async with TenantScope(
+            self.pool.raw_pool, TenantContext(space_id, user_id)
+        ).begin() as work:
+            db = work.connection
+            settings = await db.fetchrow(
+                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
+                bot_id,
+                user_id,
+            )
+            now = self.clock()
+            if settings is None or not await self._eligible(db, settings, bot_id, user_id, now):
+                return
+            sources = words.json_value(settings["sources"], [])
+            if not await dreams.due(db, bot_id, user_id, pending.night, sources):
+                return
+            run = await _start_hidden(
+                db, space_id, bot_id, user_id, dreams.TITLE, dreams.START, now
+            )
+            await dreams.begin(db, run, now)
+            await work.commit()
 
     # --- change feeds ---------------------------------------------------------------------------
 
@@ -667,18 +731,37 @@ async def _start_pass(
     reasons: words.PassReasons,
     now: datetime,
 ) -> UUID:
-    """A planning pass as an ordinary run as the person, in a private conversation hidden from the start."""
+    """A planning pass as an ordinary run as the person."""
+    return await _start_hidden(
+        db, space_id, bot_id, user_id, words.TITLE, words.start_text(reasons), now
+    )
+
+
+async def _start_hidden(
+    db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+    space_id: UUID,
+    bot_id: UUID,
+    user_id: UUID,
+    title: str,
+    text: str,
+    now: datetime,
+    reviewed: skill_reviews.Quiet | None = None,
+) -> UUID:
+    """A run of the bot's own, in a private conversation of this person hidden from the start.
+    ``reviewed`` is the conversation it looks back at."""
     thread_id, message_id, run_id = uuid7(), uuid7(), uuid7()
     await db.execute(
         """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,title,origin,
-           archived_at,last_activity_at)
-           VALUES($1,$2,$3,$4,$3,$5,'initiative',$6,$6)""",
+           archived_at,last_activity_at,reviews_thread_id,reviews_through_position)
+           VALUES($1,$2,$3,$4,$3,$5,'initiative',$6,$6,$7,$8)""",
         thread_id,
         space_id,
         user_id,
         bot_id,
-        words.TITLE,
+        title,
         now,
+        reviewed.thread if reviewed else None,
+        reviewed.through if reviewed else None,
     )
     await db.execute(
         """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts,created_at)
@@ -687,7 +770,7 @@ async def _start_pass(
         space_id,
         user_id,
         thread_id,
-        json.dumps([{"type": "text", "text": words.start_text(reasons)}]),
+        json.dumps([{"type": "text", "text": text}]),
         now,
     )
     await db.execute(

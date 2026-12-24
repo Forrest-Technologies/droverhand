@@ -78,8 +78,8 @@
     },
     "linux": {
       "title": "Linux desktop",
-      "host": "No host",
-      "release": "Nothing published. The old AppImage remains.",
+      "host": "Basalt host on GTK 4",
+      "release": "Each merge to develop updates a preview with packages for x64 and ARM64. Nothing is published before the first merge. The old AppImage remains.",
       "released": "none"
     },
     "companion": {
@@ -566,9 +566,33 @@
     },
     "react-skills": {
       "level": "sample",
-      "shows": "Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, and the @ list in the composer at 360 and 1280 px in light and dark. No running server or physical device.",
+      "shows": "Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, the @ list in the composer, a bot's proposal with its answers, a review's fix with Undo, the review settings, and importing from a link, a file and an extension, at 360 and 1280 px in light and dark. No running server or physical device.",
       "source": "client/browser/skills.mjs",
-      "date": "2026-12-22"
+      "date": "2026-12-23"
+    },
+    "react-find": {
+      "level": "sample",
+      "shows": "Chromium sample covers find in a conversation: marks, stepping, options, closed tools, shortcuts and refreshes after an old link, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/find.mjs",
+      "date": "2026-12-24"
+    },
+    "react-search": {
+      "level": "sample",
+      "shows": "Chromium sample covers search over every conversation, its filters, recent searches, projects and files, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/search.mjs",
+      "date": "2026-12-24"
+    },
+    "react-memory": {
+      "level": "sample",
+      "shows": "Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/memory.mjs",
+      "date": "2026-12-24"
+    },
+    "react-knowledge": {
+      "level": "sample",
+      "shows": "Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/knowledge.mjs",
+      "date": "2026-12-24"
     }
   },
   "decisions": {
@@ -609,29 +633,24 @@
       ]
     },
     "decide-linux-app": {
-      "status": "open",
-      "title": "Does Linux get an app?",
-      "detail": "No document proposes a replacement for the AppImage.",
+      "status": "settled",
+      "title": "Linux gets a native app",
+      "detail": "ADR 0065 adds an app for x64 and ARM64 on Basalt, a React Native host for GTK 4. It draws the shared screens and includes desktop control.",
       "sources": [
-        "docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md"
-      ],
-      "options": [
-        "Retire it and say so in an ADR",
-        "Plan a host with or after Windows"
+        "docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md",
+        "client/linux/README.md"
       ]
     },
     "decide-desktop-connector": {
-      "status": "open",
-      "title": "What offers a desktop screen and folders to a bot?",
-      "detail": "The Windows app does both under ADR 0061. The command-line connector offers folders, commands and the screen on every desktop. The Mac app and a Linux app have no answer yet.",
+      "status": "settled",
+      "title": "Each desktop app offers the screen and folders",
+      "detail": "The Windows app does both under ADR 0063, the Mac app under ADR 0064 and the Linux app under ADR 0065. The command-line connector also offers folders, commands and the screen on every desktop.",
       "sources": [
         "docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md",
         "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md",
-        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md"
-      ],
-      "options": [
-        "Give each desktop app the job, as on Windows",
-        "Keep the command-line connector on macOS and Linux"
+        "docs/adr/0063-windows-gets-a-native-app-with-desktop-control.md",
+        "docs/adr/0064-the-mac-app-controls-the-computer-itself.md",
+        "docs/adr/0065-linux-gets-a-native-app-with-desktop-control.md"
       ]
     },
     "decide-push-channels": {
@@ -1039,6 +1058,7 @@
       "title": "Windows, Linux and old desktop downloads",
       "outcome": "Maintainers record what desktop people get, and the releases page says so.",
       "touches": [
+        "client/linux",
         "client/windows",
         "docs/adr",
         "docs/desktop-updates.md"
@@ -1496,6 +1516,8 @@
       ],
       "sources": [
         "client/src/MessagePanel.tsx",
+        "client/src/MessageRow.tsx",
+        "client/src/MessageRow.windows.tsx",
         "client/src/Copy.tsx"
       ],
       "tests": [
@@ -1580,25 +1602,80 @@
       },
       "tested": "server",
       "operations": [
-        "SearchMessages"
+        "SearchMessages",
+        "ListRecentSearches",
+        "RecordRecentSearch",
+        "DeleteRecentSearch",
+        "ClearRecentSearches"
       ],
       "actions": [
         "inbox",
-        "search"
+        "search",
+        "recentSearches",
+        "recordSearch",
+        "removeRecentSearch",
+        "clearRecentSearches"
       ],
       "legacyRoutes": [
         "/"
       ],
       "sources": [
-        "client/src/Inbox.tsx"
+        "client/src/Inbox.tsx",
+        "client/src/MessageSearch.tsx",
+        "client/src/SearchPanel.tsx",
+        "client/src/conversationSearch.ts",
+        "client/src/recentSearchHandlers.ts"
       ],
       "tests": [
         "client/tests/index.test.mjs",
-        "client/tests/conversation.test.mjs"
+        "client/tests/conversation.test.mjs",
+        "client/tests/conversation-search.test.mjs",
+        "client/tests/search-actions.test.mjs",
+        "client/tests/snippet.test.mjs",
+        "backend/tests/test_conversation_search_filters.py",
+        "backend/tests/test_search_indexed.py",
+        "backend/tests/test_project_search.py",
+        "backend/tests/test_recent_searches.py"
       ],
       "evidence": [
-        "pr1858"
+        "pr1858",
+        "react-search"
       ]
+    },
+    {
+      "id": "chat.find",
+      "title": "Find in a conversation",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "missing",
+        "wave4": "missing"
+      },
+      "tested": "sample",
+      "sources": [
+        "client/src/FindBar.tsx",
+        "client/src/findMarks.tsx",
+        "client/src/conversationFind.ts",
+        "client/src/textFinder.ts",
+        "client/src/useConversationFind.ts"
+      ],
+      "tests": [
+        "client/tests/find-in-conversation.test.mjs",
+        "client/tests/find-text.test.mjs",
+        "client/tests/find-shortcuts.test.mjs",
+        "client/tests/history-window.test.mjs"
+      ],
+      "evidence": [
+        "react-find"
+      ],
+      "issues": [
+        {
+          "number": 359,
+          "role": "tracks"
+        }
+      ],
+      "gap": "Added after the audited baseline. Unchecked on iOS, Android and Windows devices.",
+      "package": "bot-extras"
     },
     {
       "id": "chat.context-summary",
@@ -1613,23 +1690,34 @@
       "operations": [
         "GetConversationSummary",
         "ClearConversationContext",
-        "RestoreConversationContext"
+        "RestoreConversationContext",
+        "GetConversationContext",
+        "ShortenConversation"
       ],
       "actions": [
         "summary",
         "clearContext",
-        "restoreContext"
+        "restoreContext",
+        "context",
+        "shortenContext"
       ],
       "legacySources": [
         "src/Drover.Native/Chat/SummaryPanel.cs"
       ],
       "sources": [
         "client/src/Summary.tsx",
-        "client/src/Options.tsx"
+        "client/src/Options.tsx",
+        "client/src/ContextMeter.tsx"
       ],
       "tests": [
         "client/tests/conversation.test.mjs",
-        "backend/tests/test_cleared_at_postgres.py"
+        "backend/tests/test_cleared_at_postgres.py",
+        "client/tests/context-use.test.mjs",
+        "backend/tests/test_conversation_context.py",
+        "backend/tests/test_summary_readers_postgres.py"
+      ],
+      "evidence": [
+        "react-memory"
       ]
     },
     {
@@ -3166,7 +3254,17 @@
         "DownloadSkill",
         "ListBotSkills",
         "EnableBotSkill",
-        "DisableBotSkill"
+        "DisableBotSkill",
+        "LetBotsProposeSkills",
+        "GetSkillProposal",
+        "DecideSkillProposal",
+        "ReviewSkillImport",
+        "ReviewSkillFile",
+        "ImportSkills",
+        "ImportSkillFile",
+        "ListSkillReviewProposals",
+        "DecideSkillReviewProposal",
+        "UndoSkillReviewProposal"
       ],
       "actions": [
         "skills",
@@ -3176,16 +3274,37 @@
         "updateSkill",
         "removeSkill",
         "switchSkill",
-        "downloadSkill"
+        "downloadSkill",
+        "letBotsPropose",
+        "skillProposal",
+        "answerSkillProposal",
+        "skillFixes",
+        "answerSkillFix",
+        "undoSkillFix",
+        "chooseSkillFile",
+        "reviewSkillImport",
+        "importSkills"
       ],
       "sources": [
         "client/src/SkillScreens.tsx",
+        "client/src/SkillImport.tsx",
+        "client/src/SkillReview.tsx",
+        "client/src/SkillProposal.tsx",
+        "client/src/SkillFixLine.tsx",
+        "client/src/SkillReviewSettings.tsx",
         "client/src/BotSkills.tsx",
         "client/src/ComposerSkills.tsx",
-        "client/src/skillHandlers.ts"
+        "client/src/skillHandlers.ts",
+        "client/src/skillImportFile.ts",
+        "client/src/SkillCard.tsx",
+        "client/src/SkillDifference.tsx",
+        "client/src/SkillFacts.tsx"
       ],
       "tests": [
         "client/tests/skills.test.mjs",
+        "client/tests/skill-proposal.test.mjs",
+        "client/tests/skill-import.test.mjs",
+        "client/tests/skill-review.test.mjs",
         "client/tests/bot-skills.test.mjs",
         "client/tests/composer-references.test.mjs",
         "backend/tests/test_skills_postgres.py",
@@ -3198,10 +3317,96 @@
       "issues": [
         {
           "number": 153,
-          "role": "tracks"
+          "role": "related"
         }
       ],
-      "gap": "Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.",
+      "gap": "Added after the audited baseline. Choosing a skill in the composer, the proposal cards and the import are unchecked on iOS and Android devices.",
+      "package": "bot-extras"
+    },
+    {
+      "id": "bots.knowledge",
+      "title": "Knowledge bases of linked pages",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "missing",
+        "wave4": "missing"
+      },
+      "tested": "sample",
+      "operations": [
+        "ListKnowledgeBases",
+        "CreateKnowledgeBase",
+        "SaveKnowledgeBase",
+        "RemoveKnowledgeBase",
+        "OpenBotKnowledge",
+        "ListKnowledgePages",
+        "GetKnowledgePage",
+        "CreateKnowledgePage",
+        "SaveKnowledgePage",
+        "RemoveKnowledgePage",
+        "ApproveKnowledgePage",
+        "SearchKnowledge",
+        "GetKnowledgeGraph",
+        "ListKnowledgeChanges",
+        "GetKnowledgeChange",
+        "UndoKnowledgeChange",
+        "ReviewKnowledgeImport",
+        "ImportKnowledge",
+        "ExportKnowledgeBase"
+      ],
+      "actions": [
+        "knowledge",
+        "knowledgeView",
+        "openBotKnowledge",
+        "knowledgePages",
+        "knowledgePage",
+        "searchKnowledge",
+        "knowledgeGraph",
+        "knowledgeHistory",
+        "knowledgeChange",
+        "createKnowledgeBase",
+        "changeKnowledgeBase",
+        "removeKnowledgeBase",
+        "createKnowledgePage",
+        "changeKnowledgePage",
+        "removeKnowledgePage",
+        "approveKnowledgePage",
+        "undoKnowledgeChange",
+        "reviewKnowledgeImport",
+        "importKnowledge",
+        "exportKnowledge"
+      ],
+      "sources": [
+        "client/src/KnowledgeScreen.tsx",
+        "client/src/KnowledgePieces.tsx",
+        "client/src/KnowledgeTree.tsx",
+        "client/src/KnowledgePageView.tsx",
+        "client/src/KnowledgeEditor.tsx",
+        "client/src/KnowledgeHistory.tsx",
+        "client/src/KnowledgeImport.tsx",
+        "client/src/KnowledgeSharing.tsx",
+        "client/src/KnowledgeLinks.tsx",
+        "client/src/LinkDrawing.tsx",
+        "client/src/ProjectKnowledge.tsx",
+        "client/src/pageLinks.tsx",
+        "client/src/knowledgeHandlers.ts"
+      ],
+      "tests": [
+        "client/tests/knowledge.test.mjs",
+        "client/tests/knowledge-actions.test.mjs",
+        "backend/tests/test_knowledge_postgres.py",
+        "backend/tests/test_knowledge_routes_postgres.py"
+      ],
+      "evidence": [
+        "react-knowledge"
+      ],
+      "issues": [
+        {
+          "number": 1299,
+          "role": "related"
+        }
+      ],
+      "gap": "Added after the audited baseline. Unchecked on iOS, Android and Windows devices.",
       "package": "bot-extras"
     },
     {
@@ -3220,16 +3425,35 @@
         "memory.compaction",
         "memory.compaction_threshold",
         "memory.keep_recent_messages",
-        "memory.note_character_limits"
+        "memory.note_character_limits",
+        "memory.service",
+        "memory.search_limits",
+        "memory.skill_review"
       ],
       "sources": [
-        "client/src/MemoryLimits.tsx"
+        "client/src/MemoryLimits.tsx",
+        "client/src/MemorySearch.tsx",
+        "client/src/MemoryServiceSwitch.tsx",
+        "client/src/LookupCard.tsx",
+        "client/src/SkillReviewSettings.tsx"
       ],
       "tests": [
-        "client/tests/bot-memory.test.mjs"
+        "client/tests/bot-memory.test.mjs",
+        "client/tests/memory-service.test.mjs",
+        "client/tests/lookups.test.mjs",
+        "backend/tests/test_memory_service_postgres.py",
+        "backend/tests/test_memory_search_postgres.py"
       ],
       "evidence": [
-        "audit-sample"
+        "audit-sample",
+        "react-memory",
+        "react-knowledge"
+      ],
+      "operations": [
+        "GetMemorySearch"
+      ],
+      "actions": [
+        "memorySearch"
       ]
     },
     {
@@ -3251,7 +3475,13 @@
         "RestoreMemoryNote",
         "RemoveMemoryNote",
         "ChangeMemoryNote",
-        "ForgetMemoryNote"
+        "ForgetMemoryNote",
+        "ListSharedNotes",
+        "AddSharedNote",
+        "ChangeSharedNote",
+        "RemoveSharedNote",
+        "ProposeImportedNotes",
+        "SaveImportedNotes"
       ],
       "actions": [
         "memory",
@@ -3264,11 +3494,22 @@
         "src/Drover.Native/Chat/MemoryPanel.cs"
       ],
       "sources": [
-        "client/src/BotRecords.tsx"
+        "client/src/BotRecords.tsx",
+        "client/src/AboutYou.tsx",
+        "client/src/ImportNotes.tsx",
+        "client/src/MemoryPanel.tsx",
+        "client/src/NoteRow.tsx",
+        "client/src/sharedMemoryHandlers.ts"
       ],
       "tests": [
         "client/tests/memory.test.mjs",
-        "backend/tests/test_memory_postgres.py"
+        "backend/tests/test_memory_postgres.py",
+        "client/tests/memory-notes.test.mjs",
+        "client/tests/shared-memory.test.mjs",
+        "backend/tests/test_shared_memory_postgres.py"
+      ],
+      "evidence": [
+        "react-memory"
       ]
     },
     {
@@ -3543,7 +3784,10 @@
         "GetBotPlan",
         "AddBotPlanEntry",
         "RemoveBotPlanEntry",
-        "ChangeBotPlanEntry"
+        "ChangeBotPlanEntry",
+        "ListDreams",
+        "DecideDream",
+        "UndoDream"
       ],
       "legacyRoutes": [
         "/bots/{BotId}/initiative"
@@ -3558,17 +3802,25 @@
         "botPlan",
         "addBotPlanEntry",
         "changeBotPlanEntry",
-        "removeBotPlanEntry"
+        "removeBotPlanEntry",
+        "dreams",
+        "answerDream",
+        "undoDream"
       ],
       "sources": [
         "client/src/Crew.tsx",
         "client/src/Initiative.tsx",
         "client/src/InitiativeFields.tsx",
         "client/src/botInitiative.ts",
-        "client/src/botInitiativeHandlers.ts"
+        "client/src/botInitiativeHandlers.ts",
+        "client/src/DreamLine.tsx",
+        "client/src/dreamHandlers.ts"
       ],
       "tests": [
         "client/browser/initiativeRoutines.mjs",
+        "client/browser/dreams.mjs",
+        "client/tests/dreams.test.mjs",
+        "backend/tests/test_dreams_postgres.py",
         "client/tests/initiative-routines.test.mjs",
         "backend/tests/test_initiative_gate.py",
         "backend/tests/test_initiative_outreach.py",
@@ -5075,10 +5327,12 @@
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
         "client/src/Modal.tsx",
+        "client/src/Modal.linux.tsx",
         "client/src/Modal.windows.tsx",
         "client/src/Pressable.tsx",
         "client/src/Pressable.windows.tsx",
         "client/src/TextField.tsx",
+        "client/src/TextField.linux.tsx",
         "client/src/TextField.windows.tsx",
         "client/src/SectionPane.tsx",
         "client/src/ui.tsx"
@@ -5827,7 +6081,7 @@
           "role": "tracks"
         }
       ],
-      "gap": "Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.",
+      "gap": "Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.",
       "package": "desktop-direction",
       "decision": "decide-windows-app",
       "platforms": [
@@ -5844,10 +6098,10 @@
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "legacySources": [
         "src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs",
         "src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs",
@@ -5861,13 +6115,26 @@
         {
           "number": 1527,
           "role": "related"
+        },
+        {
+          "number": 2013,
+          "role": "tracks"
         }
       ],
-      "gap": "No replacement and no decision about one. The browser client is the current path.",
+      "gap": "Builds and runs on GitHub's x64 and ARM64 Linux computers. Not yet tried on a person's own desktop or with a screen reader's speech. It has no calls, dictation or dropped files, and notifications arrive only while the app is open.",
       "package": "desktop-direction",
       "decision": "decide-linux-app",
       "platforms": [
         "linux"
+      ],
+      "sources": [
+        "client/linux/README.md",
+        "client/index.linux.js",
+        "client/linux/native/Modules.cpp"
+      ],
+      "tests": [
+        "client/linux/tools/journey.py",
+        "client/linux/native/tests/NativeCheck.cpp"
       ]
     },
     {
@@ -6055,16 +6322,18 @@
           "role": "tracks"
         }
       ],
-      "gap": "The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.",
+      "gap": "The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.",
       "package": "connector",
       "decision": "decide-desktop-connector",
       "sources": [
-        "client/windows/desktop/helper.py",
-        "client/src/ThisComputer.tsx"
+        "client/desktop/helper.py",
+        "client/src/ThisComputer.tsx",
+        "client/apple/Desktop/DroverDesktop.mm"
       ],
       "tests": [
-        "client/windows/desktop/test_helper.py",
-        "client/tests/desktopSharing.test.mjs"
+        "client/desktop/test_helper.py",
+        "client/tests/desktopSharing.test.mjs",
+        "client/apple/Desktop/tests/DroverDesktopCheck.mm"
       ]
     },
     {
@@ -6716,14 +6985,14 @@
     },
     {
       "id": "release.linux-appimage",
-      "title": "Linux AppImage",
+      "title": "Linux packages",
       "scope": "host",
       "states": {
         "dotnet": "implemented",
-        "develop": "missing",
+        "develop": "partial",
         "wave4": "missing"
       },
-      "tested": "none",
+      "tested": "offline",
       "evidence": [
         "releases"
       ],
@@ -6735,13 +7004,24 @@
         {
           "number": 611,
           "role": "related"
+        },
+        {
+          "number": 2013,
+          "role": "tracks"
         }
       ],
-      "gap": "The old AppImage remains on the releases page and gets no fixes.",
+      "gap": "Replaced by a .deb and a plain archive, which are built and checked together. They are not signed. The old AppImage remains on the releases page and gets no fixes.",
       "package": "desktop-direction",
       "decision": "decide-linux-app",
       "platforms": [
         "linux"
+      ],
+      "sources": [
+        "client/linux/package.sh",
+        ".github/workflows/linux-app.yml"
+      ],
+      "tests": [
+        "client/linux/tools/install-check.sh"
       ]
     },
     {

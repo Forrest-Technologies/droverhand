@@ -9,7 +9,7 @@ export const sections = {
     model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
     fallbacks: ['Fallback models', 'backup model chain order inherit space list'],
     limits: ['Response limits', 'temperature maximum output tokens length model defaults'],
-    behavior: ['Memory and initiative', "personal notes characters in one person's limits remember across conversations requests other bots suggest rules behavior"],
+    behavior: ['Memory and initiative', "personal notes characters in one person's limits remember learn from across conversations memory service search by meaning passages knowledge pages requests other bots suggest rules skill reviews minutes of quiet messages before a review behavior"],
     compaction: ['Compaction', 'conversation memory context summarization summarize sliding window drops oldest messages start at this many threshold percent tokens always keep the recent newest available of'],
     runs: ['Run limits', 'model calls steps tokens handoffs delegations judged rule checks space cap'],
     approvals: ['Approvals', 'ask writes risky actions follow space policy'],

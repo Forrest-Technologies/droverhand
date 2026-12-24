@@ -51,6 +51,26 @@ UNKNOWN_FIELD_SENTENCE: Final = (
     "This computer cannot tell whether that is a password field, so nothing is typed there. "
     "Look at the window again and name an element from its tree, or ask the person to type it."
 )
+SAME_FIELDS_SENTENCE: Final = (
+    "Several fields of that program look the same, so this computer cannot tell which one is "
+    "meant. Click the field, then type without naming an element."
+)
+LEFT_IN_FIELD_SENTENCE: Final = (
+    "That field hides its text, and a bot never types into such a field. Some of what was typed can "
+    "still be in it. Ask the person to clear that field and to type it on their own screen."
+)
+CHANGED_TEXT_SENTENCE: Final = (
+    "The field did not take that text as it was, so it can hold only a part of it. Look at the "
+    "window to see what the field holds before you type more."
+)
+CURSOR_STAYED_SENTENCE: Final = (
+    "That text is in the field, but the cursor stayed in front of it. Press End before you type "
+    "more there."
+)
+UNSURE_TYPING_SENTENCE: Final = (
+    "The text was sent, but this computer could not check what became of it. Look at the window "
+    "before you type again, so that nothing is typed twice."
+)
 UNIDENTIFIED_APP_SENTENCE: Final = (
     "This computer could not tell which app that window belongs to, so no bot is let into it."
 )
@@ -106,9 +126,14 @@ DRIVER_START_FAILED_SENTENCE: Final = "This computer's screen could not be start
 DRIVER_FETCH_FAILED_SENTENCE: Final = (
     "The screen driver could not be downloaded. Check this computer's connection, then try again."
 )
+MACOS_TOO_OLD_SENTENCE: Final = "Sharing this screen needs macOS 14.4 or later."
 DRIVER_WRONG_FILE_SENTENCE: Final = (
     "The screen driver on this computer is not the file Drover expects, so it was not started "
     "and the file was removed. Try again to fetch it."
+)
+DRIVER_NOT_CONFIRMED_SENTENCE: Final = (
+    "Drover could not confirm the screen driver's identity, so screen sharing did not start. "
+    "Try again."
 )
 ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
 NO_TREE_AVAILABLE_SENTENCE: Final = (

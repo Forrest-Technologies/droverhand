@@ -84,7 +84,7 @@ export default function SandboxAccess({
             {policy === 'subtree' && <T>Team bots with this policy share files and running processes.</T>}
             {policy === 'named' && (
                 <>
-                    <T>Selected bots can access this bot’s files and running processes.</T>
+                    <T>Selected bots work in this bot’s sandbox, with its files, running processes, network and desktop. Each still needs its own sandbox tools.</T>
                     {others.length ? (
                         <Choices
                             title="Share with"

@@ -1,6 +1,6 @@
 import SectionPane from './SectionPane'
 import { Pending } from './Feedback'
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, ScrollView, StyleSheet, View } from 'react-native'
 import {
     failure,
@@ -18,12 +18,17 @@ import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
 import { Confirmation } from './AutomationControls'
 import { bytes, downloadFile, projectChanges, projectChatBots, removeConfirmed } from './project'
+import { ProjectKnowledge, ProjectKnowledgeChoice } from './ProjectKnowledge'
+import { useRowFocus } from './useRowFocus'
 
 type Props = {
     short: boolean
     beforeLeave: Guard
     crewPage: () => void
+    openKnowledge: (base: string) => void
     project: Project
+    /** The file to bring into view. Each new object asks again. */
+    opening?: { id: string }
     request: Request
     manage: boolean
     back: () => void
@@ -37,7 +42,9 @@ export default function ProjectView({
     short,
     beforeLeave,
     crewPage,
+    openKnowledge,
     project,
+    opening,
     request,
     manage,
     back,
@@ -102,6 +109,26 @@ export default function ProjectView({
             mounted = false
         }
     }, [retry, project.id, request])
+    const fileRows = useMemo(() => files.map(entry => ({ ...entry, key: entry.file.id })), [files])
+    const { list, land, hold } = useRowFocus(fileRows)
+    const landed = useRef<{ id: string }>(undefined)
+    // A project that opens for a file has a fresh list. Later the list can be older than the search that found the file.
+    const checked = useRef(opening)
+    useEffect(() => {
+        if (!ready || loading || !opening || landed.current === opening) return
+        preview(undefined)
+        select('Files')
+        if (!files.some(entry => entry.file.id === opening.id)) {
+            if (checked.current !== opening) {
+                checked.current = opening
+                return reload(count => count + 1)
+            }
+            report('That file is no longer in this project.')
+        }
+        else if (tab === 'Files' && !file) land(opening.id)
+        else return
+        landed.current = opening
+    }, [ready, loading, opening, tab, file])
     async function work(task: (signal: AbortSignal) => Promise<void>) {
         if (active.current || !ready || loading) return
         const controller = new AbortController()
@@ -341,6 +368,10 @@ export default function ProjectView({
                                     value={draft.instructions}
                                     onChangeText={(instructions) => edit({ ...draft, instructions })}
                                 />
+                                {draft.knowledgeBaseId !== undefined && (
+                                    <ProjectKnowledgeChoice project={draft} bots={crew} request={request}
+                                        choose={(knowledgeBaseId) => edit({ ...draft, knowledgeBaseId })} />
+                                )}
                                 <T kind="name">Assigned bots</T>
                                 <T kind="sub">
                                     {draft.botIds?.length
@@ -467,9 +498,10 @@ export default function ProjectView({
                             />
                         ) : tab === 'Files' ? (
                             <FlatList
-                                data={files}
+                                {...list}
+                                data={fileRows}
                                 contentContainerStyle={s.inset}
-                                keyExtractor={(v) => v.file.id}
+                                keyExtractor={(v) => v.key}
                                 ListHeaderComponent={
                                     manage ? (
                                         <View style={{ gap: 10 }}>
@@ -494,8 +526,10 @@ export default function ProjectView({
                                     }]}>
                                         <Button
                                             title={file.name}
+                                            ref={hold(file.id)}
                                             disabled={busy || loading}
-                                            style={[s.item, { flexGrow: 1, flexBasis: '50%' }]}
+                                            style={[s.item, { flexGrow: 1, flexBasis: '50%' },
+                                                file.id === opening?.id && { backgroundColor: c.over }]}
                                             press={() => {
                                                 report('')
                                                 setError('')
@@ -535,6 +569,9 @@ export default function ProjectView({
                                             ? 'Assigned bots are unavailable.'
                                             : 'All active bots can start chats here.')}
                                 </T>
+                                {item.knowledgeBaseId !== undefined && (
+                                    <ProjectKnowledge project={item} bots={crew} request={request} open={openKnowledge} />
+                                )}
                                 {manage && removeButton()}
                             </ScrollView>
                         )}

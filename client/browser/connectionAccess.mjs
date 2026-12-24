@@ -82,7 +82,21 @@ export async function checkConnectionAccess(context, origin, checkLayouts) {
     assert.equal(reads, 4)
     assert.equal(writes.length, 0)
     assert.equal(await button('notes.find, Ask').count(), 0)
+    const off = button('Archivist, archivist, Off')
+    await off.focus()
     await checkLayouts(page, text('2 bots — 4 changes to Ask'))
+    await page.waitForFunction(({ ask, advanced, refresh }) => {
+        const choice = ask.getBoundingClientRect()
+        const detail = advanced.getBoundingClientRect()
+        const server = refresh.getBoundingClientRect()
+        return choice.right <= detail.left && detail.right < server.left &&
+            Math.abs(choice.top - detail.top) < 1 && choice.height >= 44
+    }, {
+        ask: await button('Archivist, archivist, Ask').elementHandle(),
+        advanced: await button('Advanced for Archivist, archivist').elementHandle(),
+        refresh: await button('Refresh tools').elementHandle(),
+    })
+    assert.ok(await off.evaluate(node => node === document.activeElement))
     await button('All connections').click()
     await button('Keep editing').press('Space')
     await page.setViewportSize({ width: 360, height: 800 })

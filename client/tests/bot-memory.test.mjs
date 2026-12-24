@@ -17,6 +17,7 @@ import {
     startChoices,
 } from '../src/botMemory.ts'
 import { loadBotMemory, saveBotMemory } from '../src/botMemoryHandlers.ts'
+import { memoryLimitsDraft } from '../src/memoryLimitsDraft.ts'
 
 const ids = {
     bot: '11111111-1111-4111-8111-111111111111',
@@ -183,6 +184,22 @@ test('memory edits coerce strings, clear to inheritance, and keep note limits wh
     const tokens = updateRequest(bot, { memorySettings: { compactAtTokens: '12000' } })
     assert.equal(tokens.memorySettings.compactAtTokens, 12000)
     assert.equal(tokens.memorySettings.compactAtPercent, null)
+})
+
+test('the two search limits are kept, cleared and refused like the other limits, and hidden without a server for them', () => {
+    const bot = saved()
+    assert.equal(projectMemory(bot, {}).maxSearchResults.shown, false)
+    const edited = memoryEditsFrom({ maxSearchResults: '4', maxSearchCharacters: null })
+    const body = updateRequest(bot, edited)
+    assert.equal(body.memorySettings.maxSearchResults, 4)
+    assert.equal(body.memorySettings.maxSearchCharacters, null)
+    assert.equal(body.memorySettings.maxNoteCharacters, 2000)
+    const limited = saved()
+    limited.memorySettings = { ...limited.memorySettings, maxSearchResults: 4, maxSearchCharacters: null }
+    const shown = projectMemory(limited, {})
+    assert.deepEqual([shown.maxSearchResults.text, shown.maxSearchCharacters.text, shown.maxSearchResults.shown], ['4', '', true])
+    assert.match(memoryLimitsDraft(limited, { maxSearchResults: '0' }, {}).problems.behavior, /search limit of 1 or more/)
+    assert.deepEqual(memoryLimitsDraft(limited, { maxSearchResults: '' }, {}).edits.memorySettings, { maxSearchResults: '' })
 })
 
 test('definition actions read top-level memory fields and refuse a bad threshold without writing', () => {

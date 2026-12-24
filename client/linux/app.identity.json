@@ -1,0 +1,6 @@
+{
+  "name": "DroverHand",
+  "identifier": "com.forresttechnologies.drover.client",
+  "schemes": ["com.forresttechnologies.drover.client"],
+  "module": "Drover"
+}

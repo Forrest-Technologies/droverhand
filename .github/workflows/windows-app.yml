@@ -6,9 +6,14 @@ on:
   pull_request:
     paths:
       - client/**
+      # The app ships these parts of the backend.
       - backend/drover/connector_cli/**
+      - backend/drover/connectors/clipboard_text.py
       - backend/drover/desktop_screen/**
+      - backend/drover/files/screen_images.py
+      - backend/drover/providers/transport.py
       - backend/uv.lock
+      - licenses/allowed.json
       - assets/brandkit/03-platforms/windows/**
       - .github/workflows/windows-app.yml
 
@@ -16,9 +21,14 @@ on:
     branches: [develop]
     paths:
       - client/**
+      # The app ships these parts of the backend.
       - backend/drover/connector_cli/**
+      - backend/drover/connectors/clipboard_text.py
       - backend/drover/desktop_screen/**
+      - backend/drover/files/screen_images.py
+      - backend/drover/providers/transport.py
       - backend/uv.lock
+      - licenses/allowed.json
       - assets/brandkit/03-platforms/windows/**
       - .github/workflows/windows-app.yml
   workflow_dispatch:
@@ -72,7 +82,7 @@ jobs:
         run: |
           $desktop = Resolve-Path "client/windows/dist/$env:ARCHITECTURE/Desktop"
           $env:PYTHONPATH = "$desktop;$desktop\packages"
-          python -B client/windows/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
+          python -B client/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
       - name: Build the installer
         shell: pwsh
         run: client/windows/tools/installer.ps1 -Architecture $env:ARCHITECTURE -Version $env:VERSION

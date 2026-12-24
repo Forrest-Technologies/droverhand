@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, View } from 'react-native'
+import { linux } from './hostPlatform'
 import { feedback, useTheme } from './theme'
 import { Button, Problem, T, s } from './ui'
 
@@ -39,12 +40,17 @@ export function Recovery({ text, action }: {
     )
 }
 
-export function Disclosure({ title, children }: { title: string; children: React.ReactNode }) {
+export function Disclosure({ title, label = title, children }: {
+    title: string
+    /** Tells it apart for a screen reader when others have the same title. */
+    label?: string
+    children: React.ReactNode
+}) {
     const [open, toggle] = useState(false)
     const c = useTheme()
     return (
         <View style={s.group}>
-            <Button title={title} expanded={open} press={() => toggle(!open)}
+            <Button title={label} expanded={open} press={() => toggle(!open)}
                 style={[s.row, { backgroundColor: c.panel }]}>
                 <View style={s.fill}><T kind="name">{title}</T></View>
                 <T kind="sub" color={c.intent}>{open ? 'Hide' : 'Show'}</T>
@@ -54,8 +60,8 @@ export function Disclosure({ title, children }: { title: string; children: React
     )
 }
 
-/** Browsers and Windows leave the keyboard nowhere when a focused control goes away. */
-export const movesFocus = Platform.OS === 'web' || Platform.OS === 'windows'
+/** Browsers, Windows and Linux leave the keyboard nowhere when a focused control goes away. */
+export const movesFocus = Platform.OS === 'web' || Platform.OS === 'windows' || linux
 
 // Restore focus only to a mounted control. Passive refreshes must not move it.
 export function focusControl(target: object | null) {

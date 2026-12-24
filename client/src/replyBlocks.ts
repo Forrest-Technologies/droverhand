@@ -3,6 +3,9 @@ import type { ReplyBlock, Span } from './Reply'
 
 const plain = { strong: false, emphasis: false, struck: false, machine: false }
 
+// A knowledge page: its address in this space, or its file counted from the top of its base.
+const pageLink = /^\/knowledge\/|^(?!\/)[^:#]+\.md(#|$)/i
+
 // Only produce native text. Never evaluate HTML or fetch a model-supplied image.
 function inline(tokens: Token[], style = plain): Span[] {
     return (tokens as MarkedToken[]).flatMap((token): Span[] => {
@@ -22,7 +25,7 @@ function inline(tokens: Token[], style = plain): Span[] {
                 if (token.href !== token.text && /^(https?:\/\/|mailto:)/i.test(token.href)) {
                     label.push({ text: ' (' + token.href + ')', style })
                 }
-                return label
+                return pageLink.test(token.href) ? label.map(span => ({ ...span, page: token.href })) : label
             }
             case 'image':
                 return [{ text: token.text || token.raw, style }]
@@ -91,4 +94,9 @@ export function replyBlocks(text: string): ReplyBlock[] {
         // A parser failure (for example, excessive nesting) must leave the reply readable.
         return []
     }
+}
+
+/** The blocks a message is drawn from. Without any, its text is drawn as it is. */
+export function drawnBlocks(text: string, supplied: ReplyBlock[] | undefined, format: boolean): ReplyBlock[] {
+    return supplied?.length ? supplied : format ? replyBlocks(text) : []
 }

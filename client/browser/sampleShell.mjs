@@ -22,7 +22,7 @@ export async function sampleShell(out) {
     return (request, response, pathname) => {
         if (request.method !== 'GET') return false
         const screen = request.headers['sec-fetch-mode'] === 'navigate' &&
-            /^\/(chats|talk|threads|projects|crew|connections|settings|computers)(\/|$)/.test(pathname)
+            /^\/(chats|talk|threads|projects|knowledge|crew|connections|settings|computers)(\/|$)/.test(pathname)
         const file = files.get(pathname === '/' || pathname === '/setup' || screen ? '/index.html' : pathname)
         if (!file) return false
         response.writeHead(200, { 'Content-Type': file.type })

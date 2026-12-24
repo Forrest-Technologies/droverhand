@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["react", "react-native"],
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "marked": ["./node_modules/marked"],
+      "react-native": ["./node_modules/react-native/types_generated"],
+      "@react-native/virtualized-lists": ["./node_modules/@react-native/virtualized-lists/types_generated"]
+    }
+  },
+  "include": ["../src/**/*.linux.ts", "../src/**/*.linux.tsx", "../src/App.tsx", "./types.d.ts"],
+  "exclude": []
+}

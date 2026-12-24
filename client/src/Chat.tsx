@@ -29,21 +29,38 @@ import {
     refreshOnReturn,
     type ReadingPosition,
 } from './reading'
-import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
-import { layout, useTheme } from './theme'
+import { actionName, alternative, lineGesture, sendGesture, readingStyle, type ChatPreferences } from './typing'
+import { cardLayout, layout, useTheme } from './theme'
 import { ordered, recover } from './outbox'
 import ShareFile from './ShareFile'
 import FilePreview from './FilePreview'
 import type { StoredFile } from './client'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
+import type { FindRequest } from './conversationFind'
 import { DelegatedWork, Delegation, type WorkSelection } from './Delegation'
+import FindBar from './FindBar'
+import { aim, land, rowOffset, type LandingHost } from './findLanding'
+import { FoundIn, FoundWords } from './findMarks'
+import { holdFocus, measureMatch, measureRow, watchEscape, type MatchPlace } from './findPlatform'
+import type { FindShortcuts } from './findShortcuts'
+import { filePart, toolPart } from './findText'
+import { joinPage, refreshCursor, rowAfter, type HistoryCursor } from './historyWindow'
 import { answerState } from './richHistory'
 import { workOutcome } from './delegatedProgress'
 import Reply from './Reply'
 import Copy from './Copy'
 import { messagePreview, toolGroups } from './messageReading'
 import ReplyLinks from './ReplyLinks'
+import { createSeek } from './seek'
+import DreamLine, { DreamsUnread } from './DreamLine'
+import SkillFixLine, { FixesUnread } from './SkillFixLine'
+import SkillProposal, { AnsweredSkill } from './SkillProposal'
+import { placeFixes, proposesSkill, type SkillFix } from './skillProposals'
+import { useConversationFind } from './useConversationFind'
+import { useDreams } from './useDreams'
+import { useSkillFixes } from './useSkillFixes'
+import { MessageActions, MessageRow } from './MessageRow'
 import MessagePanel from './MessagePanel'
 import {
     canCopy,
@@ -57,6 +74,7 @@ import {
 import Options from './Options'
 import { RecordingBar, SpeechButton, useChatSpeech } from './SpeechBar'
 import { appendTranscript } from './speechControls'
+import ContextMeter, { useContextMeter } from './ContextMeter'
 import ConversationCall from './ConversationCall'
 import { Outreach, SuggestedRule } from './ConversationCard'
 import {
@@ -69,6 +87,7 @@ import {
     type Decision,
 } from './conversationDecisions'
 import { composerKeys } from './composerKeys'
+import { linux } from './hostPlatform'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
 import {
@@ -84,9 +103,11 @@ import {
     type Draft,
 } from './composerReferences'
 import type { BotSkill, BotSkills } from './skills'
+import LookupCard, { type LookupLinks } from './LookupCard'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
+const scrollKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ']
 type MessageContextEvent = {
     target?: {
         closest(query: string): unknown
@@ -100,6 +121,28 @@ type UnconfirmedSend = {
     parts: Parts
     previous: Set<string>
     match?: boolean
+}
+
+/** Browsers add no line for Ctrl or Cmd + Enter. This way keeps the caret and undo, and reports the change. */
+function startLine() {
+    const page = globalThis as unknown as { document: { execCommand(name: string, dialog: boolean, value: string): boolean } }
+    page.document.execCommand('insertText', false, '\n')
+}
+
+function shown(m: Message) {
+    return (
+        m.cards?.length || m.handoffs?.length || m.lookups?.length || m.text || m.links?.length || m.quote ||
+        m.files.length || m.tools.length || m.role === 'user' || outreachFor(m) || m.skillAnswers?.length
+    )
+}
+
+// Marks the message that holds the current match, as a place and not as a state.
+function Ring() {
+    const c = useTheme()
+    return <View pointerEvents="none" testID="find-ring" style={{
+        position: 'absolute', top: -layout.small, right: -layout.gap, bottom: -layout.small, left: -layout.gap,
+        borderWidth: cardLayout.focus, borderColor: c.sub, borderRadius: layout.card,
+    }} />
 }
 
 // History has no client request id. A new matching row warrants a review, never automatic deletion.
@@ -130,6 +173,15 @@ type Props = {
     details: () => void
     updated: (t: Thread) => void
     openSkill: (id: string) => void
+    openPage: LookupLinks['openPage']
+    openMessage: LookupLinks['openMessage']
+    shortcuts: FindShortcuts
+    /** A search result's words and message, to open find on. */
+    wanted?: FindRequest
+    /** The request has been taken, so coming back later doesn't open find again. */
+    took: () => void
+    /** Where the bot's memory is set up, for the link beside what fills its context. */
+    memory?: { title: string; open: () => void }
 }
 export default function Chat({
     previewText,
@@ -149,6 +201,12 @@ export default function Chat({
     details,
     updated,
     openSkill,
+    openPage,
+    openMessage,
+    shortcuts,
+    wanted,
+    took,
+    memory,
 }: Props) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions()
@@ -186,7 +244,9 @@ export default function Chat({
     const [earlier, setEarlier] = useState(false),
         [loading, setLoading] = useState(false),
         [away, setAway] = useState(false)
-    const [undo, setUndo] = useState<UndoTurn>()
+    // The row to keep in place while earlier messages go in above it.
+    const [held, hold] = useState<{ row?: string }>()
+    const [undo, setUndo] = useState<UndoTurn & { below?: string }>()
     useEffect(() => {
         if (!undo) return
         const timer = setTimeout(() => setUndo(undefined), Math.max(0, undo.until - Date.now()))
@@ -277,15 +337,18 @@ export default function Chat({
                       if (e.nativeEvent.buttons === 1) webScroll()
                   },
                   onKeyDown: (e: { nativeEvent: { key: string } }) => {
-                      if (
-                          ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(
-                              e.nativeEvent.key,
-                          )
-                      )
-                          webScroll()
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
                   },
               }
-            : {}
+            : Platform.OS === 'windows' ? {
+                  // Dragging the scroll bar moves the mouse with its button down.
+                  onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
+                      if (e.nativeEvent.buttons === 1) webScroll()
+                  },
+                  onKeyDown: (e: { nativeEvent: { key: string } }) => {
+                      if (scrollKeys.includes(e.nativeEvent.key)) webScroll()
+                  },
+              } : {}
     useEffect(() => () => clearTimeout(gesture.current), [])
     const input = useRef<Draft>(emptyDraft),
         caret = useRef<number | undefined>(undefined),
@@ -293,6 +356,8 @@ export default function Chat({
     const id = thread.id,
         key = scope + id,
         name = bot?.name ?? label(thread)
+    const { store, find, shown: finding } = useConversationFind(name)
+    const found = finding.matches[finding.index]
     const speech = useChatSpeech(request, key + ':' + reconnect)
     const { state: audio, controls, options: voices } = speech
     const composer = useRef<React.ComponentRef<typeof Input>>(null)
@@ -394,13 +459,11 @@ export default function Chat({
         if (native) native.scrollToEnd({ animated: false })
         else list.current?.scrollToEnd({ animated: false })
     }
-    function seek(y: number) {
-        offset.current = y
-        requestAnimationFrame(() => {
-            if (!follow.current && !dragging.current)
-                list.current?.scrollToOffset({ offset: y, animated: false })
-        })
-    }
+    const [place] = useState(() => createSeek(offset, run => { requestAnimationFrame(run) }, y => {
+        if (!follow.current && !dragging.current)
+            list.current?.scrollToOffset({ offset: y, animated: false })
+    }))
+    const seek = place.to
     const Cell = React.useMemo(
         () =>
             function MessageCell({
@@ -420,6 +483,7 @@ export default function Chat({
                     <View
                         style={style}
                         {...{ onFocusCapture }}
+                        {...(Platform.OS === 'web' ? { dataSet: { row: item.id } } : {})}
                         onLayout={(event) => {
                             onLayout?.(event)
                             const { y, height } = event.nativeEvent.layout
@@ -465,7 +529,7 @@ export default function Chat({
     useEffect(() => {
         if (!refreshCards || loading || sending || paused) return
         setRefreshCards(false)
-        load(cursor.current.at(-1), 'cards')
+        load(cursor.current.at(-1), 'cards', undefined, rowAfter(messages, cardAction?.id))
     }, [refreshCards, loading, sending, paused])
 
     async function chooseCard(message: Message, intent: Decision) {
@@ -510,8 +574,9 @@ export default function Chat({
 
     async function load(
         before?: string,
-        mode: 'refresh' | 'older' | 'newer' | 'latest' | 'signal' | 'cards' | 'next' | 'quote' = 'refresh',
+        mode: 'refresh' | 'older' | 'newer' | 'latest' | 'signal' | 'cards' | 'next' | 'quote' | 'extend' = 'refresh',
         link?: { target: string; reply?: string },
+        below?: string,
     ) {
         const revision = ++counter.current
         readingHistory.current = true
@@ -524,34 +589,40 @@ export default function Chat({
                 ? link.target
                 : mode === 'next'
                   ? nextPage
-                  : mode === 'latest' || before
+                  : mode === 'latest' || before || ready
                     ? undefined
                     : match
-            // While reading, a sliding newest page can evict the row that holds our place.
-            const from = !before && !around && !follow.current && (mode === 'refresh' || mode === 'signal')
-                ? messages.find(row => !row.pending)?.id ?? bookmark.current?.first
-                : undefined
+            // While reading, a sliding newest page can evict the row that holds our place. What is held
+            // stays, and only its last page is read again.
+            const holds = mode === 'extend' || ((find.view.open || !!match || !follow.current) && !around &&
+                (mode === 'refresh' || mode === 'signal' || mode === 'cards'))
+            let at: HistoryCursor = before ? { before }
+                : !holds ? {}
+                : messages.length ? refreshCursor(messages, pageSize, below)
+                : { from: bookmark.current?.first }
             let page: History
             try {
-                page = await request<History>('history', { thread: id, before, around, from })
+                page = await request<History>('history', { thread: id, around, ...at })
             } catch (e) {
-                if (!from || (e as { status?: number })?.status !== 404) throw e
+                if (before || !(at.from || at.before) || (e as { status?: number })?.status !== 404) throw e
                 if (!live.current || revision !== counter.current) return
+                at = {}
                 page = await request<History>('history', { thread: id })
             }
             if (!live.current || revision !== counter.current) return
+            const rows = holds ? joinPage(messages, page.messages, at.before) : page.messages
             if (typeof answering.current === 'number' && revision > answering.current) {
                 answering.current = undefined
                 setCardAction((action) => {
                     if (!action?.error) return undefined
-                    const row = page.messages.find((m) => m.id === action.id)
+                    const row = rows.find((m) => m.id === action.id)
                     const status = row?.suggestion?.status ?? row?.outreach?.approval?.state
                     return row && status === action.status ? action : undefined
                 })
             }
             if (mode === 'cards') {
                 // Leave streaming text, queued sends, the reading position and the run subscription alone.
-                setMessages((rows) => refreshDecisions(rows, page.messages))
+                setMessages((held) => refreshDecisions(held, joinPage(held, page.messages, at.before)))
                 return
             }
             if (link) {
@@ -599,11 +670,15 @@ export default function Chat({
             }
             seen.current = false
             updated(page.summary)
-            setMessages(page.messages)
+            if (holds && match && !rows.some(row => row.id === match)) setMatch(undefined)
+            if (mode === 'extend') find.more()
+            setMessages(held => holds ? joinPage(held, page.messages, at.before) : page.messages)
             setResponse(current => current?.busy ? current : undefined)
             if (!page.summary.activeRunId || page.summary.activeRunId !== run) setActivity(undefined)
             setRun(page.summary.activeRunId ?? undefined)
-            setEarlier(page.hasEarlier)
+            // Rows kept above the page that was read say nothing new about what comes before them.
+            if (!holds || rows[0]?.id !== messages[0]?.id || rows[0]?.id === page.messages[0]?.id)
+                setEarlier(page.hasEarlier)
             setNextPage(page.next)
             setPageSize(page.pageSize)
             setReady(true)
@@ -616,7 +691,8 @@ export default function Chat({
             if (page.summary.attention?.failed) setNotice('The last run failed.')
             const saved = bookmark.current
             bookmark.current = undefined
-            if (saved) {
+            if (mode === 'extend') hold({ row: messages[0]?.id })
+            else if (saved) {
                 if (saved.anchor && page.messages.some((m) => m.id === saved.anchor?.id)) {
                     anchor.current = saved.anchor
                     setAway(true)
@@ -696,7 +772,7 @@ export default function Chat({
     const reactionReads = useRef(new Map<string, number>())
     const applyChange = React.useEffectEvent(() => {
         if (change.history) {
-            if (!run && !match && !loading && !pending.current && !sending && !error)
+            if (!run && !loading && !pending.current && !sending && !error)
                 load(cursor.current.at(-1), 'signal')
             return
         }
@@ -913,8 +989,8 @@ export default function Chat({
         setOutgoing(draft)
         submitting.current = true
         show(emptyDraft)
-        // Send can't be pressed again yet, and Windows would move focus to the first control on the screen.
-        if (Platform.OS === 'windows') composer.current?.focus()
+        // Send can't be pressed again yet, and Windows and Linux would move focus to another control.
+        if (Platform.OS === 'windows' || linux) composer.current?.focus()
         try {
             const result = await ordered(key, async () => {
                 let accepted = false
@@ -977,7 +1053,9 @@ export default function Chat({
     function removed(result: Removed) {
         if (!actionId) return
         const offer = undoOffer(actionId, result, Date.now())
-        setUndo(offer)
+        const first = messages.findIndex((row) => result.ids.includes(row.id))
+        const below = messages.slice(first).find((row) => !row.pending && !result.ids.includes(row.id))?.id
+        setUndo(offer && { ...offer, below })
         setNotice(offer ? '' : 'Message removed.')
         if (parts.quote && result.ids.includes(parts.quote.id)) saveParts({ ...parts, quote: undefined })
         setMessages((rows) => rows.filter((row) => !result.ids.includes(row.id)))
@@ -994,7 +1072,7 @@ export default function Chat({
             await request('undoTurn', { thread: id, message: undo.message })
             setUndo(undefined)
             setNotice('')
-            await load(cursor.current.at(-1))
+            await load(cursor.current.at(-1), 'refresh', undefined, undo.below)
         } catch (e) {
             setError(failure(e))
         } finally {
@@ -1062,13 +1140,9 @@ export default function Chat({
         }
     }
     const delegation = { request, bots, thread: id, open: openWork }
-    function shown(m: Message) {
-        return (
-            m.cards?.length || m.handoffs?.length || m.text || m.links?.length || m.quote ||
-            m.files.length || m.tools.length || m.role === 'user' || outreachFor(m)
-        )
-    }
-    const visible = messages.filter(shown)
+    const fixes = useSkillFixes(request, id, change, !!run)
+    const dreams = useDreams(request, thread.isMain && !thread.isShared ? thread.botId : undefined, change)
+    const visible = React.useMemo(() => messages.filter(shown), [messages])
     const excerpt = c.quiet && width >= layout.phone && !older && !match && !error
         ? messagePreview(visible.at(-1)) : undefined
     useEffect(() => {
@@ -1077,7 +1151,127 @@ export default function Chat({
     }, [id, excerpt, previewText])
     // Search and quote destinations use their ungrouped message indices.
     const history = match ? undefined : toolGroups(visible, run)
+    const placed = placeFixes(fixes.shown, history?.rows ?? visible, !older)
+    const fixLines = (rows: SkillFix[] = []) => rows.map(fix => <SkillFixLine key={fix.id} bot={name}
+        {...{ fix, fixes, messages, openSkill }} openMessage={target => load(undefined, 'quote', { target })} />)
+    const dreamt = placeFixes(dreams.shown, history?.rows ?? visible, !older)
+    const dreamLines = (rows: typeof dreams.shown = []) => rows.map(dream => <DreamLine key={dream.id} bot={name} {...{ dream, dreams }}
+        openMessage={({ threadId, messageId }) => threadId === id ? load(undefined, 'quote', { target: messageId })
+            : openMessage({ thread: threadId, id: messageId })} />)
+    const liveId = activity?.message ?? run ?? 'live'
+    const liveText = older || visible.some(m => m.id === liveId) ? '' : activity?.text ?? ''
+    // What is on screen is what find reads: the messages shown, then the reply being written.
+    const searched = React.useMemo<Message[]>(() => liveText ? [...visible, {
+        id: liveId, role: 'assistant', text: liveText, createdAt: '', files: [], tools: [],
+        pending: false, steers: false, owned: false, scheduled: false, edited: false,
+    }] : visible, [visible, liveId, liveText])
+    const incomplete = earlier || cursor.current.length > 1
+    useEffect(() => find.update(searched, incomplete), [find, searched, incomplete])
+    const matchPlace = useRef<MatchPlace>(undefined)
+    const landing = useRef<(() => void) | undefined>(undefined)
+    useEffect(() => () => landing.current?.(), [])
+    function bring(row: string, measure: LandingHost['measure'], landed: () => void, goal?: typeof rowOffset) {
+        const at = visible.findIndex(m => m.id === row)
+        const index = history && at >= 0 ? history.positions.filter(position => position <= at).length - 1 : at
+        landing.current?.()
+        follow.current = dragging.current = false
+        anchor.current = undefined
+        let tries = 0
+        landing.current = land({
+            frame: run => { requestAnimationFrame(run) },
+            measure,
+            approach: () => {
+                if (index < 0) list.current?.scrollToEnd({ animated: false })
+                else list.current?.scrollToIndex({
+                    index,
+                    viewPosition: 0.5,
+                    viewOffset: -aim(tries++) * listHeight.current,
+                    animated: false,
+                })
+                return bodyHeight.current
+            },
+            scroll: y => {
+                offset.current = y
+                list.current?.scrollToOffset({ offset: y, animated: false })
+            },
+            interrupted: () => dragging.current,
+            landed: y => {
+                offset.current = y ?? offset.current
+                anchor.current = anchorAt(positions.current, offset.current)
+                const fits = bodyHeight.current <= listHeight.current
+                follow.current = fits && !older
+                setAway(!fits)
+                landed()
+            },
+        }, goal)
+        return history?.rows[index]?.id
+    }
+    const known = () => ({ offset: offset.current, view: listHeight.current, body: bodyHeight.current })
+    const scroller = () => list.current?.getNativeScrollRef() as Parameters<typeof measureMatch>[0]
+    const holdRow = React.useEffectEvent((row: string) => bring(row, done =>
+        measureRow(scroller(), row, positions.current.get(row)?.y, known(), done), () => {}, rowOffset))
+    useEffect(() => {
+        if (held?.row) holdRow(held.row)
+    }, [held])
+    const showMatch = React.useEffectEvent(() => {
+        if (!found) return
+        const row = bring(found.message, done => measureMatch(scroller(), matchPlace.current, known(), done), () => {
+            if (!match) keepPlace()
+        })
+        if (row && history?.groups.has(row)) expandTools(row)
+    })
+    useEffect(() => {
+        if (finding.landing) showMatch()
+    }, [finding.landing])
+    function keepPlace(near = false) {
+        if (messages.length) remember(places, id, near ? undefined : {
+            first: messages[0].id,
+            width,
+            anchor: anchor.current,
+            offset: offset.current,
+            cursors: cursor.current.slice(),
+        })
+    }
+    const findButton = useRef<React.ComponentRef<typeof View>>(null)
+    const giveBack = useRef<() => boolean>(() => true)
+    const [asked, ask] = useState({ taken: true })
+    function openFind(back = holdFocus()) {
+        if (!find.view.open) giveBack.current = back
+        find.show()
+        ask({ taken: false })
+    }
+    function closeFind() {
+        find.close()
+        if (!giveBack.current()) composer.current?.focus()
+    }
+    const [chosen, setChosen] = useState<string>()
+    const choosing = useRef(false)
+    function chooseMatch() {
+        if (!found || !visible.some(m => m.id === found.message)) return closeFind()
+        choosing.current = true
+        setChosen(found.message)
+        find.close()
+    }
+    const searchEarlier = () => load(messages[0]?.id, 'extend')
+    const openWanted = React.useEffectEvent(async (request: FindRequest) => {
+        took()
+        if (!messages.some(m => m.id === request.message)) await load(undefined, 'quote', { target: request.message })
+        if (live.current) find.show(request)
+    })
+    useEffect(() => {
+        if (wanted && ready) openWanted(wanted)
+    }, [wanted, ready])
+    const findReady = React.useEffectEvent(() => ready && !preview && !expandedCall)
+    const findHere = React.useEffectEvent(() => openFind())
+    useEffect(() => shortcuts.conversation({
+        ready: () => findReady(), open: () => find.view.open, find: () => findHere(), next: find.next, previous: find.previous,
+    }), [shortcuts, find])
+    useEffect(() => finding.open ? watchEscape(find.close) : undefined, [finding.open, find])
     const content = (m: Message, index: number) => {
+        const marks = find.marksFor(m.id)
+        return <FoundIn marks={marks} place={matchPlace}>{message(m, index, !!marks?.current)}</FoundIn>
+    }
+    const message = (m: Message, index: number, current: boolean) => {
         const outreach = outreachFor(m)
         const rule = suggestionFor(m, thread)
         const cardControls = {
@@ -1094,8 +1288,8 @@ export default function Chat({
         const readingAloud = audio.phase === 'playing' && audio.id === m.id
         const contextual = quiet && !m.pending && !m.edited && !readingAloud && (m.versions?.length ?? 0) < 2
         const buttons = (
-            <View
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { actions: 'message' } } : {})}
+            <MessageActions
+                quiet={contextual}
                 style={[
                     s.row,
                     {
@@ -1155,15 +1349,26 @@ export default function Chat({
                         </View>}
                     </Button>
                 </View>
-            </View>
+            </MessageActions>
         )
         return (
-            <View
+            <MessageRow
+                quiet={contextual}
+                ref={node => {
+                    if (!node || m.id !== chosen || !choosing.current) return
+                    choosing.current = false
+                    focusControl(node)
+                }}
+                {...(Platform.OS === 'web' && m.id === chosen ? { tabIndex: -1 as const } : {})}
                 {...((Platform.OS === 'web' || Platform.OS === 'windows') && !sending && !fileBusy ? {
                     onContextMenu: (event: MessageContextEvent) => {
                         if (Platform.OS === 'web' && (event.target?.closest('a,textarea,input') || event.target?.ownerDocument?.getSelection?.()?.toString())) return
                         event.preventDefault()
                         setActionId(m.id)
+                    },
+                    // Windows has no context menu event. It reports the right button on its own.
+                    onAuxClick: (event: { nativeEvent: { button: number } }) => {
+                        if (Platform.OS === 'windows' && event.nativeEvent.button === 2) setActionId(m.id)
                     },
                     onKeyDown: (event: { nativeEvent: { key: string; shiftKey?: boolean }; preventDefault(): void }) => {
                         if (event.nativeEvent.key !== 'F10' || !event.nativeEvent.shiftKey) return
@@ -1171,14 +1376,15 @@ export default function Chat({
                         setActionId(m.id)
                     },
                 } : {})}
-                {...(contextual && Platform.OS === 'web' ? { dataSet: { message: 'row' } } : {})}
                 style={{
                     alignSelf: bubble ? 'flex-end' : 'stretch',
                     maxWidth: bubble ? '85%' : measure ?? '100%',
                     gap: bubble ? 4 : 1,
                     paddingVertical: quiet ? 0 : layout.gap,
+                    outlineColor: c.sub,
                 }}
             >
+                {current && <Ring />}
                 {match === m.id && cursor.current.length === 1 && (
                     <T color={c.live} kind="name">
                         {replyId ? 'Quoted message' : 'Selected message'}
@@ -1238,7 +1444,7 @@ export default function Chat({
                     )}
                     {!!m.text && <Reply format={!user} copy={canCopy(m)} text={m.text} blocks={m.blocks}
                         skills={m.skills} openSkill={m.skills && openSkill} />}
-                    {m.files.map((f) => (
+                    {m.files.map((f, i) => (
                         <Button
                             title={'Open ' + f.name}
                             key={f.id}
@@ -1247,33 +1453,34 @@ export default function Chat({
                         >
                             <Icon name="File" color={c.intent} />
                             <View style={{ flexShrink: 1 }}>
-                                <T color={c.intent} one>
-                                    {f.name}
-                                </T>
+                                <FoundWords color={c.intent} one part={filePart(i)} text={f.name} />
                             </View>
                         </Button>
                     ))}
                     {m.tools.map((t, i) => (
-                        <T kind={t.includes(' ') ? 'sub' : 'mono'} key={i} one>
-                            {t}
-                        </T>
+                        <FoundWords kind={t.includes(' ') ? 'sub' : 'mono'} key={i} one part={toolPart(i)} text={t} />
                     ))}
-                    {m.cards?.map(card => {
+                    {m.lookups?.map((item, i) => (
+                        <LookupCard key={item.toolCallId} index={i} {...{ item, request, openPage, openMessage }} />
+                    ))}
+                    {m.cards?.map((card, i) => {
                         const state = response?.call === card.toolCallId ? response : undefined
-                        return <AgentCardView key={card.toolCallId} card={card}
+                        return <AgentCardView key={card.toolCallId} card={card} index={i}
                             locked={answerState(messages, m, card, older) ??
                                 refusals.get(card.toolCallId) ?? state?.locked}
                             disabled={blocked} sending={state?.busy} error={state?.error}
                             send={answer => answerCard(m, card, answer)} />
                     })}
-                    {m.handoffs?.map(item => {
+                    {m.skillAnswers?.map(answer =>
+                        <AnsweredSkill key={answer.toolCallId} answer={answer} openSkill={openSkill} />)}
+                    {m.handoffs?.map((item, i) => {
                         const source = item.source
                         const liveWork = source && source.run === run && item.outcome === 'running'
                             ? activity?.tools.find(tool => tool.toolCallId === source.call)?.handoff : undefined
-                        return <Delegation key={source?.call ?? item.target?.run}
+                        return <Delegation key={source?.call ?? item.target?.run} index={i}
                             item={liveWork ? { ...liveWork, source } : item} {...delegation} />
                     })}
-                    {!!m.links?.length && <ReplyLinks links={m.links} />}
+                    {!!m.links?.length && <ReplyLinks links={m.links} searched />}
                     {!!m.reactions?.length && (
                         <T kind="sub">
                             {m.reactions
@@ -1293,7 +1500,7 @@ export default function Chat({
                 {rule && (
                     <SuggestedRule key={rule.id + rule.status} rule={rule} text={m.text} {...cardControls} />
                 )}
-            </View>
+            </MessageRow>
         )
     }
     const reconnecting = !!run && !!activity?.reconnecting
@@ -1357,6 +1564,22 @@ export default function Chat({
                 : thread.attention?.failed
                   ? 'Failed'
                   : 'Rest'
+    const liveMarks = find.marksFor(liveId)
+    const liveReply = !!liveText && (
+        <FoundIn marks={liveMarks} place={matchPlace}>
+            <View
+                testID="live-reply"
+                onLayout={(event) => {
+                    if (!run) return
+                    stream.current = { id: run, height: event.nativeEvent.layout.height }
+                    settleStream()
+                }}
+            >
+                {liveMarks?.current && <Ring />}
+                <Reply text={liveText} />
+            </View>
+        </FoundIn>
+    )
     const transcript = (
         <>
             {older ? (
@@ -1386,26 +1609,22 @@ export default function Chat({
                             </T>
                         </View>
                     </View>
-                    {!!activity?.text && !visible.some((m) => m.id === activity.message) && (
-                        <View
-                            testID="live-reply"
-                            onLayout={(event) => {
-                                stream.current = { id: run, height: event.nativeEvent.layout.height }
-                                settleStream()
-                            }}
-                        >
-                            <Reply text={activity.text} />
-                        </View>
-                    )}
+                    {liveReply}
                     {activity?.tools.map(tool => {
                         if (tool.card && !messages.some(m => m.cards?.some(card => card.toolCallId === tool.toolCallId)))
                             return <AgentCardView key={tool.toolCallId} card={tool.card} locked="Waiting for the reply to finish" />
                         if (tool.handoff && !messages.some(m => m.handoffs?.some(h => h.source?.call === tool.toolCallId)))
                             return <Delegation key={tool.toolCallId} {...delegation}
                                 item={{ ...tool.handoff, source: { run, call: tool.toolCallId } }} />
+                        if (tool.lookup && !messages.some(m => m.lookups?.some(item => item.toolCallId === tool.toolCallId)))
+                            return <LookupCard key={tool.toolCallId} item={tool.lookup} {...{ request, openPage, openMessage }} />
+                        if (proposesSkill(tool.toolName) && (tool.approvalRequestedAt || tool.state === 'awaiting_approval') &&
+                            !messages.some(m => m.skillAnswers?.some(answer => answer.toolCallId === tool.toolCallId)))
+                            return <SkillProposal key={tool.toolCallId} call={tool.toolCallId} bot={name} request={request}
+                                waiting={tool.state === 'awaiting_approval'} openSkill={openSkill} drafts={fixes.drafts} />
                         return null
                     })}
-                    {approval && (
+                    {approval && !proposesSkill(approval.toolName) && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
                             {!!approval.approvalRequestedAt && (
@@ -1442,9 +1661,11 @@ export default function Chat({
                         </View>
                     )}
                 </View>
-            ) : activity?.text && !visible.some(m => m.id === activity.message) ? (
-                <View testID="live-reply"><Reply text={activity.text} /></View>
-            ) : undefined}
+            ) : liveReply}
+            {fixLines(placed.end)}
+            {fixes.failed && <FixesUnread retry={fixes.retry} />}
+            {dreamLines(dreamt.end)}
+            {dreams.failed && <DreamsUnread retry={dreams.retry} />}
             {!!notice && <T kind="sub">{notice}</T>}
         </>
     )
@@ -1452,6 +1673,7 @@ export default function Chat({
         viewport.width, viewport.height, !!run || speech.dictating || !!voices?.listen.selected, fontScale,
     )
     const showModel = prefs.statusBar && !!model && !short && !speech.dictating && !run
+    const meter = useContextMeter(request, thread.id, prefs.contextRing, !!run)
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview, () => setPreview(undefined))
     if (preview) return (
@@ -1491,6 +1713,13 @@ export default function Chat({
                 </T>}
             </View>
             {dial}
+            <Button ref={findButton} title="Find in conversation" disabled={!ready}
+                press={() => openFind(() => {
+                    focusControl(findButton.current)
+                    return true
+                })}>
+                <Icon name="Search" color={c.sub} />
+            </Button>
             {bot && <Button title="All chats" icon="☰" press={details} />}
             {!uncertainDecision && <Button
                 ref={node => {
@@ -1548,11 +1777,16 @@ export default function Chat({
                 <Options
                     locked={!!run || messages.some((m) => m.pending) || !ready}
                     {...{ thread, request, updated }}
+                    bot={name}
                     close={() => setOptions(false)}
                     changed={setModel}
                 />
             )}
             <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
+            {finding.open && !expandedCall && (
+                <FindBar {...{ store, asked, loading }} bot={name} close={closeFind} choose={chooseMatch}
+                    earlier={earlier ? searchEarlier : undefined} />
+            )}
             <View
                 style={[
                     s.fill,
@@ -1582,7 +1816,7 @@ export default function Chat({
                             const divider = day && <View style={{ paddingVertical: layout.space }}>
                                 <T kind="sub" color={c.caption} center>{day}</T>
                             </View>
-                            if (!group) return <>{divider}{content(item, position)}</>
+                            if (!group) return <>{divider}{content(item, position)}{fixLines(placed.after.get(item.id))}{dreamLines(dreamt.after.get(item.id))}</>
                             const calls = group.reduce((sum, m) => sum + m.tools.length, 0)
                             const open = expandedTools === item.id
                             const title = calls + ' tool calls'
@@ -1607,13 +1841,17 @@ export default function Chat({
                                         </View>
                                     </Button>
                                     {open && group.map((m, i) => <View key={m.id}>{content(m, position + i)}</View>)}
+                                    {fixLines(placed.after.get(item.id))}
+                                    {dreamLines(dreamt.after.get(item.id))}
                                 </View>
                             )
                         }}
                         keyExtractor={(item) => item.id}
-                        onScrollToIndexFailed={({ index, averageItemLength }) => {
+                        // The row is below everything drawn so far. A place guessed from the average
+                        // height can fall short, and the list would then draw nothing new.
+                        onScrollToIndexFailed={() => {
                             list.current?.scrollToOffset({
-                                offset: averageItemLength * index,
+                                offset: Math.max(0, bodyHeight.current - listHeight.current),
                                 animated: false,
                             })
                         }}
@@ -1650,9 +1888,9 @@ export default function Chat({
                             // Automatic scrolling can reach the new bottom before the first reply
                             // measurement arrives. Only the reader can choose to pass its first line.
                             if (dragging.current || !follow.current)
-                                offset.current = Math.max(0, contentOffset.y)
+                                place.heard(contentOffset.y, dragging.current)
                             if (dragging.current) {
-                                if (Platform.OS === 'web') webScroll()
+                                if (Platform.OS === 'web' || Platform.OS === 'windows') webScroll()
                                 if (run) pastStart.current = run
                                 const near =
                                     !older &&
@@ -1672,20 +1910,7 @@ export default function Chat({
                                 anchor.current = near
                                     ? undefined
                                     : anchorAt(positions.current, offset.current)
-                                if (!match && messages.length)
-                                    remember(
-                                        places,
-                                        id,
-                                        near
-                                            ? undefined
-                                            : {
-                                                  first: messages[0].id,
-                                                  width,
-                                                  anchor: anchor.current,
-                                                  offset: offset.current,
-                                                  cursors: cursor.current.slice(),
-                                              },
-                                    )
+                                if (!match) keepPlace(near)
                             }
                         }}
                         scrollEventThrottle={32}
@@ -1711,7 +1936,7 @@ export default function Chat({
                                 <Button
                                     title="Earlier messages"
                                     disabled={loading}
-                                    press={() => load(messages[0]?.id, 'older')}
+                                    press={() => finding.open ? searchEarlier() : load(messages[0]?.id, 'older')}
                                 />
                             ) : undefined
                         }
@@ -1962,6 +2187,16 @@ export default function Chat({
                                     saveParts({ ...parts, quote: undefined })
                                     return
                                 }
+                                if (press.key === 'Escape' && !press.isComposing && finding.open) {
+                                    event.preventDefault()
+                                    find.close()
+                                    return
+                                }
+                                if (lineGesture(press, prefs.shortcut)) {
+                                    event.preventDefault()
+                                    startLine()
+                                    return
+                                }
                                 if (!sendGesture(press, prefs.shortcut)) return
                                 event.preventDefault()
                                 if (!press.repeat && enable) send(run ? preferred : undefined)
@@ -2040,6 +2275,7 @@ export default function Chat({
                                             <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                                         </Button>
                                     )}
+                                    <ContextMeter meter={meter} main={thread.isMain} memory={memory} />
                                     {!inline && <View style={s.fill} />}
                                     {voices?.listen.selected && (
                                         <SpeechButton

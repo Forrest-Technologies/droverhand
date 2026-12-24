@@ -22,7 +22,7 @@ import json
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from agent_framework import (
     AgentSession,
@@ -38,6 +38,7 @@ from agent_framework import (
     SupportsAgentRun,
 )
 
+from drover.agents.context import ContextPart, ContextUse, shared_out
 from drover.agents.governance import ToolOutcomes, tool_result
 from drover.agents.lookup import READ_RESULT_NAME, USE_NAME, ToolLookup, result_text
 
@@ -50,6 +51,8 @@ EARLIER_KEPT = 500
 RUN_PROPERTY = "drover_run"
 # A message given as reference material rather than said by the person (ModelChatMapping.AsReference).
 REFERENCE_PROPERTY = "drover_reference"
+# Which part of the context a message belongs to, when its role does not say it.
+PART_PROPERTY = "drover_part"
 _REPEAT_MINIMUM = 512
 _REPEATED = "[Output omitted: identical JSON on the next call.]"
 _NOTICE = "Earlier parts of this conversation were left out to fit this model."
@@ -265,11 +268,23 @@ def _arguments_text(call: Content) -> str:
     return arguments if isinstance(arguments, str) else result_text(arguments)
 
 
+def _recent_from(messages: list[Message], keep_recent: int) -> int:
+    """Where the recent window starts. Reference material is not part of the conversation, so facts
+    given beside the newest message do not push an older one out of the window."""
+    left = max(1, keep_recent)
+    for index in range(len(messages) - 1, -1, -1):
+        if not _is_reference(messages[index]):
+            left -= 1
+            if left == 0:
+                return index
+    return 0
+
+
 def fold_repeats(
     messages: list[Message], keep_recent: int, outcomes: ToolOutcomes | None = None
 ) -> list[Message]:
     """RepeatedToolResults.Fold: only adjacent, unambiguous repeats, outside the recent window."""
-    keep_from = len(messages) - max(1, keep_recent)
+    keep_from = _recent_from(messages, keep_recent)
     copy: list[Message] | None = None
     for i in range(1, len(messages)):
         if not (i < keep_from and i + 2 < len(messages)):
@@ -302,6 +317,13 @@ def fold_repeats(
 
 def _is_reference(message: Message) -> bool:
     return bool((message.additional_properties or {}).get(REFERENCE_PROPERTY))
+
+
+def _part(message: Message) -> ContextPart:
+    part = (message.additional_properties or {}).get(PART_PROPERTY)
+    if part:
+        return cast("ContextPart", part)
+    return "instructions" if message.role in {"system", "developer"} else "messages"
 
 
 def _is_person(message: Message) -> bool:
@@ -344,7 +366,7 @@ def fit(
     count = len(shaped)
     first = next((i for i, m in enumerate(shaped) if _is_person(m)), -1)
     last = next((i for i in range(count - 1, -1, -1) if _is_person(shaped[i])), -1)
-    keep_from = max(0, count - max(1, keep_recent))
+    keep_from = _recent_from(shaped, keep_recent)
     # The recent window can start in the middle of a parallel tool exchange.
     while keep_from > 0 and shaped[keep_from].role == "tool":
         keep_from -= 1
@@ -419,6 +441,8 @@ class StepEstimate:
     tokens: int
     shortened: bool
     raw: int
+    # The raw estimate of each part of the request.
+    parts: Mapping[ContextPart, int]
 
 
 class RequestShaper(ChatMiddleware):
@@ -491,11 +515,9 @@ class RequestShaper(ChatMiddleware):
                 attachment = Message(role="user", contents=frames)
                 messages = [*messages, attachment]
                 estimates.append(message_tokens(attachment))
-        raw = (
-            sum(estimates)
-            + self._tool_size(tools)
-            + text_tokens(len(str(options.get("instructions") or "")))
-        )
+        tool_size = self._tool_size(tools)
+        instructions = text_tokens(len(str(options.get("instructions") or "")))
+        raw = sum(estimates) + tool_size + instructions
         reserve = _int(options.get("max_tokens")) or self.options.output_tokens or _DEFAULT_RESERVE
 
         def prepare(refused: int | None) -> int:
@@ -523,7 +545,8 @@ class RequestShaper(ChatMiddleware):
             context.messages = given
             estimate = math.ceil(self.calibration * given_raw)
             shortened = changed or given is not messages
-            self.estimates.append(StepEstimate(estimate, shortened, given_raw))
+            parts = self._parts(given, tool_size, instructions)
+            self.estimates.append(StepEstimate(estimate, shortened, given_raw, parts))
             if self.estimated is not None:
                 self.estimated(estimate, shortened)
             return budget
@@ -639,6 +662,24 @@ class RequestShaper(ChatMiddleware):
         size = message_tokens(message)
         self._sizes[id(message)] = (message, size)
         return size
+
+    def _parts(
+        self, messages: Sequence[Message], tools: int, instructions: int
+    ) -> dict[ContextPart, int]:
+        parts: dict[ContextPart, int] = {"tools": tools, "instructions": instructions}
+        for message in messages:
+            part = _part(message)
+            known = self._sizes.get(id(message))
+            size = known[1] if known and known[0] is message else message_tokens(message)
+            parts[part] = parts.get(part, 0) + size
+        return parts
+
+    def context_use(self, input_tokens: int) -> ContextUse | None:
+        """What the last call's reported input was made of."""
+        if input_tokens <= 0 or not self.estimates:
+            return None
+        parts = shared_out(self.estimates[-1].parts, input_tokens)
+        return ContextUse(input_tokens, self.options.context_tokens, parts)
 
     def _tool_size(self, tools: Sequence[object]) -> int:
         key = tuple(id(tool) for tool in tools)

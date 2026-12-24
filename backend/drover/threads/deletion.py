@@ -29,7 +29,8 @@ async def delete_side_chat(
             raise Problem(409, "Only side chats can be deleted.")
         tree = await db.fetch(
             """SELECT id,thread_id,status FROM runs WHERE root_run_id IN
-            (SELECT root_run_id FROM runs WHERE thread_id=$1)""",
+            (SELECT root_run_id FROM runs WHERE thread_id=$1
+             OR thread_id IN (SELECT id FROM threads WHERE reviews_thread_id=$1))""",
             thread,
         )
         if any(r["status"] in {"running", "queued", "waiting"} for r in tree):
@@ -38,14 +39,12 @@ async def delete_side_chat(
         threads = list({thread, *(r["thread_id"] for r in tree)})
         if len(threads) > 1:
             children = await db.fetch(
-                """SELECT id,origin FROM threads WHERE id=ANY($1::uuid[])
-                AND id<>$2 ORDER BY id FOR UPDATE""",
+                """SELECT id FROM threads WHERE id=ANY($1::uuid[]) AND id<>$2
+                AND (origin='delegation' OR reviews_thread_id=$2) ORDER BY id FOR UPDATE""",
                 threads,
                 thread,
             )
-            if len(children) != len(threads) - 1 or any(
-                c["origin"] != "delegation" for c in children
-            ):
+            if len(children) != len(threads) - 1:
                 raise Problem(409, "The run tree contains another conversation.")
         if policy.enabled("AllowMemoryService"):
             await db.execute(

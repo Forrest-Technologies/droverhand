@@ -1,5 +1,5 @@
 {
-  "captured": "2026-12-20",
+  "captured": "2026-12-24",
   "issues": {
     "1018": {
       "state": "OPEN",
@@ -24,6 +24,10 @@
     "1267": {
       "state": "OPEN",
       "title": "Bland phone setup follow-ups: key cleanup tests, regions, migration designer"
+    },
+    "1299": {
+      "state": "OPEN",
+      "title": "feat: a bot keeps a knowledge base of linked topic pages that a person can browse, edit and export"
     },
     "1311": {
       "state": "OPEN",
@@ -74,7 +78,7 @@
       "title": "test: end-to-end check of a bot using a person's own screen on each system"
     },
     "153": {
-      "state": "OPEN",
+      "state": "CLOSED",
       "title": "feat: skills, how-tos a person writes once and gives to any bot"
     },
     "1535": {
@@ -257,6 +261,10 @@
       "state": "OPEN",
       "title": "apps: a native Windows app for x64 and ARM64 with desktop control built in"
     },
+    "2013": {
+      "state": "OPEN",
+      "title": "apps: a native Linux app for x64 and ARM64 with desktop control built in"
+    },
     "203": {
       "state": "OPEN",
       "title": "feat: a model with no known price cannot run past a server's cost limits"
@@ -276,6 +284,10 @@
     "358": {
       "state": "OPEN",
       "title": "test: run the shared native screen checks on the browser client"
+    },
+    "359": {
+      "state": "OPEN",
+      "title": "feat: find in a conversation and search everything you can read in the native app"
     },
     "361": {
       "state": "OPEN",

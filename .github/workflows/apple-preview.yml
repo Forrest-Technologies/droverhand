@@ -10,8 +10,16 @@ on:
     paths:
       - .github/workflows/apple-preview.yml
       - assets/brandkit/03-platforms/**
+      # The Mac app ships these parts of the backend. The list is in client/desktop/package.py.
+      - backend/drover/connector_cli/**
+      - backend/drover/connectors/clipboard_text.py
+      - backend/drover/desktop_screen/**
+      - backend/drover/files/screen_images.py
+      - backend/drover/providers/transport.py
+      - backend/uv.lock
       - client/**
       - '!client/android/**'
+      - '!client/linux/**'
       - '!client/windows/**'
       - licenses/**
   workflow_dispatch:

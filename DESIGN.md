@@ -23,6 +23,7 @@ Front Office is the default in the shared client. A new workspace follows the de
 - Below 800 px give the task the full pane. The workspace dock reaches Chats, Projects, Crew, Connections, Computers and Settings. In a conversation leave room for the composer and a clearly named way back.
 - A wide rail starts with Chats, search, Runs and the inbox. Keep other destinations below, with Settings and the space name at the foot. Wide browsers and Catalyst allow a collapsed rail and a saved expanded width.
 - Use centered entry forms, readable conversations, paired settings columns, and a section list beside the work when it fits. Measure the available pane. Keep the same content mounted across a resize. Use a full pane on phones and a right-hand inspector on wide screens for focused decisions.
+- Give desktop Settings and editors room for sustained reading. Use 17/27 for multiline input, 15/22 for supporting text and 48 px controls at default zoom. Let long instructions grow with the window. Keep skill details beside the steps and access choices beside the bot when the pane allows it. Stack before names or editing space get squeezed.
 - Use the loaded conversation for the selected preview. Never invent a preview or load another history for a row. Preserve real times, attention states and fallback details.
 
 ## Personality
@@ -81,7 +82,7 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 | --- | --- |
 | Interface | Inter, variable. Bundled. |
 | Machine text | JetBrains Mono. Bundled. Used for tool arguments, commands, and output, so what the machine did always looks different from what was said. |
-| Scale | 12, 13, 16, 17, 20, 24 px. Use 16/26 for messages and 17/27 on desktop, with 720 px for the standard desktop reading width before zoom. |
+| Scale | 12, 13, 15, 16, 17, 20, 24 px. Use 16/26 for messages and 17/27 on desktop, with 720 px for the standard desktop reading width before zoom. |
 | Weights | 400 body, 500 labels, 600 headings |
 | Case | Sentence case everywhere. No all-caps labels. |
 
@@ -92,7 +93,7 @@ Use a frame where it separates content or clarifies an interactive boundary. A p
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
 - Use the shared scale for controls (8 px), cards (12), message bubbles (17), sheets (20) and composer (22).
 - A surface is told apart by its fill first. A resting button, card, note, or chip sits on a lighter fill with the decorative line (`line`). The brighter boundary (`edge`, derived by the theme at 3:1 against the app background and the panel) is for a control a person types in or picks from: fields, text areas, selects, segmented controls, an off switch, an open disclosure. Caption gray (`text-3`) is a text color and never a border.
-- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. Only a persistent failure can ring a card. Place the live edge beside the work.
+- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. Only a persistent failure can ring a card. Place the live edge beside the work. The neutral ring around the message that holds the current find match marks a place, like keyboard focus, and not a state.
 - A badge is a small filled chip: caption size, label weight, on the hover surface, its words in the state color, no outline, no oval.
 - No frame inside a frame inside a frame. Two boxes deep at most; a third level is spacing, a rule, or a heading.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.
@@ -101,7 +102,7 @@ Use a frame where it separates content or clarifies an interactive boundary. A p
 - Icons are cut in every theme: DroverHand's own set, straight segments with mitered joins, a cut corner where a shape closes. No rounded strokes.
 - Touch targets are at least 44 px and pointer targets at least 32 px. A touch button includes a clear strip above and below the frame. Its label can wrap. A switch shows its state by the thumb position and a filled track.
 - A list leads with the name, then a single line of details. A status shares the row when there is room and moves below the name when space is tight. Only a present icon takes space. Mixed rows center the labels, times and controls together.
-- Layout follows the space inside the pane. A line marks the selected choice. If the labels would need more than two lines side by side, the choices stack or the form uses a dropdown. On a wide display, lists and paired controls can use 864 px while paragraphs keep the theme's reading width.
+- Layout follows the space inside the pane. A line marks the selected choice. If the labels would need more than two lines side by side, the choices stack or the form uses a dropdown. On a wide display, lists and paired controls can use 864 px while paragraphs keep the theme's reading width. Desktop settings and editors can use 960 px for a form or 1240 px for paired panes before platform scaling.
 
 ## Bots are characters
 

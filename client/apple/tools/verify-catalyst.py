@@ -25,6 +25,8 @@ from catalyst_release import (
     MINIMUM_SYSTEM_VERSION,
     REQUIRED_USAGE,
     codesign_text,
+    desktop_code,
+    desktop_section,
     framework_binary,
     inspect_layout,
     load_plist,
@@ -128,6 +130,9 @@ def inspect_app(
     if heading not in paths["notices"].read_text(encoding="utf-8"):
         fail("Packaged notices must name the current Mac identity and this version")
     verify_packaged_notices(paths["notices"], "mac")
+    desktop_code(app)
+    if desktop_section(app).rstrip() not in paths["notices"].read_text(encoding="utf-8"):
+        fail("Packaged notices must cover the desktop helper")
     planned_path = entitlements or (app.parent / ENTITLEMENTS_NAME)
     unsigned = False if signed else inspect_unsigned(app, planned_path, require_unsigned=require_unsigned)
     return {

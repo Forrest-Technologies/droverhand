@@ -138,7 +138,7 @@ async def _skill(work: TenantWork, bot: UUID, skill: UUID) -> dict[str, object]:
     """The skill as it is now, kept with the message. A skill that is not on for this bot and one
     of another space get the same answer."""
     row = await work.connection.fetchrow(
-        """SELECT s.name,s.document FROM skills s JOIN bot_skills e ON e.skill_id=s.id
+        """SELECT s.name,s.document,s.trust FROM skills s JOIN bot_skills e ON e.skill_id=s.id
            WHERE s.id=$1 AND e.bot_id=$2""",
         skill,
         bot,
@@ -150,6 +150,7 @@ async def _skill(work: TenantWork, bot: UUID, skill: UUID) -> dict[str, object]:
         "skill_id": str(skill),
         "name": row["name"],
         "document": row["document"],
+        **({} if row["trust"] == "trusted" else {"untrusted": True}),
     }
 
 

@@ -121,7 +121,8 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   This asks the current run to read that same message at its next step. It never cancels the run or resends the text.
   Choose Steer now to steer with Send or the keyboard shortcut. Hold Send for 600 ms and release to use the other action once.
   More options offers the same choice, Steer now in queue mode or Queue message in steer mode. An idle conversation starts normally in either mode.
-- **Send shortcut** on a keyboard defaults to Enter. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
+- **Send shortcut** on a keyboard defaults to Enter, and Ctrl+Enter or Cmd+Enter sends too. One choice keeps Enter for
+  sending and makes Ctrl+Enter or Cmd+Enter start a new line. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
   or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
   shortcut choice is hidden and Enter still breaks the line.
 - **Message timestamps** and **Show conversation status bar** remain device choices.
@@ -643,7 +644,8 @@ Verified in Chromium against the build of this work. Each was to be decided befo
 | A focused button that goes disabled | Uno 7.0.65, like WinUI, moves focus from a control that goes disabled to the next one it can reach, unless the control sets `AllowFocusWhenDisabled`. In a conversation that next control can be another message or the composer, so the list scrolls and a phone raises its keyboard. The suggested rule card disables No and Yes while an answer is sent and sets `AllowFocusWhenDisabled` on both, so focus stays on the card until the settled line takes it. The native check fails if focus leaves the card after No |
 | Password managers | The platform keeps one real `input` per field in the accessibility tree (type `text` or `password`, named by the field's label), and focus and typing go to it, by keyboard and by pointer. A field with an `Autofill` name has it written to that input's `autocomplete` while the field is on screen (`Platforms/WebAssembly/WasmScripts/Fields.js`): on `/native/sign-in` the inputs carry `username` and `current-password`, on `/native/setup` `username` and `new-password`, which the browser check asserts. The page still has no `form`, so a manager that offers to save only on a form submission does not offer it; a value a manager fills reaches the field through the input's `input` event. The email input is `type="text"`: the platform sets it. Not yet tried with a real password manager |
 | Text entry and input methods | Typing goes to the field's `input` in the accessibility tree, focused by keyboard or by pointer (measured in headless Chromium). That input carries no `inputmode`, so a phone's keyboard does not follow the field's type. The platform's hidden `input`, whose `inputmode` does, was not seen in use while that tree is on. Composition for languages that need it was not tested |
-| Find in page, reader mode, translation, selection across the page | None works. Measured: `window.find("Use the account you made")` is false on `/native/sign-in` and true on `/sign-in`; the words exist only as labels of the semantic tree, which is not drawn. Selection works inside one text block that enables it |
+| Find in page | The React client has its own, with the browser's keys. See [Find in a conversation](#find-in-a-conversation) |
+| Reader mode, translation, selection across the page | None worked in the retired client. Measured there: `window.find("Use the account you made")` is false on `/native/sign-in` and true on `/sign-in`; the words exist only as labels of the semantic tree, which is not drawn. Selection works inside one text block that enables it |
 | Browser zoom and text size | Page zoom scales the canvas. At 200 percent (a 640 px wide CSS viewport at twice the pixel ratio) sign-in draws sharp, at the same layout as the web client, with no sideways scroll. The browser's text-size setting has no effect (not re-measured) |
 | Clipboard | Copying is asked of the browser without waiting for its answer, so a refusal cannot be told to the person |
 | Download size and start | Integration pass, Chromium, cache and service worker off, against DroverHand's server: a first visit to `/native/sign-in` transferred 11.48 MB in 103 requests; `/sign-in` 4.14 MB in 76. The email field was in the accessible tree after 2.4 to 2.6 s (three runs) for the native build and 0.95 to 1.0 s for the web client. A conversation of about a dozen messages showed its messages 10.1 s after navigation in the native build and 2.0 s in the web client, on a machine loaded by other builds; the time is spent between requests, in the interpreted runtime. Remeasured on 2026-11-19 on an unloaded machine against a Release server, twelve messages, median of five page loads: 2.75 s native and 0.59 s web before the fix below, 2.51 s native and 0.55 s web after it; most of the native time is the runtime's start before the first request. The conversation is made once per opening; what showed "No messages yet" on the way was the message list, revealed before it had drawn the loaded messages (see "The conversation workspace") Earlier measurement on a Release publish: 46.2 MB of files, 14.5 MB if every file is fetched as its Brotli copy (the web client's publish: 12.5 MB, 4.1 MB). A first visit to `/native/sign-in` with no service worker fetched 104 files: 44.1 MB when nothing is compressed (before XAML resource trimming), 11.2 MB from DroverHand's server, which serves the build's own Brotli copies (`PrecompressedFiles`). Trimming is already full; IL stripping applies only to ahead-of-time compilation, which is off. See "Size levers" below |
@@ -783,17 +785,7 @@ scrolled to. Leaving for another screen ends it: the streams stop and unsent fil
 
 The controls are in `src/Drover.Native/Chat/`: `TalkWorkspace`, `ConversationPane`, `MessageList`, `ChatEntry`,
 `Composer`, `AttachmentTray`, `CrewList`, `SideChatList`, `FailureLine`, `AttentionNote`, `ReplyUsage`,
-`BotNotifyMenu`, `ConversationSearch`, `CallSurface`.
-
-`ConversationSearch` sits above the crew, with a "Mine only" switch under the box (`Switch`, with its hint) that leaves out what other people shared and searches again from the newest messages. Enter searches the person's conversations on the server
-(`ConversationSearchViewModel`), and while a search is shown it stands in place of the crew: the messages found, or a
-state that says nothing matched or the search failed, each with its one next step. Escape or the close button clears
-it and puts the crew back. Each result is a link to the message's moment (`Addresses.Moment`), so it opens the main
-conversation or the side chat scrolled to that message, the same way a link to a moment from memory or files does. A search looks at
-the newest 2,000 messages of the conversations the person may read, their own and the ones shared with the space, and the screen says so: the status line names how far back it looked,
-and the nothing-found state says no message in that many was a match rather than that none exists. While older
-messages remain, a "Search older messages" button runs the same words over the next 2,000 and adds what it finds to the
-list. Once every message has been looked at, the screen stops mentioning a limit.
+`BotNotifyMenu`, `CallSurface`.
 
 `Keyed.Sync` keeps a panel's children in step with a keyed list, so a message, a card, or a chip
 is kept and told what changed, never made again. A new child is put in at its place and only a kept child the list
@@ -983,6 +975,256 @@ None of these was run where the native client was verified; each needs a person 
 - Screenshots of the pasted picture's chip and the drop line on a desktop, dark, light and 360 px wide. The browser
   check saves the same two states of the browser build as `pasted-picture-<width>-<theme>.png` and
   `drop-cue-<width>-<theme>.png`.
+
+### Search every conversation: what the server does
+
+`POST /api/spaces/{spaceId}/threads/search` searches every conversation a person may read in one space. It is the one
+way a client searches: a client sends words and filters, and renders what comes back. How the server finds, ranks and
+bounds a search is in [02-data-model.md](02-data-model.md); its limits are rules in
+[16-deployment-policies.md](16-deployment-policies.md).
+
+- **Sections.** The first page holds messages, projects by name and project files by file name. `projects` and
+  `projectFiles` hold at most ten each, with `projectTotal` and `projectFileTotal`; `more` with `skip` reads fifty more
+  of one of them. The four fields are left out of an answer that does not cover projects and files: a later page, or a
+  search with a filter that is about messages.
+- **Filters.** `mineOnly`, `botIds`, `projectId`, `threadId`, `since`, `until` and `from` (`Person` or `Bot`). Each only
+  narrows. A bot, project or conversation the person cannot see finds nothing, the same as one that does not exist.
+- **Pages.** At most 30 messages, best match first. `older` is the cursor of the next page and a client sends it back
+  unchanged as `before`; null is the end.
+- **How far back.** With `indexed` true the search covered every message and `window` is 0. With `indexed` false the
+  server is still indexing the space's older messages: `window` is how many messages one request looks at, and `older`
+  goes on to the next that many, so a page can hold no message and still not be the last.
+- **Where a result opens.** Each message carries its `threadId` and `messageId`, `inMainConversation`, its `projectId`,
+  the conversation's `origin`, and, for a delegated conversation, `rootBotId`: the bot whose conversation the work
+  started in.
+- **Recent searches.** `GET`, `POST` and `DELETE .../searches/recent`, and `DELETE .../searches/recent/{id}`, keep what a
+  person searched for in one space, for that person alone and on every device. The server records nothing by itself: a
+  client posts a search once the person means it, not for each letter. `MaxRecentSearchesPerPerson` says how many stay.
+- **Refusals.** 400 for no words, too many characters, or a start date after the end date; 429 while too many searches
+  run; 503 when one took longer than `MaxSearchSeconds`. Each carries a sentence a client can show. None repeats the
+  words, and a client never puts them in an address.
+
+#### Search, measured
+
+`backend/checks/search_benchmark.py` fills a database of its own from a fixed seed, indexes it, sends 1,000 messages, and
+runs 200 searches from 20 callers at once. No test run starts it. The targets are for 1,000,000 messages with 250,000 in
+the searched space, and **that size has not been run**. This run, on 2026-12-23, was of 20,000 messages with 5,000 in the
+searched space, on commit 4dfce8f89 with the search change on top. The computer was a laptop (Intel Core i5-8365U, 8
+threads, 8 GB) whose processor other work kept full, with PostgreSQL 17.12 beside it and its durability settings off.
+
+| Measured at 20,000 messages | Result | Target at 1,000,000 | |
+| --- | --- | --- | --- |
+| Backfill, messages a second | 280.13 | at least 5,000 | missed |
+| Trigger time in one send, p95 (p50) | 2.98 ms (0.79 ms) | at most 2 ms | missed |
+| Search, p95 (p50) | 291.61 ms (163.81 ms) | at most 300 ms | under it here, not measured at the target's size |
+| Search, p99 | 315.80 ms | at most 800 ms | under it here, not measured at the target's size |
+
+Two earlier runs that day indexed 230.94 and 432.73 messages a second, with a trigger p95 of 7.64 and 4.87 ms, on the
+same trigger and backfill: that is how much the other work on the computer moved the numbers. A search takes the rank of
+every message that matches, so a common word costs more as a space grows. The full size has to be measured before
+anything is said about it.
+
+### Search every conversation: the client
+
+**Search messages** above the chats searches bots, conversations, projects, project files and messages at once. It opens
+from the field, or from anywhere with Ctrl+Shift+F or Cmd+Shift+F, and takes the place of the chats while it is open.
+
+| File | What it does |
+| --- | --- |
+| `search.ts`, `recentSearchHandlers.ts` | The wire shapes and the requests |
+| `conversationSearch.ts` | The words, the filters, the pages and the recent searches. It draws nothing |
+| `searchFilters.ts`, `searchResults.ts`, `snippet.ts` | What a filter asks and says, the rows and the sentence about them, and a snippet without its Markdown |
+| `MessageSearch.tsx`, `SearchPanel.tsx` | The field, the rows, the filters and the chips |
+
+- **While a person types.** A search starts 300 ms after the last key, or at once with Enter. The server goes on with a
+  search that nobody waits for and lets a person run two, so the client sends them one at a time, skips the words that were
+  replaced and drops their answers. Bots and conversations are matched in the client and show at once.
+- **Filters.** Bots, a project, a date, who wrote the message, and `Mine only`. A chip for each stays while the filters are
+  closed. With a filter on, bots are left out, and with a date or a writer so are titles of conversations.
+- **Recent searches.** The server keeps them, never the device. A search is recorded when a person presses Enter, opens a
+  result, or leaves an answer up for two seconds. Eight show while the field is empty. The client asks for one more than
+  that, so it knows whether to offer `Show all`. That asks for the rest, and closing the search goes back to eight. Another
+  space or a sign-out starts with none of them.
+- **Opening a result.** A message opens its conversation there, with find on the words. If the words stand apart in the
+  message, find gets the longest run that the server marked. A file opens `/projects/{id}/files/{file}` with its row in
+  view. The words never go into an address. On a phone, going back returns to the row.
+- **Keys.** Down goes from the field to the rows. Up, Down, Home and End move through them, Delete removes a recent search,
+  a letter goes on in the field, and Escape closes the search. Tab goes from the field to Filters, the filters, the chips
+  and the rows. `Close search` is not a Tab stop, because Escape does the same.
+- **Refusals.** The server's sentence shows as it is, also for words that are too long: the client has no limit of its own.
+
+### Find in a conversation
+
+This part describes the current React client, in the browser and in the Apple and Android apps.
+
+The client draws only the messages near the screen, so a browser's own find bar would miss most of a conversation.
+**Find in conversation** in the conversation's header opens a bar that searches every message the client holds. The bar
+stays under the header until a person closes it. Escape, Close find or Android's Back closes it, clears the marks and
+gives the focus back. The words are kept in memory for as long as the conversation is open. They are never logged,
+stored, sent to the server or put in an address.
+
+| Module in `client/src` | Does |
+| --- | --- |
+| `findText.ts` | Names every piece of text a message draws, in reading order: reply blocks, table cells, code, file names, tool calls, cards, and the task and answer of delegated work |
+| `textFinder.ts` | Finds words in one piece of text, up to a given number of characters at a time. It ignores case unless asked, and reads any run of white space as one space |
+| `conversationFind.ts` | Holds the words, options, matches and current match, and what a screen reader hears. It reads in slices of 8 milliseconds and reads a message again only when the message changed |
+| `findLanding.ts` | Brings the current match to the middle third of the list without motion |
+| `seek.ts` | Moves the list to a place, and ignores late scroll events until the move has run |
+| `findShortcuts.ts` | Says which keys are find keys and where they go |
+| `findMarks.tsx`, `FindBar.tsx` | Draw the marks and the bar |
+| `findPlatform.ts`, `findPlatform.web.ts` | What only a browser can do: take keys, give the focus back, and ask the page where a match is |
+
+A match is the intent color on the hover surface. The current match is the reverse of that and underlined, and its message
+has a ring, so its place does not depend on color. Stepping to a match opens the tool calls or delegated work that hold it,
+and scrolls a wide table sideways. Full-screen code opens at the current match in a browser.
+
+While the server holds earlier messages the count ends in "in loaded messages". **Search earlier messages** reads one more
+page, adds it above and keeps the current match. The browser client takes these keys. A dialog leaves them to the browser.
+
+| Keys | In a conversation | Elsewhere |
+| --- | --- | --- |
+| Ctrl+F or Cmd+F | Opens find, or selects the words in its field | Goes to chat search |
+| Ctrl+Shift+F or Cmd+Shift+F | Goes to chat search | Goes to chat search |
+| F3, Ctrl+G or Cmd+G | Next match while the bar is open. Otherwise the browser keeps the key | The browser keeps the key |
+| Shift with F3, Ctrl+G or Cmd+G | Previous match while the bar is open. Otherwise the browser keeps the key | The browser keeps the key |
+
+In the field, Enter goes to the next match and Shift+Enter to the previous one. Ctrl+Enter or Cmd+Enter closes the bar and
+moves the focus to the message with the current match.
+
+Titles of sources and of pages a bot looked up are searched. A source's title is listed under its message while it holds the
+current match.
+
+Not searched: the preview of a quoted message, addresses, the text of looked-up pages, the arguments and output of tools, the choices
+inside a form, and cards and delegated work of a run that is still going. In the Apple and Android apps the place of a match
+in a long block is worked out from its share of the text, and full-screen code marks the matches without scrolling to them.
+
+#### What a refresh reads
+
+A link to an old message reads from that turn to the newest message, so the client can hold far more than one page. A
+refresh then reads only the last page of what is held and joins it to the rest (`historyWindow.ts`). A card that was
+answered further up reads the page that holds it. If the message a refresh starts from is gone, the client reads the
+newest page again. A change made on another device to an older held message shows when the conversation is opened again.
+
+#### Measured
+
+`client/browser/findBench.mjs` times find over a sample conversation of 2,000 messages: 400 to 2,000 characters in each
+reply, 200 tool calls, 100 code blocks, 20 tables and 20 pieces of delegated work. It runs four queries 20 times each.
+Continuous integration checks the amount of text read instead of time (`client/tests/find-text.test.mjs`).
+
+Measured on 2026-12-23 on a laptop with an Intel Core i5-8365U (1.60 GHz, 8 threads), Windows, Node 23.11.0 and Chromium
+159, with a window of 1280 by 800. Other work ran on it at the same time: the page stood still for up to 178 ms with
+nothing to do. Times are in milliseconds, median and then 95th percentile.
+
+| Query | Matches | Search alone, in Node | Longest slice | Counted | On screen | Step to the next | Longest block |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Rare word | 3 | 38.2, 48.8 | 8.8, 9.1 | 260.7, 568.6 | 263.7, 568.7 | 252, 333.8 | 112, 198 |
+| Common word | 2,001 | 38.4, 50.4 | 8.7, 9.2 | 304.8, 397.4 | 308.1, 397.4 | 64.5, 76 | 87.7, 141.6 |
+| Word in closed tools only | 4 | 37, 45.3 | 8.6, 9.1 | 302.3, 418.6 | 309.2, 522 | 393.1, 517.8 | 176.9, 291.5 |
+| Two words | 40 | 37.3, 48.8 | 8.7, 9 | 256.6, 315.2 | 269.1, 332.2 | 271.9, 472.8 | 100.2, 282.2 |
+
+"Counted" and "on screen" are in the whole client and include the 150 ms pause after the last key. "Longest block" is the
+longest time the page could do nothing else, and includes drawing the messages. The first search also reads every
+message: 252.9 ms in Node with a longest slice of 10.9 ms, and 1,012.1 ms in the client.
+
+The targets are those of issue #359 for the browser. The desktop client was not measured.
+
+| Measure | Target | Measured | Result |
+| --- | --- | --- | --- |
+| Ctrl+F to the focused field | 100 | 386.8, 481.3 | Missed |
+| Last key to the first highlight, after the pause | 300 | Medians 113.7 to 159.2. 95th percentiles 182.2 to 418.7 | Medians met. 95th percentile missed for the rare word and the word in closed tools |
+| Full count of the common word, after the pause | 800 | 154.8, 247.4 | Met |
+| Longest slice while counting | 50 | 10.9 at most, in Node | Met for the search itself. With drawing, the page was blocked for up to 291.5 |
+| Step to any match | 200 | Medians 64.5 to 393.1. 95th percentiles 76 to 517.8 | Missed, except for the common word |
+| Extra time for each update of a reply being written | 10 | 2.8, 3.7, in Node without drawing | Met for the search itself |
+| Memory of find | 2 times the text | 2 MB, or 1.9 bytes for each character | Met |
+
+The list draws every message on the way to one that it has never drawn. The first two steps past about 1,000 such messages
+took 2.9 and 9.2 seconds in this run, and 7.3 to 11.9 seconds in twelve other tries. Later steps over the same messages are
+the ones in the first table.
+
+### Memory, the context ring and the model picker
+
+This part describes the current React client. The words and states are in [docs/ux/memory.md](../ux/memory.md) and
+[docs/ux/model-picker.md](../ux/model-picker.md).
+
+| Module in `client/src` | Does |
+| --- | --- |
+| `sharedMemory.ts`, `sharedMemoryHandlers.ts` | The notes for every bot, and the two requests that bring notes in |
+| `useNotes.ts`, `NoteRow.tsx` | Reading, adding, changing, removing and putting back a note, the same for a bot's notes and the shared ones |
+| `MemoryPanel.tsx`, `AboutYou.tsx`, `memoryNotes.ts` | The Memory list: the two groups, what fits, the search and the file |
+| `ImportNotes.tsx`, `noteImport.ts` | The text, the review and what stays in the list after saving |
+| `MemoryServiceSwitch.tsx`, `memoryService.ts` | The memory service in the bot editor |
+| `contextUse.ts`, `contextHandlers.ts`, `ContextMeter.tsx` | What filled the context, the ring and `Shorten now` |
+| `modelChoice.ts`, `ModelList.tsx`, `ModelPicker.tsx` | The rows of a model list, their order and search, and the closed control with its sheet |
+
+- Note text is sent only in a request body. The words of a search and the text brought in are kept in memory while the
+  screen is open. They are never logged, stored on the device or put in an address. The import sends the text as
+  `text/plain` or `text/markdown` through `TextBody` in `http.ts`, and an address has only the target.
+- The time of a shared note goes back to the server as the string it came as, because it has more digits than a
+  JavaScript date.
+- The server has no undo receipt for a shared note, so undo writes the text again. The note comes back with a new ID.
+- A run gives a bot no notes when all four of its note tools are off, although the server marks which would fit. The
+  client reads the tools for an owner or admin and says that no note is given. Anyone else gets a sentence about size only.
+- The server's answer to an import does not say how long one note may be. When something is too long, the client asks
+  once more with a line of that length without spaces. The server cuts such a line at the limit, so the first piece
+  shows it. Proposing stores nothing.
+- `Shorten now` waits up to five minutes for its answer. No other request waits longer than before.
+- The ring is one extra read when a conversation opens and one when a run ends. None is sent while it is switched off.
+- The facts of a model come with the catalog the editor already reads. A conversation's own list has no facts, so the
+  client also reads the catalog of each connection in it. When that fails, the rows show without them.
+- A model list draws the rows near the screen, so its length does not change what opening costs. `browser/modelPicker.mjs`
+  prints the time for 2,000 models.
+
+### Knowledge pages and search by meaning
+
+This part describes the current React client. The words and states are in [docs/ux/knowledge.md](../ux/knowledge.md).
+
+| Module in `client/src` | Does |
+| --- | --- |
+| `knowledge.ts`, `knowledgeGraph.ts` | Everything that is not drawing: the list of bases, the tree and its keys, the lines of the history, before and after, the places in the drawing. Tested in `tests/knowledge.test.mjs` |
+| `knowledgeHandlers.ts` | Sends the requests and reads the answers. Keeps the bytes of an import between its review and the import |
+| `KnowledgeScreen.tsx` | The screen: which base and page are open, the menus, and what the last action came to |
+| `KnowledgeTree.tsx`, `KnowledgePageView.tsx`, `KnowledgeEditor.tsx`, `KnowledgeHistory.tsx` | The tree, a page, its form, and the history with Undo |
+| `KnowledgeImport.tsx`, `knowledgeFolder.web.ts`, `knowledgeFiles.ts` | The import. Only a browser can open a folder |
+| `KnowledgeLinks.tsx`, `LinkDrawing.tsx`, `drawingInput.web.ts` | The links as a list and as a drawing |
+| `KnowledgeSharing.tsx`, `ProjectKnowledge.tsx` | Which bots may use a base, and the base of a project |
+| `lookups.ts`, `LookupCard.tsx` | The line in a conversation for `memory.search` and the knowledge tools, live and from the history |
+| `pageLinks.tsx` | Follows a link to a page, in a page and in a reply |
+| `MemorySearch.tsx` | The state of the search index in the bot editor |
+
+- The text, titles and paths of a page are drawn as text through `Reply.tsx`, as a message is. A link opens only when it
+  names a page: a `.md` target inside the base, or `/knowledge/{base}/{page}` with two ids. Any other target stays text.
+- The device keeps the last base, whether the links are shown as a list, and the open folders. A folder is kept as the id
+  of a page in it and a depth, so no title or path is stored.
+- The server takes the words of a page search in the address of the request only. The client puts them nowhere else.
+- The time of a page goes back to the server as the string it came as, because it has more digits than a JavaScript date.
+- `useLoaded.ts` reads one thing at a time for a screen: it keeps what is shown while it reads again, and drops an answer
+  that comes after another page was opened.
+- A bot that has written nothing has no base. It gets one with the first page or import, and not when it is looked at.
+- The server names no person, so a change by someone else reads `Another person`.
+- The drawing is made of views, because the client has no vector library. The places are worked out once, from the links
+  alone, so the same base always gives the same drawing.
+
+### Skills from a bot and from outside
+
+This part describes the current React client. The words and states are in [docs/ux/skills.md](../ux/skills.md).
+
+| Module in `client/src` | Does |
+| --- | --- |
+| `skillHandlers.ts`, `skillAnswers.ts` | Send the skill requests and read the answers. A refusal keeps the server's sentence |
+| `skillImportFile.ts` | Keeps a chosen file between its review and its import, so both send the same bytes. A screen gets its name and never its bytes. Signing out drops it |
+| `SkillImport.tsx`, `SkillReview.tsx`, `importReview.ts` | The import: ask, choose, review, keep |
+| `SkillCard.tsx` | The card with the three fields. A proposal and a review both use it |
+| `SkillProposal.tsx` | A proposal whose call waits, in a conversation and in Runs, and what it came to |
+| `useSkillFixes.ts`, `SkillFixLine.tsx` | What reviews of a conversation proposed, read when it opens and when the server says the conversation changed |
+| `useDreams.ts`, `DreamLine.tsx`, `dreams.ts`, `dreamHandlers.ts` | What a bot tidied overnight, in its main conversation: the changes, and Apply, Discard and Undo. `InitiativeFields.tsx` holds the choice between reviewing first and applying automatically |
+| `SkillDifference.tsx` | Before and after, for all of them |
+
+- A held call of `skill.propose` or `skill.propose_change` never shows Approve and Deny. The server refuses the ordinary decision for it.
+- After an answer fails, the client reads the proposal again. When someone answered on another device, that answer shows in place of the refusal.
+- Text a person typed in a card is kept in memory while the conversation is open. It is not stored on the device.
+- All text of a proposal or an import is drawn as text. No link in it can be pressed.
+- Find in conversation does not search these cards.
 
 ### Voice
 

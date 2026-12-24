@@ -126,7 +126,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Edit, regenerate, remove, restore and compare message versions.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
 - Tests: [client/tests/turn-actions.test.mjs](../../client/tests/turn-actions.test.mjs)
-- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
+- Current source: [client/src/MessagePanel.tsx](../../client/src/MessagePanel.tsx), [client/src/MessageRow.tsx](../../client/src/MessageRow.tsx), [client/src/MessageRow.windows.tsx](../../client/src/MessageRow.windows.tsx), [client/src/Copy.tsx](../../client/src/Copy.tsx)
 - Server operations: `ChangeMessage`, `EditMessage`, `DeleteMessage`, `RestoreMessage`, `RegenerateReply`, `ShowMessageVersion`, `RetryRun`
 - Client actions: `rewrite`, `resend`, `regenerate`, `removeTurn`, `undoTurn`, `showVersion`, `retryRun`
 
@@ -155,21 +155,34 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Inbox and message search.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
-- Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs)
-- Current source: [client/src/Inbox.tsx](../../client/src/Inbox.tsx)
+- Evidence, 2026-12-24: Chromium sample covers search over every conversation, its filters, recent searches, projects and files, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/search.mjs](../../client/browser/search.mjs)
+- Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/conversation-search.test.mjs](../../client/tests/conversation-search.test.mjs), [client/tests/search-actions.test.mjs](../../client/tests/search-actions.test.mjs), [client/tests/snippet.test.mjs](../../client/tests/snippet.test.mjs), [backend/tests/test_conversation_search_filters.py](../../backend/tests/test_conversation_search_filters.py), [backend/tests/test_search_indexed.py](../../backend/tests/test_search_indexed.py), [backend/tests/test_project_search.py](../../backend/tests/test_project_search.py), [backend/tests/test_recent_searches.py](../../backend/tests/test_recent_searches.py)
+- Current source: [client/src/Inbox.tsx](../../client/src/Inbox.tsx), [client/src/MessageSearch.tsx](../../client/src/MessageSearch.tsx), [client/src/SearchPanel.tsx](../../client/src/SearchPanel.tsx), [client/src/conversationSearch.ts](../../client/src/conversationSearch.ts), [client/src/recentSearchHandlers.ts](../../client/src/recentSearchHandlers.ts)
 - Old routes: `/`
-- Server operations: `SearchMessages`
-- Client actions: `inbox`, `search`
+- Server operations: `SearchMessages`, `ListRecentSearches`, `RecordRecentSearch`, `DeleteRecentSearch`, `ClearRecentSearches`
+- Client actions: `inbox`, `search`, `recentSearches`, `recordSearch`, `removeRecentSearch`, `clearRecentSearches`
+
+### chat.find
+
+**Find in a conversation.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
+
+- Gap: Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
+- Work package: [bot-extras](work-packages.md#bot-extras)
+- Evidence, 2026-12-24: Chromium sample covers find in a conversation: marks, stepping, options, closed tools, shortcuts and refreshes after an old link, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/find.mjs](../../client/browser/find.mjs)
+- Tests: [client/tests/find-in-conversation.test.mjs](../../client/tests/find-in-conversation.test.mjs), [client/tests/find-text.test.mjs](../../client/tests/find-text.test.mjs), [client/tests/find-shortcuts.test.mjs](../../client/tests/find-shortcuts.test.mjs), [client/tests/history-window.test.mjs](../../client/tests/history-window.test.mjs)
+- Current source: [client/src/FindBar.tsx](../../client/src/FindBar.tsx), [client/src/findMarks.tsx](../../client/src/findMarks.tsx), [client/src/conversationFind.ts](../../client/src/conversationFind.ts), [client/src/textFinder.ts](../../client/src/textFinder.ts), [client/src/useConversationFind.ts](../../client/src/useConversationFind.ts)
+- Tracking issues: [#359](https://github.com/Forrest-Technologies/droverhand/issues/359)
 
 ### chat.context-summary
 
 **Summary, clear context and restore it.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Tests: [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [backend/tests/test_cleared_at_postgres.py](../../backend/tests/test_cleared_at_postgres.py)
-- Current source: [client/src/Summary.tsx](../../client/src/Summary.tsx), [client/src/Options.tsx](../../client/src/Options.tsx)
+- Evidence, 2026-12-24: Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memory.mjs](../../client/browser/memory.mjs)
+- Tests: [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [backend/tests/test_cleared_at_postgres.py](../../backend/tests/test_cleared_at_postgres.py), [client/tests/context-use.test.mjs](../../client/tests/context-use.test.mjs), [backend/tests/test_conversation_context.py](../../backend/tests/test_conversation_context.py), [backend/tests/test_summary_readers_postgres.py](../../backend/tests/test_summary_readers_postgres.py)
+- Current source: [client/src/Summary.tsx](../../client/src/Summary.tsx), [client/src/Options.tsx](../../client/src/Options.tsx), [client/src/ContextMeter.tsx](../../client/src/ContextMeter.tsx)
 - Old source: [src/Drover.Native/Chat/SummaryPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/SummaryPanel.cs)
-- Server operations: `GetConversationSummary`, `ClearConversationContext`, `RestoreConversationContext`
-- Client actions: `summary`, `clearContext`, `restoreContext`
+- Server operations: `GetConversationSummary`, `ClearConversationContext`, `RestoreConversationContext`, `GetConversationContext`, `ShortenConversation`
+- Client actions: `summary`, `clearContext`, `restoreContext`, `context`, `shortenContext`
 
 ### chat.export
 
@@ -628,32 +641,50 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Write skills and give them to bots.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
 
-- Gap: Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.
+- Gap: Added after the audited baseline. Choosing a skill in the composer, the proposal cards and the import are unchecked on iOS and Android devices.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Evidence, 2026-12-22: Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, and the @ list in the composer at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/skills.mjs](../../client/browser/skills.mjs)
-- Tests: [client/tests/skills.test.mjs](../../client/tests/skills.test.mjs), [client/tests/bot-skills.test.mjs](../../client/tests/bot-skills.test.mjs), [client/tests/composer-references.test.mjs](../../client/tests/composer-references.test.mjs), [backend/tests/test_skills_postgres.py](../../backend/tests/test_skills_postgres.py), [backend/tests/test_skill_runs_postgres.py](../../backend/tests/test_skill_runs_postgres.py), [backend/tests/test_skill_references_postgres.py](../../backend/tests/test_skill_references_postgres.py)
-- Current source: [client/src/SkillScreens.tsx](../../client/src/SkillScreens.tsx), [client/src/BotSkills.tsx](../../client/src/BotSkills.tsx), [client/src/ComposerSkills.tsx](../../client/src/ComposerSkills.tsx), [client/src/skillHandlers.ts](../../client/src/skillHandlers.ts)
-- Server operations: `ListSkills`, `GetSkill`, `CreateSkill`, `UpdateSkill`, `RemoveSkill`, `DownloadSkill`, `ListBotSkills`, `EnableBotSkill`, `DisableBotSkill`
-- Client actions: `skills`, `skill`, `botSkills`, `createSkill`, `updateSkill`, `removeSkill`, `switchSkill`, `downloadSkill`
-- Tracking issues: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153)
+- Evidence, 2026-12-23: Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, the @ list in the composer, a bot's proposal with its answers, a review's fix with Undo, the review settings, and importing from a link, a file and an extension, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/skills.mjs](../../client/browser/skills.mjs)
+- Tests: [client/tests/skills.test.mjs](../../client/tests/skills.test.mjs), [client/tests/skill-proposal.test.mjs](../../client/tests/skill-proposal.test.mjs), [client/tests/skill-import.test.mjs](../../client/tests/skill-import.test.mjs), [client/tests/skill-review.test.mjs](../../client/tests/skill-review.test.mjs), [client/tests/bot-skills.test.mjs](../../client/tests/bot-skills.test.mjs), [client/tests/composer-references.test.mjs](../../client/tests/composer-references.test.mjs), [backend/tests/test_skills_postgres.py](../../backend/tests/test_skills_postgres.py), [backend/tests/test_skill_runs_postgres.py](../../backend/tests/test_skill_runs_postgres.py), [backend/tests/test_skill_references_postgres.py](../../backend/tests/test_skill_references_postgres.py)
+- Current source: [client/src/SkillScreens.tsx](../../client/src/SkillScreens.tsx), [client/src/SkillImport.tsx](../../client/src/SkillImport.tsx), [client/src/SkillReview.tsx](../../client/src/SkillReview.tsx), [client/src/SkillProposal.tsx](../../client/src/SkillProposal.tsx), [client/src/SkillFixLine.tsx](../../client/src/SkillFixLine.tsx), [client/src/SkillReviewSettings.tsx](../../client/src/SkillReviewSettings.tsx), [client/src/BotSkills.tsx](../../client/src/BotSkills.tsx), [client/src/ComposerSkills.tsx](../../client/src/ComposerSkills.tsx), [client/src/skillHandlers.ts](../../client/src/skillHandlers.ts), [client/src/skillImportFile.ts](../../client/src/skillImportFile.ts), [client/src/SkillCard.tsx](../../client/src/SkillCard.tsx), [client/src/SkillDifference.tsx](../../client/src/SkillDifference.tsx), [client/src/SkillFacts.tsx](../../client/src/SkillFacts.tsx)
+- Server operations: `ListSkills`, `GetSkill`, `CreateSkill`, `UpdateSkill`, `RemoveSkill`, `DownloadSkill`, `ListBotSkills`, `EnableBotSkill`, `DisableBotSkill`, `LetBotsProposeSkills`, `GetSkillProposal`, `DecideSkillProposal`, `ReviewSkillImport`, `ReviewSkillFile`, `ImportSkills`, `ImportSkillFile`, `ListSkillReviewProposals`, `DecideSkillReviewProposal`, `UndoSkillReviewProposal`
+- Client actions: `skills`, `skill`, `botSkills`, `createSkill`, `updateSkill`, `removeSkill`, `switchSkill`, `downloadSkill`, `letBotsPropose`, `skillProposal`, `answerSkillProposal`, `skillFixes`, `answerSkillFix`, `undoSkillFix`, `chooseSkillFile`, `reviewSkillImport`, `importSkills`
+- Related issues: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153)
+
+### bots.knowledge
+
+**Knowledge bases of linked pages.** .NET: missing. Wave 4: missing. develop: missing. Tested: sample in an app.
+
+- Gap: Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
+- Work package: [bot-extras](work-packages.md#bot-extras)
+- Evidence, 2026-12-24: Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/knowledge.mjs](../../client/browser/knowledge.mjs)
+- Tests: [client/tests/knowledge.test.mjs](../../client/tests/knowledge.test.mjs), [client/tests/knowledge-actions.test.mjs](../../client/tests/knowledge-actions.test.mjs), [backend/tests/test_knowledge_postgres.py](../../backend/tests/test_knowledge_postgres.py), [backend/tests/test_knowledge_routes_postgres.py](../../backend/tests/test_knowledge_routes_postgres.py)
+- Current source: [client/src/KnowledgeScreen.tsx](../../client/src/KnowledgeScreen.tsx), [client/src/KnowledgePieces.tsx](../../client/src/KnowledgePieces.tsx), [client/src/KnowledgeTree.tsx](../../client/src/KnowledgeTree.tsx), [client/src/KnowledgePageView.tsx](../../client/src/KnowledgePageView.tsx), [client/src/KnowledgeEditor.tsx](../../client/src/KnowledgeEditor.tsx), [client/src/KnowledgeHistory.tsx](../../client/src/KnowledgeHistory.tsx), [client/src/KnowledgeImport.tsx](../../client/src/KnowledgeImport.tsx), [client/src/KnowledgeSharing.tsx](../../client/src/KnowledgeSharing.tsx), [client/src/KnowledgeLinks.tsx](../../client/src/KnowledgeLinks.tsx), [client/src/LinkDrawing.tsx](../../client/src/LinkDrawing.tsx), [client/src/ProjectKnowledge.tsx](../../client/src/ProjectKnowledge.tsx), [client/src/pageLinks.tsx](../../client/src/pageLinks.tsx), [client/src/knowledgeHandlers.ts](../../client/src/knowledgeHandlers.ts)
+- Server operations: `ListKnowledgeBases`, `CreateKnowledgeBase`, `SaveKnowledgeBase`, `RemoveKnowledgeBase`, `OpenBotKnowledge`, `ListKnowledgePages`, `GetKnowledgePage`, `CreateKnowledgePage`, `SaveKnowledgePage`, `RemoveKnowledgePage`, `ApproveKnowledgePage`, `SearchKnowledge`, `GetKnowledgeGraph`, `ListKnowledgeChanges`, `GetKnowledgeChange`, `UndoKnowledgeChange`, `ReviewKnowledgeImport`, `ImportKnowledge`, `ExportKnowledgeBase`
+- Client actions: `knowledge`, `knowledgeView`, `openBotKnowledge`, `knowledgePages`, `knowledgePage`, `searchKnowledge`, `knowledgeGraph`, `knowledgeHistory`, `knowledgeChange`, `createKnowledgeBase`, `changeKnowledgeBase`, `removeKnowledgeBase`, `createKnowledgePage`, `changeKnowledgePage`, `removeKnowledgePage`, `approveKnowledgePage`, `undoKnowledgeChange`, `reviewKnowledgeImport`, `importKnowledge`, `exportKnowledge`
+- Related issues: [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299)
 
 ### bots.memory-settings
 
 **Memory, compaction and note limits.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: sample in an app.
 
 - Evidence, 2026-12-18: Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server. [client/bot-editor-react-audit.md](../../client/bot-editor-react-audit.md)
-- Tests: [client/tests/bot-memory.test.mjs](../../client/tests/bot-memory.test.mjs)
-- Current source: [client/src/MemoryLimits.tsx](../../client/src/MemoryLimits.tsx)
-- Bot settings: `memory.enabled`, `memory.initiative_allowed`, `memory.compaction`, `memory.compaction_threshold`, `memory.keep_recent_messages`, `memory.note_character_limits`
+- Evidence, 2026-12-24: Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memory.mjs](../../client/browser/memory.mjs)
+- Evidence, 2026-12-24: Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/knowledge.mjs](../../client/browser/knowledge.mjs)
+- Tests: [client/tests/bot-memory.test.mjs](../../client/tests/bot-memory.test.mjs), [client/tests/memory-service.test.mjs](../../client/tests/memory-service.test.mjs), [client/tests/lookups.test.mjs](../../client/tests/lookups.test.mjs), [backend/tests/test_memory_service_postgres.py](../../backend/tests/test_memory_service_postgres.py), [backend/tests/test_memory_search_postgres.py](../../backend/tests/test_memory_search_postgres.py)
+- Current source: [client/src/MemoryLimits.tsx](../../client/src/MemoryLimits.tsx), [client/src/MemorySearch.tsx](../../client/src/MemorySearch.tsx), [client/src/MemoryServiceSwitch.tsx](../../client/src/MemoryServiceSwitch.tsx), [client/src/LookupCard.tsx](../../client/src/LookupCard.tsx), [client/src/SkillReviewSettings.tsx](../../client/src/SkillReviewSettings.tsx)
+- Server operations: `GetMemorySearch`
+- Client actions: `memorySearch`
+- Bot settings: `memory.enabled`, `memory.initiative_allowed`, `memory.compaction`, `memory.compaction_threshold`, `memory.keep_recent_messages`, `memory.note_character_limits`, `memory.service`, `memory.search_limits`, `memory.skill_review`
 
 ### bots.memory-notes
 
 **Read, change, forget and restore memory notes.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Tests: [client/tests/memory.test.mjs](../../client/tests/memory.test.mjs), [backend/tests/test_memory_postgres.py](../../backend/tests/test_memory_postgres.py)
-- Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx)
+- Evidence, 2026-12-24: Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memory.mjs](../../client/browser/memory.mjs)
+- Tests: [client/tests/memory.test.mjs](../../client/tests/memory.test.mjs), [backend/tests/test_memory_postgres.py](../../backend/tests/test_memory_postgres.py), [client/tests/memory-notes.test.mjs](../../client/tests/memory-notes.test.mjs), [client/tests/shared-memory.test.mjs](../../client/tests/shared-memory.test.mjs), [backend/tests/test_shared_memory_postgres.py](../../backend/tests/test_shared_memory_postgres.py)
+- Current source: [client/src/BotRecords.tsx](../../client/src/BotRecords.tsx), [client/src/AboutYou.tsx](../../client/src/AboutYou.tsx), [client/src/ImportNotes.tsx](../../client/src/ImportNotes.tsx), [client/src/MemoryPanel.tsx](../../client/src/MemoryPanel.tsx), [client/src/NoteRow.tsx](../../client/src/NoteRow.tsx), [client/src/sharedMemoryHandlers.ts](../../client/src/sharedMemoryHandlers.ts)
 - Old source: [src/Drover.Native/Chat/MemoryPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/MemoryPanel.cs)
-- Server operations: `ListMemoryNotes`, `AddMemoryNote`, `RestoreMemoryNote`, `RemoveMemoryNote`, `ChangeMemoryNote`, `ForgetMemoryNote`
+- Server operations: `ListMemoryNotes`, `AddMemoryNote`, `RestoreMemoryNote`, `RemoveMemoryNote`, `ChangeMemoryNote`, `ForgetMemoryNote`, `ListSharedNotes`, `AddSharedNote`, `ChangeSharedNote`, `RemoveSharedNote`, `ProposeImportedNotes`, `SaveImportedNotes`
 - Client actions: `memory`, `addNote`, `changeNote`, `forgetNote`, `restoreNote`
 - Bot settings: `secondary.chat_bot_memory_notes`
 
@@ -739,12 +770,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Work package: [space-automation](work-packages.md#space-automation)
 - Evidence, 2026-12-20: Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark. [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs)
 - Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
-- Tests: [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs), [client/tests/initiative-routines.test.mjs](../../client/tests/initiative-routines.test.mjs), [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
-- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/Initiative.tsx](../../client/src/Initiative.tsx), [client/src/InitiativeFields.tsx](../../client/src/InitiativeFields.tsx), [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
+- Tests: [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs), [client/browser/dreams.mjs](../../client/browser/dreams.mjs), [client/tests/dreams.test.mjs](../../client/tests/dreams.test.mjs), [backend/tests/test_dreams_postgres.py](../../backend/tests/test_dreams_postgres.py), [client/tests/initiative-routines.test.mjs](../../client/tests/initiative-routines.test.mjs), [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/Initiative.tsx](../../client/src/Initiative.tsx), [client/src/InitiativeFields.tsx](../../client/src/InitiativeFields.tsx), [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts), [client/src/DreamLine.tsx](../../client/src/DreamLine.tsx), [client/src/dreamHandlers.ts](../../client/src/dreamHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
-- Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`
-- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`
+- Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`, `ListDreams`, `DecideDream`, `UndoDream`
+- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`, `dreams`, `answerDream`, `undoDream`
 - Bot settings: `secondary.bot_initiative_and_plan`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
@@ -1145,7 +1176,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-18: Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-22: Chromium exercised browser history, signed-out return, legacy bookmarks, inaccessible conversations and section tabs in Projects and Connections at 360, 820 and 1280 px in light and dark. An unsaved memory note survived resizing from 1280 to 820 px. [client/browser/screenNavigation.mjs](../../client/browser/screenNavigation.mjs)
 - Tests: [client/tests/androidBackStack.test.mjs](../../client/tests/androidBackStack.test.mjs)
-- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Feedback.tsx](../../client/src/Feedback.tsx), [client/src/Modal.tsx](../../client/src/Modal.tsx), [client/src/Modal.windows.tsx](../../client/src/Modal.windows.tsx), [client/src/Pressable.tsx](../../client/src/Pressable.tsx), [client/src/Pressable.windows.tsx](../../client/src/Pressable.windows.tsx), [client/src/TextField.tsx](../../client/src/TextField.tsx), [client/src/TextField.windows.tsx](../../client/src/TextField.windows.tsx), [client/src/SectionPane.tsx](../../client/src/SectionPane.tsx), [client/src/ui.tsx](../../client/src/ui.tsx)
+- Current source: [client/src/App.tsx](../../client/src/App.tsx), [client/src/Feedback.tsx](../../client/src/Feedback.tsx), [client/src/Modal.tsx](../../client/src/Modal.tsx), [client/src/Modal.linux.tsx](../../client/src/Modal.linux.tsx), [client/src/Modal.windows.tsx](../../client/src/Modal.windows.tsx), [client/src/Pressable.tsx](../../client/src/Pressable.tsx), [client/src/Pressable.windows.tsx](../../client/src/Pressable.windows.tsx), [client/src/TextField.tsx](../../client/src/TextField.tsx), [client/src/TextField.linux.tsx](../../client/src/TextField.linux.tsx), [client/src/TextField.windows.tsx](../../client/src/TextField.windows.tsx), [client/src/SectionPane.tsx](../../client/src/SectionPane.tsx), [client/src/ui.tsx](../../client/src/ui.tsx)
 - Old source: [src/Drover.Native/Shell/ShellView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Shell/ShellView.cs), [src/Drover.Native/Platforms/Android/BackButton.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/BackButton.cs), [src/Drover.Native/Platforms/Android/SafeArea.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/SafeArea.cs), [src/Drover.Native/Platforms/iOS/SafeArea.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/SafeArea.cs)
 - Related issues: [#1829](https://github.com/Forrest-Technologies/droverhand/issues/1829)
 
@@ -1330,7 +1361,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Windows app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-windows-app](decisions.md#decide-windows-app)
 - Tests: [client/windows/tools/journey.ps1](../../client/windows/tools/journey.ps1), [client/tests/windowsRuntime.test.mjs](../../client/tests/windowsRuntime.test.mjs)
@@ -1341,12 +1372,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### host.linux
 
-**Linux desktop app.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Linux desktop app.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: No replacement and no decision about one. The browser client is the current path.
+- Gap: Builds and runs on GitHub's x64 and ARM64 Linux computers. Not yet tried on a person's own desktop or with a screen reader's speech. It has no calls, dictation or dropped files, and notifications arrive only while the app is open.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-linux-app](decisions.md#decide-linux-app)
+- Tests: [client/linux/tools/journey.py](../../client/linux/tools/journey.py), [client/linux/native/tests/NativeCheck.cpp](../../client/linux/native/tests/NativeCheck.cpp)
+- Current source: [client/linux/README.md](../../client/linux/README.md), [client/index.linux.js](../../client/index.linux.js), [client/linux/native/Modules.cpp](../../client/linux/native/Modules.cpp)
 - Old source: [src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs), [src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs), [src/Drover.Native/Platforms/Desktop/Screen/LinuxDesktop.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen/LinuxDesktop.cs)
+- Tracking issues: [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527)
 
 ### host.secure-storage
@@ -1395,11 +1429,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Desktop app offers its folders and screen.** .NET: partial. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
+- Gap: The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.
 - Work package: [connector](work-packages.md#connector)
 - Decision: [decide-desktop-connector](decisions.md#decide-desktop-connector)
-- Tests: [client/windows/desktop/test_helper.py](../../client/windows/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs)
-- Current source: [client/windows/desktop/helper.py](../../client/windows/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx)
+- Tests: [client/desktop/test_helper.py](../../client/desktop/test_helper.py), [client/tests/desktopSharing.test.mjs](../../client/tests/desktopSharing.test.mjs), [client/apple/Desktop/tests/DroverDesktopCheck.mm](../../client/apple/Desktop/tests/DroverDesktopCheck.mm)
+- Current source: [client/desktop/helper.py](../../client/desktop/helper.py), [client/src/ThisComputer.tsx](../../client/src/ThisComputer.tsx), [client/apple/Desktop/DroverDesktop.mm](../../client/apple/Desktop/DroverDesktop.mm)
 - Old source: [src/Drover.Native/Platforms/Desktop/DesktopConnector.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopConnector.cs), [src/Drover.Native/Platforms/Desktop/Screen](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/Screen), [src/Drover.Native/Platforms/Desktop/ScreenPictures.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenPictures.cs), [src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs)
 - Tracking issues: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996)
 - Related issues: [#1525](https://github.com/Forrest-Technologies/droverhand/issues/1525), [#1526](https://github.com/Forrest-Technologies/droverhand/issues/1526), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527), [#1528](https://github.com/Forrest-Technologies/droverhand/issues/1528), [#1540](https://github.com/Forrest-Technologies/droverhand/issues/1540), [#1599](https://github.com/Forrest-Technologies/droverhand/issues/1599)
@@ -1630,12 +1664,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.linux-appimage
 
-**Linux AppImage.** .NET: implemented. Wave 4: missing. develop: missing. Tested: none.
+**Linux packages.** .NET: implemented. Wave 4: missing. develop: partial. Tested: offline tests.
 
-- Gap: The old AppImage remains on the releases page and gets no fixes.
+- Gap: Replaced by a .deb and a plain archive, which are built and checked together. They are not signed. The old AppImage remains on the releases page and gets no fixes.
 - Work package: [desktop-direction](work-packages.md#desktop-direction)
 - Decision: [decide-linux-app](decisions.md#decide-linux-app)
 - Evidence, 2026-12-20: The releases page has notarized Mac React previews through macos-v0.1.0-preview.109. Android, Windows, Linux and Companion files there are still old-client builds. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Tests: [client/linux/tools/install-check.sh](../../client/linux/tools/install-check.sh)
+- Current source: [client/linux/package.sh](../../client/linux/package.sh), [.github/workflows/linux-app.yml](../../.github/workflows/linux-app.yml)
+- Tracking issues: [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013)
 - Related issues: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611)
 
 ### release.desktop-updates

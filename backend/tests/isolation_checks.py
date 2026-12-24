@@ -198,6 +198,9 @@ async def space_cannot_reference_other_space_parent(harness: Harness, name: str)
             table, Placement.shared(world.space_a, _in_a(table, world)), pointing
         )
         async with harness.session(world.space_a, _in_a(table, world)) as as_a:
+            if table.shape.primary_key == (SPACE_ID,):
+                # A space has one such row. The seeded one would be refused as a second first.
+                await as_a.execute(f"DELETE FROM {table.quoted}")  # noqa: S608 - names from pg_catalog
             await expect_refused(
                 f"Space A inserting a row into '{name}' that points at space B's row in "
                 f"'{parent.name}'",

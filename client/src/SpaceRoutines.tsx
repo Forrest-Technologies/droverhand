@@ -244,7 +244,7 @@ function Panel({
                                 {
                                     borderColor: c.line,
                                     width: '100%',
-                                    maxWidth: s.page.maxWidth,
+                                    maxWidth: c.settings?.page.maxWidth ?? s.page.maxWidth,
                                     alignSelf: 'center',
                                 },
                             ]}
@@ -258,7 +258,7 @@ function Panel({
                             </View>
                             {ready && <Button title="Reload routines" icon="↻" press={() => refresh(true)} />}
                         </View>
-                        <ScrollView contentContainerStyle={s.page}>
+                        <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                             {manage && (
                                 <View style={actions}>
                                     <Button title="All routines" active={!mine} press={() => choose(false)} />

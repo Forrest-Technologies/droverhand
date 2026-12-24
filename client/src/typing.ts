@@ -5,7 +5,8 @@ export const actionName = { queue: 'Queue', steer: 'Steer' } as const
 export function alternative(action: WhileWorking): WhileWorking {
     return action === 'queue' ? 'steer' : 'queue'
 }
-export type SendShortcut = 'Enter' | 'Modified' | 'Button'
+/** Plain sends with Enter alone, and starts a new line with Ctrl or Cmd + Enter. */
+export type SendShortcut = 'Enter' | 'Plain' | 'Modified' | 'Button'
 type Key = {
     keyCode?: number
     key: string
@@ -15,21 +16,25 @@ type Key = {
     shiftKey?: boolean
     altKey?: boolean
 }
+/** Whether Enter was pressed alone or with Ctrl or Cmd, outside an input method. */
+function enter(key: Key): 'alone' | 'modified' | undefined {
+    if (key.key !== 'Enter' || key.isComposing || key.keyCode === 229 || key.shiftKey || key.altKey) return
+    if (!key.metaKey && !key.ctrlKey) return 'alone'
+    return key.metaKey && key.ctrlKey ? undefined : 'modified'
+}
 export function sendGesture(key: Key, shortcut: SendShortcut = 'Modified') {
-    return (
-        key.key === 'Enter' &&
-        shortcut !== 'Button' &&
-        !key.isComposing &&
-        key.keyCode !== 229 &&
-        !key.shiftKey &&
-        !key.altKey &&
-        (!!key.metaKey !== !!key.ctrlKey || (shortcut === 'Enter' && !key.metaKey && !key.ctrlKey))
-    )
+    const pressed = enter(key)
+    return pressed === 'alone' ? shortcut === 'Enter' || shortcut === 'Plain'
+        : pressed === 'modified' && (shortcut === 'Enter' || shortcut === 'Modified')
+}
+export function lineGesture(key: Key, shortcut: SendShortcut) {
+    return shortcut === 'Plain' && enter(key) === 'modified'
 }
 
 export type ChatPreferences = {
     shortcut: SendShortcut
     statusBar: boolean
+    contextRing: boolean
     busy: WhileWorking
     scrolling: 'PauseAtStart' | 'FollowLatest'
     sidebar: 'Narrow' | 'Regular' | 'Roomy'
@@ -40,6 +45,7 @@ export type ChatPreferences = {
 export const defaults: ChatPreferences = {
     shortcut: 'Enter',
     statusBar: true,
+    contextRing: true,
     busy: 'queue',
     scrolling: 'PauseAtStart',
     width: 'Standard',

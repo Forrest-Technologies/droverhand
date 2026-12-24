@@ -9,6 +9,7 @@ from drover.sandboxes.execution import (
     SandboxCallStamp,
     SandboxInvocationResult,
     SandboxRunContext,
+    SandboxScript,
     SandboxSharedFile,
 )
 from drover.sandboxes.limits import retire_live_for_owners, sandbox_retention
@@ -30,6 +31,7 @@ __all__ = [
     "SandboxProvider",
     "SandboxRunContext",
     "SandboxRuntime",
+    "SandboxScript",
     "SandboxSharedFile",
     "SandboxSweeper",
     "docker_provider_from_environment",

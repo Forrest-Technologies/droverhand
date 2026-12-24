@@ -42,6 +42,39 @@ DROVER_READING_SHOTS="$PWD/artifacts/reading" node client/browser/desktopReading
 
 The standalone checks use the default appearance at 360, 820 and 1280 px in dark and light. They also exercise saved Daybreak preferences. Reading includes 2000 px and black mode, checks the actual text and column geometry, expands repeated tool calls and opens a message by touch and keyboard. Navigation checks the six destinations, shared authors, legacy links, Back and Forward, unsaved changes and denied reads. Omit the environment variables to run without writing images. See the [workspace checklist](../../docs/ux/quiet-workspace.md).
 
+## Memory and models
+
+```sh
+DROVER_MEMORY_SHOTS="$PWD/artifacts/memory" node client/browser/memory.mjs
+```
+
+Run it after the static build. At 360 and 1280 px, in dark and light, it checks the notes for every bot and for one bot, what does not fit, the search and the file, bringing notes in from a text and a file, the memory service in its two states, the context ring with its parts and `Shorten now`, the conversation summary, and [the model picker](modelPicker.mjs) in the bot editor, in a conversation and on Connections. It also prints how long a list of 2,000 models takes to open and to search. It passes or fails on what is drawn and never on that time.
+
+## Knowledge pages and search by meaning
+
+```sh
+DROVER_SKILL_SHOTS="$PWD/artifacts/knowledge" node client/browser/knowledge.mjs
+```
+
+Run it after the static build. [A sample server](knowledgeHost.mjs) keeps two bases in memory and answers as the real routes do. At 360 and 1280 px, in dark and light, the check covers the tree by keyboard, a page and its links, the search, the form with its refusals, a page that another person changed or removed, approving, removing, the history with Undo, a copy, an import from an archive and a folder, the links as a drawing and as a list, sharing, and the loading, empty, failed and gone states. It also covers a link to a page in a reply, the line of a search of past conversations, the lines about the search index in the bot editor and in Status, `Makes embeddings`, and the base of a project.
+
+## Search every conversation
+
+```sh
+DROVER_SEARCH_SHOTS="$PWD/artifacts/search" node client/browser/search.mjs
+```
+
+Run it after the static build. It uses the sample server of the find check with searches, recent searches and projects on top. At 360 and 1280 px, in dark and light, it covers results while a person types with one search at a time, the sections and `Show more`, every row by arrow keys, the filters with a project and their chips, Tab through all of it, nothing found with and without filters and `Clear filters`, a refusal, a space whose older messages are still being indexed, the recent searches with a failed removal and `Show all`, a switch to another space, signing out and in again, a message that opens with find on its words, a project file that is there and one that is gone, and Escape. It fails when a word that was searched for is in the address or in the browser's storage.
+
+## Find in a conversation
+
+```sh
+DROVER_FIND_SHOTS="$PWD/artifacts/find" node client/browser/find.mjs
+node client/browser/findBench.mjs
+```
+
+The first command checks find at 360 and 1280 px in dark and light: the browser's find keys, stepping, options, matches in code, tables, closed tool calls and closed delegated work, earlier messages, focus, spoken words, and how much a refresh reads after an old link. The second prints how long find takes over a sample conversation of 2,000 messages. It passes or fails on match counts and never on time. The last measured numbers are in the [client manual](../../docs/architecture/18-native-client.md#find-in-a-conversation).
+
 ## Rendering proof
 
 The Chromium rendering proof is a separate local check. It consumes this static build, serves it under the server content security policy, and drives a labeled sample sign-in and chat:
@@ -87,7 +120,10 @@ What the live Chromium smoke checks:
 7. With the viewport reduced to 360 × 375 px and to 360 × 240 px for a sign-in retry, the focused field and action stay visible. The check tests the button center before clicking can scroll it into view. It also checks the sample chat title for clipping.
 8. Settings → Notifications reports that mobile push is unavailable on this host. Escape returns focus to the Notifications row.
 9. [Workspace settings](workspaceSettings.mjs) covers extension theme preview, scoped storage and removal, policy and health permissions, and space fallback edits, retries and conflicts. It uses pointer and keyboard input in both color schemes at both widths.
-10. [Skills](skills.mjs) covers the library and its loading, empty, failed and member states, writing, refusing, downloading and removing a skill, the switches in the bot editor and their limit, and the `@` list in the composer by keyboard and touch, in both color schemes at both widths. Run `node client/browser/skills.mjs` alone after the static build, and set `DROVER_SKILL_SHOTS` to a directory to save the screens.
+10. [Skills](skills.mjs) covers the library and its loading, empty, failed and member states, writing, refusing, downloading and removing a skill, the switches in the bot editor and their limit, and the `@` list in the composer by keyboard and touch, in both color schemes at both widths. It also runs [the import](skillImport.mjs), from the link to a skill that a bot still lacks tools for, and [the proposals](skillProposals.mjs), in a call that waits and after a review, each with its refusals and an answer given on another device. All of them share [one sample server](skillHost.mjs). Run `node client/browser/skills.mjs` alone after the static build, and set `DROVER_SKILL_SHOTS` to a directory to save the screens.
+11. [Memory and models](memory.mjs) covers what the section above lists, in both color schemes at both widths.
+12. [Knowledge](knowledge.mjs) covers what its section above lists, in both color schemes at both widths.
+13. [Overnight changes](dreams.mjs) covers what a bot tidied at night, in its main conversation: the line, each kind of change, the way to the message behind a new entry, applying, a refusal, undoing, discarding, entries edited since, a closed one, a failed read, and the initiative setting, in both color schemes at both widths.
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 

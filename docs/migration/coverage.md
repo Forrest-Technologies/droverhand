@@ -7,14 +7,14 @@
 | State | .NET | Wave 4 | develop |
 | --- | --- | --- | --- |
 | Implemented | 113 | 52 | 75 |
-| Partial | 5 | 18 | 27 |
+| Partial | 5 | 18 | 29 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 7 | 56 | 24 |
+| Missing | 9 | 58 | 24 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
 
-133 capabilities. They differ in size, so do not read these counts as a percentage of the work.
+135 capabilities. They differ in size, so do not read these counts as a percentage of the work.
 Wave 4 is the historical React preview. develop is the current baseline.
 
 ## What develop changes since Wave 4
@@ -49,11 +49,13 @@ Wave 4 is the historical React preview. develop is the current baseline.
 | [Server status and health checks](capabilities.md#systemstatus) | Missing | Implemented |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | Missing | Partial |
 | [Windows app](capabilities.md#hostwindows) | Missing | Partial |
+| [Linux desktop app](capabilities.md#hostlinux) | Missing | Partial |
 | [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen) | Missing | Partial |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | Missing | Partial |
 | [Publish the Companion](capabilities.md#releasecompanion-apk) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Partial | Implemented |
 | [Windows installer](capabilities.md#releasewindows-installer) | Missing | Partial |
+| [Linux packages](capabilities.md#releaselinux-appimage) | Missing | Partial |
 
 ## In the old product and missing now
 
@@ -68,10 +70,8 @@ Wave 4 is the historical React preview. develop is the current baseline.
 - [Web push in the browser](capabilities.md#pushweb)
 - [Run status and actions outside the app](capabilities.md#pushlive-run-status)
 - [Install the browser app and update it in place](capabilities.md#hostweb-install)
-- [Linux desktop app](capabilities.md#hostlinux)
 - [drover-connector program: folders and commands](capabilities.md#connectorcli)
 - [Android app as a direct download](capabilities.md#releaseandroid-apk)
-- [Linux AppImage](capabilities.md#releaselinux-appimage)
 - [Desktop update checks](capabilities.md#releasedesktop-updates)
 - [Automated screen checks on each platform](capabilities.md#qualityui-checks)
 
@@ -81,7 +81,9 @@ These are new work, not regressions.
 
 - [Create an account where registration is open](capabilities.md#accessregistration)
 - [Change a password or use a reset code](capabilities.md#accesspassword)
+- [Find in a conversation](capabilities.md#chatfind)
 - [Write skills and give them to bots](capabilities.md#botsskills)
+- [Knowledge bases of linked pages](capabilities.md#botsknowledge)
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries)
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets)
 
@@ -89,9 +91,9 @@ These are new work, not regressions.
 
 | Highest level on record | Capabilities |
 | --- | --- |
-| None | 14 |
-| Offline tests | 35 |
-| Sample in an app | 60 |
+| None | 12 |
+| Offline tests | 37 |
+| Sample in an app | 62 |
 | Running server | 24 |
 | Physical device | 0 |
 | Real service | 0 |
@@ -100,9 +102,9 @@ These are new work, not regressions.
 
 | Source | Entries | Mapped |
 | --- | --- | --- |
-| [v1 operations](../../contracts/openapi/v1.json) | 305 | 305 |
-| [Client actions](../../client/src/actions.ts) | 291 | 291 |
-| [Bot settings](../../client/bot-editor-inventory.json) | 74 | 74 |
+| [v1 operations](../../contracts/openapi/v1.json) | 350 | 350 |
+| [Client actions](../../client/src/actions.ts) | 330 | 330 |
+| [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
 `check` fails when an operation, action, bot setting or React screen is not mapped. `check --history` does the same for old routes, pages and platform files. Files it skips:
@@ -113,7 +115,7 @@ These are new work, not regressions.
 
 ## Gaps with no tracking issue
 
-56 of 80 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
+56 of 82 gaps. Related issues were mostly written for the retired client. Check their scope before reusing one.
 
 | Capability | Related issues | Work package |
 | --- | --- | --- |
@@ -135,6 +137,8 @@ These are new work, not regressions.
 | [Send content into DroverHand from another app](capabilities.md#filesshare-in) | [#608](https://github.com/Forrest-Technologies/droverhand/issues/608), [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#834](https://github.com/Forrest-Technologies/droverhand/issues/834), [#835](https://github.com/Forrest-Technologies/droverhand/issues/835) | [sharing](work-packages.md#sharing) |
 | [Share a file through the system sheet](capabilities.md#filesshare-out) | [#617](https://github.com/Forrest-Technologies/droverhand/issues/617) | [sharing](work-packages.md#sharing) |
 | [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | None | [files-projects](work-packages.md#files-projects) |
+| [Write skills and give them to bots](capabilities.md#botsskills) | [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | [bot-extras](work-packages.md#bot-extras) |
+| [Knowledge bases of linked pages](capabilities.md#botsknowledge) | [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299) | [bot-extras](work-packages.md#bot-extras) |
 | [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries) | [#962](https://github.com/Forrest-Technologies/droverhand/issues/962) | [space-automation](work-packages.md#space-automation) |
 | [Meet the first bot](capabilities.md#botsonboarding) | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#514](https://github.com/Forrest-Technologies/droverhand/issues/514) | [first-run](work-packages.md#first-run) |
 | [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259) | [space-automation](work-packages.md#space-automation) |
@@ -163,11 +167,9 @@ These are new work, not regressions.
 | [Web push in the browser](capabilities.md#pushweb) | [#599](https://github.com/Forrest-Technologies/droverhand/issues/599) | [push](work-packages.md#push) |
 | [Android push through UnifiedPush](capabilities.md#pushunifiedpush) | [#858](https://github.com/Forrest-Technologies/droverhand/issues/858) | [push](work-packages.md#push) |
 | [Install the browser app and update it in place](capabilities.md#hostweb-install) | [#605](https://github.com/Forrest-Technologies/droverhand/issues/605) | [web-install](work-packages.md#web-install) |
-| [Linux desktop app](capabilities.md#hostlinux) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension) | [#1602](https://github.com/Forrest-Technologies/droverhand/issues/1602), [#1603](https://github.com/Forrest-Technologies/droverhand/issues/1603) | [connector](work-packages.md#connector) |
 | [Promote develop to production](capabilities.md#releasemain-promotion) | [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834) | [server-release](work-packages.md#server-release) |
 | [Android app as a direct download](capabilities.md#releaseandroid-apk) | [#612](https://github.com/Forrest-Technologies/droverhand/issues/612), [#376](https://github.com/Forrest-Technologies/droverhand/issues/376) | [android-release](work-packages.md#android-release) |
-| [Linux AppImage](capabilities.md#releaselinux-appimage) | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611) | [desktop-direction](work-packages.md#desktop-direction) |
 | [Desktop update checks](capabilities.md#releasedesktop-updates) | [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#285](https://github.com/Forrest-Technologies/droverhand/issues/285) | [desktop-direction](work-packages.md#desktop-direction) |
 | [License reviews that block app distribution](capabilities.md#releaselicense-gates) | [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856), [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) | [license-reviews](work-packages.md#license-reviews) |
 | [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility) | [#423](https://github.com/Forrest-Technologies/droverhand/issues/423), [#625](https://github.com/Forrest-Technologies/droverhand/issues/625) | [quality](work-packages.md#quality) |
@@ -176,17 +178,18 @@ These are new work, not regressions.
 
 ## Issues cited
 
-Read from GitHub on 2026-12-20. GitHub has the current state.
+Read from GitHub on 2026-12-24. GitHub has the current state.
 
 | Issue | Title | State | Role |
 | --- | --- | --- | --- |
 | [#52](https://github.com/Forrest-Technologies/droverhand/issues/52) | feat: change a model connection's address and remove a model connection | Open | Related |
-| [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | feat: skills, how-tos a person writes once and gives to any bot | Open | Tracks |
+| [#153](https://github.com/Forrest-Technologies/droverhand/issues/153) | feat: skills, how-tos a person writes once and gives to any bot | Closed | Related |
 | [#203](https://github.com/Forrest-Technologies/droverhand/issues/203) | feat: a model with no known price cannot run past a server's cost limits | Open | Related |
 | [#207](https://github.com/Forrest-Technologies/droverhand/issues/207) | feat: a bot asks for a credential on a card, Drover keeps it, and the bot gets only a handle | Open | Related |
 | [#241](https://github.com/Forrest-Technologies/droverhand/issues/241) | feat: extensions, one file that adds a bot, a tool connection, or both | Open | Related |
 | [#285](https://github.com/Forrest-Technologies/droverhand/issues/285) | build: signed desktop installers for Windows, macOS and Linux from release tags | Open | Related |
 | [#358](https://github.com/Forrest-Technologies/droverhand/issues/358) | test: run the shared native screen checks on the browser client | Open | Related |
+| [#359](https://github.com/Forrest-Technologies/droverhand/issues/359) | feat: find in a conversation and search everything you can read in the native app | Open | Tracks |
 | [#361](https://github.com/Forrest-Technologies/droverhand/issues/361) | feat: emoji reactions both ways, as bot events with safe approve, cancel and per-bot commands | Open | Related |
 | [#363](https://github.com/Forrest-Technologies/droverhand/issues/363) | feat: mention bots and people in group conversations, and route replies and reactions by mention | Open | Related |
 | [#364](https://github.com/Forrest-Technologies/droverhand/issues/364) | feat: per-conversation notification controls: all, mentions only, off, snooze | Open | Related |
@@ -254,6 +257,7 @@ Read from GitHub on 2026-12-20. GitHub has the current state.
 | [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259) | feat: see and steer what a bot did on its own, and pause it | Open | Related |
 | [#1265](https://github.com/Forrest-Technologies/droverhand/issues/1265) | feat: a bot's animated look reacts: expressions while it replies, talking on calls, and a floating head on the call screen | Open | Related |
 | [#1267](https://github.com/Forrest-Technologies/droverhand/issues/1267) | Bland phone setup follow-ups: key cleanup tests, regions, migration designer | Open | Related |
+| [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299) | feat: a bot keeps a knowledge base of linked topic pages that a person can browse, edit and export | Open | Related |
 | [#1311](https://github.com/Forrest-Technologies/droverhand/issues/1311) | feat: run DroverHand on one computer from the desktop app, with no Docker | Open | Related |
 | [#1431](https://github.com/Forrest-Technologies/droverhand/issues/1431) | build: publish signed server images and a one-command install, superseding ADR 0009 | Open | Related |
 | [#1433](https://github.com/Forrest-Technologies/droverhand/issues/1433) | feat: defaults for all bots in one Settings screen: approvals, rules, model, memory, voice and computers | Open | Related |
@@ -311,3 +315,4 @@ Read from GitHub on 2026-12-20. GitHub has the current state.
 | [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861) | feat(computers): port drover-connector CLI to Python | Open | Tracks |
 | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | feat(computers): replace or port Android Companion (Drover.Companion) after .NET retirement | Open | Tracks |
 | [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996) | apps: a native Windows app for x64 and ARM64 with desktop control built in | Open | Tracks |
+| [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013) | apps: a native Linux app for x64 and ARM64 with desktop control built in | Open | Tracks |

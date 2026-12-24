@@ -3,7 +3,8 @@ import { View } from 'react-native'
 import { Input, Problem, T, s } from './ui'
 import { Choices } from './EditorChoices'
 import {
-    compactAtTokensLabel, compactionLabel, keepRecentLabel, noteLimitLabel, notesLimitLabel,
+    compactAtTokensLabel, compactionLabel, keepRecentLabel, noteLimitLabel, notesLimitLabel, searchCharactersLabel,
+    searchResultsLabel,
 } from './botMemory'
 import {
     childrenLabel, delegationsLabel, depthLabel, stepsLabel, tokensLabel,
@@ -11,16 +12,16 @@ import {
 import { noLimit } from './botDefinition'
 import { type Fields, type SettingsDraft, type Start, runKeys } from './memoryLimitsDraft'
 
-type Props = {
+export type Props = {
     draft: SettingsDraft
     fields: Fields
     edit: (patch: Fields) => void
     disabled: boolean
 }
 
-function numberField(
+export function numberField(
     { fields, edit, disabled }: Props,
-    key: Exclude<keyof Fields, 'start' | 'compaction'>,
+    key: Exclude<keyof Fields, 'start' | 'compaction' | 'useMemoryService'>,
     label: string,
     value: string,
     placeholder: string,
@@ -48,7 +49,17 @@ export function NoteLimits(props: Props) {
         <>
             {numberField(props, 'maxNoteCharacters', noteLimitLabel, memory.maxNoteCharacters.text, 'Server limit')}
             {numberField(props, 'maxNotesCharacters', notesLimitLabel, memory.maxNotesCharacters.text, 'Server limit')}
-            {problems.behavior && <Problem text={problems.behavior} />}
+        </>
+    )
+}
+
+export function SearchLimits(props: Props) {
+    const { maxSearchResults, maxSearchCharacters } = props.draft.memory
+    if (!maxSearchResults.shown) return null
+    return (
+        <>
+            {numberField(props, 'maxSearchResults', searchResultsLabel, maxSearchResults.text, 'Server limit')}
+            {numberField(props, 'maxSearchCharacters', searchCharactersLabel, maxSearchCharacters.text, 'Server limit')}
         </>
     )
 }

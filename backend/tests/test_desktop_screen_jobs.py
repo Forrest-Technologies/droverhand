@@ -23,10 +23,12 @@ from drover.desktop_screen.constants import (
     REFUSAL_NO_TREE,
     REFUSAL_PAUSED,
 )
+from drover.desktop_screen.errors import TextLeftError
 from drover.desktop_screen.jobs import ScreenJobs, chunks
 from drover.desktop_screen.limits import ScreenAppLimit, ScreenChoices, ScreenLimits
 from drover.desktop_screen.models import (
     LocalJobOutcome,
+    ScreenAct,
     ScreenAppAnswer,
     ScreenCaller,
     ScreenCapture,
@@ -690,6 +692,165 @@ async def test_a_pause_while_the_screen_settles_keeps_it_from_being_read(picture
     assert [call.name for call in screen.calls if call.name in ("tree", "capture", "look")] == []
 
 
+async def test_a_stop_that_comes_with_the_background_answer_keeps_the_foreground_click_away() -> (
+    None
+):
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+    # The fake answers in the same turn of the loop, so the stop and the answer come together.
+    screen.on_action = lambda call: jobs.pause() if call.name == "click" else None
+
+    stopped = await jobs.do("screen_click", _click(), CALLER)
+
+    assert (_note(stopped), _code(stopped)) == (TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+    assert [call.foreground for call in screen.actions] == [False]
+
+
+@pytest.mark.parametrize(
+    ("after", "sentence"),
+    [
+        (ScreenField.SECURE, SECURE_FIELD_SENTENCE),
+        (ScreenField.UNKNOWN, UNKNOWN_FIELD_SENTENCE),
+    ],
+)
+async def test_typing_in_the_foreground_asks_again_where_the_text_lands(
+    after: ScreenField, sentence: str
+) -> None:
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    # The keyboard moves to another field while the background attempt runs.
+    def moved(call: Any) -> None:
+        if call.name == "type":
+            screen.has_keyboard = after
+
+    screen.on_action = moved
+
+    stopped = await jobs.do("screen_type", _type("sample-text"), CALLER)
+
+    assert (_note(stopped), _code(stopped)) == (sentence, REFUSAL_NEEDS_PERSON)
+    assert [call.foreground for call in screen.actions] == [False]
+
+
+async def test_no_foreground_click_starts_after_a_pause_at_any_moment() -> None:
+    """The pause comes in each turn of the loop between the background answer and the next click."""
+    clicked = 0
+    for turns in range(24):
+        screen = FakeScreen()
+        screen.need_foreground.add(FakeScreen.MAIL)
+        jobs = _jobs(screen)
+        jobs.take_over = True
+        await _listed(jobs)
+        loop = asyncio.get_running_loop()
+        late: list[bool] = []
+
+        def pause_after(left: int, jobs: Any = jobs, loop: Any = loop) -> None:
+            if left:
+                loop.call_soon(pause_after, left - 1, jobs, loop)
+            else:
+                jobs.pause()
+
+        def on_action(
+            call: Any, turns: int = turns, jobs: Any = jobs, late: list[bool] = late
+        ) -> None:
+            if call.name == "click" and call.foreground:
+                late.append(jobs.paused)
+            elif call.name == "click":
+                pause_after(turns, jobs)
+
+        screen.on_action = on_action
+        await jobs.do("screen_click", _click(), CALLER)
+
+        assert late in ([], [False]), f"A click started {turns} turns after the pause"
+        clicked += len(late)
+    assert clicked, "The pause never came after the click, so the turns were too few"
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("moment", ["locked", "windows", "capture"])
+async def test_a_pause_during_a_look_sends_no_picture(moment: str, resumed: bool) -> None:
+    class Pausing(FakeScreen):
+        def pause(self, now: str) -> None:
+            if now == moment:
+                jobs.pause()
+                if resumed:
+                    jobs.resume()
+
+        async def locked(self) -> bool:
+            self.pause("locked")
+            return await super().locked()
+
+        async def windows(self) -> Any:
+            self.pause("windows")
+            return await super().windows()
+
+        async def capture(self, window: str | None, ask: Any = None) -> Any:
+            self.pause("capture")
+            return await super().capture(window, ask)
+
+    screen = Pausing()
+    jobs = _jobs(screen)
+
+    look = await jobs.do("screen_look", _look(window=None), CALLER)
+
+    assert look.picture is None
+    assert (_error(look), _code(look)) == (
+        "Sam paused the screen of Sam's laptop.",
+        REFUSAL_PAUSED,
+    )
+    assert ("capture" in [call.name for call in screen.calls]) == (moment == "capture")
+
+
+async def test_a_pause_ends_a_read_that_hangs() -> None:
+    class Hanging(FakeScreen):
+        async def read_tree(self, window: str) -> str | None:
+            reading.set()
+            await asyncio.Event().wait()
+            return None
+
+    reading = asyncio.Event()
+    jobs = _jobs(Hanging())
+    await _listed(jobs)
+    asked = {**_look(), "treeOnly": True}
+    read = asyncio.create_task(jobs.do("screen_tree", asked, CALLER))
+    await asyncio.wait_for(reading.wait(), 2.0)
+
+    jobs.pause()
+
+    assert _code(await asyncio.wait_for(read, 2.0)) == REFUSAL_PAUSED
+
+
+async def test_an_action_from_before_a_pause_does_not_run_after_resume() -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    began = asyncio.Event()
+    hold = asyncio.Event()
+
+    async def hold_click(call: Any) -> None:
+        if call.name == "click":
+            began.set()
+            await hold.wait()
+
+    screen.on_action = hold_click
+    first = asyncio.create_task(jobs.do("screen_click", _click(), CALLER))
+    await asyncio.wait_for(began.wait(), 2.0)
+    waiting = asyncio.create_task(jobs.do("screen_type", _type("hello"), CALLER))
+    await asyncio.sleep(0)
+    jobs.pause()
+    jobs.resume()
+
+    assert _note(await first) == TAKEN_BACK_SENTENCE
+    assert _note(await waiting) == TAKEN_BACK_SENTENCE
+    assert screen.actions == []
+
+
 async def test_pause_focus_and_take_over_stop_and_release() -> None:
     screen = FakeScreen()
     screen.need_foreground.add(FakeScreen.MAIL)
@@ -1281,6 +1442,55 @@ async def test_app_prompt_wait_timeout_and_always_allow_file(tmp_path: Path) -> 
         == "Mail needs its person's yes, and this computer has no way to ask for it yet."
     )
     assert _code(cannot) == REFUSAL_NEEDS_PERSON
+
+
+async def test_an_answer_does_not_open_a_computer_that_locked_meanwhile() -> None:
+    screen = FakeScreen()
+    prompt = FakePrompt()
+    jobs = _jobs(screen, allowed=AllowedApps(), ask=prompt.ask, answer_wait=1.0)
+    await _listed(jobs)
+    click = asyncio.create_task(jobs.do("screen_click", _click(), CALLER))
+    await _wait_until(lambda: len(prompt.questions) == 1)
+    screen.is_locked = True
+    prompt.answer(ScreenAppAnswer.ALLOW_ONCE)
+    refused = await click
+    assert not _done(refused) and _code(refused) == REFUSAL_NEEDS_PERSON
+    assert not screen.actions
+
+
+async def test_a_queue_ends_when_the_lock_cannot_be_read() -> None:
+    class Unsure(FakeScreen):
+        async def locked(self) -> bool:
+            if self.actions:
+                raise RuntimeError("no answer")
+            return await super().locked()
+
+    screen = Unsure()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    steps: list[dict[str, object]] = [{"do": "click", "element": "e12"}] * 2
+    result = (await jobs.do("screen_queue", _queue(steps), CALLER)).result
+    assert result["ran"] == 1 and result["reason"] == REFUSAL_NEEDS_PERSON
+    assert "tree" not in result
+    assert len(screen.actions) == 1
+
+
+async def test_text_that_stays_in_a_field_after_a_no_counts_as_typed() -> None:
+    class Changing(FakeScreen):
+        async def type_text(
+            self, window: str, element: str | None, text: str, foreground: bool
+        ) -> ScreenAct:
+            await super().type_text(window, element, text, foreground)
+            # The field takes no exclamation mark.
+            if "!" in text:
+                raise TextLeftError("Look at the window.", text.replace("!", ""))
+            return ScreenAct.DONE
+
+    jobs = _jobs(Changing())
+    await _listed(jobs)
+    first = await jobs.do("screen_type", _type("rm !-rf "), CALLER)
+    assert not _done(first) and _note(first) == "Look at the window."
+    assert _note(await jobs.do("screen_type", _type("/"), CALLER)) == REFUSED_TEXT_SENTENCE
 
 
 async def test_action_waits_for_answer_and_prompt_timeout() -> None:

@@ -17,6 +17,7 @@ import {
     type NotificationAction,
 } from './notificationPreference'
 import type { NotificationState } from './pushHandlers'
+import { alertState, appAlerts } from './appAlerts'
 import { useTheme } from './theme'
 import { Button, Row, T, s } from './ui'
 
@@ -74,6 +75,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
     const [result, setResult] = useState<DeliveryPreference | undefined>(invitation)
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
+    const local = appAlerts()
     const dismiss = useRef<React.ComponentRef<typeof View>>(null)
 
     useEffect(() => {
@@ -93,7 +95,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
         try {
             const state = typeof intent === 'object'
                 ? await request<NotificationState>('enableUnifiedPush', intent)
-                : await request<NotificationState>(action)
+                : local ? await alertState(local, action) : await request<NotificationState>(action)
             setResult(host === 'android'
                 ? await androidNotificationPreference(request, state, action, choose)
                 : notificationPreference(state, action, host))
@@ -166,7 +168,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
                                             {result.delivery && <T lines={2}>{result.delivery}</T>}
                                             <T>{result.detail}</T>
                                             {result.note && <T kind="sub">{result.note}</T>}
-                                            {result.privacy && host !== 'windows' && action !== 'disableNotifications' && <T kind="sub">{result.privacy}</T>}
+                                            {result.privacy && host !== 'windows' && host !== 'linux' && action !== 'disableNotifications' && <T kind="sub">{result.privacy}</T>}
                                         </>
                                     )}
                                 </View>
@@ -200,7 +202,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
                                 )}
                                 {!native && check}
                                 {!pending && !inviting && backgroundPreviews &&
-                                    (action === 'disableNotifications' || host === 'windows') &&
+                                    (action === 'disableNotifications' || host === 'windows' || host === 'linux') &&
                                     <NotificationChoices />}
                                 {!pending && result?.crewHint && crew && (
                                     <View style={s.group}>

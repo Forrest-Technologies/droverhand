@@ -1,0 +1,24 @@
+{
+  "accepted": ["Apache-2.0 WITH LLVM-exception", "LicenseRef-Unicode-ConvertUTF-2001-2004", "LicenseRef-Henry-Spencer-regex", "LicenseRef-Solar-Designer-MD5"],
+  "components": [
+    { "name": "Basalt", "version": "npm:basalt-gtk", "terms": ["MIT"], "texts": ["linux/node_modules/basalt-gtk/LICENSE"] },
+    { "name": "Monocypher", "version": "npm:basalt-core", "terms": ["BSD-2-Clause"], "texts": ["linux/node_modules/basalt-core/native/vendor/monocypher/LICENCE.md"] },
+    { "name": "React Native", "version": "npm:react-native", "terms": ["MIT"], "texts": ["linux/node_modules/react-native/LICENSE"] },
+    { "name": "Yoga", "version": "npm:react-native", "terms": ["MIT"], "texts": ["apple/notices/texts/mit-yoga.txt"] },
+    { "name": "Folly", "version": "source:folly", "terms": ["Apache-2.0"], "texts": ["apple/notices/texts/folly-LICENSE.txt"] },
+    { "name": "fast_float", "version": "source:fast_float", "terms": ["MIT"], "texts": ["apple/notices/texts/fastfloat-LICENSE-MIT.txt"] },
+    { "name": "JSON for Modern C++", "version": "source:nlohmann_json", "terms": ["MIT"], "texts": ["linux/notices/nlohmann-json.txt"] },
+    { "name": "Hermes", "version": "source:hermes", "terms": ["MIT"], "texts": ["apple/notices/texts/mit-hermes.txt"] },
+    { "name": "LLVH Support", "version": "source:hermes", "terms": ["Apache-2.0 WITH LLVM-exception", "NCSA"], "texts": ["apple/notices/texts/llvh-LICENSE.txt"] },
+    { "name": "LLVH ConvertUTF", "version": "source:hermes", "terms": ["LicenseRef-Unicode-ConvertUTF-2001-2004"], "texts": ["apple/notices/texts/llvh-unicode.txt"] },
+    { "name": "LLVH regular expressions", "version": "source:hermes", "terms": ["LicenseRef-Henry-Spencer-regex"], "texts": ["apple/notices/texts/llvh-regex.txt"] },
+    { "name": "LLVH MD5", "version": "source:hermes", "terms": ["LicenseRef-Solar-Designer-MD5"], "texts": ["apple/notices/texts/llvh-md5.txt"] },
+    { "name": "Dragonbox", "version": "source:hermes", "terms": ["Apache-2.0 WITH LLVM-exception"], "texts": ["apple/notices/texts/dragonbox-NOTICE.txt", "apple/notices/texts/dragonbox-LLVM.txt"] },
+    { "name": "Lucent dtoa", "version": "source:hermes", "terms": ["dtoa"], "texts": ["apple/notices/texts/dtoa-NOTICE.txt", "apple/notices/texts/gfmt-NOTICE.txt"] },
+    { "name": "ZIP/miniz", "version": "source:hermes", "terms": ["Unlicense"], "texts": ["apple/notices/texts/zip-UNLICENSE.txt"] },
+    { "name": "Boost headers and Boost.Context", "version": "as built into Hermes and from Ubuntu 24.04", "terms": ["BSL-1.0"], "texts": ["apple/notices/texts/boost-BSL-1.0.txt"] },
+    { "name": "fmt headers", "version": "from Ubuntu 24.04", "terms": ["MIT"], "texts": ["apple/notices/texts/mit-fmt.txt"] },
+    { "name": "double-conversion headers", "version": "from Ubuntu 24.04", "terms": ["BSD-3-Clause"], "texts": ["apple/notices/texts/double-conversion-LICENSE.txt"] },
+    { "name": "glog headers", "version": "from Ubuntu 24.04", "terms": ["BSD-3-Clause"], "texts": ["apple/notices/texts/glog-COPYING.txt"] }
+  ]
+}

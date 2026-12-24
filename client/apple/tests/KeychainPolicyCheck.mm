@@ -108,6 +108,27 @@ int main(void) {
     expect(sessionOnly(), "entitlement loss becomes session-only");
     expect(!DroverKeychainTestingHasItem(refresh), "failed persistent write is not stored");
 
+    // The bridge gives JavaScript the general methods, with any key and any prefix.
+    for (int stored = 0; stored < 2; stored++) {
+      DroverKeychainTestingReset();
+      if (!stored) {
+        DroverKeychainTestingForceCopy(errSecItemNotFound);
+        DroverKeychainTestingForceAdd(errSecMissingEntitlement);
+      }
+      expect(stored ? persistent() : sessionOnly(), "store of the native item");
+      expect([DroverKeychain setNative:refresh value:@"native-token" error:&error], "native set");
+      expect([DroverKeychain get:refresh error:&error] == nil, "a general get does not see a native item");
+      expect([DroverKeychain set:refresh value:@"general-token" error:&error], "general set of the same key");
+      expect([DroverKeychain remove:refresh error:&error], "general remove of the same key");
+      expect([DroverKeychain set:refresh value:@"general-token" error:&error], "general set again");
+      expect([DroverKeychain clearPrefix:@"drover." error:&error], "clearing each general item");
+      expect([DroverKeychain get:refresh error:&error] == nil, "the general item is cleared");
+      expect([[DroverKeychain getNative:refresh error:&error] isEqualToString:@"native-token"],
+             "the native item stays as it was");
+      expect([DroverKeychain removeNative:refresh error:&error], "native remove");
+      expect([DroverKeychain getNative:refresh error:&error] == nil, "the native item is removed");
+    }
+
     if (failures) {
       fprintf(stderr, "%d Keychain policy checks failed\n", failures);
       return 1;

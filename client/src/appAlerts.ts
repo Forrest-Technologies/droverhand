@@ -2,24 +2,42 @@
 import { shortText, type Level } from './notificationContent.ts'
 import type { Bot, History, Request, Signal, Thread } from './client.ts'
 import type { BotNotifySetting } from './botNotifyHandlers.ts'
+import type { NotificationAction } from './notificationPreference.ts'
+import type { NotificationState } from './pushHandlers.ts'
 import type { RunSummaryView } from './runDetail.ts'
 
-type AlertHost = {
-    show(title: string, body: string, ticket: number, portrait?: number): void
-    listen(open: (ticket: number) => void): { remove(): void }
+export type AlertHost = {
+    show(title: string, body: string, chat: string, portrait?: number): void
+    /** Whether this person wants notifications on this computer. */
+    on(): boolean
+    turn(on: boolean): Promise<void>
+    /** Reports the chat of a notification that the person opened. */
+    listen(open: (chat: string) => void): () => void
 }
+
+/** For an app that tells its person things while it is open, and leaves the choice to the desktop. */
+export function alertsWhileOpen(show: AlertHost['show']): AlertHost {
+    return { show, on: () => true, turn: async () => {}, listen: () => () => {} }
+}
+
 type Chat = Pick<Thread, 'id' | 'botId' | 'activeRunId' | 'attention'>
 /** `run` is set when only that run can say whether it was stopped. */
-export type Alert = { thread: string; bot: string; kind: keyof typeof words; run?: string }
+export type Alert = { bot: string; thread: string; kind: keyof typeof words; run?: string }
 
-let show: AlertHost | undefined
+let bound: AlertHost | undefined
 
 export function bindAppAlerts(host: AlertHost) {
-    show = host
+    bound = host
 }
 
 export function appAlerts(): AlertHost | undefined {
-    return show
+    return bound
+}
+
+/** The answer to a notification action on a computer that keeps the choice itself. */
+export async function alertState(host: AlertHost, action: NotificationAction): Promise<NotificationState> {
+    if (action !== 'notifications') await host.turn(action === 'enableNotifications')
+    return { status: host.on() ? 'on' : 'off', problem: null }
 }
 
 const words = {
@@ -69,6 +87,10 @@ export function alertsFor(
 
 export type Notice = { title: string; body: string; thread: string; level: Level; name?: string; event?: string; preview?: string }
 
+export function sendAlert(host: Pick<AlertHost, 'show' | 'on'>, notice: Notice, portrait?: number) {
+    if (host.on()) host.show(notice.title, notice.body, notice.thread, portrait)
+}
+
 async function detail(request: Request, alert: Alert, thread: Thread) {
     if (alert.kind === 'finished') {
         const page = await request<History>('history', { thread: thread.id }).catch(() => undefined)
@@ -102,4 +124,48 @@ export async function prepareAlert(
         const preview = level === 'detailed' ? await detail(request, alert, target) : undefined
         return { title: name + ' ' + verb, body: preview || fallback, thread, level, name, event, preview }
     }
+}
+
+type AppStates = {
+    currentState: string | null | undefined
+    addEventListener(event: 'change', listener: (state: string) => void): { remove(): void }
+}
+
+/** Repeats a failed start while nobody can see it, and once more when the window opens. */
+export function whileHidden<T>(app: AppStates, start: () => Promise<T>, done: (result: T) => void, first = 5_000, longest = 60_000) {
+    let stopped = false
+    let trying = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let wait = first
+    function plan() {
+        clearTimeout(timer)
+        if (stopped || trying || app.currentState !== 'background') return
+        timer = setTimeout(attempt, wait)
+        wait = Math.min(longest, wait * 2)
+    }
+    async function attempt() {
+        clearTimeout(timer)
+        if (trying) return
+        trying = true
+        try {
+            const result = await start()
+            if (stopped) return
+            stop()
+            done(result)
+        } catch {
+            trying = false
+            plan()
+        }
+    }
+    function stop() {
+        stopped = true
+        clearTimeout(timer)
+        observer.remove()
+    }
+    const observer = app.addEventListener('change', (state) => {
+        if (state === 'active') void attempt()
+        else plan()
+    })
+    plan()
+    return stop
 }

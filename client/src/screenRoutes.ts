@@ -1,7 +1,7 @@
 import { isUuid } from './attachmentBounds.ts'
 import type { Bot, Request, Thread } from './client.ts'
 
-export const tabs = ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'] as const
+export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Connections', 'Computers', 'Settings'] as const
 export type Tab = typeof tabs[number]
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
@@ -12,14 +12,15 @@ export type ConnectionTab = keyof typeof connections
 const settings = {
     Status: 'status', 'Fallback models': 'fallback-models', usage: 'usage', voiceOptions: 'voice',
     instructions: 'instructions', rules: 'rules', approvals: 'approvals', routines: 'routines',
-    defaults: 'bot-defaults', replyStyle: 'reply-style',
+    defaults: 'bot-defaults', replyStyle: 'reply-style', aboutYou: 'about-you',
 } as const
 export type Setting = keyof typeof settings
 export type RecordsTab = 'Chats' | 'Files' | 'Memory'
 export type CrewView = 'edit' | 'console' | 'tools' | 'initiative' | 'create'
 export type Screen =
     | { tab: 'Chats'; thread?: string; bot?: string; project?: string; records?: RecordsTab; create?: boolean }
-    | { tab: 'Projects'; project?: string }
+    | { tab: 'Projects'; project?: string; file?: string }
+    | { tab: 'Knowledge'; base?: string; page?: string }
     | { tab: 'Crew'; bot?: string; view?: CrewView }
     | { tab: 'Connections'; section?: ConnectionTab }
     | { tab: 'Settings'; panel?: Setting }
@@ -44,6 +45,16 @@ export function crewPath(bot: string, view: CrewView) {
     return '/crew/' + bot + suffix
 }
 
+export function projectPath(id: string, file?: string) {
+    if (!valid(id)) return '/projects'
+    return '/projects/' + id + (file && valid(file) ? '/files/' + file : '')
+}
+
+export function knowledgePath({ base, page }: { base?: string; page?: string }) {
+    if (!base || !valid(base)) return '/knowledge'
+    return '/knowledge/' + base + (page && valid(page) ? '/' + page : '')
+}
+
 export function settingsPath(panel?: Setting) {
     return panel ? '/settings/' + settings[panel] : '/settings'
 }
@@ -55,6 +66,7 @@ export function readScreen(path: string): Screen | undefined {
     if (['', '/index.html', '/sign-in', '/setup', '/setup/model', '/setup/bot', '/chats'].includes(clean))
         return { tab: 'Chats' }
     if (clean === '/projects') return { tab: 'Projects' }
+    if (clean === '/knowledge') return { tab: 'Knowledge' }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }
     if (clean === '/computers') return { tab: 'Computers' }
@@ -69,8 +81,13 @@ export function readScreen(path: string): Screen | undefined {
     }
     const [, root, id, part, child, last, extra] = clean.split('/')
     if (!id || !valid(id) || extra) return
+    if (root === 'knowledge') {
+        if (!part) return { tab: 'Knowledge', base: id }
+        return valid(part) && !child ? { tab: 'Knowledge', base: id, page: part } : undefined
+    }
     if (root === 'projects') {
         if (!part) return { tab: 'Projects', project: id }
+        if (part === 'files' && valid(child) && !last) return { tab: 'Projects', project: id, file: child }
         if (part === 'chat' && valid(child) && valid(last))
             return { tab: 'Chats', thread: last, project: id, bot: child }
     }

@@ -13,7 +13,7 @@ export function isChatPreferenceKey(key: string) {
 }
 
 function isShortcut(value: unknown): value is ChatPreferences['shortcut'] {
-    return value === 'Enter' || value === 'Modified' || value === 'Button'
+    return value === 'Enter' || value === 'Plain' || value === 'Modified' || value === 'Button'
 }
 
 const layouts = new Set(['Theme', 'Bubbles', 'Document'])
@@ -38,6 +38,7 @@ export function createChatTyping(store?: SecretStore) {
         await persist(displayKey, JSON.stringify({
             shortcut: next.shortcut,
             statusBar: next.statusBar,
+            contextRing: next.contextRing,
             layout: next.layout,
             width: next.width,
             sidebar: next.sidebar,
@@ -87,7 +88,7 @@ export async function handleTyping(
 
 function preferenceUpdates(args: Record<string, unknown>): Record<string, unknown> {
     const updates: Record<string, unknown> = {}
-    for (const key of ['shortcut', 'statusBar', 'busy', 'scrolling', 'width', 'sidebar', 'layout', 'time'] as const) {
+    for (const key of ['shortcut', 'statusBar', 'contextRing', 'busy', 'scrolling', 'width', 'sidebar', 'layout', 'time'] as const) {
         if (key in args) updates[key] = args[key]
     }
     return updates
@@ -102,6 +103,10 @@ function apply(current: ChatPreferences, args: Record<string, unknown>): ChatPre
     if ('statusBar' in args) {
         if (typeof args.statusBar !== 'boolean') throw new Error('Choose whether to show the conversation status bar.')
         next.statusBar = args.statusBar
+    }
+    if ('contextRing' in args) {
+        if (typeof args.contextRing !== 'boolean') throw new Error('Choose whether to show how full the context is.')
+        next.contextRing = args.contextRing
     }
     if ('busy' in args) next.busy = choice(args.busy, busyModes, 'Choose how sending works while the bot is busy.') as WhileWorking
     if ('scrolling' in args) next.scrolling = choice(args.scrolling, scrolls, 'Choose how long replies scroll.') as ChatPreferences['scrolling']
@@ -119,6 +124,7 @@ function parseDisplay(value: string | null): Partial<ChatPreferences> {
         const parsed: Partial<ChatPreferences> = {}
         if (isShortcut(record.shortcut)) parsed.shortcut = record.shortcut
         if (typeof record.statusBar === 'boolean') parsed.statusBar = record.statusBar
+        if (typeof record.contextRing === 'boolean') parsed.contextRing = record.contextRing
         if (typeof record.layout === 'string' && layouts.has(record.layout)) parsed.layout = record.layout as ChatPreferences['layout']
         if (typeof record.sidebar === 'string' && sidebars.has(record.sidebar))
             parsed.sidebar = record.sidebar as ChatPreferences['sidebar']

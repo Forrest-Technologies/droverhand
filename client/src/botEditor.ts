@@ -3,6 +3,7 @@
 
 import type { Policy } from './approvals.ts'
 import type { ModelInfo } from './catalog.ts'
+import { modelFacts } from './modelChoice.ts'
 import type { Connection } from './client.ts'
 import { type DefinitionLocks, DefinitionProblem, readLocks } from './botDefinition.ts'
 
@@ -123,6 +124,7 @@ function readModel(value: unknown): ModelInfo {
         displayName: text(record, 'displayName'),
         state: text(record, 'state'),
         lastSeenAt: text(record, 'lastSeenAt'),
+        facts: modelFacts(record),
         capabilities: {
             reasoningEfforts: efforts,
             streaming: capabilities.streaming === true,

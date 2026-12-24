@@ -32,6 +32,9 @@ for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root
   sources+=("$extra")
 done
 shopt -u nullglob
+if [[ $rid == maccatalyst-arm64 ]]; then
+  sources+=("$apple_root/Desktop/DroverDesktop.mm" "$apple_root/Desktop/DroverDesktopHelper.mm")
+fi
 
 hermes_fw="$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
 
@@ -65,6 +68,7 @@ if [[ $rid == maccatalyst-arm64 ]]; then
   ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Contents/Frameworks/React.framework"
   ditto "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi/ReactNativeDependencies.framework" "$app/Contents/Frameworks/ReactNativeDependencies.framework"
   ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Contents/Frameworks/hermesvm.framework"
+  python3 -B "$client_root/desktop/build.py" "$app/Contents/Resources/Desktop"
 else
   app="$out/DroverHand Dev.app"
   mkdir -p "$app/Frameworks"
@@ -145,12 +149,15 @@ import sys
 root, app, sdk = map(Path, sys.argv[1:4])
 sys.path.insert(0, str(root / "tools"))
 from apple_release import NOTICE_ASSET, REQUIRED_FRAMEWORKS, load_js_packages, notice_sections
+from catalyst_release import desktop_section
 
 mac = (app / "Contents").is_dir()
 resources = app / "Contents" / "Resources" if mac else app
 packages = load_js_packages(root / "build" / "js-packages.json")
 frameworks = [f"{name} ({sys.argv[4]})" for name in REQUIRED_FRAMEWORKS]
 text = notice_sections("mac" if mac else "ios", frameworks, packages, sdk)
+if mac:
+    text += "\n" + desktop_section(app)
 (resources / NOTICE_ASSET).write_text(text)
 PY
 

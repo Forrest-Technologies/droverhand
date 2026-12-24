@@ -1,0 +1,33 @@
+{
+  "ReactCxxPlatform": {
+    "repository": "https://github.com/facebook/react-native",
+    "commit": "6a619b0c87067440f6641c1a81b555b157263610",
+    "version": "0.88.2",
+    "keep": { "packages/react-native/ReactCxxPlatform": "." }
+  },
+  "fast_float": {
+    "repository": "https://github.com/fastfloat/fast_float",
+    "commit": "77cc847c842c49e7e3477c1e95da2b6540166d66",
+    "version": "8.0.0",
+    "keep": { "include": "include" }
+  },
+  "folly": {
+    "repository": "https://github.com/facebook/folly",
+    "commit": "0660ead5b610047a279cc291129e98e3f2a1fc37",
+    "version": "2024.11.18.00",
+    "keep": { "folly": "folly" }
+  },
+  "hermes": {
+    "repository": "https://github.com/facebook/hermes",
+    "commit": "9a115f15785851f4ff2747ebb090ddd066fc8ad2",
+    "version": "hermes-v260318099.0.5",
+    "keep": { ".": "." },
+    "turn_on": ["HERMES_ENABLE_INTL"]
+  },
+  "nlohmann_json": {
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "version": "3.11.3",
+    "keep": { "single_include": "include" }
+  }
+}

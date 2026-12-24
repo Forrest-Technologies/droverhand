@@ -38,7 +38,7 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, notifications, notices |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard and the message field |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
@@ -46,6 +46,12 @@ Each module follows the contract of the Apple host module of the same name, so s
 | `DroverDesktop` | Starts and ends desktop control |
 
 Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is off by default, because an error can hold conversation content.
+
+## Notifications
+
+**Settings → Notifications** turns them on for this computer. The app then starts with Windows and keeps running when its window closes, with an icon beside the clock. A notification opens its conversation, or Chats when several conversations sent one. **Quit DroverHand** in the icon's menu ends the app, and notifications stop until it starts again, by hand or at the next sign-in to Windows. Turning them off, or removing the app, also removes it from the programs that start with Windows. Without them, closing the window ends the app.
+
+Screen and folder sharing never continue without a window. Closing it stops the session.
 
 ## Desktop control
 
@@ -59,25 +65,28 @@ Open **Computers** and choose **Pair this computer**. For each session, turn on 
 
 It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier companion kept it. Bots cannot use DroverHand's own windows, because the screen host refuses every program whose name contains the product name.
 
-`python desktop/test_helper.py` tests it against a local sample server on any system that has the backend packages. `--driver` also offers the real screen.
+`python client/desktop/test_helper.py` tests it against a local sample server on any system that has the backend packages. `--driver` also offers the real screen.
 
 ## Checks
 
 [windows-app.yml](../../.github/workflows/windows-app.yml) runs on GitHub's x64 and ARM64 Windows computers for every change to the client. It typechecks, builds, starts the app, tests desktop control with the real screen, builds the installer, installs it twice, checks that it never replaces an open app, walks through sign-in, chat, every tab and screen sharing in light and dark, and uninstalls it. The walk-through uses UI Automation, which is what Narrator uses. Its pictures are attached to the run.
 
-`tools/journey.ps1` and `tools/install-check.ps1` use the Windows account they run in, so they refuse to run unless `CI` is set.
+`tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, sending and starting a line with Enter, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
+
+These scripts use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change three settings of the whole computer, one of them the time zone.
 
 ## Releases
 
 A merge to `develop` updates the fixed [Windows preview release](https://github.com/Forrest-Technologies/droverhand/releases/tag/windows) with both installers and their checksums. If either processor family fails, neither is published.
 
-The installer needs no administrator rights. It refuses the wrong processor family, registers the app's link address and adds DroverHand to **Send to** in Explorer. It has a new identity, so it does not replace the retired Windows app. People can remove that one in Windows settings.
+The installer needs no administrator rights. It never replaces an open app, and says how to quit one that has only its icon beside the clock. It refuses the wrong processor family, registers the app's link address and adds DroverHand to **Send to** in Explorer. It has a new identity, so it does not replace the retired Windows app. People can remove that one in Windows settings.
 
 ## Known limits
 
 - The installers are not signed, so SmartScreen warns before the first start.
-- Notifications arrive only while the app is open. An inactive window can show a system notification with a bundled portrait. A click opens the matching active alert. Private hides bot details and Detailed allows short previews. No push channel for Windows exists yet.
-- The live avatar in a call shows the bot's picture, because the WebRTC component of the other apps has no Windows version.
+- Notifications need the app to run, with or without its window. An inactive window can show a bundled portrait. Private hides bot details and Detailed allows short previews. No push channel for Windows exists yet.
+- An animated GIF or WebP picture shows its first frame.
+- The app sends to the Windows share panel but is not a target in it, because only a signed package can be one. Files arrive through **Send to** in Explorer, by dropping or by pasting.
 
 ## Workarounds for React Native for Windows 0.85
 
@@ -88,9 +97,19 @@ Check each one when the package is updated, and remove it when the release no lo
 | `View.js`, put in place by `bundle.cjs` | A first child that arrives after its parent's background is drawn behind it. Fixed upstream, not yet released. |
 | `View.js` | `transformOrigin` is ignored, so a transform turns and scales around the top left corner of its view. |
 | `Text.js`, put in place by `bundle.cjs` | Text keeps its old line breaks when only its width changes. |
+| `Text.js` | The background, underline or strikethrough of a part of a text is drawn only when the part has another color. |
+| `ScrollViewNativeComponent.js`, put in place by `bundle.cjs` | A list that scrolls during a click takes the press away from the button, also in a dialog in front of it. A click on a scroll bar also presses the row under it. A scroll bar never comes back after everything fitted once. |
 | `ringRoom` in `client/src/ui.tsx` | A scrolling list cuts off the right side of the focus ring. |
 | `droverWindow` in `client/index.windows.js` | The size of the window is read once and never again. |
 | `client/src/TextField.windows.tsx` | A text change from the app is ignored after the field loses focus. On ARM64 a single line starts at the middle of its field. |
-| `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. Without a title bar, its window is taller than its content. |
+| `client/src/Modal.windows.tsx` | A dialog is always nearly as tall as the screen. Without a title bar, its window is taller than its content. Nothing in it has the focus, and a removed control keeps it, so it hears no key. Unless it sits in a corner of its own, a click in it ends when the mouse moves. |
 | `client/src/Pressable.windows.tsx` | Assistive software can press only controls that handle its events. |
 | `Icon` in `client/src/ui.tsx` | An image keeps its first tint. |
+| `Face`, `LiveAvatar.windows.tsx` and `LiveSandboxScreen.tsx` in `client/src` | An image keeps the size of its first picture. |
+| `LiveRegion.js` | A change in a live region is never announced. |
+| `client/src/TextField.windows.tsx` | Esc has another name than on the other platforms. |
+| `client/src/TextField.windows.tsx` | A text field with several lines acts on Enter and the arrows without reporting them, also when they are in `keyDownEvents`. Shift+Enter leaves a vertical tab in its text. |
+| `client/src/confirm.windows.ts` | In an alert, Enter confirms the action and Esc does nothing. |
+| `client/src/screenKeys.windows.ts` | A text field acts on Ctrl+C, the arrows and other keys without reporting them, and reports its first change twice. |
+| `client/src/wheel.windows.ts` | The mouse wheel is never reported to JavaScript, and a list that can scroll takes it before any view hears of it. |
+| `droverState` and `droverMotion` in `client/index.windows.js` | The app always counts as active, and a change of the animation setting is never reported. |

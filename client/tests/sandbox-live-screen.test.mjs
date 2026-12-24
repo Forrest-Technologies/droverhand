@@ -275,6 +275,24 @@ test('browser live-screen sockets use arraybuffer, same-origin cookies, and refu
     )
 })
 
+test('a live screen opens where the URL parser reads HTTP addresses only', (t) => {
+    const Whole = globalThis.URL
+    t.after(() => { globalThis.URL = Whole })
+    // React Native's own class behaves this way on every device.
+    globalThis.URL = class extends Whole {
+        get origin() { return /^https?:/.test(this.href) ? super.origin : '' }
+        get pathname() { return /^https?:/.test(this.href) ? super.pathname : '/' }
+        get username() { return /^https?:/.test(this.href) ? super.username : '' }
+    }
+    const path = `/api/spaces/${ids.space}/bots/${ids.bot}/sandbox/screen/stream`
+    assertLiveScreenUrl(`wss://drover.example${path}`, 'https://drover.example')
+    assertLiveScreenUrl(`ws://127.0.0.1:8080${path}`, 'http://127.0.0.1:8080')
+    for (const url of [`wss://other.example${path}`, `ws://drover.example${path}`, `https://drover.example${path}`,
+        `wss://person@drover.example${path}`]) {
+        assert.throws(() => assertLiveScreenUrl(url, 'https://drover.example'), /could not be reached/)
+    }
+})
+
 test('native live-screen sockets send credentials only to the signed-in origin and never send Origin', async () => {
     const seen = []
     const inbox = []

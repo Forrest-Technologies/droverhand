@@ -19,6 +19,7 @@ declare module 'react-native' {
         onKeyDown?: ((event: HostKeyEvent) => void) | undefined
         onKeyDownCapture?: ((event: HostKeyEvent) => void) | undefined
         onFocusCapture?: ((event: any) => void) | undefined
+        onAuxClick?: ((event: { nativeEvent: { button: number } }) => void) | undefined
     }
     interface TextInputProps {
         /** Keys the app handles itself. The field does not act on them. */

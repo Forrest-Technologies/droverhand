@@ -20,6 +20,8 @@ import type {
     Thread,
 } from './client'
 import type { Attachment } from './parts'
+import type { RecentSearch } from './recentSearchHandlers'
+import type { SearchHit, SearchResults } from './search'
 import type { Appearance, Choice, Colors } from './theme'
 import { defaults as DEFAULT_TYPING, type ChatPreferences } from './typing.ts'
 
@@ -64,6 +66,7 @@ type SpaceFixture = {
     bots: Bot[]
     threads: Thread[]
     messages: Map<string, Message[]>
+    recentSearches: RecentSearch[]
     deleted: Map<string, { threadId: string; message: Message }>
     projects: Project[]
     projectFiles: Map<string, { id: string; name: string; size: number; contentType: string; kind: string; uploadedAt: string }[]>
@@ -390,6 +393,7 @@ function createSpaceFixture(spaceId: string, baseTime: number): SpaceFixture {
         bots,
         threads,
         messages,
+        recentSearches: [],
         deleted: new Map(),
         projects,
         projectFiles,
@@ -990,22 +994,47 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
             case 'search': {
                 const { store } = requireSpace(args)
                 const query = String(args.query ?? '').trim().toLowerCase()
-                const hits = []
-                if (query) {
-                    for (const [threadId, list] of store.messages.entries()) {
-                        for (const msg of list) {
-                            if (msg.text.toLowerCase().includes(query)) {
-                                hits.push({
-                                    threadId,
-                                    messageId: msg.id,
-                                    snippet: msg.text.slice(0, 120),
-                                    sentAt: msg.createdAt,
-                                })
-                            }
-                        }
+                const hits: SearchHit[] = []
+                for (const [threadId, list] of store.messages.entries()) {
+                    const thread = store.threads.find((t) => t.id === threadId)
+                    const bot = store.bots.find((b) => b.id === thread?.botId)
+                    if (!query || !thread || !bot) continue
+                    for (const msg of list) {
+                        const start = msg.text.slice(0, 120).toLowerCase().indexOf(query)
+                        if (start < 0) continue
+                        hits.push({
+                            threadId,
+                            messageId: msg.id,
+                            botId: bot.id,
+                            botName: bot.name,
+                            threadTitle: thread.title,
+                            inMainConversation: thread.isMain,
+                            fromBot: msg.role !== 'user',
+                            sentAt: msg.createdAt,
+                            snippet: msg.text.slice(0, 120),
+                            matches: [{ start, length: query.length }],
+                            delegated: false,
+                        })
                     }
                 }
-                return { hits } as T
+                return { hits, indexed: true, window: 0 } satisfies SearchResults as T
+            }
+
+            case 'recentSearches':
+                return requireSpace(args).store.recentSearches.slice(0, args.all ? undefined : 9) as T
+
+            case 'recordSearch': {
+                const { store } = requireSpace(args)
+                const row = { id: nextId('sample-search'), query: String(args.query) }
+                store.recentSearches = [row, ...store.recentSearches.filter((r) => r.query !== row.query)]
+                return row as T
+            }
+
+            case 'removeRecentSearch':
+            case 'clearRecentSearches': {
+                const { store } = requireSpace(args)
+                store.recentSearches = action === 'clearRecentSearches' ? [] : store.recentSearches.filter((r) => r.id !== args.id)
+                return undefined as T
             }
 
             case 'react':
@@ -1246,6 +1275,12 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 } as T
             }
 
+            case 'aboutYou':
+                return { notes: [], used: 0, limit: 8000 } as T
+
+            case 'context':
+                return { tokens: 0, parts: [] } as T
+
             case 'exchanges':
                 return [] as T
 
@@ -1338,6 +1373,10 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                     suggestRules: false,
                 } satisfies Definition as T
             }
+
+            case 'dreams':
+            case 'skillFixes':
+                return [] as T
 
             case 'newBot':
                 return nextId('sample-bot-key') as T

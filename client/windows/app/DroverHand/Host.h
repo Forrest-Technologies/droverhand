@@ -2,13 +2,24 @@
 
 #include "Text.h"
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 
 namespace drover {
+
+/** What HoldKeys adds to a virtual key. */
+constexpr int kShift = 0x100;
+constexpr int kControl = 0x200;
+constexpr int kAlt = 0x400;
+constexpr int kCharacter = 0x800;
+/** Added to a key from ClaimKeys that was already down. */
+constexpr int kRepeat = 0x1000;
 
 /** What the window tells the app. Handlers may be called on any thread. */
 struct HostEvents {
@@ -18,7 +29,17 @@ struct HostEvents {
     /** A link or shared files are ready to take. */
     std::function<void()> link;
     std::function<void()> share;
-    std::function<void(int)> notice;
+    /** The window's state, as Host::State names it. */
+    std::function<void()> state;
+    /** Windows turned its animations on or off. */
+    std::function<void()> motion;
+    /** A held or claimed key, as HoldKeys takes them, and text typed or pasted while keys are held. */
+    std::function<void(int key)> key;
+    std::function<void(std::string text)> text;
+    /** Escape or Tab is about to arrive in a window of the app. Returns whether a lost focus was found again. */
+    std::function<bool()> refocus;
+    /** The person opened a notification. The chat is empty when several chats sent one. */
+    std::function<void(std::string chat)> notice;
 };
 
 /** The app's one top-level window and the Windows services attached to it. */
@@ -35,9 +56,23 @@ public:
     void Forget(const void *owner);
 
     int Zoom() const { return zoom_; }
+    /**
+     * Takes these keys and all typed text from the window that has the focus, before its field does.
+     * A key is a virtual key plus kShift, kControl and kAlt, or a character plus kCharacter. No keys gives everything back.
+     */
+    void HoldKeys(std::set<int> keys);
+    /** Takes only these keys, and leaves all other keys and the text to the field. It replaces what HoldKeys took. */
+    void ClaimKeys(std::set<int> keys);
+    /** Whether the last thing the person used was the keyboard. A focus ring helps only then. */
+    bool ByKeyboard() const;
     void SetLightTheme(bool light);
+    /** active, inactive while minimized or locked, or background while the window is closed. */
+    const char *State() const;
+    /** Whether closing the window leaves the app running for its notifications. It then also starts with Windows. */
+    bool Stays() const { return stays_; }
+    void SetStays(bool stays);
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
-    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, int ticket, const std::string &portrait);
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat, const std::string &portrait);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);
@@ -54,20 +89,50 @@ private:
     static LRESULT CALLBACK OnMessage(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK OnQueue(int code, WPARAM removed, LPARAM message);
     bool OnKey(WPARAM key, bool main);
+    bool OnHeldKey(const MSG &message);
     void Receive(const std::vector<std::wstring> &arguments);
     void Transfer(const std::vector<std::filesystem::path> &files);
     bool PasteFiles();
     void SetZoom(int step);
     void Raise();
+    void Hide();
+    void ShowMenu();
+    void RestorePlace();
+    void SavePlace() const;
+    void ReportState();
+    /** Adds or removes the entry that starts the app with Windows. */
+    static bool StartWithWindows(bool start);
+    void RemoveIcon();
+    /** Adds an icon that the taskbar refused, with the notification it was for. */
+    void RetryIcon();
     void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait = nullptr);
 
     HWND window_ = nullptr;
-    int zoom_ = 0;
     UINT taskbarCreated_ = 0;
     bool notice_ = false;
-    int ticket_ = 0;
     bool measuring_ = false;
     bool sharing_ = false;
+    // JavaScript reads these on its own thread.
+    std::atomic<int> zoom_ = 0;
+    std::atomic<bool> stays_ = false;
+    std::atomic<bool> hidden_ = false;
+    std::atomic<bool> locked_ = false;
+    std::atomic<bool> minimized_ = false;
+    bool maximize_ = false;
+    bool quitting_ = false;
+    std::set<int> held_;
+    /** Whether typed text is held too. */
+    bool heldText_ = false;
+    HWND heldIn_ = nullptr;
+    std::wstring typed_;
+    /** Whether the Alt key that is down took part in a held key. */
+    bool altUsed_ = false;
+    DWORD lastKey_ = 0;
+    std::string reported_ = "active";
+    /** The chats that sent a notification since the person was last here. */
+    std::set<std::string> noticed_;
+    /** The title and text of a notification that the taskbar did not take yet. */
+    std::optional<std::pair<std::wstring, std::wstring>> unsent_;
     std::mutex gate_;
     const void *owner_ = nullptr;
     HostEvents events_;

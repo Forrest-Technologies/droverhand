@@ -164,7 +164,7 @@ export default function ModelDetail({
                 </View>
                 {!section && <Button title="Reload model" icon="↻" press={reload} disabled={catalog.loading} />}
             </View>
-            <ScrollView key={section} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+            <ScrollView key={section} contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
                 {!!message && (
                     <View accessibilityLiveRegion="polite">
                         <T color={c.live}>{message}</T>
@@ -205,7 +205,7 @@ export default function ModelDetail({
                         <View style={[s.row, { flexWrap: 'wrap', alignItems: 'flex-start' }]}>
                             <View style={[s.panel, column, { backgroundColor: c.panel }]}>
                                 {heading('Capabilities', 'capabilities')}
-                                {modelAbilityOverrideFields.map((key) => {
+                                {modelAbilityOverrideFields.filter(key => key !== 'embeddings' || compatible).map((key) => {
                                     const value = entry.capabilities[key]
                                     return (
                                         <Fact

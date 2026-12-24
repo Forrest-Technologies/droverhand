@@ -10,113 +10,9 @@ param(
     # An earlier journey left this computer paired, with a server that no longer knows it.
     [switch]$Paired
 )
-$ErrorActionPreference = 'Stop'
-# The app keeps its sign-in and pairing in the Windows account, so this never runs on a person's own.
-if (!$env:CI) { throw 'Run this in a disposable Windows account with CI=1.' }
-Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-Add-Type -Namespace Drover -Name Native -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
-[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
-[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool paint);
-[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr word, IntPtr data);
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-public struct Rect { public int Left, Top, Right, Bottom; }
-'@
-[Drover.Native]::SetProcessDPIAware() | Out-Null
-$automation = [Windows.Automation.AutomationElement]
-$everything = [Windows.Automation.Condition]::TrueCondition
-New-Item $Pictures -ItemType Directory -Force | Out-Null
-$Pictures = (Resolve-Path $Pictures).Path
-
-$env:DROVER_LOG = Join-Path $Pictures "app-$Mode.log"
-$env:SAMPLE_MODE = $Mode
-$serverLog = Join-Path $Pictures "server-$Mode.log"
-$server = Start-Process node -ArgumentList (Join-Path $PSScriptRoot 'sample.mjs'), $Port -PassThru -NoNewWindow -RedirectStandardOutput $serverLog
-$app = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
-
-function Get-Windows {
-    $match = [Windows.Automation.PropertyCondition]::new($automation::ProcessIdProperty, $app.Id)
-    $automation::RootElement.FindAll('Children', $match)
-}
-
-function Get-Window {
-    $app.Refresh()
-    if ($app.MainWindowHandle -ne [IntPtr]::Zero) { $automation::FromHandle($app.MainWindowHandle) }
-}
-
-# A dialog is a window of its own, so this looks through all of them.
-function Get-Elements { Get-Windows | ForEach-Object { $_.FindAll('Descendants', $everything) } }
-
-function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 20) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    do {
-        if ($app.HasExited) { throw "DroverHand exited with $('0x{0:X8}' -f $app.ExitCode) while waiting for $What." }
-        $found = try { & $Test } catch [Windows.Automation.ElementNotAvailableException] { $null }
-        if ($found) { return $found }
-        Start-Sleep -Milliseconds 250
-    } while ((Get-Date) -lt $deadline)
-    Save-Picture "failed"
-    Get-Elements | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName): $($_.Current.Name)" } | Where-Object { $_ -notmatch ': $' } |
-        Select-Object -First 80 | Out-Host
-    throw "Timed out waiting for $What."
-}
-
-function Find([string]$Name, [string]$Type = '') {
-    Wait-For "'$Name'" {
-        Get-Elements | Where-Object { $_.Current.Name -like $Name -and (!$Type -or $_.Current.ControlType.ProgrammaticName -eq "ControlType.$Type") } | Select-Object -First 1
-    }
-}
-
-function Press([string]$Name, [string]$Type = '') {
-    $element = Find $Name $Type
-    $pattern = $null
-    if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
-    elseif ($element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
-    else { throw "'$Name' cannot be pressed by assistive software." }
-}
-
-function Enter([string]$Name, [string]$Text) {
-    $element = Find $Name 'Edit'
-    $element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
-}
-
-function Wait-Server([string]$Line, [int]$Seconds = 20) {
-    Wait-For "the server to log '$Line'" { Select-String -Path $serverLog -Pattern $Line -Quiet } $Seconds | Out-Null
-}
-
-function Save-Picture([string]$Name) {
-    $window = Get-Window
-    if (!$window) { return }
-    $handle = [IntPtr]$window.Current.NativeWindowHandle
-    $bounds = [Drover.Native+Rect]::new()
-    [Drover.Native]::GetWindowRect($handle, [ref]$bounds) | Out-Null
-    $bitmap = [Drawing.Bitmap]::new($bounds.Right - $bounds.Left, $bounds.Bottom - $bounds.Top)
-    $graphics = [Drawing.Graphics]::FromImage($bitmap)
-    $target = $graphics.GetHdc()
-    # Flag 2 includes content that the graphics card composes.
-    [Drover.Native]::PrintWindow($handle, $target, 2) | Out-Null
-    $graphics.ReleaseHdc($target)
-    $bitmap.Save((Join-Path $Pictures "$Mode-$Name.png"))
-    $graphics.Dispose()
-    $bitmap.Dispose()
-}
-
-# A dialog and the window behind it, as a person sees them.
-function Save-Screen([string]$Name) {
-    Start-Sleep -Seconds 1
-    $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $bitmap = [Drawing.Bitmap]::new($area.Width, $area.Height)
-    $graphics = [Drawing.Graphics]::FromImage($bitmap)
-    $graphics.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
-    $bitmap.Save((Join-Path $Pictures "$Mode-$Name.png"))
-    $graphics.Dispose()
-    $bitmap.Dispose()
-}
-
-function Set-Width([int]$Width) {
-    [Drover.Native]::MoveWindow([IntPtr](Get-Window).Current.NativeWindowHandle, 0, 0, $Width, 740, $true) | Out-Null
-    Start-Sleep -Seconds 1
-}
+. (Join-Path $PSScriptRoot 'app.ps1')
+Start-Sample $Mode
+Start-App
 
 try {
     Enter 'Server address' "http://127.0.0.1:$Port"
@@ -171,7 +67,7 @@ try {
     Save-Picture '06-narrow'
     Set-Width 1180
     Press 'Settings' 'Button'
-    foreach ($dialog in ('Change password*', 'Keep password', 'password'), ('About*', 'Close About', 'about')) {
+    foreach ($dialog in ('Change password*', 'Keep password', 'password'), ('About', 'Close About', 'about')) {
         $open, $close, $name = $dialog
         Press $open 'Button'
         Find $close 'Button' | Out-Null
@@ -207,12 +103,12 @@ try {
     }
 
     # Closing the window ends the app and the desktop control program with it.
-    [Drover.Native]::PostMessageW([IntPtr](Get-Window).Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Close-Window
     if (!$app.WaitForExit(15000)) { throw 'The app did not close.' }
     if (Get-Process DroverHandDesktop -ErrorAction SilentlyContinue) { throw 'Desktop control outlived the app.' }
 
     # A second start keeps the sign-in.
-    $app = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
+    Start-App
     Find 'Chats' 'Button' | Out-Null
     Save-Picture '10-restored'
     # Signing out leaves nothing for the next journey.
@@ -221,8 +117,4 @@ try {
     Find 'Server address' | Out-Null
     Write-Output "The $Mode journey passed."
 }
-finally {
-    foreach ($process in $app, $server) { if ($process -and !$process.HasExited) { Stop-Process $process -Force } }
-    Get-Content $serverLog | Out-Host
-    if (Test-Path $env:DROVER_LOG) { Get-Content $env:DROVER_LOG -Tail 60 | Out-Host }
-}
+finally { Stop-Everything }

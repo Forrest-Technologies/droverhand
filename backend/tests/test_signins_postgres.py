@@ -875,13 +875,17 @@ async def test_dotnet_device_session_can_chat_and_refresh_the_catalog(
     async def catalog(request: web.Request) -> web.Response:
         assert request.headers["chatgpt-account-id"] == "account-1"
         assert request.headers["Authorization"] == f"Bearer {access}"
-        assert request.query["client_version"]
+        # ChatGPT leaves out every model whose minimal_client_version is newer than the caller's.
+        version = tuple(int(part) for part in request.query["client_version"].split("."))
+        if version < (90, 0, 0):
+            return web.json_response({"models": []})
         return web.json_response(
             {
                 "models": [
                     {
                         "slug": "example",
                         "visibility": "list",
+                        "minimal_client_version": "90.0.0",
                         "default_reasoning_level": "low",
                         "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
                     }

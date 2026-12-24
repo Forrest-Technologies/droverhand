@@ -14,7 +14,7 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 | [Computers and takeover](#computers-page) | Nothing | 2 | 2 of 2 |
 | [Conversation cards](#chat-cards) | Nothing | 5 | 5 of 5 |
 | [Space rules, routines, defaults and initiative](#space-automation) | Nothing | 6 | 6 of 6 |
-| [Remaining bot editor jobs](#bot-extras) | Nothing | 4 | None |
+| [Remaining bot editor jobs](#bot-extras) | Nothing | 6 | 2 of 6 |
 | [File previews, saving and project cleanup](#files-projects) | Nothing | 2 | 2 of 2 |
 | [Paste, drop and share](#sharing) | Nothing | 3 | 3 of 3 |
 | [Notifications](#push) | Nothing | 5 | 3 of 5 |
@@ -24,7 +24,7 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 | [Connector programs](#connector) | Nothing | 3 | 1 of 3 |
 | [Android Companion](#companion) | Nothing | 3 | None |
 | [Distribution license reviews](#license-reviews) | Nothing | 1 | 1 of 1 |
-| [Windows, Linux and old desktop downloads](#desktop-direction) | Nothing | 5 | 3 of 5 |
+| [Windows, Linux and old desktop downloads](#desktop-direction) | Nothing | 5 | 1 of 5 |
 | [Checks and guides](#quality) | Nothing | 5 | 3 of 5 |
 | [First-run setup](#first-run) | [models-admin](work-packages.md#models-admin) | 2 | 2 of 2 |
 | [Read aloud and dictation](#spoken-messages) | [models-admin](work-packages.md#models-admin) | 2 | 2 of 2 |
@@ -218,10 +218,12 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
+- [Find in a conversation](capabilities.md#chatfind): missing. Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
 - [Import a bot from a file and export one](capabilities.md#botsimport-export): implemented. Verify native file selection and saving with the Crew controls.
 - [Generate a bot picture](capabilities.md#botspicture-generation): implemented. Verify portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
-- [Write skills and give them to bots](capabilities.md#botsskills): missing. Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.
+- [Write skills and give them to bots](capabilities.md#botsskills): missing. Added after the audited baseline. Choosing a skill in the composer, the proposal cards and the import are unchecked on iOS and Android devices.
+- [Knowledge bases of linked pages](capabilities.md#botsknowledge): missing. Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
 
 Check before closing:
 
@@ -230,7 +232,7 @@ Check before closing:
 
 Files: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx), [client/src/actions.ts](../../client/src/actions.ts)
 
-Tracking: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845). Related: [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831).
+Tracking: [#359](https://github.com/Forrest-Technologies/droverhand/issues/359), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845). Related: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153), [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831).
 
 ## files-projects
 
@@ -384,10 +386,10 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Connector programs.** A computer offers folders, commands or a screen to a bot again, where maintainers choose to keep that.
 
 - [drover-connector program: folders and commands](capabilities.md#connectorcli): missing. Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.
-- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): partial. The Windows app offers folders and the screen. The Mac app does not, and Linux has no app.
+- [Desktop app offers its folders and screen](capabilities.md#connectordesktop-screen): partial. The Windows and Mac apps offer folders and the screen. Linux has no app. Screen control is not yet checked on a signed Mac build.
 - [Chromium extension for the person's browser](capabilities.md#connectorbrowser-extension): partial. The extension is restored under src/Drover.Chromium with unit and browser tests. The release workflow attaches droverhand-chromium.zip to the fixed companion release; pairing and control against the Python server have not been recorded on a device.
 
-Decide first: [What offers a desktop screen and folders to a bot?](decisions.md#decide-desktop-connector)
+Decide first: [Each desktop app offers the screen and folders](decisions.md#decide-desktop-connector)
 
 Check before closing:
 
@@ -473,17 +475,17 @@ Tracking: [#1434](https://github.com/Forrest-Technologies/droverhand/issues/1434
 
 **Windows, Linux and old desktop downloads.** Maintainers record what desktop people get, and the releases page says so.
 
-- [Windows app](capabilities.md#hostwindows): partial. Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications arrive only while the app is open.
-- [Linux desktop app](capabilities.md#hostlinux): missing. No replacement and no decision about one. The browser client is the current path.
+- [Windows app](capabilities.md#hostwindows): partial. Builds and runs on GitHub's x64 and ARM64 Windows computers. Not yet tried on a person's own computer, with a real microphone or with Narrator speech. Notifications need the app to run, with or without its window.
+- [Linux desktop app](capabilities.md#hostlinux): partial. Builds and runs on GitHub's x64 and ARM64 Linux computers. Not yet tried on a person's own desktop or with a screen reader's speech. It has no calls, dictation or dropped files, and notifications arrive only while the app is open.
 - [Windows installer](capabilities.md#releasewindows-installer): partial. Both installers are built and checked together. They are not signed.
-- [Linux AppImage](capabilities.md#releaselinux-appimage): missing. The old AppImage remains on the releases page and gets no fixes.
+- [Linux packages](capabilities.md#releaselinux-appimage): partial. Replaced by a .deb and a plain archive, which are built and checked together. They are not signed. The old AppImage remains on the releases page and gets no fixes.
 - [Desktop update checks](capabilities.md#releasedesktop-updates): missing. The new Mac app does not check for updates. The document still describes the old updater. Whether old installs still find a feed was not checked.
 
-Decide first: [Does Linux get an app?](decisions.md#decide-linux-app), [What happens to old downloads and their update feeds?](decisions.md#decide-old-downloads), [Windows gets a native app](decisions.md#decide-windows-app)
+Decide first: [Linux gets a native app](decisions.md#decide-linux-app), [What happens to old downloads and their update feeds?](decisions.md#decide-old-downloads), [Windows gets a native app](decisions.md#decide-windows-app)
 
-Files: [client/windows](../../client/windows), [docs/adr](../../docs/adr), [docs/desktop-updates.md](../../docs/desktop-updates.md)
+Files: [client/linux](../../client/linux), [client/windows](../../client/windows), [docs/adr](../../docs/adr), [docs/desktop-updates.md](../../docs/desktop-updates.md)
 
-Tracking: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996). Related: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527).
+Tracking: [#1996](https://github.com/Forrest-Technologies/droverhand/issues/1996), [#2013](https://github.com/Forrest-Technologies/droverhand/issues/2013). Related: [#285](https://github.com/Forrest-Technologies/droverhand/issues/285), [#513](https://github.com/Forrest-Technologies/droverhand/issues/513), [#611](https://github.com/Forrest-Technologies/droverhand/issues/611), [#1527](https://github.com/Forrest-Technologies/droverhand/issues/1527).
 
 ## server-release
 

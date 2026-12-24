@@ -233,6 +233,27 @@ def _stored_file(seed: SeedRow) -> Row:
     return row
 
 
+def _vector_source(seed: SeedRow) -> Row:
+    # A row has one source. When the suite gives one from another space, that is the one to name.
+    for table, column in (("messages", "message_id"), ("knowledge_pages", "page_id")):
+        if seed.parent_space_id(table) not in (None, seed.placement.space_id):
+            return {column: seed.parent(table)}
+    return {"memory_id": seed.parent("memories")}
+
+
+def _search_entry(seed: SeedRow) -> Row:
+    # A file's entry: a seeded message already has its own, which the trigger wrote.
+    file_id = uuid7()
+    return {
+        "id": file_id,
+        "thread_id": seed.parent("threads"),
+        "kind": "file",
+        "file_id": file_id,
+        "created_at": now(),
+        "document": "'notes':1",
+    }
+
+
 def _pending_file_deletion(seed: SeedRow) -> Row:
     deletion_id = uuid7()
     assert seed.placement.space_id is not None
@@ -266,6 +287,15 @@ def _rule_suggestion(seed: SeedRow) -> Row:
         "tool_scope": "changes",
         "status": "declined",
     }
+
+
+async def _insert_memory_index(
+    harness: Harness, session: Session, table: Table, placement: Placement, values: Row
+) -> Key:
+    # A space has one. A row that needs it a second time takes the one that is there.
+    if await session.count(f"SELECT count(*) FROM {table.quoted}"):  # noqa: S608 - a catalog name
+        return {"space_id": placement.space_id}
+    return await harness.insert(session, table, values)
 
 
 async def _insert_connector(
@@ -329,7 +359,55 @@ SEEDERS: Mapping[str, Seeder] = {
         },
     ),
     "projects": Seeder(
-        S, lambda seed: {"id": uuid7(), "name": unique("project"), "instructions": ""}
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "name": unique("project"),
+            "instructions": "",
+            "knowledge_base_id": seed.parent("knowledge_bases"),
+        },
+    ),
+    # --- Knowledge ---
+    "knowledge_bases": Seeder(
+        S,
+        lambda seed: {"id": uuid7(), "bot_id": seed.parent("bots")},
+        # The other shape: a base with a name of its own, which no bot owns.
+        extra_rows=lambda seed: [{"id": uuid7(), "name": unique("base")}],
+    ),
+    "knowledge_base_bots": Seeder(
+        S,
+        lambda seed: {
+            "base_id": seed.parent("knowledge_bases"),
+            "bot_id": seed.parent("bots"),
+        },
+    ),
+    "knowledge_pages": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "base_id": seed.parent("knowledge_bases"),
+            "path": unique("page"),
+            "title": "Sample page",
+            "text": "Sample words.",
+        },
+    ),
+    "knowledge_links": Seeder(
+        S,
+        lambda seed: {"page_id": seed.parent("knowledge_pages"), "target": unique("page")},
+    ),
+    "knowledge_changes": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "base_id": seed.parent("knowledge_bases"),
+            "number": next(_positions),
+            "page_id": uuid7(),
+            "operation_id": uuid7(),
+            "kind": "created",
+            "path": "sample",
+            "title": "Sample page",
+            "user_id": seed.user,
+        },
     ),
     # --- Bots ---
     "bots": Seeder(
@@ -432,8 +510,9 @@ SEEDERS: Mapping[str, Seeder] = {
             "description": "A sample skill.",
             "document": "---\nname: sample\ndescription: A sample skill.\n---\n\nSteps.\n",
             "content_hash": "0" * 64,
-            "source": "person",
-            "trust": "trusted",
+            "source": "bot",
+            "trust": "untrusted",
+            "proposed_by_bot_id": seed.parent("bots"),
         },
     ),
     "bot_skills": Seeder(
@@ -454,6 +533,19 @@ SEEDERS: Mapping[str, Seeder] = {
     ),
     "bot_initiative": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
     "bot_plans": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
+    "dreams": Seeder(
+        A,
+        # Discarded, not waiting: one waiting row per bot and person is unique, and the suite
+        # inserts a second row.
+        lambda seed: {
+            "id": uuid7(),
+            "bot_id": seed.parent("bots"),
+            "thread_id": uuid7(),
+            "status": "discarded",
+            "decided_at": now(),
+        },
+        one_person=True,
+    ),
     "initiative_outreach": Seeder(
         A,
         lambda seed: {
@@ -498,6 +590,16 @@ SEEDERS: Mapping[str, Seeder] = {
             "payload_hash": bytes(32),
             "message_id": uuid7(),
             "run_id": seed.parent("runs"),
+        },
+        one_person=True,
+    ),
+    "search_entries": Seeder(A, _search_entry),
+    "recent_searches": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "query": "Quarterly report",
+            "normalized_query": unique("quarterly report"),
         },
         one_person=True,
     ),
@@ -567,6 +669,24 @@ SEEDERS: Mapping[str, Seeder] = {
         },
     ),
     "rule_suggestions": Seeder(A, _rule_suggestion),
+    "skill_proposals": Seeder(
+        A,
+        # Discarded, not waiting: one waiting proposal per thread is unique, and the suite inserts
+        # a second row.
+        lambda seed: {
+            "id": uuid7(),
+            "thread_id": seed.parent("threads"),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "skill_id": seed.parent("skills"),
+            "kind": "problem",
+            "status": "discarded",
+            "message_ids": [uuid7()],
+            "before_document": "---\nname: sample\ndescription: A sample skill.\n---\n\nSteps.\n",
+            "before_trust": "trusted",
+            "before_hash": "0" * 64,
+        },
+    ),
     "memories": Seeder(
         A,
         lambda seed: {
@@ -577,10 +697,47 @@ SEEDERS: Mapping[str, Seeder] = {
             "source_thread_id": uuid7(),
             "source_message_id": uuid7(),
         },
+        # The other shape: a note the person wrote for every bot of theirs, which names no bot.
+        extra_rows=lambda seed: [
+            {"id": uuid7(), "text": "Lives in Lisbon.", "written_by_user_id": seed.user}
+        ],
+    ),
+    "memory_indexes": Seeder(
+        S,
+        lambda seed: {
+            "model_connection_id": seed.parent("model_connections"),
+            "model": "local-embedder",
+        },
+        insert=_insert_memory_index,
+    ),
+    # A trigger already wrote passage 0 of a seeded note and a seeded page.
+    "memory_vectors": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "bot_id": seed.parent("bots"),
+            **_vector_source(seed),
+            "said_at": now(),
+            "passage": next(_positions),
+            "text_length": 5,
+            "model": "local-embedder",
+            "dimensions": 2,
+            "embedding": [0.5, 0.25],
+        },
+        # The other shape: a passage of a knowledge page.
+        extra_rows=lambda seed: [
+            {
+                "id": uuid7(),
+                "page_id": seed.parent("knowledge_pages"),
+                "said_at": now(),
+                "passage": next(_positions),
+            }
+        ],
     ),
     "memory_forget_requests": Seeder(
         S, lambda seed: {"id": uuid7(), "kind": "person", "person_id": seed.user}
     ),
+    "memory_service_status": Seeder(S, lambda _: {"failed_at": now()}),
     # --- Connections ---
     "model_connections": Seeder(
         S,

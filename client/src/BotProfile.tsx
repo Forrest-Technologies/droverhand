@@ -61,7 +61,8 @@ export default function BotProfile({
     const { fontScale } = useWindowDimensions()
     const [width, measure] = useState(0)
     const [query, search] = useState('')
-    const split = width / fontScale >= e.split
+    const rail = c.settings ?? e
+    const split = c.settings ? width >= c.settings.split : width / fontScale >= e.split
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
     const matches = findSections(query, summaries).filter(
@@ -79,7 +80,7 @@ export default function BotProfile({
     }
     return (
         <View
-            style={[s.fill, { width: '100%', maxWidth: e.maxWidth, alignSelf: 'center' }]}
+            style={[s.fill, { width: '100%', maxWidth: c.settings?.workspace ?? e.maxWidth, alignSelf: 'center' }]}
             onLayout={({ nativeEvent }) => measure(nativeEvent.layout.width)}
         >
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -112,14 +113,14 @@ export default function BotProfile({
                               ? {
                                     flexGrow: 0,
                                     flexShrink: 0,
-                                    width: Math.min(width * e.railRatio, e.navigation),
+                                    width: Math.min(width * rail.railRatio, rail.navigation),
                                     backgroundColor: c.panel,
                                     borderRightWidth: e.hairline,
                                     borderColor: c.line,
                                 }
                               : s.fill
                     }
-                    contentContainerStyle={s.inset}
+                    contentContainerStyle={[s.inset, c.settings && { gap: c.settings.inset.gap }]}
                 >
                     {(matches.includes('profile') || matches.includes('look')) && (
                         <View style={[s.row, { alignItems: 'stretch' }]}>
@@ -150,7 +151,7 @@ export default function BotProfile({
                                     press={() => go('profile')}
                                 >
                                     <View style={[s.fill, { gap: e.small }]}>
-                                        <T kind="chatName" one>{name}</T>
+                                        <T kind="chatName" lines={c.settings ? 2 : 1}>{name}</T>
                                         <T kind="sub" one>@{handle}</T>
                                         <T lines={2}>{summaries.profile}</T>
                                     </View>
@@ -191,7 +192,7 @@ export default function BotProfile({
                                         title={sections[key][0] + ', ' + summaries[key].slice(0, 110)}
                                         active={active === key}
                                         press={() => go(key)}
-                                        style={[s.item, { padding: e.gap }]}
+                                        style={[s.item, { padding: c.settings ? e.inset : e.gap }]}
                                     >
                                         <Icon name={marks[key]} color={active === key ? c.intent : c.sub} size={e.icon} />
                                         <View style={s.fill}>
@@ -220,7 +221,7 @@ export default function BotProfile({
                                 if (!selected) select(active)
                             }}
                             {...(movesFocus ? { tabIndex: -1 as const } : {})}
-                            style={s.inset}
+                            style={[s.inset, c.settings?.inset]}
                         >
                             {split && <T kind="title">{sections[active][0]}</T>}
                             {children(active)}
