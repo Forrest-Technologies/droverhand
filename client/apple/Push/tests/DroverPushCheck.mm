@@ -17,6 +17,16 @@ static void expect(bool ok, const char *message) {
 
 int main(void) {
     @autoreleasepool {
+        id<UNUserNotificationCenterDelegate> delegate = [NSClassFromString(@"DroverPushDelegate") new];
+        __block NSUInteger calls = 0;
+        [delegate userNotificationCenter:(UNUserNotificationCenter *)[NSObject new]
+                 willPresentNotification:(UNNotification *)[NSObject new]
+                   withCompletionHandler:^(UNNotificationPresentationOptions options) {
+                       calls++;
+                       expect(options == 0, "foreground delivery stays silent");
+                   }];
+        expect(calls == 1, "foreground delivery completes once");
+
         unsigned char bytes[] = {0x0a, 0x1b, 0xff};
         NSData *token = [NSData dataWithBytes:bytes length:sizeof(bytes)];
         expect([DroverPushHexToken(token) isEqualToString:@"0a1bff"], "hex token");
@@ -44,6 +54,8 @@ int main(void) {
             @"data" : @{@"kind" : @"wake", @"url" : @"https://evil.example/phish"},
         });
         expect([wake[@"kind"] isEqualToString:@"wake"], "wake kind");
+        NSDictionary *rich = DroverPushWakeData(@{@"body" : @{@"kind" : @"wake", @"reference" : @"opaque", @"thread" : @"ignored"}});
+        expect([rich[@"reference"] isEqual:@"opaque"] && rich.count == 2, "only keep wake and reference");
         expect(wake[@"url"] == nil, "wake drops url");
         expect(wake[@"thread"] == nil, "wake drops thread");
         expect(DroverPushWakeData(@{@"url" : @"https://evil.example"}).count == 0, "url only is ignored");
