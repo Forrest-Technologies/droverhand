@@ -455,11 +455,13 @@ def screen_system(api: Win32Api | None = None) -> ScreenSystem:
             app_of=lambda _pid: None,
             locked=lambda: True,
             elevated=lambda _pid: True,
+            is_windows=True,
         )
     return ScreenSystem(
         app_of=lambda pid: program_of(pid, api=backend),
         locked=lambda: is_locked(api=backend),
         elevated=lambda pid: is_elevated(pid, api=backend),
+        is_windows=True,
     )
 
 

@@ -83,6 +83,9 @@ jobs:
           $desktop = Resolve-Path "client/windows/dist/$env:ARCHITECTURE/Desktop"
           $env:PYTHONPATH = "$desktop;$desktop\packages"
           python -B client/desktop/test_helper.py --program "$desktop\DroverHandDesktop.exe" --driver
+      - name: Use a window through the real screen driver
+        shell: pwsh
+        run: client/windows/tools/screen/check.ps1 -Architecture $env:ARCHITECTURE
       - name: Build the installer
         shell: pwsh
         run: client/windows/tools/installer.ps1 -Architecture $env:ARCHITECTURE -Version $env:VERSION

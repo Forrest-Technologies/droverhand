@@ -1,0 +1,271 @@
+"""What a bot can do on Windows beyond a click: menus, choices, drags and held keys.
+
+The driver is the scripted stand-in of test_desktop_screen_driver. client/windows/tools/screen does
+the same with the real one on a real desktop.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_desktop_screen_driver import WINDOW, FakeDriver
+from test_desktop_screen_fakes import png_header
+
+from drover.desktop_screen import sentences as msg
+from drover.desktop_screen.driver_screen import (
+    CLICK_TOOL,
+    DRAG_TOOL,
+    FIELD_CHECK_SESSION,
+    LIST_WINDOWS_TOOL,
+    LONG_READ,
+    MENU_TOOL,
+    VALUE_TOOL,
+    WHOLE_READ,
+    WINDOW_STATE_TOOL,
+    CuaDriverScreen,
+    ScreenSystem,
+)
+from drover.desktop_screen.errors import ConnectorRefusedError, NotAmongError
+from drover.desktop_screen.models import (
+    ScreenAct,
+    ScreenField,
+    ScreenStroke,
+    ScreenTarget,
+    ScreenTouchPoint,
+)
+from drover.desktop_screen.windows_host import screen_system
+
+
+def _element(
+    index: int, role: str, label: str, x: int = 0, y: int = 0, **more: Any
+) -> dict[str, Any]:
+    return {
+        "element_index": index,
+        "role": role,
+        "label": label,
+        "parent_index": 0,
+        # The screen is not where a drag goes by, the picture is.
+        "frame": {"x": x + 1000, "y": y + 1000, "w": 100, "h": 20},
+        "screenshot_frame": {"x": x, "y": y, "w": 100, "h": 20},
+        **more,
+    }
+
+
+FILE = _element(1, "ListItem", "a.txt", 20, 100)
+FOLDER = _element(2, "ListItem", "Folder", 20, 200)
+COLOR = _element(3, "ComboBox", "Color", 200, 20)
+SIZE = _element(4, "ComboBox", "Size", 200, 50)
+SIZE_FIELD = _element(5, "Edit", "Size", 200, 50, parent_index=4)
+PAGE_LIST = _element(6, "ComboBox", "Country", 200, 80, in_web_content=True)
+LEVEL = _element(7, "Slider", "Level", 200, 110)
+BELOW = _element(8, "ListItem", "z.txt", 20, 900)
+ELEMENTS = [FILE, FOLDER, COLOR, SIZE, SIZE_FIELD, PAGE_LIST, LEVEL, BELOW]
+
+
+class Windows:
+    def __init__(self, tmp_path: Path) -> None:
+        self.driver = FakeDriver(tmp_path)
+        self.shows(ELEMENTS)
+        for tool in (CLICK_TOOL, DRAG_TOOL, MENU_TOOL, VALUE_TOOL):
+            self.driver.answers(tool, {"effect": "unverifiable"})
+        self.front(77)
+
+    def shows(self, elements: list[dict[str, Any]]) -> None:
+        state: dict[str, object] = {
+            "snapshot_id": "s0000000a",
+            "elements": elements,
+            "tree_markdown": '- [1] ListItem "a.txt"\n',
+        }
+        self.driver.answers(WINDOW_STATE_TOOL, state, png_header(800, 600))
+
+    def front(self, window: int) -> None:
+        windows = [
+            {"pid": 4242, "window_id": 77, "app_name": "Sample", "z_index": 1 + (window == 77)},
+            {"pid": 5, "window_id": 6, "app_name": "Other", "z_index": 1 + (window == 6)},
+        ]
+        self.driver.answers(LIST_WINDOWS_TOOL, {"windows": windows})
+
+    def sent(self, tool: str) -> list[dict[str, Any]]:
+        return [arguments for name, arguments in self.driver.calls() if name == tool]
+
+
+@pytest.fixture
+async def windows(tmp_path: Path) -> AsyncIterator[tuple[Windows, CuaDriverScreen]]:
+    made = Windows(tmp_path)
+    screen = await made.driver.start(
+        ScreenSystem(
+            app_of=lambda pid: "sample.exe",
+            locked=lambda: False,
+            elevated=lambda pid: False,
+            is_windows=True,
+        )
+    )
+    try:
+        yield made, screen
+    finally:
+        await screen.aclose()
+
+
+def _drag(start: ScreenTarget, end: ScreenTarget) -> list[ScreenStroke]:
+    return [ScreenStroke((ScreenTouchPoint(start), ScreenTouchPoint(end)), 500)]
+
+
+async def test_the_windows_host_says_that_it_is_one() -> None:
+    assert screen_system().is_windows
+
+
+async def test_a_long_window_is_read_as_far_as_on_a_mac(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    await screen.read_tree(WINDOW)
+    asked = made.sent(WINDOW_STATE_TOOL)[-1]
+    assert {name: asked[name] for name in LONG_READ} == LONG_READ
+    await screen.read_whole_tree(WINDOW)
+    asked = made.sent(WINDOW_STATE_TOOL)[-1]
+    assert {name: asked[name] for name in WHOLE_READ} == WHOLE_READ
+
+
+async def test_held_keys_need_the_window_in_front(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    await screen.read_tree(WINDOW)
+    keys = ["ctrl", "shift"]
+    came = await screen.click_holding(WINDOW, ScreenTarget("2"), keys, False)
+    assert came is ScreenAct.NOT_IN_BACKGROUND and not made.sent(CLICK_TOOL)
+    came = await screen.click_holding(WINDOW, ScreenTarget("2"), keys, True)
+    assert came is ScreenAct.DONE
+    (sent,) = made.sent(CLICK_TOOL)
+    assert sent["modifier"] == keys and sent["delivery_mode"] == "foreground"
+    assert str(sent["element_token"]).endswith(":2") and "x" not in sent
+
+
+async def test_the_windows_key_is_never_held(windows: tuple[Windows, CuaDriverScreen]) -> None:
+    made, screen = windows
+    await screen.read_tree(WINDOW)
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.click_holding(WINDOW, ScreenTarget("2"), ["ctrl", "super"], True)
+    assert str(refused.value) == msg.WINDOWS_HELD_KEYS_SENTENCE and not made.sent(CLICK_TOOL)
+
+
+async def test_a_drag_goes_from_element_to_element_in_one_picture(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    await screen.capture(WINDOW)
+    came = await screen.touch(WINDOW, _drag(ScreenTarget("1"), ScreenTarget("2")), False)
+    assert came is ScreenAct.DONE
+    (sent,) = made.sent(DRAG_TOOL)
+    assert [sent[name] for name in ("from_x", "from_y", "to_x", "to_y")] == [70, 110, 70, 210]
+    assert sent["duration_ms"] == 500 and sent["delivery_mode"] == "background"
+    read = made.sent(WINDOW_STATE_TOOL)[-1]
+    # The numbers that the bot saw stay good, because this read has a session of its own.
+    assert read["session"] == sent["session"] == FIELD_CHECK_SESSION
+    assert read["include_screenshot"] is True
+    assert {name: read[name] for name in LONG_READ} == LONG_READ
+
+
+async def test_a_drag_between_points_reads_nothing(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    await screen.capture(WINDOW)
+    reads = len(made.sent(WINDOW_STATE_TOOL))
+    ends = _drag(ScreenTarget(None, 10, 20), ScreenTarget(None, 30, 40))
+    assert await screen.touch(WINDOW, ends, True) is ScreenAct.DONE
+    (sent,) = made.sent(DRAG_TOOL)
+    assert [sent[name] for name in ("from_x", "from_y", "to_x", "to_y")] == [10, 20, 30, 40]
+    assert "session" not in sent and len(made.sent(WINDOW_STATE_TOOL)) == reads
+
+
+@pytest.mark.parametrize(
+    ("now", "sentence"),
+    [
+        # A new file took the number of the one that the bot saw.
+        ([{**FILE, "label": "b.txt"}, FOLDER], msg.STALE_ELEMENT_SENTENCE),
+        ([{**FILE, "role": "Button"}, FOLDER], msg.STALE_ELEMENT_SENTENCE),
+        ([FOLDER], msg.STALE_ELEMENT_SENTENCE),
+        ([{**FILE, "screenshot_frame": BELOW["screenshot_frame"]}, FOLDER], msg.NOT_THERE_SENTENCE),
+        ([{**FILE, "screenshot_frame": None}, FOLDER], msg.NOT_THERE_SENTENCE),
+    ],
+)
+async def test_an_element_that_is_not_what_the_bot_saw_is_not_dragged(
+    windows: tuple[Windows, CuaDriverScreen], now: list[dict[str, Any]], sentence: str
+) -> None:
+    made, screen = windows
+    await screen.capture(WINDOW)
+    made.shows(now)
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.touch(WINDOW, _drag(ScreenTarget("1"), ScreenTarget("2")), False)
+    assert str(refused.value) == sentence and not made.sent(DRAG_TOOL)
+
+
+async def test_nothing_is_dropped_in_a_password_field(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    made.shows([FILE, {**SIZE_FIELD, "is_password": True}])
+    await screen.capture(WINDOW)
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.touch(WINDOW, _drag(ScreenTarget("1"), ScreenTarget("5")), True)
+    assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
+
+
+async def test_a_menu_never_brings_a_window_forward_unasked(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    path = ["File", "Save"]
+    assert await screen.choose_menu(WINDOW, path, False) is ScreenAct.DONE
+    assert made.sent(MENU_TOOL)[-1]["path"] == path
+    made.front(6)
+    assert await screen.choose_menu(WINDOW, path, False) is ScreenAct.NOT_IN_BACKGROUND
+    assert len(made.sent(MENU_TOOL)) == 1
+    assert await screen.choose_menu(WINDOW, path, True) is ScreenAct.DONE
+
+
+async def test_a_menu_item_that_is_not_there_says_what_to_do(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    refusal = {"code": "menu_path_unavailable", "message": "menu path segment 1 was not found"}
+    made.driver.answers(MENU_TOOL, {"status": "refused", "refusal": refusal}, is_error=True)
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.choose_menu(WINDOW, ["File", "Nothing"], False)
+    assert str(refused.value) == msg.NO_WINDOWS_MENU_ITEM_SENTENCE
+
+
+async def test_a_menu_waits_while_the_window_has_a_password_field(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    assert await screen.field(WINDOW, None) is ScreenField.OPEN
+    made.shows([FILE, {**SIZE_FIELD, "is_password": True}])
+    assert await screen.field(WINDOW, None) is ScreenField.MAY_BE_SECURE
+
+
+async def test_only_lists_and_sliders_take_a_value(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    assert not screen.takes_value(WINDOW, "3")
+    await screen.read_tree(WINDOW)
+    # A list with a field in it is typed in, and a page may not hear of a value.
+    taken = [str(index) for index in range(1, 9) if screen.takes_value(WINDOW, str(index))]
+    assert taken == ["3", "7"]
+    assert await screen.set_value(WINDOW, "3", "Blue") is ScreenAct.DONE
+    assert made.sent(VALUE_TOOL)[-1]["value"] == "Blue"
+    said = "the drop-down combo box [3] has no option 'Pink'; nothing was changed. "
+    made.driver.answers(
+        VALUE_TOOL,
+        {"code": "option_not_found", "effect": "none"},
+        is_error=True,
+        text=f'set_value: {said}Options: ["Red", "Blue"].',
+    )
+    with pytest.raises(NotAmongError) as choices:
+        await screen.set_value(WINDOW, "3", "Pink")
+    assert choices.value.names == ["Red", "Blue"]

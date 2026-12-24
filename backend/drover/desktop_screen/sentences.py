@@ -117,6 +117,13 @@ NO_MENU_ITEM_SENTENCE: Final = "No menu item has that name."
 NO_CHOICE_SENTENCE: Final = "That is not one of the choices."
 NO_HELD_KEYS_SENTENCE: Final = "This computer's screen cannot hold keys during a click."
 HELD_KEYS_SENTENCE: Final = "The keys to hold during a click are alt, ctrl, shift and super."
+WINDOWS_HELD_KEYS_SENTENCE: Final = (
+    "The keys to hold during a click on Windows are alt, ctrl and shift."
+)
+NO_WINDOWS_MENU_ITEM_SENTENCE: Final = (
+    "No menu item has that name, or it cannot be used now. Look at the window for the names in its "
+    "menu bar. A program that draws its own menu needs clicks instead."
+)
 NO_MENU_SENTENCE: Final = "This computer gives a bot no menu bar. Use a click or a key."
 MENU_PATH_SENTENCE: Final = (
     "A menu item is 2 to 8 names, from the menu in the bar to the item itself, such as File and "

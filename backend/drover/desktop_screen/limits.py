@@ -252,7 +252,7 @@ _SYSTEM_COMBINATIONS: Final[dict[str, tuple[frozenset[str], ...]]] = {
     ),
 }
 
-# What the refused combinations of macOS do. The names are the English ones.
+# What the refused combinations of macOS and Windows do. The names are the English ones.
 _REFUSED_MENU_NAMES: Final[frozenset[str]] = frozenset(
     {
         "clear browsing data",
@@ -260,10 +260,13 @@ _REFUSED_MENU_NAMES: Final[frozenset[str]] = frozenset(
         "clear recent history",
         "delete browsing data",
         "delete immediately",
+        "delete permanently",
+        "empty recycle bin",
         "empty trash",
         "erase deleted items",
         "erase disk",
         "erase junk mail",
+        "permanently delete",
         "services",
     }
 )
