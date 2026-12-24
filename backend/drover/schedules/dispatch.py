@@ -53,12 +53,33 @@ class ScheduleDispatcher:
     CLAIM_FOR = timedelta(minutes=5)
     LOOK_AGAIN = timedelta(hours=1)
     MAX_ATTEMPTS = 3
+    # One pass stops claiming after this many claims, or once it has run this long. The loop
+    # starts the next pass 30 s after this one ends, and it takes up the rest.
+    MAX_BATCHES = 10
+    PASS_SECONDS = 20.0
 
     def __init__(self, pool: DatabasePool, policy: Policy = DEFAULT) -> None:
         self.pool = pool
         self.policy = policy
 
     async def run_due(self, *, limit: int = 50) -> int:
+        """Send what is due, a claim of ``limit`` at a time while a claim comes back full.
+
+        A claim takes the longest due first, over all spaces together, so a schedule waits only
+        for those that were due before it, however many of them one space holds.
+        """
+        clock = asyncio.get_running_loop()
+        ends = clock.time() + self.PASS_SECONDS
+        completed = 0
+        for _ in range(self.MAX_BATCHES):
+            claimed, sent = await self._run_claim(limit)
+            completed += sent
+            if claimed < limit or clock.time() >= ends:
+                break
+        return completed
+
+    async def _run_claim(self, limit: int) -> tuple[int, int]:
+        """One claim and its schedules: how many were claimed, and how many sent."""
         now = datetime.now(UTC)
         claim_until = now + self.CLAIM_FOR
         async with TenantScope(self.pool.raw_pool, TenantContext()).begin() as work:
@@ -83,7 +104,7 @@ class ScheduleDispatcher:
                         schedule,
                         type(unrecorded).__name__,
                     )
-        return completed
+        return len(claims), completed
 
     async def _record_failure(
         self,
