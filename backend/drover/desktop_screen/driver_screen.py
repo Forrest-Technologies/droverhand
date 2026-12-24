@@ -174,6 +174,12 @@ class Gtk4Field:
         name = self.name.strip()
         return None if not name or name in (self.words, self.description.strip()) else name
 
+    @property
+    def labels(self) -> set[str | None]:
+        """What the driver can call it, now or with another text. None is a field without a name."""
+        given = (self.name.strip(), self.description.strip(), self.words.strip())
+        return {self.own_name, *filter(None, given)}
+
     def is_still(self, other: Gtk4Field) -> bool:
         return (self.place, self.own_name, self.words) == (other.place, other.own_name, other.words)
 
@@ -198,6 +204,8 @@ class FieldWrite(StrEnum):
     HIDDEN = "hidden"
     # The same, but what was typed can still be in it.
     LEFT = "left"
+    # What the field holds can be dots, and the program does not tell. Nothing was typed.
+    UNCLEAR = "unclear"
     # The field holds something else than what was typed, or less of it.
     CHANGED = "changed"
     # The text is there, but the next one would land in front of it.
@@ -222,6 +230,7 @@ _WRITE_REFUSALS = {
     FieldWrite.NOT_TYPED: NOT_DONE_SENTENCE,
     FieldWrite.HIDDEN: msg.SECURE_FIELD_SENTENCE,
     FieldWrite.LEFT: msg.LEFT_IN_FIELD_SENTENCE,
+    FieldWrite.UNCLEAR: msg.UNKNOWN_FIELD_SENTENCE,
     FieldWrite.CHANGED: msg.CHANGED_TEXT_SENTENCE,
     FieldWrite.CURSOR_STAYED: msg.CURSOR_STAYED_SENTENCE,
     FieldWrite.UNSURE: msg.UNSURE_TYPING_SENTENCE,
@@ -454,6 +463,7 @@ class CuaDriverScreen(ScreenBase):
         rows = _all_rows(data) if self._on_linux else _rows(data.get("elements"))
         cut = (
             DriverAnswer.flag(data, "truncated") is True
+            or DriverAnswer.flag(data, "elements_complete") is False
             or len(rows) > MAX_ELEMENTS
             or (
                 self._on_linux
@@ -463,11 +473,7 @@ class CuaDriverScreen(ScreenBase):
                 )
             )
         )
-        whole = (
-            not cut
-            and DriverAnswer.flag(data, "degraded") is not True
-            and DriverAnswer.flag(data, "elements_complete") is not False
-        )
+        whole = not cut and DriverAnswer.flag(data, "degraded") is not True
         rows = rows[:MAX_ELEMENTS]
         return _Fields(data, rows, whole, cut, await self._field_texts(target.pid, rows))
 
@@ -783,15 +789,16 @@ class CuaDriverScreen(ScreenBase):
     async def _seen_twice(
         self, target: _WindowTarget, seen: dict[int, _Seen], texts: FieldTexts | None
     ) -> dict[int, _Seen]:
-        """Only what they hold tells GTK 4 fields with one name apart, so that is read again.
+        """Only what they hold tells GTK 4 fields with one label apart, so that is read again.
 
         The driver and the program answer one after the other, and the fields can change between.
         """
-        names = Counter(field.own_name for field in (() if texts is None else texts.fields))
+        fields = () if texts is None else texts.fields
+        labels = Counter(label for field in fields for label in field.labels)
         alike = [
             index
             for index, item in seen.items()
-            if item.gtk4 is not None and names[item.gtk4.own_name] > 1
+            if item.gtk4 is not None and any(labels[label] > 1 for label in item.gtk4.labels)
         ]
         read = await self._read_fields(target) if alike else None
         again = {} if read is None else _seen(read.data, read.texts)

@@ -1079,6 +1079,7 @@ async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> 
             (FieldWrite.NOT_TYPED, NOT_DONE_SENTENCE),
             (FieldWrite.HIDDEN, SECURE_FIELD_SENTENCE),
             (FieldWrite.LEFT, LEFT_IN_FIELD_SENTENCE),
+            (FieldWrite.UNCLEAR, UNKNOWN_FIELD_SENTENCE),
             (FieldWrite.CHANGED, CHANGED_TEXT_SENTENCE),
             (FieldWrite.CURSOR_STAYED, CURSOR_STAYED_SENTENCE),
             (FieldWrite.UNSURE, UNSURE_TYPING_SENTENCE),
@@ -1094,13 +1095,13 @@ async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> 
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
         with pytest.raises(ConnectorRefusedError) as unknown:
             await screen.type_text(WINDOW, "1", "x", False)
-        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 8
+        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 9
         # Other programs move the caret themselves.
         gtk.has({"element_index": 1, "role": "entry", "label": "City"})
         await screen.read_tree(WINDOW)
         assert await screen.field(WINDOW, "1") is ScreenField.OPEN
         assert await screen.type_text(WINDOW, "1", "London", False) is ScreenAct.DONE
-        assert len(gtk.wrote) == 8 and gtk.typed_by_the_driver() == 1
+        assert len(gtk.wrote) == 9 and gtk.typed_by_the_driver() == 1
     finally:
         await screen.aclose()
 
@@ -1146,6 +1147,7 @@ _ENTRY = {"element_index": 2, "role": "entry", "label": "Name"}
         ({**_window(_ENTRY), "truncated": True}, True, ScreenField.UNKNOWN),
         ({**_window(_ENTRY), "truncated": True}, False, ScreenField.UNKNOWN),
         ({**_window(_ENTRY), "observations_truncated": True}, False, ScreenField.UNKNOWN),
+        ({**_window(_ENTRY), "elements_complete": False}, False, ScreenField.UNKNOWN),
         ({**_window(), "truncated": True}, False, ScreenField.OPEN),
         ({**_window({**_ENTRY, "role": ""}), "degraded": True}, False, ScreenField.UNKNOWN),
         ({**_window(_ENTRY), "degraded": True}, False, ScreenField.OPEN),
@@ -1294,6 +1296,12 @@ async def test_a_gtk4_field_of_the_last_look_is_the_one_that_counts(tmp_path: Pa
         await screen.aclose()
 
 
+def _row(index: int, field: tuple[Any, ...], value: str | None = None) -> dict[str, Any]:
+    words, name, *more = field
+    row = _text_box(index, words if value is None else value, name)
+    return {**row, **(more[0] if more else {})}
+
+
 async def test_gtk4_fields_that_trade_their_texts_during_a_look_are_none_of_them(
     tmp_path: Path,
 ) -> None:
@@ -1323,8 +1331,32 @@ async def test_gtk4_fields_that_trade_their_texts_during_a_look_are_none_of_them
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
         assert await screen.field(WINDOW, "2") is ScreenField.UNKNOWN
         assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+
+        # Also when what one field holds, or what describes it, is the name of the other.
+        gtk.shows("Ada", "Eve", "Name")
+        plain = {"description": "Name", "label": "Name"}
+        for first, second in (
+            (("Ada", "Name"), ("Name", "Name")),
+            (("Name", None), ("Ada", "Name")),
+            (("Ada", None, plain), ("Eve", "Name")),
+        ):
+            row, held = _row(1, first), _row(2, second)
+            traded = _row(1, first, second[0]), _row(2, second, first[0])
+
+            async def swap(
+                pid: int, rows: tuple[dict[str, Any], ...] = traded
+            ) -> FieldTexts | None:
+                gtk.has(*rows, places=("/a", "/e"))
+                return await Gtk4.ask(gtk, pid)
+
+            gtk.has(row, held, places=("/a", "/e"))
+            gtk.trade = swap
+            await screen.read_tree(WINDOW)
+            assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+            assert await screen.field(WINDOW, "2") is ScreenField.UNKNOWN
         # Names that tell all fields apart need no second read.
         gtk.trade = None
+        gtk.shows("Ada", "London")
         gtk.has(ada, city)
         before = looks()
         await screen.read_tree(WINDOW)
