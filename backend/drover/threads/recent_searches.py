@@ -5,6 +5,7 @@ request or response body and are never logged.
 """
 
 import json
+from datetime import datetime
 from uuid import UUID
 
 import asyncpg
@@ -23,6 +24,12 @@ _SETTINGS = "SELECT settings FROM spaces WHERE id = sys.current_space()"
 
 class RecordRecentSearch(BaseModel):
     query: str
+
+
+class RecentSearch(BaseModel):
+    id: UUID
+    query: str
+    searchedAt: datetime
 
 
 def _kept(policy: Policy, space: str) -> int:

@@ -18,6 +18,7 @@ export async function checkSkills(browser, out) {
 }
 
 async function exercise(page, size) {
+    const { width } = size
     const skills = []
     const on = new Map()
     const loading = Promise.withResolvers()

@@ -18,6 +18,7 @@ from drover.threads.outreach import Dismiss, Feedback, respond
 from drover.threads.parts import Quote, Reference
 from drover.threads.recent_searches import (
     RECENT_SHOWN,
+    RecentSearch,
     RecordRecentSearch,
     clear,
     delete_one,
@@ -73,13 +74,13 @@ def thread_routes(
     async def find(request: Request, space_id: UUID, body: Search) -> dict[str, object]:
         return await search(await service(request, space_id), body, policy, limiter)
 
-    @router.get("/searches/recent")
+    @router.get("/searches/recent", response_model=list[RecentSearch])
     async def recent_searches(
         request: Request, space_id: UUID, limit: int = RECENT_SHOWN
     ) -> list[dict[str, object]]:
         return await list_recent(await service(request, space_id), policy, limit)
 
-    @router.post("/searches/recent")
+    @router.post("/searches/recent", response_model=RecentSearch)
     async def record_recent_search(
         request: Request, space_id: UUID, body: RecordRecentSearch
     ) -> dict[str, object]:

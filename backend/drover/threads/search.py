@@ -83,7 +83,15 @@ def unmark(marked: str) -> tuple[str, list[dict[str, int]]]:
 
 # The last word of a query as PostgreSQL writes it: quoted, with a quote or backslash doubled.
 _LAST_LEXEME = re.compile(r"'((?:[^'\\]|''|\\\\)+)'\Z")
-_LAST_WORD = re.compile(r"\w+\Z")
+
+
+def last_word(words: str) -> str:
+    """The word a query ends in, or nothing when it ends in something else. Read from the end,
+    because a pattern would start again at each letter of a long word."""
+    start = len(words)
+    while start and (words[start - 1].isalnum() or words[start - 1] == "_"):
+        start -= 1
+    return words[start:]
 
 
 def text_query(words: str, english: str, simple: str, last_is_common: bool) -> str:
@@ -119,8 +127,7 @@ async def search(
         raise Problem(400, "Start date must be before end date.")
     try:
         async with threads.scope.begin() as work:
-            last = _LAST_WORD.search(words)
-            space = await work.connection.fetchrow(_SPACE, words, last[0] if last else "")
+            space = await work.connection.fetchrow(_SPACE, words, last_word(words))
             if space is None:
                 raise Problem(404)
             limits = SearchLimits.resolve(policy, space["settings"])

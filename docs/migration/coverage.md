@@ -104,7 +104,7 @@ These are new work, not regressions.
 | --- | --- | --- |
 | [v1 operations](../../contracts/openapi/v1.json) | 350 | 350 |
 | [Client actions](../../client/src/actions.ts) | 330 | 330 |
-| [Bot settings](../../client/bot-editor-inventory.json) | 74 | 74 |
+| [Bot settings](../../client/bot-editor-inventory.json) | 77 | 77 |
 | Old routes | 35 | 35 |
 
 `check` fails when an operation, action, bot setting or React screen is not mapped. `check --history` does the same for old routes, pages and platform files. Files it skips:

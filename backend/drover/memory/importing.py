@@ -36,15 +36,16 @@ from drover.memory.service import (
 from drover.memory.shared import FULL
 from drover.policy import UNLIMITED, Policy
 
-_ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,9}[.)])\s")
-_HEADING = re.compile(r"\s*#{1,6}\s")
+_ITEM = re.compile(r"(?:[-*+•]|\d{1,9}[.)])\s")
+_HEADING = re.compile(r"#{1,6}\s")
 
 
 def split(text: str, limit: int) -> list[str]:
     """One candidate for each bullet, numbered item or line that says something, in order, each
     once. A bullet stays whole however long it is; a paragraph on one line is cut to notes."""
     found: list[str] = []
-    for line in text.splitlines():
+    for indented in text.splitlines():
+        line = indented.lstrip()
         item = _ITEM.match(line)
         mark = item or _HEADING.match(line)
         clean = flatten(line[mark.end() :] if mark else line)

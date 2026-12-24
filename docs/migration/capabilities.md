@@ -671,10 +671,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-24: Chromium sample covers notes for every bot, import, search and export of notes, the memory service switch, the context meter and the model picker, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memory.mjs](../../client/browser/memory.mjs)
 - Evidence, 2026-12-24: Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/knowledge.mjs](../../client/browser/knowledge.mjs)
 - Tests: [client/tests/bot-memory.test.mjs](../../client/tests/bot-memory.test.mjs), [client/tests/memory-service.test.mjs](../../client/tests/memory-service.test.mjs), [client/tests/lookups.test.mjs](../../client/tests/lookups.test.mjs), [backend/tests/test_memory_service_postgres.py](../../backend/tests/test_memory_service_postgres.py), [backend/tests/test_memory_search_postgres.py](../../backend/tests/test_memory_search_postgres.py)
-- Current source: [client/src/MemoryLimits.tsx](../../client/src/MemoryLimits.tsx), [client/src/MemorySearch.tsx](../../client/src/MemorySearch.tsx), [client/src/MemoryServiceSwitch.tsx](../../client/src/MemoryServiceSwitch.tsx), [client/src/LookupCard.tsx](../../client/src/LookupCard.tsx)
+- Current source: [client/src/MemoryLimits.tsx](../../client/src/MemoryLimits.tsx), [client/src/MemorySearch.tsx](../../client/src/MemorySearch.tsx), [client/src/MemoryServiceSwitch.tsx](../../client/src/MemoryServiceSwitch.tsx), [client/src/LookupCard.tsx](../../client/src/LookupCard.tsx), [client/src/SkillReviewSettings.tsx](../../client/src/SkillReviewSettings.tsx)
 - Server operations: `GetMemorySearch`
 - Client actions: `memorySearch`
-- Bot settings: `memory.enabled`, `memory.initiative_allowed`, `memory.compaction`, `memory.compaction_threshold`, `memory.keep_recent_messages`, `memory.note_character_limits`
+- Bot settings: `memory.enabled`, `memory.initiative_allowed`, `memory.compaction`, `memory.compaction_threshold`, `memory.keep_recent_messages`, `memory.note_character_limits`, `memory.service`, `memory.search_limits`, `memory.skill_review`
 
 ### bots.memory-notes
 

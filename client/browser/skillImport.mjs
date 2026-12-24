@@ -136,10 +136,10 @@ async function exercise(page, size) {
         await capture('import-choose')
         await box(/^triage-sample-issues/).press('Space')
         await act('Review skill')
-        assert.deepEqual(last(), { method: 'POST', endpoint: '/skills/import/review', body: { link, folders: ['export'] } })
 
         // Everything in it, in place, before anything is kept.
         await text('This replaces export-report, which a person here wrote.').waitFor()
+        assert.deepEqual(last(), { method: 'POST', endpoint: '/skills/import/review', body: { link, folders: ['export'] } })
         await text('Changed: SKILL.md').waitFor()
         await capture('import-replaces')
         await key('What changed in export-report')
@@ -157,8 +157,8 @@ async function exercise(page, size) {
         await key('Import skill')
 
         // The source moved on. Nothing was kept, and the new text is reviewed before it is.
-        assert.deepEqual(last().body, { link, folders: ['export'], reviewed: 'first' })
         await alert(/^The source or this space’s skills changed after your review/).waitFor()
+        assert.deepEqual(last().body, { link, folders: ['export'], reviewed: 'first' })
         await page.getByText(/Open the new reports page/).waitFor()
         await capture('import-changed')
         await act('Import skill')

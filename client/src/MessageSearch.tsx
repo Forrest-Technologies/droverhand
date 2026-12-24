@@ -182,8 +182,9 @@ export default function MessageSearch(props: Props) {
     return (
         <View ref={whole} style={[s.fill, { gap: layout.small }]} {...(Platform.OS === 'web' ? {
             // A list that floats over the search closes on its own Escape.
-            onKeyDown: (event: Press & { currentTarget: unknown; target: unknown }) => {
-                const inside = (event.currentTarget as { contains: (node: unknown) => boolean }).contains(event.target)
+            onKeyDown: (event: Press) => {
+                const { currentTarget, target } = event as unknown as { currentTarget: { contains: (node: unknown) => boolean }; target: unknown }
+                const inside = currentTarget.contains(target)
                 if (event.nativeEvent.key === 'Escape' && !event.nativeEvent.isComposing && view.open && inside) close()
             },
         } : {})}>

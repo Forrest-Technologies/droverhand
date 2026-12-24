@@ -9,7 +9,7 @@ from uuid import UUID
 import asyncpg
 
 from drover.data import TenantWork
-from drover.threads.search import text_query
+from drover.threads.search import last_word, text_query
 
 MAX_QUERY = 1000
 _EVERYONE = UUID(int=0)
@@ -106,9 +106,8 @@ async def by_words(
 async def as_typed(work: TenantWork, space: UUID, base: UUID, words: str, most: int) -> list[Hit]:
     """The pages for what a person typed, whose last word may not be whole yet. The matching words
     of each excerpt are between U+0001 and U+0002."""
-    last = re.search(r"\w+\Z", words)
     await work.connection.execute("SET LOCAL statement_timeout='5s'")
-    parsed = await work.connection.fetchrow(_PARSED, words, last[0] if last else "")
+    parsed = await work.connection.fetchrow(_PARSED, words, last_word(words))
     if parsed is None or not parsed["simple"]:
         return []
     query = text_query(words, parsed["english"], parsed["simple"], parsed["last_is_common"])

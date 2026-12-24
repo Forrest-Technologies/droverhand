@@ -3430,13 +3430,17 @@
         "memory.compaction",
         "memory.compaction_threshold",
         "memory.keep_recent_messages",
-        "memory.note_character_limits"
+        "memory.note_character_limits",
+        "memory.service",
+        "memory.search_limits",
+        "memory.skill_review"
       ],
       "sources": [
         "client/src/MemoryLimits.tsx",
         "client/src/MemorySearch.tsx",
         "client/src/MemoryServiceSwitch.tsx",
-        "client/src/LookupCard.tsx"
+        "client/src/LookupCard.tsx",
+        "client/src/SkillReviewSettings.tsx"
       ],
       "tests": [
         "client/tests/bot-memory.test.mjs",
