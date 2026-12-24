@@ -84,7 +84,14 @@ class Check:
             print(f"       wanted {wanted!r}, logged {logged[-4:]}, note {note!r}")
 
 
+async def use_another_app() -> None:
+    """A bot never acts in the window that the person is in, so the person is somewhere else."""
+    subprocess.run(["open", "-a", "Calculator"], check=True)
+    await asyncio.sleep(3)
+
+
 async def use(check: Check) -> None:
+    await use_another_app()
     await check.find()
     await check.look()
     print(check.tree[:1600])
@@ -164,8 +171,7 @@ async def use(check: Check) -> None:
         "drag in a drawing", "box 220,180", do="touch", strokes=[drag((60, 302), (260, 462))]
     )
     check.jobs.take_over = False
-    subprocess.run(["open", "-a", "Calculator"], check=True)
-    await asyncio.sleep(3)
+    await use_another_app()
     await check.look()
     await check.step(
         "type behind another app", "Name Ada L!", do="type", element=check.named("(Name)"), text="!"
