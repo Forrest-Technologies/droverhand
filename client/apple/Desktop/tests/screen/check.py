@@ -56,6 +56,11 @@ class Check:
             raise LookupError(f"{len(found)} lines with {words}")
         return str(found[0])
 
+    def lists(self, name: str, words: str) -> None:
+        passed = words in self.tree
+        self.failed += not passed
+        print(f"{'ok' if passed else 'FAILED':13} {name}", flush=True)
+
     async def step(self, name: str, wanted: str, **step: object) -> None:
         """Does one step. Wanted is what the window logs, or the words that refuse the step."""
         self.log.write_text("")
@@ -134,10 +139,7 @@ async def use(check: Check) -> None:
         element=check.named('"Row 9"'),
         keys=["shift"],
     )
-    hidden = check.named('"Row 40"')
-    await check.step(
-        "leave a row out of view", msg.TEXT_NOT_THERE_SENTENCE, do="click", element=hidden
-    )
+    check.lists("list a row out of view without a name", '- AXStaticText = "Row 40"')
     await check.step(
         "scroll",
         "scrolled",
@@ -150,8 +152,7 @@ async def use(check: Check) -> None:
         "click a row after a scroll", "rows 12", do="click", element=check.named('"Row 12"')
     )
     await check.look(find='"Row 400"')
-    check.named('"Row 400"')
-    print("ok     find a row far below")
+    check.lists("find a row far below", '"Row 400"')
     await check.look(picture=True)
     await check.step(
         "drag in a drawing", "box 220,180", do="touch", strokes=[drag((60, 302), (260, 462))]
@@ -192,9 +193,10 @@ async def main(app: Path, log: Path, driver: Path) -> int:
     if posix_host.macos_is_locked():
         print("The screen is locked.")
         return 1
-    store = DriverStore(DriverPin.read(), "macos", driver)
+    pin = DriverPin.read()
+    store = DriverStore(pin, "macos", driver)
     program = await store.ready()
-    arguments, environment = store.pin.launch(store.artifact)
+    arguments, environment = pin.launch(store.artifact)
     process = await DriverProcess.start(program, arguments, environment)
     await process.initialize("0.0.0", 30)
     system = replace(posix_host.screen_system(system="macos"), as_png=as_png, as_jpeg=as_jpeg)
