@@ -724,11 +724,9 @@ class CuaDriverScreen(ScreenBase):
         ends = (points[0].target, points[-1].target)
         if self._on_windows:
             (start, stop), data = await self._windows_points(window, ends)
+            data = await self._whole_picture(window, data)
             if ends[1].element is None and _is_cut(data):
-                # What is there can be among the parts that were left out.
-                data, _ = await self._windows_picture(window, WHOLE_READ)
-                if _is_cut(data):
-                    raise ConnectorRefusedError(msg.UNKNOWN_FIELD_SENTENCE)
+                raise ConnectorRefusedError(msg.UNKNOWN_FIELD_SENTENCE)
             # The field may have become one for a password since the look.
             if any(_is_password(row) and _is_shown_at(row, stop) for row in _all_rows(data)):
                 raise ConnectorRefusedError(msg.SECURE_FIELD_SENTENCE)
@@ -773,10 +771,12 @@ class CuaDriverScreen(ScreenBase):
         if target.element is None and (target.x is None or target.y is None):
             return None
         (point,), data = await self._windows_points(window, [target])
-        row = _row_at(_rows(data.get("elements")), point)
+        whole = await self._whole_picture(window, data)
+        row = _row_at(_rows(whole.get("elements")), point)
         if index is None:
             return None if row is None else point
-        if row is None or _index(row) != index:
+        aimed = next((item for item in _rows(data.get("elements")) if _index(item) == index), None)
+        if row is None or aimed is None or _look_of(row) != _look_of(aimed):
             # A button in the row or something over it would take the click.
             raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
         return point
@@ -873,14 +873,17 @@ class CuaDriverScreen(ScreenBase):
         try:
             answer = await asyncio.shield(press)
         except asyncio.CancelledError:
-            await asyncio.wait({press}, timeout=MENU_CLOSE_LIMIT_SECONDS)
-            press.cancel()
+            try:
+                await asyncio.wait({press}, timeout=MENU_CLOSE_LIMIT_SECONDS)
+            finally:
+                press.cancel()
             await asyncio.gather(press, return_exceptions=True)
-            pressed = not press.cancelled() and press.exception() is None
-            if pressed and not press.result().is_error and not last:
-                menus.count = known + 1
+            if not press.cancelled() and press.exception() is None:
+                refused = _is_refused(press.result())
+                if refused or not last:
+                    menus.count = known + (not refused)
             raise
-        menus.count = known + (not last and not answer.is_error)
+        menus.count = known + (not last and not _is_refused(answer))
         return answer
 
     async def _menu_items(
@@ -1393,6 +1396,13 @@ class CuaDriverScreen(ScreenBase):
             points.append((round(x), round(y)))
         return points, data
 
+    async def _whole_picture(self, window: str, data: dict[str, object]) -> dict[str, object]:
+        """The same read, or a longer one when the driver left out what can be at a place."""
+        if not _is_cut(data):
+            return data
+        longer, _ = await self._windows_picture(window, WHOLE_READ)
+        return longer
+
     async def _windows_picture(
         self, window: str, limits: Mapping[str, object]
     ) -> tuple[dict[str, object], Box]:
@@ -1575,6 +1585,10 @@ def _is_shown_at(row: object, point: tuple[float, float]) -> bool:
     return frame is not None and frame.holds(point)
 
 
+def _look_of(row: object) -> tuple[str, str | None, Box | None]:
+    return _role(row), DriverAnswer.text(row, "label"), box(row, "screenshot_frame")
+
+
 def _row_at(rows: list[object], point: tuple[float, float]) -> object | None:
     """The row there that would open, unless something in it takes the click."""
     by_number = {_index(row): row for row in rows}
@@ -1737,10 +1751,13 @@ def _delivery(foreground: bool) -> str:
     return "foreground" if foreground else "background"
 
 
+def _is_refused(answer: DriverAnswer) -> bool:
+    return answer.is_error or DriverAnswer.text(answer.data(), "effect") == "refused"
+
+
 def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     data = answer.data()
-    effect = DriverAnswer.text(data, "effect") if data is not None else None
-    if not answer.is_error and effect != "refused":
+    if not _is_refused(answer):
         return ScreenAct.DONE
     holders = (data.get("error"), data.get("refusal"), data) if data is not None else ()
     code = next(filter(None, (DriverAnswer.text(holder, "code") for holder in holders)), None)
@@ -1765,7 +1782,7 @@ def _refuse_with_items(answer: DriverAnswer, sentence: str) -> None:
     data = answer.data() or {}
     said = DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
     items = listed_items(said or " ".join(answer.texts))
-    if items and (answer.is_error or DriverAnswer.text(data, "effect") == "refused"):
+    if items and _is_refused(answer):
         names = [_bounded(item, MAX_NAME_CHARACTERS) for item in items[:MAX_LISTED_ITEMS]]
         raise NotAmongError(sentence, names)
 

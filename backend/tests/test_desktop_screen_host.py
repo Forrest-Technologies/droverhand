@@ -196,6 +196,25 @@ async def test_screen_is_off_by_default_and_turning_on_off_reports_and_lets_go(
     assert await storage.get(SETTINGS_KEY) is not None
 
 
+async def test_the_driver_ends_after_the_job_that_still_needs_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = FakeSource()
+    host = _host(source, MemorySettingsStore(), tmp_path)
+    await host.open(USER_A)
+    await host.set_allowed(True)
+    jobs = host.jobs
+    assert jobs is not None
+    seen: list[bool] = []
+
+    async def ended() -> None:
+        seen.append(source.started[0].disposed)
+
+    monkeypatch.setattr(jobs, "ended", ended)
+    await host.set_allowed(False)
+    assert seen == [False] and source.started[0].disposed
+
+
 async def test_switches_are_kept_for_the_person_who_set_them(tmp_path: Path) -> None:
     source = FakeSource()
     storage = MemorySettingsStore()

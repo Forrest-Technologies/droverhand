@@ -23,7 +23,7 @@ from drover.desktop_screen.constants import (
     REFUSAL_NO_TREE,
     REFUSAL_PAUSED,
 )
-from drover.desktop_screen.errors import ConnectorRefusedError, TextLeftError
+from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError, TextLeftError
 from drover.desktop_screen.jobs import ScreenJobs, chunks
 from drover.desktop_screen.limits import ScreenAppLimit, ScreenChoices, ScreenLimits
 from drover.desktop_screen.models import (
@@ -758,6 +758,27 @@ async def test_an_action_refused_in_front_does_not_count_as_the_person_taking_ov
     screen.need_foreground.clear()
     again = await jobs.do("screen_click", _click(), CALLER)
     assert again.result.get("done") is True and not jobs.paused
+
+
+async def test_a_refusal_in_front_is_heard_also_when_the_window_in_front_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    async def unknown() -> str | None:
+        raise DriverFailedError("The screen driver gave no list of windows.")
+
+    def refused(call: Any) -> None:
+        if call.name == "click" and call.foreground:
+            monkeypatch.setattr(screen, "focused", unknown)
+            raise ConnectorRefusedError("Not there.")
+
+    screen.on_action = refused
+    assert "Not there." in str((await jobs.do("screen_click", _click(), CALLER)).result)
 
 
 async def test_the_end_waits_for_what_a_stopped_action_still_puts_right() -> None:

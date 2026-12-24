@@ -233,6 +233,37 @@ async def test_nothing_is_dropped_in_a_field_that_became_one_for_a_password(
     assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
 
 
+@pytest.mark.parametrize("secret", [False, True])
+@pytest.mark.parametrize("end", [ScreenTarget("2"), ScreenTarget(None, 70, 210)])
+async def test_what_a_cut_read_left_out_is_looked_for_before_a_drop(
+    windows: tuple[Windows, CuaDriverScreen],
+    monkeypatch: pytest.MonkeyPatch,
+    end: ScreenTarget,
+    secret: bool,
+) -> None:
+    made, screen = windows
+    await screen.capture(WINDOW)
+    cut = {"snapshot_id": "s1", "elements": [FILE, FOLDER], "truncated": True}
+    field = _element(9, "Edit", "Code", 20, 200, is_password=secret)
+    whole = {"snapshot_id": "s2", "elements": [FILE, FOLDER, field]}
+    ask = screen._call
+
+    async def call(tool: str, arguments: dict[str, object], limit: float) -> DriverAnswer:
+        if tool != WINDOW_STATE_TOOL:
+            return await ask(tool, arguments, limit)
+        long = arguments["max_elements"] == WHOLE_READ["max_elements"]
+        return DriverAnswer(False, whole if long else cut, (), png_header(800, 600))
+
+    monkeypatch.setattr(screen, "_call", call)
+    ends = _drag(ScreenTarget("1"), end)
+    if secret:
+        with pytest.raises(ConnectorRefusedError) as refused:
+            await screen.touch(WINDOW, ends, True)
+        assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
+    else:
+        assert await screen.touch(WINDOW, ends, True) is ScreenAct.DONE
+
+
 async def test_a_place_in_a_window_that_was_cut_is_read_as_a_whole(
     windows: tuple[Windows, CuaDriverScreen],
 ) -> None:
@@ -414,6 +445,8 @@ class Menus:
         # Presses of this item wait, and then happen all the same.
         self.slow = ""
         self.go_on = asyncio.Event()
+        # The driver answers that it did not press this one.
+        self.refuses = ""
         # Windows' own menu bar keeps the keyboard until one more Escape.
         self.bar_is_active = False
         screen._system = replace(screen._system, in_menu=lambda window: self.bar_is_active)
@@ -461,6 +494,8 @@ class Menus:
             if name == self.slow:
                 self.waiting.set()
                 await self.go_on.wait()
+            if name == self.refuses:
+                return DriverAnswer(False, {"effect": "refused"}, (), None)
             self.did.append((str(arguments["delivery_mode"]), name))
             if arguments.get("action") == "expand":
                 self.open.append(name)
@@ -614,6 +649,30 @@ async def test_a_stop_during_the_last_press_sends_no_escape_to_the_program(
         await choosing
     # The item may have opened a dialog, where Escape would mean Cancel.
     assert menus.did == [("background", "File"), ("background", "Save Copy")]
+
+
+async def test_a_stop_during_a_last_press_that_is_refused_closes_the_menu(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.draws_with_windows, menus.slow, menus.refuses = False, "Save Copy", "Save Copy"
+    choosing = asyncio.create_task(windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False))
+    async with asyncio.timeout(5):
+        await menus.waiting.wait()
+    choosing.cancel()
+    asyncio.get_running_loop().call_soon(menus.go_on.set)
+    with pytest.raises(asyncio.CancelledError):
+        await choosing
+    assert menus.did == [("background", "File"), ("escape", "File")]
+
+
+@pytest.mark.parametrize(("refuses", "escapes"), [("File", []), ("Share", ["File"])])
+async def test_a_menu_that_the_driver_did_not_open_gets_no_escape(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus, refuses: str, escapes: list[str]
+) -> None:
+    menus.draws_with_windows, menus.refuses = False, refuses
+    with pytest.raises(ConnectorRefusedError):
+        await windows[1].choose_menu(WINDOW, ["File", "Share", "Copy Link"], False)
+    assert [name for how, name in menus.did if how == "escape"] == escapes
 
 
 async def test_a_menu_that_the_person_has_open_stays_open(

@@ -2035,7 +2035,10 @@ class ScreenJobs:
                         came = await self._await_stop(partial(step, True), stop)
                     except (ConnectorRefusedError, DriverFailedError, TimeoutError):
                         # The window can be in front now, and the person did not do that.
-                        if await self._await_stop(self._screen.focused, stop) == window:
+                        focused = None
+                        with suppress(DriverFailedError, TimeoutError):
+                            focused = await self._await_stop(self._screen.focused, stop)
+                        if focused == window:
                             with self._lock:
                                 self._brought_forward = window
                         raise
