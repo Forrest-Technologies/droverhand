@@ -296,7 +296,11 @@ try {
             Find 'Imported 3 pages*' | Out-Null
         } finally {
             # A failure here must not hide the one before it.
-            try { Press 'Show sidebar' 'Button' } catch { "The sidebar stayed closed: $_" }
+            try {
+                Press 'Show sidebar' 'Button'
+                # Its buttons are other ones than those of the closed sidebar.
+                Find 'Collapse sidebar' 'Button' | Out-Null
+            } catch { "The sidebar stayed closed: $_" }
         }
     }
 
