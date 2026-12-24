@@ -821,7 +821,7 @@ function Profile({
                     {discard
                         ? 'The edits you made here have not been saved.'
                         : copy
-                          ? 'This creates an active top-level bot with a new handle, even if the original is paused. It copies instructions, model settings, eligible tool grants and sandbox sharing. Chats, schedules and direct reports stay with the original.'
+                          ? 'This creates an active top-level bot with a new handle, even if the original is paused. It copies instructions, model settings, eligible tool grants and sandbox settings. Chats, schedules, direct reports and the bots chosen to share its sandbox stay with the original.'
                           : stop
                             ? 'For everyone in this space, the bot can’t start new runs or use tools until an admin resumes it. Chat history stays available.'
                             : 'This bot can start new runs and use its granted tools again for everyone in this space.'}
