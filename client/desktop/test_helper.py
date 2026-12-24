@@ -459,9 +459,10 @@ async def check_control(app: Program, server: Server) -> None:
         picture = await server.ask("screen_look", window=window)
         assert picture["width"] > 0 and picture["height"] > 0
 
-        # The person allows the program once, when the bot first acts in it.
+        # The person allows the program once, when the bot first acts in it. A number like this can
+        # be the dots of a password, so typing on after it proves that the field shows its text.
         typed = asyncio.create_task(
-            server.ask("screen_type", window=window, element=field, text="Ada")
+            server.ask("screen_type", window=window, element=field, text="1000")
         )
         state = await app.until(lambda state: bool(state["screen"]["asking"]), 30)
         assert not typed.done() and "zenity" in state["screen"]["asking"]["app"].lower(), state
@@ -482,14 +483,14 @@ async def check_control(app: Program, server: Server) -> None:
         go_to("Person")
         steps = [
             # Longer than what is typed at once. GTK 4 leaves the caret in front of typed text.
-            {"do": "type", "element": field, "text": " Lovelace wrote the first program, in 1843"},
+            {"do": "type", "element": field, "text": " words about Ada Lovelace and the first program"},
             {"do": "type", "text": ", for a machine that was never built"},
             {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
         ]
         queued = await server.ask("screen_queue", window=window, steps=steps)
         assert queued["ran"] == 3 and queued["stop"] == "done", queued
         printed = await asyncio.wait_for(sample.stdout.read(), 10)
-        assert printed.decode().strip() == "Ada" + steps[0]["text"] + steps[1]["text"], printed
+        assert printed.decode().strip() == "1000" + steps[0]["text"] + steps[1]["text"], printed
         await check_password_field(server)
     finally:
         await end_all(sample, person)

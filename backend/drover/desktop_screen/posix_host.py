@@ -1560,8 +1560,11 @@ def _can_be_dots(field: _Field, text: str) -> bool:
     return len(text) - max(Counter(text).values()) <= 1
 
 
-def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
-    """What a field says that it holds, and whether the screen shows something else."""
+def _held(bus: LinuxBus, field: _Field, typed: str = "") -> tuple[str, bool]:
+    """What a field says that it holds, and whether the screen shows something else.
+
+    Dots can look like what a bot typed only by chance, so that needs no proof.
+    """
     program, item = field
     marked = item.role == _ATSPI_PASSWORD_ROLE
     held = _text_of(bus, field, 0, _FIELD_CHARACTERS)
@@ -1576,7 +1579,7 @@ def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
             drawn not in (held, _PARAGRAPH_END.split(held, maxsplit=1)[0])
             or MASKS.issuperset(held)
             # A program can choose any character for the dots, also one that the text starts with.
-            or (_can_be_dots(field, held) and not _is_held(bus, field, held))
+            or (_can_be_dots(field, held) and held != typed and not _is_held(bus, field, held))
         )
         if not hides:
             return held, False
@@ -1590,7 +1593,26 @@ def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
 
 def _is_held(bus: LinuxBus, field: _Field, text: str) -> bool:
     """Whether the characters are the text. One that is too long to ask for stays unknown."""
-    return len(text) <= _CHECKED_CHARACTERS and _characters(bus, field, 0, len(text)) == text
+    return (
+        len(text) <= _CHECKED_CHARACTERS
+        and _tells_all(bus, field)
+        and _characters(bus, field, 0, len(text)) == text
+    )
+
+
+def _tells_all(bus: LinuxBus, field: _Field) -> bool:
+    """Whether the program tells what the field holds, and not only what it draws.
+
+    A bare line of text tells what it draws, also one by one, and GTK does not support this
+    question there. Any other field says no, because it never has a second selection.
+    """
+    program, item = field
+    body = _body_numbers(1)
+    try:
+        bus.call(program, item.path, _ATSPI_TEXT, "RemoveSelection", "i", body)
+    except _DBusError:
+        return False
+    return True
 
 
 def _described(field: _Field, words: str) -> Gtk4Field:
@@ -1707,11 +1729,11 @@ class _Sending:
         self._stopped = False
         self._sent = False
 
-    def begin(self, *, typing: bool = True) -> bool:
+    def begin(self) -> bool:
         with self._gate:
             # The one who waits can be too busy to say that the time is up.
             may = not self._stopped and time.monotonic() < self._ends
-            self._sent = self._sent or (may and typing)
+            self._sent = self._sent or may
             return may
 
     def stop(self) -> bool:
@@ -1779,8 +1801,6 @@ def _write(
         return _NOTHING_TYPED
     caret, length = _caret_and_length(bus, field)
     _in_time(ends)
-    if _can_be_dots(field, held) and not _tells_all(bus, field, caret, sending):
-        return Written(FieldWrite.UNCLEAR)
     if not sending.begin():
         return _NOTHING_TYPED
     program, item = field
@@ -1794,25 +1814,23 @@ def _settle(
     bus: LinuxBus, field: _Field, text: str, start: int, before: int, sending: _Sending
 ) -> Written:
     """Finds out what became of a text that was sent to a field."""
-    caret, length = _caret_and_length(bus, field)
-    end = start + max(0, length - before)
-    took = _text_of(bus, field, start, end)
-    there = _characters(bus, field, start, min(end, start + len(text)))
-    held, hides = _held(bus, field)
+    for _ in range(_TRIES):
+        caret, length = _caret_and_length(bus, field)
+        end = start + max(0, length - before)
+        took = _text_of(bus, field, start, end)
+        there = _characters(bus, field, start, min(end, start + len(text)))
+        held, hides = _held(bus, field, text)
+        # What it holds last counts. The read of the whole field can end in the middle of that.
+        last = _text_of(bus, field, start, end)
+        now = _caret_and_length(bus, field)[1]
+        # A program can add to a text a moment later, such as the rest of a name.
+        if now == length:
+            break
     # An empty field gives no sign that it will show dots.
-    dots = (
-        _can_be_dots(field, took)
-        and not text.startswith(took)
-        and not (took.startswith(there) and _tells_all(bus, field, caret, sending))
-    )
-    if hides or dots:
+    if hides:
         came = _take_back(bus, field, text, (start, end), (caret, length), sending)
         return Written(came, left=text if came is FieldWrite.LEFT else "")
-    # What it holds last counts. The read of the whole field can end in the middle of that.
-    last = held[start:end]
-    if len(held) >= _FIELD_CHARACTERS:
-        last = _text_of(bus, field, start, end)
-    if not took == there == text == last:
+    if now != length or not took == there == text == last:
         return Written(FieldWrite.CHANGED, left=last)
     # A line of text leaves the caret in front of what is inserted, unless the person moved it.
     if caret == start and not (sending.begin() and _moved(bus, field, end)):
@@ -1848,14 +1866,6 @@ def _take_back(
     except _DBusError:
         return FieldWrite.LEFT
     return FieldWrite.HIDDEN if gone and left == seen[1] - (end - start) else FieldWrite.LEFT
-
-
-def _tells_all(bus: LinuxBus, field: _Field, caret: int, sending: _Sending) -> bool:
-    """Whether the program tells what the field holds, and not only what it draws.
-
-    A bare line of text tells what it draws, also one by one, and does not let its caret be set.
-    """
-    return sending.begin(typing=False) and _moved(bus, field, caret)
 
 
 def _moved(bus: LinuxBus, field: _Field, caret: int) -> bool:

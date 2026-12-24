@@ -766,6 +766,12 @@ class Gtk4Bus:
                 raise posix_host._DBusError("org.freedesktop.DBus.Error.NotSupported")
             field.caret = words.u32()
             return _bool_body(True)
+        if member == "RemoveSelection":
+            # A bare line of text, and in GTK 4.18 one with several lines.
+            if field.bare or (field.lines and field.fixed):
+                raise posix_host._DBusError("org.freedesktop.DBus.Error.NotSupported")
+            assert words.u32() == 1
+            return _bool_body(False)
         assert interface == "org.a11y.atspi.EditableText"
         place = words.u32()
         if member == "DeleteText":
@@ -924,11 +930,15 @@ async def test_a_field_that_changes_at_every_answer_gets_no_text() -> None:
 
 
 @pytest.mark.parametrize("hint", [True, False])
-async def test_a_bare_line_that_can_be_dots_gets_no_text(hint: bool) -> None:
+@pytest.mark.parametrize("dots", ["#", " "])
+async def test_a_bare_line_that_can_be_dots_counts_as_hidden(hint: bool, dots: str) -> None:
     # It tells only what it draws, so nobody knows whether that is what it holds.
-    field = Entry("secret", caret=6, dots="#", hint=hint, newer=True, bare=True)
+    field = Entry("secret", caret=6, dots=dots, hint=hint, newer=True, bare=True)
     bus = Gtk4Bus(field)
-    assert await bus.write(bus.field(), "z") == Written(FieldWrite.UNCLEAR)
+    read = posix_host.linux_field_texts(20, open_bus=bus.open)
+    assert read is not None and read.hiding and not read.shown
+    for meant in (bus.field(), None):
+        assert await bus.write(meant, "z") == Written(FieldWrite.HIDDEN)
     assert field.text == "secret" and "InsertText" not in bus.calls
     # Nothing but a line of text can hide what it holds.
     for text, lines in (("Ada", False), ("----", True)):
@@ -937,6 +947,61 @@ async def test_a_bare_line_that_can_be_dots_gets_no_text(hint: bool) -> None:
         came = (await bus.write(bus.field(), "z")).came
         assert came is (FieldWrite.TYPED if lines else FieldWrite.CURSOR_STAYED)
         assert field.text == text + "z"
+    # What a bot typed shows as it is, also when it could be dots.
+    for text in ("10", "aaaa"):
+        field = Entry(bare=True)
+        bus = Gtk4Bus(field)
+        stayed = Written(FieldWrite.CURSOR_STAYED, left=text)
+        assert await bus.write(bus.field(), text) == stayed and field.text == text
+
+
+@pytest.mark.parametrize("size", [0, 4090, 4095, 4500])
+@pytest.mark.parametrize("late", range(6))
+@pytest.mark.parametrize(("typed", "whole"), [("Lon", "London"), ("NY", "New York")])
+async def test_what_a_program_adds_to_a_text_a_moment_later_is_not_called_typed(
+    size: int, late: int, typed: str, whole: str
+) -> None:
+    before = ("+-" * 2250)[:size]
+    field = Entry(before, "City", caret=size)
+    bus = Gtk4Bus(field)
+    after: list[str] = []
+
+    def complete(member: str) -> None:
+        # At every answer about the text, and at the last one about its length.
+        if "InsertText" in bus.calls and member in ("GetText", "GetStringAtOffset", "Get"):
+            after.append(member)
+            if len(after) == late + 3:
+                field.text = before + whole
+
+    bus.before = complete
+    assert await bus.write(bus.field(), typed) == Written(FieldWrite.CHANGED, left=whole)
+    assert field.text == before + whole
+
+
+async def test_a_field_that_does_not_stop_growing_is_not_called_typed() -> None:
+    field = Entry()
+    bus = Gtk4Bus(field)
+
+    def grow(member: str) -> None:
+        if member == "Get" and "InsertText" in bus.calls:
+            field.text += "+"
+
+    bus.before = grow
+    written = await bus.write(bus.field(), "abc")
+    assert written.came is FieldWrite.CHANGED and written.left.startswith("abc+")
+
+    # One whose length is another at the end of every look, with the text of the bot in between.
+    field = Entry()
+    bus = Gtk4Bus(field)
+    asked: list[str] = []
+
+    def turn(member: str) -> None:
+        if member == "Get" and "InsertText" in bus.calls:
+            asked.append(member)
+            field.text = "abc+" if len(asked) % 4 == 0 else "abc"
+
+    bus.before = turn
+    assert await bus.write(bus.field(), "abc") == Written(FieldWrite.CHANGED, left="abc")
 
 
 async def test_text_goes_only_to_the_one_gtk4_field_that_was_meant() -> None:
@@ -1059,7 +1124,7 @@ async def test_what_the_person_types_in_a_hidden_field_is_never_removed(newer: b
             assert [field.text] == changed and "DeleteText" not in bus.calls
 
 
-@pytest.mark.parametrize("late", range(2, 6))
+@pytest.mark.parametrize("late", range(2, 8))
 async def test_a_hidden_field_that_grows_while_it_is_checked_keeps_its_text(late: int) -> None:
     field = Entry(name="Name", dots="\u2022", newer=True)
     bus = Gtk4Bus(field)
@@ -1072,18 +1137,6 @@ async def test_a_hidden_field_that_grows_while_it_is_checked_keeps_its_text(late
     bus.before = insert
     assert await bus.write(bus.field(), "abc") == Written(FieldWrite.LEFT, left="abc")
     assert field.text == "Xabc" and "DeleteText" not in bus.calls
-
-
-async def test_a_cursor_that_does_not_answer_is_not_a_text_that_was_sent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    field = Entry("--", "Name", caret=2)
-    bus = Gtk4Bus(field)
-    bus.before = lambda member: time.sleep(0.3 if member == "SetCaretOffset" else 0)
-    monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", 0.1)
-    assert await bus.write(bus.field(), "x") == Written(FieldWrite.NOT_TYPED)
-    await asyncio.sleep(0.4)
-    assert field.text == "--" and "InsertText" not in bus.calls
 
 
 async def test_nothing_is_removed_from_a_hidden_field_after_the_time(
@@ -1159,7 +1212,7 @@ async def test_a_text_that_was_sent_before_the_time_was_up_is_not_called_untyped
 async def test_the_time_is_up_also_when_nobody_can_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
     field = Entry(name="Name")
     bus = Gtk4Bus(field)
-    bus.before = lambda member: time.sleep(0.15 if member == "Get" and field.text else 0)
+    bus.before = lambda member: time.sleep(0.05 if member == "Get" and field.text else 0)
     monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", 0.1)
     writing = asyncio.ensure_future(bus.write(bus.field(), "one"))
     await asyncio.sleep(0.02)

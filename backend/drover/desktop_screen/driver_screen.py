@@ -204,8 +204,6 @@ class FieldWrite(StrEnum):
     HIDDEN = "hidden"
     # The same, but what was typed can still be in it.
     LEFT = "left"
-    # What the field holds can be dots, and the program does not tell. Nothing was typed.
-    UNCLEAR = "unclear"
     # The field holds something else than what was typed, or less of it.
     CHANGED = "changed"
     # The text is there, but the next one would land in front of it.
@@ -230,7 +228,6 @@ _WRITE_REFUSALS = {
     FieldWrite.NOT_TYPED: NOT_DONE_SENTENCE,
     FieldWrite.HIDDEN: msg.SECURE_FIELD_SENTENCE,
     FieldWrite.LEFT: msg.LEFT_IN_FIELD_SENTENCE,
-    FieldWrite.UNCLEAR: msg.UNKNOWN_FIELD_SENTENCE,
     FieldWrite.CHANGED: msg.CHANGED_TEXT_SENTENCE,
     FieldWrite.CURSOR_STAYED: msg.CURSOR_STAYED_SENTENCE,
     FieldWrite.UNSURE: msg.UNSURE_TYPING_SENTENCE,

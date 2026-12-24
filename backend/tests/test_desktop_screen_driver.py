@@ -1079,7 +1079,6 @@ async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> 
             (FieldWrite.NOT_TYPED, NOT_DONE_SENTENCE),
             (FieldWrite.HIDDEN, SECURE_FIELD_SENTENCE),
             (FieldWrite.LEFT, LEFT_IN_FIELD_SENTENCE),
-            (FieldWrite.UNCLEAR, UNKNOWN_FIELD_SENTENCE),
             (FieldWrite.CHANGED, CHANGED_TEXT_SENTENCE),
             (FieldWrite.CURSOR_STAYED, CURSOR_STAYED_SENTENCE),
             (FieldWrite.UNSURE, UNSURE_TYPING_SENTENCE),
@@ -1095,13 +1094,13 @@ async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> 
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
         with pytest.raises(ConnectorRefusedError) as unknown:
             await screen.type_text(WINDOW, "1", "x", False)
-        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 9
+        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 8
         # Other programs move the caret themselves.
         gtk.has({"element_index": 1, "role": "entry", "label": "City"})
         await screen.read_tree(WINDOW)
         assert await screen.field(WINDOW, "1") is ScreenField.OPEN
         assert await screen.type_text(WINDOW, "1", "London", False) is ScreenAct.DONE
-        assert len(gtk.wrote) == 9 and gtk.typed_by_the_driver() == 1
+        assert len(gtk.wrote) == 8 and gtk.typed_by_the_driver() == 1
     finally:
         await screen.aclose()
 
