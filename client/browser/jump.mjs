@@ -12,7 +12,7 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
             viewport: { width, height: 800 }, colorScheme, hasTouch: phone, reducedMotion: 'reduce', serviceWorkers: 'block',
         })
         page.setDefaultTimeout(5000)
-        const host = conversationHost(page, out)
+        const host = conversationHost(page, out, { holdSignals: true })
         const button = name => page.getByRole('button', { name, exact: true })
         const option = name => page.getByRole('dialog', { name: 'Jump' }).getByRole('button', { name, exact: true })
         const act = item => phone ? item.tap() : item.click()
@@ -33,6 +33,7 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
             await page.route(host.origin + '/api/**', async route => {
                 const request = route.request()
                 const name = new URL(request.url()).pathname
+                if (name.endsWith('/skills')) return route.fulfill({ json: { skills: [], maxSkills: null, maxCharacters: null } })
                 if (name.endsWith('/threads')) {
                     threads++
                     if (hold) await hold.promise
@@ -87,6 +88,13 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
             await page.goBack()
             await page.waitForURL('**/chats/' + host.thread.id)
             await page.getByTestId('chat-history').waitFor()
+            await act(button('Jump'))
+            await field.fill('skills')
+            await act(option('Skills'))
+            await page.waitForURL('**/skills')
+            await button('New skill').waitFor()
+            await act(button('Back to conversation'))
+            await page.waitForURL('**/chats/' + host.thread.id)
             for (const [term, opened] of [['notifications', 'Close notifications'], ['About', 'Close About']]) {
                 await act(button('Jump'))
                 await field.fill(term)
