@@ -133,7 +133,9 @@ def connector_routes(
     @router.post("/connector/jobs/claim")
     async def claim_job(request: Request, response: Response) -> object | None:
         identity = await connector_auth.require(request)
-        job = await jobs.claim(identity)
+        # Reading the body first leaves the disconnect as the next thing the server can say.
+        await request.body()
+        job = await jobs.claim(identity, disconnected=request.is_disconnected)
         if job is None:
             response.status_code = 204
         return job

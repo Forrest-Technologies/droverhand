@@ -161,7 +161,7 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
     async def change(
         request: Request, space: UUID, body: ProjectChange, project: UUID | None = None
     ) -> dict[str, object]:
-        user = (await auth.require(request)).user_id
+        user = await access(request, space)
         async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
             await require_admin(work, space, user)
             db = work.connection
@@ -276,7 +276,7 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
 
     @router.delete("/projects/{project_id:uuid}", status_code=204)
     async def remove(request: Request, space_id: UUID, project_id: UUID) -> None:
-        user = (await auth.require(request)).user_id
+        user = await access(request, space_id)
         removed = await remove_project(pool, space_id, user, project_id)
         # Also for a project already gone: a repeated request deletes the bytes the first left.
         await cleanup_pending_project_files(pool, settings, space_id, user, project_id)
