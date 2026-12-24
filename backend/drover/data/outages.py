@@ -49,6 +49,12 @@ def database_was_away(error: BaseException) -> bool:
     return any(_away(seen) for seen in causes(error))
 
 
+def statement_was_cancelled(error: BaseException) -> bool:
+    """Whether the server cancelled the statement, as it does when the time limit that work set for
+    itself runs out. The database is there, and the same work may run out of time again."""
+    return any(isinstance(seen, asyncpg.QueryCanceledError) for seen in causes(error))
+
+
 def _away(error: BaseException) -> bool:
     if isinstance(error, _AWAY):
         return True

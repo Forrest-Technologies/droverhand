@@ -8,7 +8,7 @@ import socket
 import asyncpg
 import pytest
 
-from drover.data import DatabasePool, database_was_away
+from drover.data import DatabasePool, database_was_away, statement_was_cancelled
 
 
 async def test_a_connection_or_pool_that_is_gone_is_a_database_that_was_away(
@@ -105,6 +105,17 @@ async def test_a_network_error_counts_only_when_a_database_connection_met_it(
 )
 def test_a_changed_schema_a_standby_and_an_ended_session_pass(error: Exception) -> None:
     assert database_was_away(error)
+
+
+async def test_a_statement_that_ran_out_of_its_own_time_is_told_apart(
+    database: asyncpg.Connection,
+) -> None:
+    with pytest.raises(asyncpg.QueryCanceledError) as raised:
+        async with database.transaction():
+            await database.execute("SET LOCAL statement_timeout='50ms'")
+            await database.execute("SELECT pg_sleep(5)")
+    assert statement_was_cancelled(raised.value)
+    assert not statement_was_cancelled(asyncpg.AdminShutdownError("terminating connection"))
 
 
 def test_an_error_that_replaced_another_answers_for_itself() -> None:
