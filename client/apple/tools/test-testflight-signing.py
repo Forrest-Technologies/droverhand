@@ -94,6 +94,38 @@ class TestFlightSigningTest(SigningCase):
         source = self.root / "unpacked" / "Payload"
         subprocess.run(["ditto", "-c", "-k", "--norsrc", "--keepParent", source, self.ipa], check=True)
 
+    def add_notification_extension(self):
+        notice = self.app / "PlugIns/NotificationService.appex"
+        notice.mkdir(parents=True)
+        (notice / "Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleVersion="7", CFBundleShortVersionString="0.1.0", CFBundlePackageType="XPC!",
+            UIRequiredDeviceCapabilities=["arm64"],
+            CFBundleIdentifier=IDENTITY + ".NotificationService", CFBundleExecutable="NotificationService",
+            NSExtension={"NSExtensionPointIdentifier": "com.apple.usernotifications.service",
+                         "NSExtensionPrincipalClass": "DroverNotificationService"})))
+        (notice / "NotificationService").write_bytes(MACHO)
+        (notice / "NotificationService").chmod(0o755)
+        return notice
+
+    def test_notification_extension_requires_arm64_before_signing(self):
+        path = self.add_notification_extension() / "Info.plist"
+        info = plistlib.loads(path.read_bytes())
+        del info["UIRequiredDeviceCapabilities"]
+        path.write_bytes(plistlib.dumps(info))
+        self.assert_not_signed("Notification service UIRequiredDeviceCapabilities must declare arm64")
+
+    def test_notification_extension_shares_only_the_host_group(self):
+        self.add_notification_extension()
+        self.assert_refused(self.sign(), "DROVER_APPLE_NOTIFICATION_PROFILE")
+        profile = plistlib.loads(self.profile.read_bytes())
+        profile["Entitlements"]["application-identifier"] += ".NotificationService"
+        path = self.root / "notice.mobileprovision"
+        path.write_bytes(plistlib.dumps(profile))
+        self.assert_passes(self.sign(DROVER_APPLE_NOTIFICATION_PROFILE=str(path)))
+        self.assert_passes(self.check())
+        signed = self.unpack() / "PlugIns/NotificationService.appex/_CodeSignature/CodeResources"
+        self.assertEqual(json.loads(signed.read_text())["entitlements"]["keychain-access-groups"], [APP_ID])
+
     # Signing
 
     def test_signs_frameworks_before_the_app_and_writes_a_checked_ipa(self):

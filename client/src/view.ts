@@ -112,6 +112,7 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
 
 export function projectPerson(session: WireSession): Person {
     return {
+        userId: session.userId,
         sessionOnly: session.sessionOnly,
         account: session.email,
         displayName: session.displayName,

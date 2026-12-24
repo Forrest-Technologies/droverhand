@@ -50,6 +50,7 @@ class ScreenHub:
         self._viewers: dict[UUID, Viewer] = {}
         self._task: asyncio.Task[None] | None = None
         self._sends: set[asyncio.Task[None]] = set()
+        self._closing: set[asyncio.Task[None]] = set()
         self._kept = 0.0
         self._started = clock()
         self._idle_sent = False
@@ -170,6 +171,9 @@ class ScreenHub:
         if self._viewers.get(viewer.key) is not viewer:
             return
         self._viewers.pop(viewer.key, None)
+        # The caller may be a send. Once no viewer is left the capture loop ends and cancels every
+        # send it knows, so this one leaves that set first and finishes its close.
+        self._set_aside()
         try:
             await viewer.close(problem)
         except Exception:  # noqa: BLE001 - a closed socket cannot take the notice.
@@ -191,6 +195,8 @@ class ScreenHub:
 
     async def _stop(self) -> None:
         self.stopped = True
+        # A send that failed may be the caller. It ends by itself and must not be cancelled.
+        self._set_aside()
         task = self._task
         self._task = None
         if task is not None:
@@ -201,6 +207,14 @@ class ScreenHub:
             send.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+
+    def _set_aside(self) -> None:
+        current = asyncio.current_task()
+        if current in self._sends:
+            self._sends.discard(current)
+            # The loop holds tasks weakly, so the hub keeps this one until it ends.
+            self._closing.add(current)
+            current.add_done_callback(self._closing.discard)
 
     def _spawn(self, work: Coroutine[object, object, None]) -> None:
         task = asyncio.create_task(work)

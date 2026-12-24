@@ -6,13 +6,14 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from aiohttp import web
 from skill_samples import add_bot
 from test_run_shaping_postgres import _chunks, _World, _world
 from test_skill_runs_postgres import STEPS, _skill, _thread
 
 from drover.data import DatabasePool
-from drover.threads.parts import rewritten, written_text
+from drover.threads.parts import MAX_REFERENCES, rewritten, written_text
 from drover.worker.execute import Runner
 from drover.worker.mentions import _task_parts
 from drover.worker.runtime import Runtime
@@ -260,3 +261,21 @@ def test_another_bot_and_a_summary_see_only_the_name() -> None:
     message = SummaryMessage(uuid4(), 1, "user", tuple(parts), False, None, None)
     lines = "\n".join(_lines(message))
     assert "@export-report" in lines and STEPS not in lines
+
+
+@pytest.mark.parametrize(("count", "status"), [(MAX_REFERENCES, 202), (MAX_REFERENCES + 1, 400)])
+async def test_a_message_names_a_bounded_number_of_references(
+    database: asyncpg.Connection, app_pool: DatabasePool, count: int, status: int
+) -> None:
+    async with _world(database, app_pool) as world:
+        skill = await _skill(world, "export-report")
+        thread = await _thread(world)
+        named = "@export-report "
+        references = [
+            _reference(named, "export-report", skill) | {"start": number * len(named)}
+            for number in range(count)
+        ]
+
+        sent = await _send(world, thread, named * count, references)
+
+        assert sent.status_code == status, sent.text

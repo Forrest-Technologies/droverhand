@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -251,6 +252,22 @@ _SYSTEM_COMBINATIONS: Final[dict[str, tuple[frozenset[str], ...]]] = {
     ),
 }
 
+# What the refused combinations of macOS do. The names are the English ones.
+_REFUSED_MENU_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "clear browsing data",
+        "clear history",
+        "clear recent history",
+        "delete browsing data",
+        "delete immediately",
+        "empty trash",
+        "erase deleted items",
+        "erase disk",
+        "erase junk mail",
+        "services",
+    }
+)
+
 _SAME_KEY: Final[dict[str, str]] = {
     "alt_left": "alt",
     "alt_right": "alt",
@@ -425,6 +442,11 @@ class ScreenLimits:
     def refuses_keys(self, keys: list[str]) -> bool:
         pressed = _pressed(keys)
         return any(combination.issubset(pressed) for combination in self._combinations)
+
+    def refuses_menu(self, path: Sequence[str]) -> bool:
+        """The Apple menu ends the session, and services start other programs, such as a terminal."""
+        names = [" ".join(_plain(name).split()).rstrip(".\u2026 ") for name in path]
+        return names[0] == "apple" or not _REFUSED_MENU_NAMES.isdisjoint(names)
 
     @staticmethod
     def would_type(keys: list[str]) -> bool:

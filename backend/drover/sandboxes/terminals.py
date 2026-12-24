@@ -312,7 +312,10 @@ class SandboxTerminals:
             raise SandboxRefusal(4410, _PAUSE_NOTICE)
         live = _LIVE.get((self._space, row["id"], terminal_id))
         if live is None or live.closed:
-            listed = await self._terminals().list_terminals(handle)
+            try:
+                listed = await self._terminals().list_terminals(handle)
+            except SandboxProviderError as error:
+                raise _from_provider(error) from error
             if terminal_id not in listed:
                 raise SandboxRefusal(4410, "The terminal or the sandbox is gone.")
         return row, handle, live
@@ -353,7 +356,11 @@ class SandboxTerminals:
 
     async def subscribe(self, live: _Live) -> AsyncIterator[TerminalEvent]:
         queue: asyncio.Queue[TerminalEvent | None] = asyncio.Queue(_QUEUE)
-        live.listeners.append(queue)
+        if live.closed:
+            # Nothing more will be said, so the reader gets what was and no wait.
+            queue.put_nowait(None)
+        else:
+            live.listeners.append(queue)
         replayed = bytes(live.replay)
         if replayed:
             yield TerminalEvent("data", live.terminal_id, replayed)

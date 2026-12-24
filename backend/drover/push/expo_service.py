@@ -29,7 +29,14 @@ class ExpoPushService:
     def is_allowed(self) -> bool:
         return self._policy.enabled("AllowExpoPush")
 
-    async def turn_on(self, user_id: UUID, token: str, installation_id: UUID) -> bool:
+    async def turn_on(
+        self,
+        user_id: UUID,
+        token: str,
+        installation_id: UUID,
+        session: UUID | None = None,
+        proof: bytes | None = None,
+    ) -> bool:
         if (
             not self.is_allowed
             or installation_id == UUID(int=0)
@@ -67,13 +74,15 @@ class ExpoPushService:
                 )
                 await db.execute(
                     """INSERT INTO expo_push_registrations
-                           (id, user_id, installation_id, token, created_at, updated_at)
-                       VALUES ($1, $2, $3, $4, $5, $5)""",
+                           (id, user_id, installation_id, token, created_at, updated_at, preview_session, preview_digest)
+                       VALUES ($1, $2, $3, $4, $5, $5, $6, $7)""",
                     uuid7(),
                     user_id,
                     installation_id,
                     token,
                     now,
+                    session,
+                    proof,
                 )
             else:
                 await db.execute(
@@ -81,11 +90,13 @@ class ExpoPushService:
                           SET token = $1,
                               updated_at = $2,
                               pending_ticket_id = NULL,
-                              ticketed_at = NULL
+                              ticketed_at = NULL, preview_session=$4, preview_digest=$5
                         WHERE id = $3""",
                     token,
                     now,
                     existing,
+                    session,
+                    proof,
                 )
             await work.commit()
         return True

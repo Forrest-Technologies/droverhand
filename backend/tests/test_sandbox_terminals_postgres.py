@@ -6,6 +6,7 @@ import asyncio
 import json
 import secrets
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -906,3 +907,197 @@ async def test_output_that_arrives_all_at_once_reaches_a_reader_whole_when_the_s
             shell.output.put_nowait(piece)
         async with asyncio.timeout(10):
             assert (await reader).endswith(b"".join(lines))
+
+
+class _Stream:
+    """A terminal's WebSocket as the app sees it, with output that can be held back."""
+
+    def __init__(self, app: FastAPI, path: str, token: str) -> None:
+        self.incoming: asyncio.Queue[Message] = asyncio.Queue()
+        self.sent: list[Message] = []
+        self.flowing = asyncio.Event()
+        self.flowing.set()
+        self._changed = asyncio.Event()
+        self.incoming.put_nowait({"type": "websocket.connect"})
+        scope: Scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0"},
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "scheme": "wss",
+            "headers": [(b"host", b"localhost"), (b"authorization", f"Bearer {token}".encode())],
+            "subprotocols": [],
+            "client": ("127.0.0.1", 123),
+            "server": ("localhost", 443),
+        }
+        self.task = asyncio.create_task(app(scope, self.incoming.get, self._send))
+
+    async def _send(self, message: Message) -> None:
+        if message.get("bytes"):
+            await self.flowing.wait()
+        self.sent.append(message)
+        self._changed.set()
+
+    def type_in(self, data: bytes) -> None:
+        self.incoming.put_nowait({"type": "websocket.receive", "bytes": data})
+
+    async def ready(self) -> None:
+        await _until(self._changed, lambda: any("text" in item for item in self.sent))
+
+    async def closed_with(self) -> list[int]:
+        """The close codes sent by the time the server has finished with the socket."""
+        await asyncio.wait_for(self.task, timeout=10)
+        return [item["code"] for item in self.sent if item["type"] == "websocket.close"]
+
+    def messages(self) -> list[str]:
+        return [json.loads(item["text"])["type"] for item in self.sent if item.get("text")]
+
+
+@dataclass
+class _Opened:
+    stream: _Stream
+    provider: TerminalProvider
+    shell: _Shell
+
+
+async def _opened(database: asyncpg.Connection[Any], pool: DatabasePool) -> _Opened:
+    owner, _member, _outsider, space, bot = await _seed(database, pool)
+    tickets = Tickets([Fernet.generate_key()])
+    provider = TerminalProvider()
+    app = _app(pool, tickets, Vault([secrets.token_bytes(32)]), provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        opened = await client.post(path, json={})
+    terminal_id = opened.json()["terminalId"]
+    stream = _Stream(app, f"{path}/{terminal_id}/stream", tickets.issue("access", owner))
+    await stream.ready()
+    return _Opened(stream, provider, provider.shells[terminal_id])
+
+
+def _fail_writes(
+    provider: TerminalProvider, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def write_terminal(*_: object) -> None:
+        raise error
+
+    monkeypatch.setattr(provider, "write_terminal", write_terminal)
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (SandboxProviderError("down", SandboxFailure.UNAVAILABLE), 1008),
+        (SandboxProviderError("gone", SandboxFailure.NOT_FOUND), 4410),
+        (SandboxProviderError("other", SandboxFailure.HANDLE_MISMATCH), 4403),
+        (RuntimeError("unexpected"), 1011),
+    ],
+)
+async def test_a_write_that_fails_closes_the_socket_with_a_code(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: int,
+) -> None:
+    opened = await _opened(database, app_pool)
+    _fail_writes(opened.provider, monkeypatch, error)
+
+    opened.stream.type_in(b"ls\n")
+
+    assert await opened.stream.closed_with() == [code]
+
+
+async def test_a_size_no_terminal_has_closes_the_socket_with_a_code(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    opened = await _opened(database, app_pool)
+    resize = json.dumps({"type": "resize", "columns": 1, "rows": 1})
+
+    opened.stream.incoming.put_nowait({"type": "websocket.receive", "text": resize})
+
+    assert await opened.stream.closed_with() == [1003]
+
+
+async def _flood(opened: _Opened) -> None:
+    """More output than the socket, held back, has room to queue."""
+    opened.stream.flowing.clear()
+    for _ in range(_QUEUE * 2):
+        opened.shell.output.put_nowait(b"line\n")
+    async with asyncio.timeout(10):
+        while not opened.shell.output.empty():  # noqa: ASYNC110 - the queue has no empty event.
+            await asyncio.sleep(0.01)
+
+
+async def test_a_socket_that_falls_behind_is_closed_with_a_code(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    opened = await _opened(database, app_pool)
+    await _flood(opened)
+
+    opened.stream.flowing.set()
+
+    assert await opened.stream.closed_with() == [1013]
+    [live] = _LIVE.values()
+    assert not live.closed
+
+
+async def test_a_shell_that_ended_while_the_socket_was_behind_still_says_so(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    opened = await _opened(database, app_pool)
+    await _flood(opened)
+    opened.shell.output.put_nowait(None)
+    async with asyncio.timeout(10):
+        while _LIVE:  # noqa: ASYNC110 - the session table has no event.
+            await asyncio.sleep(0.01)
+
+    # Keys typed after the end do not take the ending away from the reader of the output.
+    opened.stream.type_in(b"ls\n")
+    await asyncio.sleep(0.1)
+    opened.stream.flowing.set()
+
+    assert await opened.stream.closed_with() == [1000]
+    assert opened.stream.messages() == ["ready", "exit"]
+
+
+async def test_a_provider_failure_while_attaching_closes_the_socket_with_a_code(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    provider = TerminalProvider()
+    app = _app(app_pool, tickets, Vault([secrets.token_bytes(32)]), provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/terminals"
+    async with _client(app, tickets, owner) as client:
+        terminal_id = (await client.post(path, json={})).json()["terminalId"]
+    reset_terminals()
+
+    async def list_terminals(*_: object) -> list[str]:
+        raise SandboxProviderError("down", SandboxFailure.UNAVAILABLE)
+
+    monkeypatch.setattr(provider, "list_terminals", list_terminals)
+    stream = _Stream(app, f"{path}/{terminal_id}/stream", tickets.issue("access", owner))
+
+    assert await stream.closed_with() == [4410]
+
+
+async def test_reading_a_terminal_that_has_ended_gives_what_it_said_and_returns(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _member, _outsider, space, bot = await _seed(database, app_pool)
+    vault = Vault([secrets.token_bytes(32)])
+    provider = TerminalProvider()
+    service = _service(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    terminal_id = (await service.open(bot, 80, 24))["terminalId"]
+    _row, _handle, live = await service.attach(bot, terminal_id)
+    assert live is not None
+    await service.write(live, b"exit\n")
+    async with asyncio.timeout(5):
+        while _LIVE:  # noqa: ASYNC110 - the session table has no event.
+            await asyncio.sleep(0.01)
+
+    async with asyncio.timeout(5):
+        kinds = [event.kind async for event in service.subscribe(live)]
+
+    assert kinds == ["data", "ready"]

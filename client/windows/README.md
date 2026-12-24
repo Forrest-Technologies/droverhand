@@ -84,7 +84,7 @@ The installer needs no administrator rights. It never replaces an open app, and 
 ## Known limits
 
 - The installers are not signed, so SmartScreen warns before the first start.
-- Notifications need the app to run, with or without its window. No push channel for Windows exists yet.
+- Notifications need the app to run, with or without its window. An inactive window can show a bundled portrait. Private hides bot details and Detailed allows short previews. No push channel for Windows exists yet.
 - An animated GIF or WebP picture shows its first frame.
 - The app sends to the Windows share panel but is not a target in it, because only a signed package can be one. Files arrive through **Send to** in Explorer, by dropping or by pasting.
 

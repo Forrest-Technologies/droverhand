@@ -1,6 +1,6 @@
 # 0054. Expo push is an opt-in channel for independent servers
 
-- Status: Accepted
+- Status: Accepted, amended by [ADR 0066](0066-private-notification-previews.md) for iPhone previews
 - Date: 2026-12-18
 - Source: [#1856](https://github.com/Forrest-Technologies/droverhand/issues/1856)
 

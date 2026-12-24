@@ -353,9 +353,16 @@ class EgressProxy:
     ) -> str:
         try:
             while True:
-                data = await asyncio.wait_for(
-                    source.read(16 * 1024), timeout=self._settings.idle_seconds
-                )
+                moved = sum(counts)
+                try:
+                    data = await asyncio.wait_for(
+                        source.read(16 * 1024), timeout=self._settings.idle_seconds
+                    )
+                except TimeoutError:
+                    # A tunnel is idle only when the other direction was quiet as well.
+                    if sum(counts) != moved:
+                        continue
+                    return "idle"
                 if not data:
                     return "eof"
                 counts[index] += len(data)

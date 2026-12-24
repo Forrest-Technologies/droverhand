@@ -177,7 +177,13 @@ class FakeScreen(ScreenBase):
         return ScreenAct.DONE
 
     async def type_text(
-        self, window: str, element: str | None, text: str, foreground: bool
+        self,
+        window: str,
+        element: str | None,
+        text: str,
+        foreground: bool,
+        *,
+        more: bool = False,
     ) -> ScreenAct:
         await self._record(Call("type", window, text, foreground))
         if window in self.need_foreground and not foreground:

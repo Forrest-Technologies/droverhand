@@ -17,6 +17,8 @@ class ScreenAct(StrEnum):
 
 class ScreenField(StrEnum):
     UNKNOWN = "unknown"
+    # Nobody can tell what has the keyboard, and it can be a password field that the window shows.
+    MAY_BE_SECURE = "may_be_secure"
     OPEN = "open"
     SECURE = "secure"
 
