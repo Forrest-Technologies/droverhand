@@ -206,10 +206,9 @@ class Devices:
                     thread,
                     run,
                 )
-                if len(calls) == 1 and calls[0]["tool_name"].replace(".", "_") not in {
-                    "computer_handover",
-                    "computer_ask_secret",
-                }:
+                if len(calls) == 1 and (
+                    calls[0]["tool_name"].replace(".", "_") not in _ANSWERED_ON_ITS_CARD
+                ):
                     approval = calls[0]
             return {
                 "body": f"{info['name']} {_WORDS[kind]}",
