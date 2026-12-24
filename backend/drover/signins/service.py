@@ -52,6 +52,11 @@ SignInKind = Literal[
 ]
 
 
+# ChatGPT leaves out of its catalog every model that needs a newer client than the one named here.
+# A real release number hides each new model until it is raised, so this one is above any release.
+CATALOG_CLIENT_VERSION = "99.99.99"
+
+
 class SignInProblem(ProviderError):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
@@ -603,7 +608,7 @@ async def load_signed_in_provider(
                 model,
                 current.access_token,
                 responses_path="/codex/responses",
-                models_path="/codex/models?client_version=0.159.3",
+                models_path=f"/codex/models?client_version={CATALOG_CLIENT_VERSION}",
                 extra_headers={
                     "chatgpt-account-id": account,
                     "originator": "drover",
