@@ -247,9 +247,28 @@ async def carry(work: TenantWork, claim: Claim) -> None:
         await claim.stream.carry(work, claim)
     if claim.calls.asked:
         await begin_step(work, claim)
-        asked, claim.calls.asked = claim.calls.asked, []
-        for requested in asked:
+        for requested in take_asked(claim):
             await write_event(work, claim, "tool.requested", requested)
+
+
+def take_asked(claim: Claim) -> list[dict[str, object]]:
+    """The tool.requested events waiting, for the open transaction to write."""
+    calls = claim.calls
+    asked, calls.asked = calls.asked, []
+
+    def owe() -> None:
+        # Another call may have been asked for meanwhile: it comes after these.
+        calls.asked = asked + calls.asked
+
+    on_rollback(claim, owe)
+    return asked
+
+
+def on_rollback(claim: Claim, undo: Callable[[], None]) -> None:
+    """Run ``undo`` if the claim's open transaction is not committed: what it took from memory to
+    write is then still owed. A claim outside a runner has no such memory."""
+    if claim.stream is not None:
+        claim.stream.on_rollback(undo)
 
 
 async def begin_step(work: TenantWork, claim: Claim) -> None:
@@ -265,8 +284,14 @@ async def begin_step(work: TenantWork, claim: Claim) -> None:
 async def announce(work: TenantWork, claim: Claim) -> None:
     """RunSession.AnnounceStoredMessage: the reply the last model call stored is announced
     once, before the next thing the run does."""
-    pending, claim.calls.announce = claim.calls.announce, None
+    calls = claim.calls
+    pending, calls.announce = calls.announce, None
     if pending is not None:
+
+        def owe() -> None:
+            calls.announce = calls.announce or pending
+
+        on_rollback(claim, owe)
         if claim.stream is not None:
             await claim.stream.carry(work, claim)
         await write_event(work, claim, *pending)

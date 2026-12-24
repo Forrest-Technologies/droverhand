@@ -94,6 +94,7 @@ class RunStream:
         self._chunk: _Chunk | None = None
         self._open: TenantWork | None = None
         self._carried = False
+        self._undo: list[Callable[[], None]] = []
         self._timers: set[asyncio.Task[None]] = set()
         self._closed = False
 
@@ -138,6 +139,14 @@ class RunStream:
             self._drop(chunk)
             return
         self._carried = True
+
+    def on_rollback(self, undo: Callable[[], None]) -> None:
+        """Run ``undo`` if the open transaction ends without a commit, before another begins."""
+        if self._open is None:
+            raise TenantScopeError(
+                "Run events are written in a transaction begun through the claim."
+            )
+        self._undo.append(undo)
 
     def forget(self, run: UUID) -> None:
         """Let the run's buffered text go: writing it may be what failed, and the end of the run
@@ -207,6 +216,10 @@ class RunStream:
 
     def _ended(self, committed: bool) -> None:
         self._open = None
+        undo, self._undo = self._undo, []
+        if not committed:
+            for owe in reversed(undo):
+                owe()
         if self._carried:
             self._carried = False
             if committed and self._chunk is not None:

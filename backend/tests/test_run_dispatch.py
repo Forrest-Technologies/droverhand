@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -22,7 +22,7 @@ from conftest import connect_test_database
 from stored_replies import stores_replies
 from test_run_stream import Timers, deltas, events, queue_run, seed_runs, until
 
-from drover.agents.events import AgentEvent, RunFinished, TextDelta
+from drover.agents.events import AgentEvent, RunFinished, TextDelta, UsageRecorded
 from drover.data import DatabasePool, TenantWork
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
 from drover.providers.failures import ProviderError
@@ -32,7 +32,7 @@ from drover.worker import stream as stream_module
 from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
 from drover.worker.host import periodic, supervised
-from drover.worker.ledger import Claim, Claimed, LeaseState, claim_next, claim_runs
+from drover.worker.ledger import Claim, Claimed, LeaseState, claim_next, claim_runs, notify
 from drover.worker.options import RunOptions
 
 DEADLINE = 30
@@ -779,6 +779,49 @@ async def test_a_providers_words_the_database_cannot_hold_still_fail_the_run(
     row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
     assert row and row["status"] == "failed"
     assert json.loads(row["error"])["message"] == "No \ufffd model"
+
+
+async def test_what_an_ending_that_failed_had_written_is_written_by_the_next_one(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await seed_runs(database)
+    failed = False
+
+    async def once(work: TenantWork, claim: Claim, kind: str) -> None:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise KeyError("a bug as the run ends")
+        await notify(work, claim, kind)
+
+    monkeypatch.setattr(execute_module, "notify", once)
+    call = str(uuid4())
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        yield TextDelta("Said.", None)
+        assert claim.calls.store is not None
+        await claim.calls.store([{"type": "text", "text": "Said."}])
+        yield UsageRecorded(7, 3, 0, 0)
+        claim.calls.asked.append({"toolCallId": call})
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, execute, sleep=Timers().sleep).run_one()
+
+    assert failed
+    found = await events(database, seed.runs[0])
+    assert [kind for kind, _ in found] == [
+        "run.started",
+        "step.started",
+        "message.delta",
+        "message.completed",
+        "step.started",
+        "tool.requested",
+        "usage.recorded",
+        "step.discarded",
+        "run.failed",
+    ]
+    assert found[5][1] == {"toolCallId": call}
+    assert await database.fetchval("SELECT sum(input_tokens) FROM usage_records") == 7
 
 
 async def test_a_statement_the_database_refuses_fails_the_run_at_once(

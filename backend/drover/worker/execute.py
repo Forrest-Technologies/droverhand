@@ -53,6 +53,7 @@ from drover.worker.ledger import (
     carry,
     claim_next,
     notify,
+    on_rollback,
     roll_up_usage,
     write_event,
 )
@@ -137,6 +138,10 @@ class Step:
             return None
         self.begun = True
         return self.data
+
+    def unbegin(self) -> None:
+        """The step.started just asked for was not kept."""
+        self.begun = False
 
     def estimate(self, tokens: int, shortened: bool) -> None:
         """A model call's estimate, for the step.started not yet written."""
@@ -270,7 +275,12 @@ async def _end_reruns(work: TenantWork, claim: Claim) -> None:
         claim.calls.rerun,
         claim.run,
     )
-    claim.calls.rerun.clear()
+    rerun, claim.calls.rerun = claim.calls.rerun, []
+
+    def owe() -> None:
+        claim.calls.rerun = rerun
+
+    on_rollback(claim, owe)
     for row in rows:
         await append(work, claim, "tool.completed", {"toolCallId": row["id"], **INTERRUPTED_END})
     await interrupt(work, claim, [(row["id"], row["model_call_id"]) for row in rows])
@@ -538,7 +548,15 @@ class Runner:
             return
         # RunSession.BeginStep: the step begins before its model call, so whatever the call
         # writes first (its words, a call it asks for, its usage) comes after step.started.
-        claim.calls.begin_step, claim.calls.estimated = step.begin, step.estimate
+        claim.calls.estimated = step.estimate
+
+        def begin() -> dict[str, object] | None:
+            started = step.begin()
+            if started is not None:
+                on_rollback(claim, step.unbegin)
+            return started
+
+        claim.calls.begin_step = begin
 
         async def store(reply: list[dict[str, object]]) -> None:
             await self._store(claim, step, reply)
@@ -645,6 +663,11 @@ class Runner:
         event, step.usage = step.usage, None
         if event is None:
             return
+
+        def owe() -> None:
+            step.usage = step.usage or event
+
+        on_rollback(claim, owe)
         db = work.connection
         if isinstance(event, MeteredUsage):
             selected = event.selected
@@ -889,7 +912,13 @@ class Runner:
             if step is not None:
                 # Usage of a call whose reply was not stored (a stop cut it off).
                 await self._record_usage(work, claim, step, row)
-            claim.calls.begin_step = claim.calls.estimated = claim.calls.store = None
+            calls, begin = claim.calls, claim.calls.begin_step
+            calls.begin_step = calls.estimated = calls.store = None
+
+            def begins_again() -> None:
+                calls.begin_step = begin
+
+            on_rollback(claim, begins_again)
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
