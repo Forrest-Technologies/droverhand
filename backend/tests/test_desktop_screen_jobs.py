@@ -23,7 +23,7 @@ from drover.desktop_screen.constants import (
     REFUSAL_NO_TREE,
     REFUSAL_PAUSED,
 )
-from drover.desktop_screen.errors import TextLeftError
+from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError, TextLeftError
 from drover.desktop_screen.jobs import ScreenJobs, chunks
 from drover.desktop_screen.limits import ScreenAppLimit, ScreenChoices, ScreenLimits
 from drover.desktop_screen.models import (
@@ -736,6 +736,75 @@ async def test_typing_in_the_foreground_asks_again_where_the_text_lands(
 
     assert (_note(stopped), _code(stopped)) == (sentence, REFUSAL_NEEDS_PERSON)
     assert [call.foreground for call in screen.actions] == [False]
+
+
+async def test_an_action_refused_in_front_does_not_count_as_the_person_taking_over() -> None:
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    # The window comes forward, and what the bot asked for is not there.
+    def refused(call: Any) -> None:
+        if call.name == "click" and call.foreground:
+            screen.has_focus = FakeScreen.MAIL
+            raise ConnectorRefusedError("Not there.")
+
+    screen.on_action = refused
+    assert "Not there." in str((await jobs.do("screen_click", _click(), CALLER)).result)
+
+    screen.on_action = None
+    screen.need_foreground.clear()
+    again = await jobs.do("screen_click", _click(), CALLER)
+    assert again.result.get("done") is True and not jobs.paused
+
+
+async def test_a_refusal_in_front_is_heard_also_when_the_window_in_front_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = FakeScreen()
+    screen.need_foreground.add(FakeScreen.MAIL)
+    jobs = _jobs(screen)
+    jobs.take_over = True
+    await _listed(jobs)
+
+    async def unknown() -> str | None:
+        raise DriverFailedError("The screen driver gave no list of windows.")
+
+    def refused(call: Any) -> None:
+        if call.name == "click" and call.foreground:
+            monkeypatch.setattr(screen, "focused", unknown)
+            raise ConnectorRefusedError("Not there.")
+
+    screen.on_action = refused
+    assert "Not there." in str((await jobs.do("screen_click", _click(), CALLER)).result)
+
+
+async def test_the_end_waits_for_what_a_stopped_action_still_puts_right() -> None:
+    screen = FakeScreen()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    did: list[str] = []
+    begun = asyncio.Event()
+
+    async def hold(call: Any) -> None:
+        if call.name == "click":
+            begun.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.01)
+                did.append("closed the menu")
+
+    screen.on_action = hold
+    clicking = asyncio.create_task(jobs.do("screen_click", _click(), CALLER))
+    async with asyncio.timeout(5):
+        await begun.wait()
+        jobs.dispose()
+        await jobs.ended()
+        assert did == ["closed the menu"]
+        await clicking
 
 
 async def test_no_foreground_click_starts_after_a_pause_at_any_moment() -> None:

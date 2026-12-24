@@ -61,6 +61,8 @@ class FakeWin32:
         self.desktop_handle: int | None = 4
         self.pid: int = 55
         self.session: int | None = 1
+        self.thread: int = 7
+        self.flags: int | None = 0x4
 
     def _record(self, name: str, *args: object) -> None:
         self.calls.append((name, args))
@@ -116,6 +118,14 @@ class FakeWin32:
     def process_session_id(self, pid: int) -> int | None:
         self._record("process_session_id", pid)
         return self.session
+
+    def window_thread(self, window: int) -> int:
+        self._record("window_thread", window)
+        return self.thread
+
+    def thread_flags(self, thread: int) -> int | None:
+        self._record("thread_flags", thread)
+        return self.flags
 
 
 class FakeStopKeyApi:
@@ -622,3 +632,21 @@ def test_windows_stop_key_without_win32_does_not_work(
     stop_key.hold(False)
     stop_key.dispose()
     stop_key.dispose()
+
+
+def test_a_menu_is_looked_for_in_the_thread_of_the_window() -> None:
+    api = FakeWin32()
+    ask = screen_system(api).in_menu
+    assert ask is not None and ask(77)
+    assert api.args("window_thread") == [(77,)] and api.args("thread_flags") == [(7,)]
+    for flags in (0, 0x1, None):
+        api.flags = flags
+        assert not ask(77)
+    api.flags = 0x14
+    assert ask(77)
+    api.failures = {"thread_flags"}
+    assert not ask(77)
+    # Without a thread Windows would answer for the window in front.
+    api.failures, api.thread = set(), 0
+    asked = api.count("thread_flags")
+    assert not ask(77) and api.count("thread_flags") == asked

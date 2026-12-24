@@ -266,8 +266,9 @@ class FakeDriver:
         structured: dict[str, object],
         picture: bytes | None = None,
         is_error: bool = False,
+        text: str | None = None,
     ) -> None:
-        content: list[dict[str, object]] = []
+        content: list[dict[str, object]] = [] if text is None else [{"type": "text", "text": text}]
         if picture is not None:
             content.append(
                 {

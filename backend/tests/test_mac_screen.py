@@ -23,7 +23,7 @@ from drover.desktop_screen.driver_screen import (
     CLICK_TOOL,
     DRAG_TOOL,
     LIST_WINDOWS_TOOL,
-    MAC_READ,
+    LONG_READ,
     MENU_TOOL,
     SCROLL_TOOL,
     TEXTS_HEADER,
@@ -458,7 +458,7 @@ async def test_a_cut_window_says_so_without_the_words_of_the_driver(
     assert tree is not None and tree.endswith(f"{bar}\n{msg.TREE_CUT_LINE}")
     assert "PARTIAL" not in tree and "invoke_menu" not in tree
     asked = made.last(WINDOW_STATE_TOOL)
-    assert {name: asked[name] for name in MAC_READ} == MAC_READ
+    assert {name: asked[name] for name in LONG_READ} == LONG_READ
     await screen.read_whole_tree(WINDOW)
     assert made.last(WINDOW_STATE_TOOL)["max_elements"] == 5_000
 
@@ -635,6 +635,7 @@ async def test_a_step_can_use_a_menu_hold_keys_and_choose() -> None:
         ({"do": "menu", "path": [" apple ", "Lock Screen"]}, msg.REFUSED_MENU_SENTENCE),
         ({"do": "menu", "path": ["Finder", "Empty  Trash..."]}, msg.REFUSED_MENU_SENTENCE),
         ({"do": "menu", "path": ["Finder", "Services", "New Terminal"]}, msg.REFUSED_MENU_SENTENCE),
+        ({"do": "menu", "path": ["File", "Empty Recycle Bin"]}, msg.REFUSED_MENU_SENTENCE),
         (
             {"do": "menu", "path": ["Mailbox", "Erase Deleted Items", "In All Accounts\u2026"]},
             msg.REFUSED_MENU_SENTENCE,
