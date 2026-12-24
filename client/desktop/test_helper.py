@@ -406,36 +406,62 @@ async def check_screen(app: Program, server: Server) -> None:
     print("screen offer, pause, resume and stop passed")
 
 
+async def dialog(kind: str, title: str, *more: str) -> asyncio.subprocess.Process:
+    """A window of another program. It prints what its field holds when someone presses OK."""
+    return await asyncio.create_subprocess_exec(
+        "zenity", f"--{kind}", f"--title={title}", *more, stdout=asyncio.subprocess.PIPE
+    )
+
+
+async def end_all(*programs: asyncio.subprocess.Process) -> None:
+    for program in programs:
+        if program.returncode is None:
+            program.kill()
+        await program.wait()
+
+
+async def find_field(server: Server, title: str) -> tuple[str, str]:
+    """The window with this title and the number of its field, once a bot can see both."""
+    window = tree = None
+    try:
+        async with asyncio.timeout(30):
+            while window is None:
+                listed = (await server.ask("screen_windows"))["windows"]
+                window = next((item["id"] for item in listed if item["title"] == title), None)
+            while True:
+                # A window that has just opened can have no tree yet.
+                with contextlib.suppress(AssertionError):
+                    tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+                field = re.search(r"\[(\d+)\] (?:text|entry)\b", tree or "", re.I)
+                if field is not None:
+                    return window, field[1]
+    except TimeoutError:
+        print(f"The window {title!r}:", tree)
+        raise
+
+
+def go_to(title: str) -> None:
+    words = ["search", "--sync", "--name", f"^{title}$", "windowactivate", "--sync"]
+    subprocess.run(["xdotool", *words], check=True, timeout=20)
+
+
 async def check_control(app: Program, server: Server) -> None:
     """A bot uses another program: one action at a time, and with several in a row (the fast lane)."""
     app.send("start", folders=[], screen=True, control=True)
     state = await app.phase("sharing", 60)
     assert state["screen"]["control"] and state["screen"]["escStops"]
-    # It prints what its field holds when someone presses OK.
-    sample = await asyncio.create_subprocess_exec(
-        "zenity", "--entry", "--title=Sample", "--text=Name", stdout=asyncio.subprocess.PIPE
-    )
+    sample = await dialog("entry", "Sample", "--text=Name")
     # The person works in this one. A bot stops when they go to the window that it uses.
-    person = await asyncio.create_subprocess_exec("zenity", "--info", "--title=Person")
-    front = ["xdotool", "search", "--sync", "--name", "^Person$", "windowactivate", "--sync"]
-    window = field = tree = None
+    person = await dialog("info", "Person")
     try:
-        async with asyncio.timeout(30):
-            while window is None:
-                listed = (await server.ask("screen_windows"))["windows"]
-                window = next((item["id"] for item in listed if item["title"] == "Sample"), None)
-            while field is None:
-                # A window that has just opened can have no tree yet.
-                with contextlib.suppress(AssertionError):
-                    tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
-                field = re.search(r"\[(\d+)\] (?:text|entry)\b", tree or "", re.I)
-        subprocess.run(front, check=True, timeout=20)
+        window, field = await find_field(server, "Sample")
+        go_to("Person")
         picture = await server.ask("screen_look", window=window)
         assert picture["width"] > 0 and picture["height"] > 0
 
         # The person allows the program once, when the bot first acts in it.
         typed = asyncio.create_task(
-            server.ask("screen_type", window=window, element=field[1], text="Ada")
+            server.ask("screen_type", window=window, element=field, text="Ada")
         )
         state = await app.until(lambda state: bool(state["screen"]["asking"]), 30)
         assert not typed.done() and "zenity" in state["screen"]["asking"]["app"].lower(), state
@@ -447,7 +473,7 @@ async def check_control(app: Program, server: Server) -> None:
         subprocess.run(["xdotool", "key", "Escape"], check=True)
         await app.until(lambda state: state["screen"]["paused"])
         assert sample.returncode is None and person.returncode is None
-        subprocess.run(front, check=True, timeout=20)
+        go_to("Person")
         app.send("resume")
         await app.until(lambda state: not state["screen"]["paused"])
 
@@ -459,17 +485,40 @@ async def check_control(app: Program, server: Server) -> None:
         assert queued["ran"] == 2 and queued["stop"] == "done", queued
         printed = await asyncio.wait_for(sample.stdout.read(), 10)
         assert printed.decode().strip() == "Ada Lovelace", printed
-    except BaseException:
-        print("The window of the sample program:", tree)
-        raise
+        await check_password_field(server)
     finally:
-        for program in (sample, person):
-            if program.returncode is None:
-                program.kill()
-            await program.wait()
+        await end_all(sample, person)
     app.send("stop")
     await app.phase("ready", 30)
     print("looking, typing, clicking, several actions in a row and Esc passed")
+
+
+async def check_password_field(server: Server) -> None:
+    """A bot neither reads nor fills a field that shows dots. Only the person does."""
+    held = "typed-by-the-person"
+    locked = await dialog("password", "Locked")
+
+    async def refused(window: str, field: str) -> None:
+        go_to("Person")
+        answer = await server.ask("screen_type", window=window, element=field, text="by a bot")
+        assert not answer["done"] and "password field" in answer["note"], answer
+
+    try:
+        window, field = await find_field(server, "Locked")
+        await refused(window, field)
+        go_to("Locked")
+        subprocess.run(["xdotool", "type", held], check=True)
+        go_to("Person")
+        tree = (await server.ask("screen_tree", window=window, treeOnly=True))["tree"]
+        assert held not in tree and "words are left out" in tree, tree
+        await refused(window, field)
+        go_to("Locked")
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+        printed = await asyncio.wait_for(locked.stdout.read(), 10)
+        assert printed.decode().strip() == held, printed
+    finally:
+        await end_all(locked)
+    print("a password field stays the person's")
 
 
 class FakeHost:

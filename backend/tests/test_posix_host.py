@@ -502,6 +502,83 @@ async def test_linux_screen_system_locks_through_the_system_bus_fail_closed() ->
     assert await _locked(system_malformed) is True
 
 
+def _items_body(*items: tuple[str, int, tuple[str, ...]]) -> bytes:
+    """GTK 4's answer to GetItems, a((so)(so)(so)iiassusau)."""
+    writer = posix_host._Writer()
+    for path, role, interfaces in items:
+        writer.align(8)
+        for name, place in ((":1.5", path), (":1.5", "/root"), ("", "/org/a11y/atspi/null")):
+            writer.align(8)
+            writer.string(name)
+            writer.string(place)
+        writer.u32(0xFFFFFFFF)
+        writer.u32(0)
+        writer.align(4)
+        writer.data.extend(_string_array_body(*interfaces))
+        writer.string("Sample name")
+        writer.u32(role)
+        writer.string("")
+        writer.u32(8)
+        writer.u32(1)
+        writer.u32(2)
+    return struct.pack("<II", len(writer.data), 0) + bytes(writer.data)
+
+
+def _children_body(*names: str) -> bytes:
+    writer = posix_host._Writer()
+    for name in names:
+        writer.align(8)
+        writer.string(name)
+        writer.string("/org/a11y/atspi/accessible/root")
+    return struct.pack("<II", len(writer.data), 0) + bytes(writer.data)
+
+
+_FIELD = ("org.a11y.atspi.Accessible", "org.a11y.atspi.Text", "org.a11y.atspi.EditableText")
+
+
+def _hides_text(*replies: bytes | Exception) -> tuple[bool, FakeBus]:
+    session = FakeBus([_dbus_string("unix:path=/run/sample/at-spi")])
+    bus = FakeBus(list(replies))
+    opener = FakeOpener([session, bus])
+    hidden = posix_host.linux_hides_text(20, open_bus=opener)
+    assert opener.calls[1][2] == {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/sample/at-spi"}
+    assert session.closed and bus.closed
+    return hidden, bus
+
+
+def test_linux_finds_the_fields_that_gtk4_hides() -> None:
+    gone = posix_host._DBusError("org.freedesktop.DBus.Error.NameHasNoOwner")
+    shown = _items_body(("/label", 29, ()), ("/name", 61, _FIELD), ("/empty", 61, _FIELD))
+
+    def text(held: str, drawn: str) -> list[bytes]:
+        return [struct.pack("<I", ord(held)), _dbus_string(drawn) + b"\0" * 11]
+
+    empty = struct.pack("<I", 0)
+    found = [_children_body(":1.5"), struct.pack("<I", 20)]
+
+    # What a field holds is what it draws, and an empty one says nothing.
+    hidden, bus = _hides_text(*found, shown, *text("A", "A"), empty)
+    assert hidden is False and not bus.replies
+    assert [(call[0], call[1], call[3]) for call in bus.calls] == [
+        ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", "GetChildren"),
+        ("org.freedesktop.DBus", "/org/freedesktop/DBus", "GetConnectionUnixProcessID"),
+        (":1.5", "/org/a11y/atspi/cache", "GetItems"),
+        (":1.5", "/name", "GetCharacterAtOffset"),
+        (":1.5", "/name", "GetStringAtOffset"),
+        (":1.5", "/empty", "GetCharacterAtOffset"),
+    ]
+    # Dots, and a field that GTK itself calls a password.
+    assert _hides_text(*found, shown, *text("A", "•"))[0] is True
+    assert _hides_text(*found, _items_body(("/label", 29, ()), ("/p", 40, _FIELD)))[0] is True
+    # A program that does not answer, one that is not there, and an answer of another kind.
+    assert _hides_text(*found, gone)[0] is True
+    assert _hides_text(_children_body(":1.5"), struct.pack("<I", 21))[0] is True
+    assert _hides_text(_children_body(":1.5"), gone)[0] is True
+    assert _hides_text(*found, shown[:-4])[0] is True
+    assert _hides_text(*found, struct.pack("<II", 4, 0) + b"\0" * 4)[0] is True
+    assert posix_host.linux_hides_text(20, open_bus=FakeOpener([OSError("no bus")])) is True
+
+
 async def test_linux_accessibility_states_and_turn_on_through_the_session_bus() -> None:
     running_bus = FakeBus([_bool_body(True), _variant_bool_body(True)])
     opener = FakeOpener([running_bus])

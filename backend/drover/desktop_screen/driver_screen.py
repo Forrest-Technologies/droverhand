@@ -10,6 +10,8 @@ picture codec and app opening); no OS interop lives in this package.
 from __future__ import annotations
 
 import inspect
+import logging
+import re
 import threading
 import unicodedata
 import uuid
@@ -64,6 +66,10 @@ UNKNOWN_KEY_SENTENCE = msg.DRIVER_UNKNOWN_KEY_SENTENCE
 TREE_HEADER = "Name an element by the number in its brackets: [12] is element 12."
 OPEN_REFUSED_SENTENCE = msg.DRIVER_OPEN_REFUSED_SENTENCE
 BACKGROUND_CODE = "background_unavailable"
+STALE_ELEMENT_CODE = "stale_element"
+# The driver keeps only the newest read of a window, and an element's number belongs to one
+# read. This label keeps the password check's reads apart from the ones a bot looks at.
+FIELD_CHECK_SESSION = "field-check"
 MAX_RESOLVED = 16
 MAX_WINDOWS = 400
 MAX_TITLE_CHARACTERS = 256
@@ -95,6 +101,16 @@ _DRIVER_MODIFIERS = {
     "super": "super",
 }
 _KEYS_THE_DRIVER_LACKS = frozenset({"caps_lock", "menu"})
+_LOGGER = logging.getLogger(__name__)
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# Only Windows has a flag for a password field. macOS and Linux name the kind of field.
+_PASSWORD_ROLES = frozenset({"axsecuretextfield", "password text"})
+# GTK 4's name for every field of text, also for one that shows dots.
+_GTK4_FIELD_ROLE = "text box"
+_ROW = re.compile(r"\s*- (?:\[\d+\] )?")
+_FIELD_ROW = re.compile(rf"(\s*- (?:\[\d+\] )?{_GTK4_FIELD_ROLE})\b", re.IGNORECASE)
+_HIDDEN_FIELD = " (its words are left out: a field in this window hides what it holds)"
+_ASKS_FOR_A_SECRET = re.compile(r"pass(?:word|phrase|code)|\bpin\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +130,7 @@ class DesktopOpening(Protocol):
 
 
 LockedFn = Callable[[], bool | Awaitable[bool]]
+HidesTextFn = Callable[[int], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +141,8 @@ class ScreenSystem:
     as_png: Callable[[bytes, int], ScreenCapture | None] | None = None
     opening: DesktopOpening | None = None
     as_jpeg: Callable[[bytes, int, int], ScreenCapture | None] | None = None
+    # Whether a GTK 4 program has a field that hides its text. Only Linux needs to ask.
+    hides_text: HidesTextFn | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -160,6 +179,14 @@ class _WindowTarget:
         return {"pid": self.pid, "window_id": self.window_id}
 
 
+@dataclass(frozen=True, slots=True)
+class _Look:
+    """The read of a window that a bot's element numbers belong to."""
+
+    snapshot: str
+    passwords: frozenset[int]
+
+
 class CuaDriverScreen(ScreenBase):
     def __init__(
         self,
@@ -171,7 +198,7 @@ class CuaDriverScreen(ScreenBase):
         self._system = system
         self._on_end = on_end
         self._gate = threading.Lock()
-        self._snapshots: dict[str, str] = {}
+        self._looks: dict[str, _Look] = {}
         self._scales: dict[str, float] = {}
         self._resolved: dict[str, DesktopProgram] = {}
         self._closed = False
@@ -233,10 +260,17 @@ class CuaDriverScreen(ScreenBase):
 
     async def field(self, window: str, element: str | None) -> ScreenField:
         target = self._target(window)
+        index = None if element is None else element_index(element)
+        with self._gate:
+            look = self._looks.get(window)
+        # What is typed goes to the element of that look, also when the window has changed.
+        if look is not None and index in look.passwords:
+            return ScreenField.SECURE
         arguments: dict[str, object] = dict(target.arguments())
         arguments["include_screenshot"] = False
         arguments["include_accessibility_tree"] = True
         arguments["tree_format"] = "elements"
+        arguments["session"] = FIELD_CHECK_SESSION
         answer = await self._call(WINDOW_STATE_TOOL, arguments, CALL_LIMIT_SECONDS)
         data = answer.data()
         if answer.is_error or data is None:
@@ -252,14 +286,21 @@ class CuaDriverScreen(ScreenBase):
         )
         read = elements[:MAX_ELEMENTS]
         if element is None:
-            any_password = any(_is_password(item) for item in read)
-            return ScreenField.OPEN if whole and not any_password else ScreenField.UNKNOWN
-        index = element_index(element)
-        found = [item for item in read if DriverAnswer.number(item, "element_index") == index][:1]
-        if not found:
+            aimed = read
+            if not whole or any(_is_password(item) for item in read):
+                return ScreenField.UNKNOWN
+        else:
+            aimed = [item for item in read if DriverAnswer.number(item, "element_index") == index][
+                :1
+            ]
+            if not aimed:
+                return ScreenField.UNKNOWN
+            if _is_password(aimed[0]):
+                return ScreenField.SECURE
+        if any(_is_gtk4_field(item) for item in aimed) and (
+            _asks_for_a_secret(data) or await self._hides_text(target.pid)
+        ):
             return ScreenField.UNKNOWN
-        if _is_password(found[0]):
-            return ScreenField.SECURE
         return ScreenField.OPEN
 
     async def click(
@@ -399,6 +440,10 @@ class CuaDriverScreen(ScreenBase):
             raise DriverFailedError("The screen driver is not running.")
         return await self._driver.call(tool, arguments, limit)
 
+    async def _hides_text(self, pid: int) -> bool:
+        ask = self._system.hides_text
+        return ask is not None and await ask(pid)
+
     async def _list(self) -> list[_Listed]:
         answer = await self._call(LIST_WINDOWS_TOOL, {"on_screen_only": True}, CALL_LIMIT_SECONDS)
         data = answer.data()
@@ -441,10 +486,11 @@ class CuaDriverScreen(ScreenBase):
 
     async def _window_state(self, window: str, side: int | None) -> tuple[DriverAnswer, str | None]:
         picture = side is not None
-        arguments: dict[str, object] = dict(self._target(window).arguments())
+        target = self._target(window)
+        arguments: dict[str, object] = dict(target.arguments())
         arguments["include_screenshot"] = picture
         arguments["include_accessibility_tree"] = True
-        arguments["tree_format"] = "markdown"
+        arguments["tree_format"] = "both"
         if side is not None:
             arguments["max_image_dimension"] = side
         answer = await self._call(
@@ -464,13 +510,15 @@ class CuaDriverScreen(ScreenBase):
             if data is not None
             else "\n".join(answer.texts)
         )
+        if tree and _GTK4_FIELD_ROLE in tree.casefold() and await self._hides_text(target.pid):
+            tree = _without_field_words(tree)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id") if data is not None else None
             if snapshot is not None and 0 < len(snapshot) <= 64:
-                self._snapshots[window] = snapshot
+                self._looks[window] = _Look(snapshot, _passwords(data))
             else:
-                self._snapshots.pop(window, None)
+                self._looks.pop(window, None)
         text = _bounded(tree, MAX_TREE_CHARACTERS)
         if not text or not text.strip():
             return answer, None
@@ -545,10 +593,10 @@ class CuaDriverScreen(ScreenBase):
 
     def _token(self, window: str, element: str) -> str:
         with self._gate:
-            snapshot = self._snapshots.get(window)
+            look = self._looks.get(window)
         index = element_index(element)
-        if snapshot is not None and index is not None:
-            return f"{snapshot}:{index}"
+        if look is not None and index is not None:
+            return f"{look.snapshot}:{index}"
         raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
 
 
@@ -568,7 +616,46 @@ def element_index(element: str) -> int | None:
 
 
 def _is_password(element: object) -> bool:
-    return DriverAnswer.flag(element, "is_password") is True
+    if DriverAnswer.flag(element, "is_password") is True:
+        return True
+    kinds = (DriverAnswer.text(element, name) for name in ("role", "subrole"))
+    return any(kind is not None and kind.strip().casefold() in _PASSWORD_ROLES for kind in kinds)
+
+
+def _passwords(data: object) -> frozenset[int]:
+    elements = data.get("elements") if isinstance(data, dict) else None
+    if not isinstance(elements, list):
+        return frozenset()
+    found = (DriverAnswer.number(item, "element_index") for item in elements if _is_password(item))
+    return frozenset(index for index in found if index is not None)
+
+
+def _is_gtk4_field(element: object) -> bool:
+    return (DriverAnswer.text(element, "role") or "").strip().casefold() == _GTK4_FIELD_ROLE
+
+
+def _asks_for_a_secret(data: dict[str, object]) -> bool:
+    """An empty field gives no sign that it will show dots, so the words around it decide."""
+    rows = [item for name in ("elements", "observations") for item in _rows(data.get(name))]
+    words = (DriverAnswer.text(item, name) for item in rows for name in ("label", "description"))
+    return any(text is not None and _ASKS_FOR_A_SECRET.search(text) for text in words)
+
+
+def _rows(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _without_field_words(tree: str) -> str:
+    kept: list[str] = []
+    skipping = False
+    for line in tree.splitlines():
+        if _ROW.match(line):
+            field = _FIELD_ROW.match(line)
+            skipping = field is not None
+            kept.append(line if field is None else f"{field[1]}{_HIDDEN_FIELD}")
+        elif not skipping:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _delivery(foreground: bool) -> str:
@@ -580,10 +667,8 @@ def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     effect = DriverAnswer.text(data, "effect") if data is not None else None
     if not answer.is_error and effect != "refused":
         return ScreenAct.DONE
-    error = data.get("error") if data is not None else None
-    code = DriverAnswer.text(error, "code") or (
-        DriverAnswer.text(data, "code") if data is not None else None
-    )
+    holders = (data.get("error"), data.get("refusal"), data) if data is not None else ()
+    code = next(filter(None, (DriverAnswer.text(holder, "code") for holder in holders)), None)
     escalation = data.get("escalation") if data is not None else None
     to_foreground = (
         isinstance(escalation, dict) and DriverAnswer.text(escalation, "target") == "foreground"
@@ -592,6 +677,11 @@ def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
         to_foreground or (code is not None and code.startswith(BACKGROUND_CODE))
     ):
         return ScreenAct.NOT_IN_BACKGROUND
+    # The code is one of the driver's own fixed words. Its sentences are never logged.
+    known = code if code is not None and _CODE.fullmatch(code) else "no code"
+    _LOGGER.info("The screen driver did not do that (%s).", known)
+    if code is not None and code.startswith(STALE_ELEMENT_CODE):
+        raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
     raise ConnectorRefusedError(NOT_DONE_SENTENCE)
 
 

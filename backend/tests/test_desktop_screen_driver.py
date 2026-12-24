@@ -564,7 +564,7 @@ async def test_telemetry_off_clean_environment_and_tool_mapping(tmp_path: Path) 
         "window_id": 77,
         "include_screenshot": True,
         "include_accessibility_tree": True,
-        "tree_format": "markdown",
+        "tree_format": "both",
         "max_image_dimension": 1280,
     }
     assert calls[5][1] == {
@@ -573,6 +573,7 @@ async def test_telemetry_off_clean_environment_and_tool_mapping(tmp_path: Path) 
         "include_screenshot": False,
         "include_accessibility_tree": True,
         "tree_format": "elements",
+        "session": "field-check",
     }
     assert calls[6][1] == {
         "pid": 4242,
@@ -730,6 +731,145 @@ async def test_foreground_refusal_clipboard_fields_and_validation(
         await screen2.aclose()
 
 
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"is_password": True},
+        {"role": "AXTextField", "subrole": "AXSecureTextField"},
+        {"role": "AXSecureTextField"},
+        {"role": "password text"},
+        {"role": "Password Text", "is_password": False},
+    ],
+)
+async def test_every_systems_password_field_is_one(tmp_path: Path, named: dict[str, Any]) -> None:
+    fake = FakeDriver(tmp_path)
+    other = {"element_index": 1, "role": "entry", "subrole": "AXSearchField", "label": "Password"}
+    fake.answers(WINDOW_STATE_TOOL, {"elements": [other, {"element_index": 2, **named}]})
+    screen = await fake.start()
+    try:
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        assert await screen.field(WINDOW, "2") is ScreenField.SECURE
+        assert await screen.field(WINDOW, None) is ScreenField.UNKNOWN
+    finally:
+        await screen.aclose()
+
+
+async def test_a_password_field_of_the_last_look_stays_one(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(
+        WINDOW_STATE_TOOL,
+        {
+            "snapshot_id": "s1",
+            "tree_markdown": "- [1] entry\n- [2] password text",
+            "elements": [{"element_index": 1}, {"element_index": 2, "role": "password text"}],
+        },
+    )
+    screen = await fake.start()
+    try:
+        assert await screen.read_tree(WINDOW) is not None
+        # The window changed, so another field has that number now. The text still goes to the
+        # field that the bot saw.
+        fake.answers(WINDOW_STATE_TOOL, {"elements": [{"element_index": 1}, {"element_index": 2}]})
+        assert await screen.field(WINDOW, "2") is ScreenField.SECURE
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+    finally:
+        await screen.aclose()
+
+
+async def test_checking_a_field_keeps_the_numbers_of_the_last_look(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s1", "elements": [{"element_index": 1}]})
+    fake.answers(TYPE_TOOL, {"effect": "unverifiable"})
+    screen = await fake.start()
+    try:
+        await screen.read_tree(WINDOW)
+        fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s2", "elements": [{"element_index": 1}]})
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        assert await screen.type_text(WINDOW, "1", "Ada", False) is ScreenAct.DONE
+        looked, checked, typed = (arguments for _, arguments in fake.calls())
+        # The driver keeps one read for each session, so the check needs its own.
+        assert "session" not in looked and checked["session"] == "field-check"
+        assert "session" not in typed and typed.get("element_token") == "s1:1"
+
+        fake.answers(TYPE_TOOL, {"refusal": {"code": "stale_element_token"}}, is_error=True)
+        with pytest.raises(ConnectorRefusedError) as stale:
+            await screen.type_text(WINDOW, "1", "Ada", False)
+        assert str(stale.value) == STALE_ELEMENT_SENTENCE
+    finally:
+        await screen.aclose()
+
+
+async def test_a_gtk4_window_that_hides_text_gives_no_words_and_takes_none(
+    tmp_path: Path,
+) -> None:
+    fake = FakeDriver(tmp_path)
+    tree = (
+        '- [0] dialog "Sample"\n'
+        '  - label = "Sample text box"\n'
+        '  - [1] text box "Name" value="Ada\n'
+        'Lovelace" [actions=[activate]]\n'
+        '  - [2] text box "sample-secret" value="sample-secret" []\n'
+        '  - text box = "sample-secret"\n'
+        '  - [3] button "OK" []'
+    )
+    elements = [
+        {"element_index": 1, "role": "text box", "label": "Name"},
+        {"element_index": 3, "role": "button", "label": "OK"},
+    ]
+    answer: dict[str, object] = {"snapshot_id": "s1", "tree_markdown": tree, "elements": elements}
+    fake.answers(WINDOW_STATE_TOOL, answer)
+    hides = True
+    asked: list[int] = []
+
+    async def hides_text(pid: int) -> bool:
+        asked.append(pid)
+        return hides
+
+    screen = await fake.start(
+        ScreenSystem(
+            app_of=lambda pid: None,
+            locked=lambda: False,
+            elevated=lambda pid: False,
+            hides_text=hides_text,
+        )
+    )
+    note = " (its words are left out: a field in this window hides what it holds)"
+    try:
+        assert await screen.read_tree(WINDOW) == (
+            f"{TREE_HEADER}\n"
+            '- [0] dialog "Sample"\n'
+            '  - label = "Sample text box"\n'
+            f"  - [1] text box{note}\n"
+            f"  - [2] text box{note}\n"
+            f"  - text box{note}\n"
+            '  - [3] button "OK" []'
+        )
+        assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+        assert await screen.field(WINDOW, None) is ScreenField.UNKNOWN
+        assert asked == [4242, 4242, 4242]
+        # Other programs name their password fields, so nobody needs to ask.
+        assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+        fake.answers(WINDOW_STATE_TOOL, {"tree_markdown": '- [1] entry "Name"'})
+        assert await screen.read_tree(WINDOW) == f'{TREE_HEADER}\n- [1] entry "Name"'
+        assert len(asked) == 3
+
+        hides = False
+        fake.answers(WINDOW_STATE_TOOL, answer)
+        assert await screen.read_tree(WINDOW) == f"{TREE_HEADER}\n{tree}"
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        # An empty field shows no dots yet. The words around it say what it is for.
+        fake.answers(
+            WINDOW_STATE_TOOL,
+            {
+                "elements": [{"element_index": 1, "role": "text box"}],
+                "observations": [{"role": "label", "label": "Password:"}],
+            },
+        )
+        assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+    finally:
+        await screen.aclose()
+
+
 async def test_tree_reads_snapshots_scale_jpeg_and_elevation(
     tmp_path: Path,
 ) -> None:
@@ -777,7 +917,7 @@ async def test_tree_reads_snapshots_scale_jpeg_and_elevation(
             "window_id": 77,
             "include_screenshot": False,
             "include_accessibility_tree": True,
-            "tree_format": "markdown",
+            "tree_format": "both",
         }
         assert calls[2][1]["element_token"] == "tree-only:2"  # noqa: S105 - MCP token
         assert (calls[3][1]["x"], calls[3][1]["y"]) == (10, 20)

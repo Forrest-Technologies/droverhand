@@ -50,6 +50,15 @@ _LOGIN1_SESSION: Final = "/org/freedesktop/login1/session/auto"
 _DBUS: Final = "org.freedesktop.DBus"
 _DBUS_PATH: Final = "/org/freedesktop/DBus"
 _PROPERTIES: Final = "org.freedesktop.DBus.Properties"
+_ATSPI_REGISTRY: Final = "org.a11y.atspi.Registry"
+_ATSPI_ROOT: Final = "/org/a11y/atspi/accessible/root"
+_ATSPI_ACCESSIBLE: Final = "org.a11y.atspi.Accessible"
+_ATSPI_CACHE: Final = "org.a11y.atspi.Cache"
+_ATSPI_CACHE_PATH: Final = "/org/a11y/atspi/cache"
+_ATSPI_TEXT: Final = "org.a11y.atspi.Text"
+_ATSPI_EDITABLE: Final = "org.a11y.atspi.EditableText"
+_ATSPI_PASSWORD_ROLE: Final = 40
+_ATSPI_CHARACTER: Final = 0
 
 ESCAPE_KEYSYM: Final = 0xFF1B
 KEY_PRESS: Final = 2
@@ -878,6 +887,13 @@ def _body_enable_accessibility() -> bytes:
     return bytes(writer.data)
 
 
+def _body_numbers(*values: int) -> bytes:
+    writer = _Writer()
+    for value in values:
+        writer.u32(value)
+    return bytes(writer.data)
+
+
 def _encode_method_call(serial: int, request: _DBusRequest) -> bytes:
     fields = _Writer()
 
@@ -1059,6 +1075,29 @@ class _Reader:
         self.align(4)
         return self.boolean()
 
+    def reference(self) -> tuple[str, str]:
+        self.align(8)
+        return self.string(), self.string()
+
+    def skip_numbers(self) -> None:
+        byte_len = self.u32()
+        self.pos += byte_len
+
+    def items[Item](self, read: Callable[[], Item]) -> list[Item]:
+        """An array of structs. Its length does not count the space before the first one."""
+        byte_len = self.u32()
+        self.align(8)
+        end = self.pos + byte_len
+        if end > len(self.data):
+            raise _DBusError("A D-Bus array is truncated.")
+        values: list[Item] = []
+        while self.pos < end:
+            self.align(8)
+            values.append(read())
+        if self.pos != end:
+            raise _DBusError("A D-Bus array element overruns the array.")
+        return values
+
     def string_array(self) -> list[str]:
         self.align(4)
         byte_len = self.u32()
@@ -1085,6 +1124,33 @@ def _read_variant_bool(body: bytes) -> bool:
 
 def _read_string_array(body: bytes) -> list[str]:
     return _Reader(body).string_array()
+
+
+@dataclass(frozen=True, slots=True)
+class _Accessible:
+    path: str
+    interfaces: tuple[str, ...]
+    role: int
+
+
+def _read_accessibles(body: bytes) -> list[_Accessible]:
+    """What GTK 4 answers to GetItems: a((so)(so)(so)iiassusau)."""
+    reader = _Reader(body)
+
+    def one() -> _Accessible:
+        _, path = reader.reference()
+        reader.reference()
+        reader.reference()
+        reader.u32()
+        reader.u32()
+        interfaces = tuple(reader.string_array())
+        reader.string()
+        role = reader.u32()
+        reader.string()
+        reader.skip_numbers()
+        return _Accessible(path, interfaces, role)
+
+    return reader.items(one)
 
 
 def _parse_address(value: str | None) -> list[_Endpoint]:
@@ -1398,6 +1464,88 @@ async def linux_turn_on_accessibility(
     await asyncio.to_thread(_turn_on_accessibility, logger or _LOGGER, env, opener, limit_seconds)
 
 
+def _process_of(bus: LinuxBus, name: str) -> int | None:
+    try:
+        body = bus.call(
+            _DBUS, _DBUS_PATH, _DBUS, "GetConnectionUnixProcessID", "s", _body_strings(name)
+        )
+    except _DBusError:
+        # That program has just ended.
+        return None
+    return _Reader(body).u32()
+
+
+def _shows_other_text(bus: LinuxBus, program: str, path: str) -> bool:
+    """Compares the first character that a field holds with the one that it draws."""
+    held = _Reader(
+        bus.call(program, path, _ATSPI_TEXT, "GetCharacterAtOffset", "i", _body_numbers(0))
+    ).u32()
+    if held == 0:
+        return False
+    drawn = _Reader(
+        bus.call(
+            program,
+            path,
+            _ATSPI_TEXT,
+            "GetStringAtOffset",
+            "iu",
+            _body_numbers(0, _ATSPI_CHARACTER),
+        )
+    ).string()
+    return drawn[:1] != chr(held)
+
+
+def _has_hidden_field(bus: LinuxBus, pid: int) -> bool:
+    root = _Reader(bus.call(_ATSPI_REGISTRY, _ATSPI_ROOT, _ATSPI_ACCESSIBLE, "GetChildren"))
+    programs = {name for name, _ in root.items(root.reference)}
+    own = [name for name in programs if _process_of(bus, name) == pid]
+    for program in own:
+        body = bus.call(program, _ATSPI_CACHE_PATH, _ATSPI_CACHE, "GetItems")
+        for item in _read_accessibles(body):
+            if item.role == _ATSPI_PASSWORD_ROLE:
+                return True
+            if {_ATSPI_TEXT, _ATSPI_EDITABLE} <= set(item.interfaces) and _shows_other_text(
+                bus, program, item.path
+            ):
+                return True
+    return not own
+
+
+def linux_hides_text(
+    pid: int,
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+    timeout: float = _BUS_LIMIT_SECONDS,
+) -> bool:
+    """True when a GTK 4 program has a field that hides its text, or when that cannot be read.
+
+    GTK 4 gives such a field the same role name as any other, and gives its real text to every
+    program that asks. The driver passes both on.
+    """
+    log = logger or _LOGGER
+    opener = open_bus or _open_bus
+    try:
+        session = opener("session", timeout, env)
+        try:
+            body = session.call(_ACCESSIBILITY_BUS, _A11Y_PATH, _ACCESSIBILITY_BUS, "GetAddress")
+        finally:
+            _close_quietly(session, log)
+        address = _Reader(body).string()
+        bus = opener("session", timeout, {"DBUS_SESSION_BUS_ADDRESS": address})
+        try:
+            return _has_hidden_field(bus, pid)
+        finally:
+            _close_quietly(bus, log)
+    except Exception as error:  # noqa: BLE001 - fail closed: an unreadable field counts as hidden
+        log.debug(
+            "The accessibility service did not say whether a field hides its text (%s).",
+            type(error).__name__,
+        )
+        return True
+
+
 def linux_probes(
     *,
     env: Mapping[str, str] | None = None,
@@ -1434,10 +1582,16 @@ def linux_screen_system(
     async def locked() -> bool:
         return await asyncio.to_thread(linux_is_locked, env=env, logger=logger, open_bus=open_bus)
 
+    async def hides_text(pid: int) -> bool:
+        return await asyncio.to_thread(
+            linux_hides_text, pid, env=env, logger=logger, open_bus=open_bus
+        )
+
     return ScreenSystem(
         app_of=lambda pid: linux_app_of(pid, api=backend),
         locked=locked,
         elevated=lambda pid: linux_is_elevated(pid, api=backend),
+        hides_text=hides_text,
     )
 
 
