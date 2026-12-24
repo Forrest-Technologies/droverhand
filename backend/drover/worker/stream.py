@@ -37,6 +37,7 @@ from drover.data import (
     TenantScope,
     TenantScopeError,
     TenantWork,
+    database_was_away,
 )
 from drover.worker.ledger import Claim, LeaseLost, write_event
 from drover.worker.options import RunOptions
@@ -138,6 +139,12 @@ class RunStream:
             return
         self._carried = True
 
+    def forget(self, run: UUID) -> None:
+        """Let the run's buffered text go: writing it may be what failed, and the end of the run
+        discards the step it belongs to."""
+        if self._chunk is not None and self._chunk.claim.run == run:
+            self._drop(self._chunk)
+
     async def aclose(self) -> None:
         """Stop the timed flushes. Text still buffered is not written."""
         self._closed = True
@@ -171,8 +178,15 @@ class RunStream:
             except LeaseLost:
                 _LOG.debug("A timed flush of run %s found the run taken over", chunk.claim.run)
                 return
-            except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as error:
+            except Exception as error:  # noqa: BLE001 - the run's next write meets it again.
                 # The chunk stays buffered: the next write carries it, or this timer does.
+                if not database_was_away(error):
+                    _LOG.warning(
+                        "A timed flush of run %s was refused with %s; its next write will tell",
+                        chunk.claim.run,
+                        type(error).__name__,
+                    )
+                    return
                 wait = min(wait * 2, _LONGEST_RETRY_WAIT)
                 _LOG.warning(
                     "A timed flush of run %s failed with %s; trying again in %.1f s",

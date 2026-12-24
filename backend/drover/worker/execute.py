@@ -7,6 +7,7 @@ import time
 import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
+from typing import cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -28,7 +29,7 @@ from drover.agents.governance import ChildWaiting, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.catalog import model_name, stored_names
-from drover.data import DatabasePool, TenantWork, causes, database_was_away
+from drover.data import DatabasePool, TenantWork, causes, database_was_away, storable
 from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
@@ -470,6 +471,8 @@ class Runner:
             if refused is None:
                 _LOG.error("Run %s failed on an unexpected error\n%s", claim.run, _stack(error))
                 refused = Refused(*_INTERNAL)
+            if claim.stream is not None:
+                claim.stream.forget(claim.run)
             await self._refuse(claim, step, refused)
 
     async def _execute(self, claim: Claim, step: Step) -> None:
@@ -709,7 +712,7 @@ class Runner:
         nothing, and the step stays open (RunSession.EndStep). The reply is announced before
         the run's next act (RunSession.AnnounceStoredMessage), and the next call is the next step.
         """
-        reply = _joined(reply)
+        reply = _storable(_joined(reply))
         held = (
             not step.parts
             and not step.silent
@@ -970,7 +973,7 @@ class Runner:
                 claim.run,
                 status,
                 reason,
-                json.dumps(error) if error else None,
+                storable(json.dumps(error)) if error else None,
                 json.dumps(asdict(step.context)) if step and step.context else None,
             )
             await work.connection.execute(
@@ -1005,6 +1008,13 @@ def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
         elif kind not in {"text", "reasoning"} or part["text"]:
             joined.append(part)
     return joined
+
+
+def _storable(reply: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The reply as the database can hold it, so what is stored, shown and handed on is one text."""
+    encoded = json.dumps(reply)
+    kept = storable(encoded)
+    return reply if kept == encoded else cast("list[dict[str, object]]", json.loads(kept))
 
 
 def _stopping() -> bool:

@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork, storable
 from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL
 
 if TYPE_CHECKING:
@@ -273,6 +273,8 @@ async def announce(work: TenantWork, claim: Claim) -> None:
 
 
 async def write_event(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
+    """Add one event. A character the database cannot hold, which a model or a tool may say, is
+    replaced: it must not end the run."""
     if claim.root:
         await claim.lock(work)
     # Keep sequence allocation, the event and the commit-time wakeup in one round trip.
@@ -294,7 +296,7 @@ async def write_event(work: TenantWork, claim: Claim, kind: str, data: dict[str,
         claim.thread,
         claim.audience,
         kind,
-        json.dumps(data, default=str, allow_nan=False),
+        storable(json.dumps(data, default=str, allow_nan=False)),
         RUN_CHANNEL,
         (claim.root or claim.run).hex,
     )

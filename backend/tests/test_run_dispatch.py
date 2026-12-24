@@ -23,10 +23,12 @@ from stored_replies import stores_replies
 from test_run_stream import Timers, deltas, events, queue_run, seed_runs, until
 
 from drover.agents.events import AgentEvent, RunFinished, TextDelta
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
+from drover.providers.failures import ProviderError
 from drover.worker import dispatch
 from drover.worker import execute as execute_module
+from drover.worker import stream as stream_module
 from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
 from drover.worker.host import periodic, supervised
@@ -733,6 +735,50 @@ async def test_a_worker_that_stops_releases_a_run_whose_cleanup_fails(
     )
     assert row and row["status"] == "running" and row["released"]
     assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
+
+
+async def test_text_the_database_refuses_is_dropped_so_the_run_fails_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await seed_runs(database)
+
+    async def refused(work: TenantWork, *_: object) -> None:
+        await work.connection.fetchval("SELECT 'text'::jsonb")
+
+    monkeypatch.setattr(stream_module, "write_event", refused)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Refused", None)
+        yield RunFinished("completed")
+
+    runner = Runner(app_pool, stores_replies(execute), sleep=Timers().sleep)
+    assert await runner.run_one()
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
+    assert row and row["status"] == "failed"
+    assert json.loads(row["error"])["code"] == "internal"
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == [
+        "run.started",
+        "step.started",
+        "step.discarded",
+        "run.failed",
+    ]
+
+
+async def test_a_providers_words_the_database_cannot_hold_still_fail_the_run(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        raise ProviderError("No \0 model")
+        yield
+
+    assert await Runner(app_pool, stores_replies(execute)).run_one()
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
+    assert row and row["status"] == "failed"
+    assert json.loads(row["error"])["message"] == "No \ufffd model"
 
 
 async def test_a_statement_the_database_refuses_fails_the_run_at_once(

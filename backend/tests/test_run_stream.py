@@ -22,7 +22,7 @@ from drover.agents.events import (
     TextDelta,
     UsageRecorded,
 )
-from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError, TenantWork
 from drover.worker import stream as stream_module
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, write_event
@@ -298,6 +298,75 @@ async def test_a_timed_flush_that_fails_is_tried_again_after_a_growing_wait(
         await stream.aclose()
 
     assert deltas(await events(database, claim.run)) == ["kept"]
+
+
+async def test_a_timed_flush_the_database_refuses_for_good_is_not_tried_again(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    timers = Timers()
+    stream = RunStream(app_pool, sleep=timers.sleep)
+    claim = replace(claimed, stream=stream)
+    refused = asyncio.Event()
+
+    async def write(work: TenantWork, *_: Any) -> None:
+        refused.set()
+        await work.connection.fetchval("SELECT 'text'::jsonb")
+
+    monkeypatch.setattr(stream_module, "write_event", write)
+    try:
+        async with asyncio.timeout(10):
+            await stream.delta(claim, uuid4(), 0, "text", "refused")
+            await timers.asked(0.1)
+            [timer] = stream._timers
+            timers.fire(0.1)
+            await refused.wait()
+            await asyncio.wait(
+                {timer, asyncio.create_task(timers.asked(0.2))}, return_when="FIRST_COMPLETED"
+            )
+            assert timer.done() and not timers.pending(0.2)
+            # The text is still owed: the run's next write meets the error and fails the run.
+            with pytest.raises(asyncpg.InvalidTextRepresentationError):
+                async with claim.begin(app_pool) as work:
+                    await append(work, claim, "step.started", {})
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.parametrize("text", ["one\0two", "one\ud83dtwo"], ids=["nul", "surrogate"])
+async def test_text_the_database_cannot_hold_is_streamed_and_stored_with_a_replacement(
+    database: asyncpg.Connection, app_pool: DatabasePool, text: str
+) -> None:
+    seed = await seed_runs(database)
+
+    assert await Runner(
+        app_pool,
+        scripted(TextDelta(text, None), RunFinished("completed")),
+        sleep=Timers().sleep,
+    ).run_one()
+
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
+    assert row and (row["status"], row["error"]) == ("completed", None)
+    assert deltas(await events(database, seed.runs[0])) == ["one\ufffdtwo"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["one\ufffdtwo"]
+
+
+async def test_an_emoji_sent_in_two_halves_is_kept_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    script = scripted(
+        TextDelta("\ud83d", None), TextDelta("\ude00", None), RunFinished("completed")
+    )
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["\U0001f600"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["\U0001f600"]
 
 
 async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_starts_a_part(
