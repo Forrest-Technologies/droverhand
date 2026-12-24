@@ -9,6 +9,7 @@ picture codec and app opening); no OS interop lives in this package.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import re
@@ -16,9 +17,10 @@ import threading
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Protocol
 
 from drover.desktop_screen import sentences as msg
@@ -33,7 +35,19 @@ from drover.desktop_screen.driver_process import DriverAnswer, DriverProcess
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
     DriverFailedError,
+    NotAmongError,
     TextLeftError,
+)
+from drover.desktop_screen.mac_window import (
+    PLACE,
+    Box,
+    FilledLine,
+    MacWindow,
+    Place,
+    box,
+    listed_items,
+    read_window,
+    without_notes,
 )
 from drover.desktop_screen.models import (
     ScreenAct,
@@ -43,6 +57,7 @@ from drover.desktop_screen.models import (
     ScreenField,
     ScreenPictureAsk,
     ScreenSize,
+    ScreenStroke,
     ScreenTarget,
     ScreenWindow,
 )
@@ -62,6 +77,9 @@ TYPE_TOOL = "type_text"
 KEY_TOOL = "press_key"
 CHORD_TOOL = "hotkey"
 SCROLL_TOOL = "scroll"
+DRAG_TOOL = "drag"
+MENU_TOOL = "invoke_menu"
+VALUE_TOOL = "set_value"
 CLIPBOARD_READ_TOOL = "clipboard_read"
 CLIPBOARD_WRITE_TOOL = "clipboard_write"
 
@@ -70,6 +88,7 @@ NOT_DONE_SENTENCE = msg.DRIVER_NOT_DONE_SENTENCE
 STALE_ELEMENT_SENTENCE = msg.STALE_ELEMENT_SENTENCE
 UNKNOWN_KEY_SENTENCE = msg.DRIVER_UNKNOWN_KEY_SENTENCE
 TREE_HEADER = "Name an element by the number in its brackets: [12] is element 12."
+TEXTS_HEADER = f"{TREE_HEADER} Text to click has a name such as {PLACE}3."
 OPEN_REFUSED_SENTENCE = msg.DRIVER_OPEN_REFUSED_SENTENCE
 BACKGROUND_CODE = "background_unavailable"
 STALE_ELEMENT_CODE = "stale_element"
@@ -83,6 +102,11 @@ MAX_TITLE_CHARACTERS = 256
 MAX_ELEMENTS = 5000
 CALL_LIMIT_SECONDS = 30.0
 LOOK_LIMIT_SECONDS = 60.0
+# The macOS driver stops a read at 250 parts of a window or after a second, unless it is told more.
+MAC_READ: dict[str, object] = {"max_elements": 800, "timeout_ms": 2_000}
+MAC_WHOLE_READ: dict[str, object] = {"max_elements": 5_000, "timeout_ms": 10_000}
+MAX_DRAG_MS = 2_000
+MAX_LISTED_ITEMS = 40
 
 _DRIVER_KEYS = {
     "esc": "escape",
@@ -107,6 +131,34 @@ _DRIVER_MODIFIERS = {
     "shift_right": "shift",
     "super": "super",
 }
+_MAC_MODIFIERS = {"ctrl": "ctrl", "alt": "option", "shift": "shift", "super": "cmd"}
+_MAC_SECURE_SUBROLE = "AXSecureTextField"
+# The driver chooses in a page of these in whichever window is in front, not in the one it is given.
+_FRONT_PAGE_APPS = frozenset({"com.apple.safari", "com.apple.safaritechnologypreview"})
+# Safari makes an app of its own of a page that the person adds to the Dock.
+_FRONT_PAGE_APP = "com.apple.safari.webapp"
+_MAC_LINES = frozenset({"axcombobox", "axtextfield"})
+# What can have the keyboard without being a password field. In anything else, such as a web page
+# that keeps its fields to itself, the text may land where nobody can tell.
+_MAC_KEYBOARD_ROLES = frozenset(
+    {
+        "AXButton",
+        "AXCell",
+        "AXCheckBox",
+        "AXComboBox",
+        "AXLink",
+        "AXList",
+        "AXMenuButton",
+        "AXOutline",
+        "AXPopUpButton",
+        "AXRadioButton",
+        "AXRow",
+        "AXSlider",
+        "AXTable",
+        "AXTextArea",
+        "AXTextField",
+    }
+)
 _KEYS_THE_DRIVER_LACKS = frozenset({"caps_lock", "menu"})
 _LOGGER = logging.getLogger(__name__)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -246,6 +298,17 @@ class ScreenSystem:
     # second types into that field while it is as it was, or into the one that has the keyboard.
     field_texts: FieldTextsFn | None = None
     write_field: WriteFieldFn | None = None
+    # Only macOS gives these. The first is the role and subrole of what has the keyboard in a window
+    # of a program, the second is what a program shows at a place on the screen.
+    focused_kind: Callable[[int, int], tuple[str, str] | None] | None = None
+    words_at: Callable[[int, float, float], frozenset[str]] | None = None
+    # Whether a window of a program shows an element of this role that fills this part of the
+    # screen, at the middle of it.
+    is_at: Callable[[int, int, str, Box], bool] | None = None
+    # Gives the keyboard to a line of text of a window, behind what it holds, and says whether text
+    # typed there now is added, or None when macOS does not show that line there. A line that has
+    # the keyboard already stays as it is.
+    go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool | None] | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -298,6 +361,11 @@ class _Look:
 
     snapshot: str
     elements: dict[int, _Seen]
+    # What the driver was asked to read, so that a second read numbers the elements the same way.
+    limits: dict[str, object]
+    mac: MacWindow
+    # The elements that the driver's own limits do not reach.
+    far: set[int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,7 +416,11 @@ class CuaDriverScreen(ScreenBase):
         # Where text for a window and element goes, as of the last check, when that is a GTK 4
         # field. None is the one that has the keyboard.
         self._aims: dict[tuple[str, str | None], Gtk4Field | None] = {}
+        # Where on the screen a line of text is that already holds some, from its last check.
+        self._filled: dict[tuple[str, str | None], FilledLine] = {}
         self._scales: dict[str, float] = {}
+        # The longest side of the last picture of a window, which the driver's points go by.
+        self._sides: dict[str, int] = {}
         self._resolved: dict[str, DesktopProgram] = {}
         self._closed = False
         self._on_end_called = False
@@ -407,13 +479,20 @@ class CuaDriverScreen(ScreenBase):
         _, tree = await self._window_state(window, None)
         return tree
 
+    async def read_whole_tree(self, window: str) -> str | None:
+        _, tree = await self._window_state(window, None, MAC_WHOLE_READ if self._on_mac else {})
+        return tree
+
     async def field(self, window: str, element: str | None) -> ScreenField:
         aim = (window, element)
         with self._gate:
             self._aims.pop(aim, None)
+            self._filled.pop(aim, None)
             look = self._looks.get(window)
         target = self._target(window)
         index = None if element is None else element_index(element)
+        if element is not None and index is None:
+            return ScreenField.UNKNOWN
         # What is typed goes to the element of that look, also when the window has changed.
         seen = None if look is None or index is None else look.elements.get(index)
         if seen is not None and seen.field is not ScreenField.OPEN:
@@ -424,9 +503,21 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.UNKNOWN
             if seen.kind[0] in _GTK4_FIELD_ROLES and seen.gtk4 is None:
                 raise ConnectorRefusedError(msg.SAME_FIELDS_SENTENCE)
-        read = await self._read_fields(target)
+        if element is None and self._system.focused_kind is not None:
+            kind = await asyncio.to_thread(self._system.focused_kind, target.pid, target.window_id)
+            if kind is not None and kind[1] == _MAC_SECURE_SUBROLE:
+                return ScreenField.SECURE
+            if kind is not None and kind[0] in _MAC_KEYBOARD_ROLES:
+                return ScreenField.OPEN
+        limits = {} if look is None else look.limits
+        # Before each piece of a long text only its element counts, and most are near the start.
+        near = index is not None and look is not None and self._on_mac and index not in look.far
+        read = await self._read_fields(target, {} if near else limits)
+        if near and look is not None and index is not None and not _has(read, index):
+            look.far.add(index)
+            read = await self._read_fields(target, limits)
         if read is None:
-            return ScreenField.UNKNOWN
+            return self._untold(element)
         aimed, gtk4 = read.rows, None
         if element is not None:
             aimed, gtk4 = read.now(index, seen)
@@ -434,6 +525,8 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.UNKNOWN
         given = element is not None and (not self._on_linux or _takes_text(aimed[0]))
         if not given:
+            if self._on_mac and any(map(_is_password, _all_rows(read.data))):
+                return ScreenField.MAY_BE_SECURE
             # The text lands in the field that has the keyboard, and the driver does not say which.
             if not read.whole or read.hide or not await self._others_are_open(target):
                 return ScreenField.UNKNOWN
@@ -441,13 +534,29 @@ class CuaDriverScreen(ScreenBase):
         if self._on_linux and any(map(_is_unreadable, aimed)):
             return ScreenField.UNKNOWN
         field = read.of(aimed)
+        if self._on_mac and given and field is ScreenField.OPEN:
+            self._note_filled(aim, aimed[0])
         if field is ScreenField.OPEN and any(map(_is_gtk4_field, aimed)):
             with self._gate:
                 self._aims[aim] = gtk4
         return field
 
-    async def _read_fields(self, target: _WindowTarget) -> _Fields | None:
-        arguments: dict[str, object] = dict(target.arguments())
+    def _untold(self, element: str | None) -> ScreenField:
+        """What to say of a window that could not be read."""
+        if self._on_mac and element is None:
+            return ScreenField.MAY_BE_SECURE
+        return ScreenField.UNKNOWN
+
+    def _note_filled(self, aim: tuple[str, str | None], row: object) -> None:
+        frame, holds = box(row, "frame"), DriverAnswer.text(row, "value")
+        if _role(row) in _MAC_LINES and holds and frame is not None:
+            with self._gate:
+                self._filled[aim] = FilledLine(*frame.middle, holds)
+
+    async def _read_fields(
+        self, target: _WindowTarget, limits: Mapping[str, object] = MappingProxyType({})
+    ) -> _Fields | None:
+        arguments: dict[str, object] = {**target.arguments(), **limits}
         arguments["include_screenshot"] = False
         arguments["include_accessibility_tree"] = True
         arguments["tree_format"] = "elements"
@@ -520,11 +629,82 @@ class CuaDriverScreen(ScreenBase):
         twice: bool,
         foreground: bool,
     ) -> ScreenAct:
-        arguments = self._aimed(window, target, required=True)
+        arguments = await self._aimed(window, target, required=True)
         arguments["button"] = button.value
         arguments["count"] = 2 if twice else 1
         arguments["delivery_mode"] = _delivery(foreground)
         return _came(await self._call(CLICK_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    async def click_holding(
+        self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
+    ) -> ScreenAct:
+        if not self._on_mac:
+            return await super().click_holding(window, target, keys, foreground)
+        arguments: dict[str, object] = dict(self._target(window).arguments())
+        # The driver presses an element without the keys, so this click goes to its place.
+        arguments["x"], arguments["y"] = await self._point(window, target)
+        arguments["modifier"] = [_MAC_MODIFIERS[key] for key in keys]
+        arguments["delivery_mode"] = _delivery(foreground)
+        return _came(await self._call(CLICK_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    async def touch(
+        self, window: str, strokes: Sequence[ScreenStroke], foreground: bool
+    ) -> ScreenAct:
+        """One finger that goes straight is a drag. A mouse can do no other touch."""
+        if not self._on_mac:
+            return await super().touch(window, strokes, foreground)
+        points = strokes[0].points
+        if (
+            len(strokes) != 1
+            or len(points) != 2
+            or strokes[0].ms > MAX_DRAG_MS
+            or strokes[0].start_ms
+            or strokes[0].hold_ms
+            or any(point.dx or point.dy for point in points)
+        ):
+            raise ConnectorRefusedError(msg.ONLY_A_DRAG_SENTENCE)
+        if self._is_secure(window, points[-1].target.element):
+            # Text that is dropped in a field is typed in it.
+            raise ConnectorRefusedError(msg.SECURE_FIELD_SENTENCE)
+        arguments: dict[str, object] = dict(self._target(window).arguments())
+        arguments["from_x"], arguments["from_y"] = await self._point(window, points[0].target)
+        arguments["to_x"], arguments["to_y"] = await self._point(window, points[-1].target)
+        arguments["duration_ms"] = strokes[0].ms
+        arguments["delivery_mode"] = _delivery(foreground)
+        return _came(await self._call(DRAG_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    def _is_secure(self, window: str, element: str | None) -> bool:
+        with self._gate:
+            look = self._looks.get(window)
+        index = None if element is None else element_index(element)
+        seen = None if look is None or index is None else look.elements.get(index)
+        return seen is not None and seen.field is ScreenField.SECURE
+
+    async def choose_menu(self, window: str, path: Sequence[str], foreground: bool) -> ScreenAct:
+        if not self._on_mac:
+            return await super().choose_menu(window, path, foreground)
+        # The driver may bring the window forward for a menu, also when it is asked not to.
+        if not foreground and await self.focused() != window:
+            return ScreenAct.NOT_IN_BACKGROUND
+        arguments: dict[str, object] = dict(self._target(window).arguments())
+        arguments["path"] = list(path)
+        arguments["delivery_mode"] = _delivery(foreground)
+        answer = await self._call(MENU_TOOL, arguments, CALL_LIMIT_SECONDS)
+        _refuse_with_items(answer, msg.NO_MENU_ITEM_SENTENCE)
+        return _came(answer, foreground)
+
+    def takes_value(self, window: str, element: str) -> bool:
+        with self._gate:
+            look = self._looks.get(window)
+        return look is not None and element_index(element) in look.mac.values
+
+    async def set_value(self, window: str, element: str, value: str) -> ScreenAct:
+        arguments: dict[str, object] = dict(self._target(window).arguments())
+        arguments["element_token"] = self._token(window, element)
+        arguments["value"] = value
+        answer = await self._call(VALUE_TOOL, arguments, CALL_LIMIT_SECONDS)
+        _refuse_with_items(answer, msg.NO_CHOICE_SENTENCE)
+        return _came(answer, True)
 
     async def type_text(
         self,
@@ -532,13 +712,31 @@ class CuaDriverScreen(ScreenBase):
         element: str | None,
         text: str,
         foreground: bool,
+        *,
+        more: bool = False,
     ) -> ScreenAct:
-        arguments = self._aimed(window, ScreenTarget(element, None, None), required=False)
+        arguments = await self._aimed(window, ScreenTarget(element, None, None), required=False)
         arguments["text"] = text
         if foreground:
             arguments["delivery_mode"] = _delivery(True)
         if await self._typed_in_gtk4(window, element, text, foreground):
             return ScreenAct.DONE
+        with self._gate:
+            filled = self._filled.pop((window, element), None)
+        if filled is not None and self._system.go_to_end is not None:
+            # macOS selects what a line holds when it gets the keyboard, and the text would replace
+            # it.
+            target, stopped = self._target(window), threading.Event()
+            try:
+                added = await asyncio.to_thread(
+                    self._system.go_to_end, target.pid, target.window_id, filled, stopped.is_set
+                )
+            finally:
+                # A person can take the screen back while the thread still waits for the program.
+                stopped.set()
+            # The piece before gave the keyboard to a line that macOS does not show.
+            if not added and not (more and added is None):
+                raise ConnectorRefusedError(msg.FILLED_LINE_SENTENCE)
         return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
     async def _typed_in_gtk4(
@@ -612,7 +810,7 @@ class CuaDriverScreen(ScreenBase):
         clicks: int,
         foreground: bool,
     ) -> ScreenAct:
-        arguments = self._aimed(window, target, required=False)
+        arguments = await self._aimed(window, target, required=False)
         arguments["direction"] = direction.value
         arguments["by"] = "line"
         arguments["amount"] = clicks
@@ -694,6 +892,10 @@ class CuaDriverScreen(ScreenBase):
         return await self._driver.call(tool, arguments, limit)
 
     @property
+    def _on_mac(self) -> bool:
+        return self._system.words_at is not None
+
+    @property
     def _on_linux(self) -> bool:
         return self._system.field_texts is not None
 
@@ -743,10 +945,14 @@ class CuaDriverScreen(ScreenBase):
             )
         return listed
 
-    async def _window_state(self, window: str, side: int | None) -> tuple[DriverAnswer, str | None]:
+    async def _window_state(
+        self, window: str, side: int | None, limits: dict[str, object] | None = None
+    ) -> tuple[DriverAnswer, str | None]:
         picture = side is not None
         target = self._target(window)
-        arguments: dict[str, object] = dict(target.arguments())
+        if limits is None:
+            limits = MAC_READ if self._on_mac else {}
+        arguments: dict[str, object] = {**target.arguments(), **limits}
         arguments["include_screenshot"] = picture
         arguments["include_accessibility_tree"] = True
         arguments["tree_format"] = "both"
@@ -770,18 +976,31 @@ class CuaDriverScreen(ScreenBase):
         if tree is not None and self._on_linux and not _is_all_known(tree, rows):
             tree = None
         tree = _without_secrets(tree, rows, texts)
+        mac = MacWindow()
+        if data is not None and self._on_mac:
+            mac, tree = read_window(data, tree)
+            app = (self._system.app_of(target.pid) or "").casefold()
+            if app in _FRONT_PAGE_APPS or app.startswith(_FRONT_PAGE_APP):
+                mac = replace(mac, values=frozenset())
+        cut = DriverAnswer.flag(data, "truncated") is True
+        tree = None if tree is None else without_notes(tree)
         seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, seen)
+                self._looks[window] = _Look(snapshot, seen, limits, mac, set())
             else:
                 self._looks.pop(window, None)
+            if side is not None:
+                self._sides[window] = side
         text = _bounded(tree, MAX_TREE_CHARACTERS)
         if not text or not text.strip():
             return answer, None
-        return answer, f"{TREE_HEADER}\n{text}"
+        if cut:
+            text = f"{text.rstrip()}\n{msg.TREE_CUT_LINE}"
+        header = TEXTS_HEADER if any(name.startswith(PLACE) for name in mac.places) else TREE_HEADER
+        return answer, f"{header}\n{text}"
 
     async def _seen_twice(
         self, target: _WindowTarget, seen: dict[int, _Seen], texts: FieldTexts | None
@@ -858,18 +1077,70 @@ class CuaDriverScreen(ScreenBase):
             raise ConnectorRefusedError(msg.ELEVATED_SENTENCE)
         return _WindowTarget(pid, window_id)
 
-    def _aimed(self, window: str, target: ScreenTarget, *, required: bool) -> dict[str, object]:
+    async def _aimed(
+        self, window: str, target: ScreenTarget, *, required: bool
+    ) -> dict[str, object]:
         arguments: dict[str, object] = dict(self._target(window).arguments())
-        if target.element is not None:
+        if target.element is not None and not _place_name(target.element).startswith(PLACE):
             arguments["element_token"] = self._token(window, target.element)
-        elif target.x is not None and target.y is not None:
-            with self._gate:
-                scale = self._scales.get(window, 1.0)
-            arguments["x"] = round(target.x * scale)
-            arguments["y"] = round(target.y * scale)
+        elif target.element is not None or target.x is not None:
+            arguments["x"], arguments["y"] = await self._point(window, target)
         elif required:
             raise ConnectorRefusedError(msg.INCOMPLETE_SENTENCE)
         return arguments
+
+    async def _point(self, window: str, target: ScreenTarget) -> tuple[int, int]:
+        """The place of a target in the pixels that the driver goes by."""
+        if target.element is not None:
+            with self._gate:
+                look = self._looks.get(window)
+            name = _place_name(target.element)
+            place = None if look is None else look.mac.places.get(name)
+            if look is None or place is None:
+                raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+            if not name.startswith(PLACE):
+                read = await self._read_fields(self._target(window), look.limits)
+                now = MacWindow() if read is None else read_window(read.data, None)[0]
+                if now.places.get(name) != place:
+                    raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+            return await self._pixel(window, look.mac, place, name.startswith(PLACE))
+        if target.x is None or target.y is None:
+            raise ConnectorRefusedError(msg.INCOMPLETE_SENTENCE)
+        with self._gate:
+            scale = self._scales.get(window, 1.0)
+        return round(target.x * scale), round(target.y * scale)
+
+    async def _pixel(
+        self, window: str, seen: MacWindow, place: Place, is_text: bool
+    ) -> tuple[int, int]:
+        """The pixel of a place that a look found, when the window still has it there."""
+        target = self._target(window)
+        with self._gate:
+            side = self._sides.get(window, MAX_PICTURE_SIDE)
+        arguments: dict[str, object] = dict(target.arguments())
+        arguments["include_accessibility_tree"] = False
+        arguments["include_screenshot"] = True
+        arguments["max_image_dimension"] = side
+        answer = await self._call(WINDOW_STATE_TOOL, arguments, LOOK_LIMIT_SECONDS)
+        now = box(answer.data(), "window_bounds")
+        if answer.is_error or not answer.picture or now is None:
+            raise DriverFailedError("The screen driver did not say where the window is.")
+        # The program and the system may round the size of a window differently.
+        if abs(now.width - seen.width) > 1 or abs(now.height - seen.height) > 1:
+            raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
+        x, y = now.x + place.x, now.y + place.y
+        there = True
+        if is_text and self._system.words_at is not None:
+            there = place.words in await asyncio.to_thread(self._system.words_at, target.pid, x, y)
+        elif self._system.is_at is not None:
+            part = Box(x - place.width / 2, y - place.height / 2, place.width, place.height)
+            there = await asyncio.to_thread(
+                self._system.is_at, target.pid, target.window_id, place.kind, part
+            )
+        if not there:
+            raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
+        width, height = png_size(answer.picture)
+        return round(place.x * width / now.width), round(place.y * height / now.height)
 
     def _token(self, window: str, element: str) -> str:
         with self._gate:
@@ -893,6 +1164,16 @@ def element_index(element: str) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _has(read: _Fields | None, index: int) -> bool:
+    return read is not None and any(
+        DriverAnswer.number(row, "element_index") == index for row in read.rows
+    )
+
+
+def _place_name(element: str) -> str:
+    return element.strip().strip("[]")
 
 
 def _is_password(element: object) -> bool:
@@ -1073,6 +1354,16 @@ def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     if code is not None and code.startswith(STALE_ELEMENT_CODE):
         raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
     raise ConnectorRefusedError(NOT_DONE_SENTENCE)
+
+
+def _refuse_with_items(answer: DriverAnswer, sentence: str) -> None:
+    """Says what there is to choose, when the driver did not find what was asked for."""
+    data = answer.data() or {}
+    said = DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
+    items = listed_items(said or " ".join(answer.texts))
+    if items and (answer.is_error or DriverAnswer.text(data, "effect") == "refused"):
+        names = [_bounded(item, MAX_NAME_CHARACTERS) for item in items[:MAX_LISTED_ITEMS]]
+        raise NotAmongError(sentence, names)
 
 
 def _bounded(text: str | None, most: int) -> str:

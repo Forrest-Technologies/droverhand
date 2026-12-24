@@ -90,6 +90,19 @@ NO_QUEUE = (
     "This phone does not support job kind 'screen_queue'.",
     "This connector does not do screen_queue jobs. Update the connector on this computer.",
 )
+# What a computer answers that knows queues and not this step.
+_UNKNOWN_STEP = "The job came without what it needs."
+_RENUMBERED = (
+    "The element ids of this window may be new now. Look at it again before you name an element."
+)
+_OLD_COMPUTER = (
+    "Update DroverHand on this computer to drag, hold keys during a click or use a menu."
+)
+# How long the button is down on the way from one place to another.
+_DRAG_MS = 500
+# What makes a click more than a click. Only a step of a queue can say it: a computer that is asked
+# in the ordinary way and does not know one of these would do a plain click instead.
+_MORE_THAN_A_CLICK = frozenset({"toElement", "toX", "toY", "holding", "menu"})
 # What a computer answers when an action broke off. Its input may have reached the screen by then.
 _BROKE_OFF = "The screen could not do that."
 # What a bot may say to each screen tool. A job holds nothing else: `steps` in a click would run
@@ -158,11 +171,29 @@ class ConnectorExecution:
         if isinstance(computer, str):
             return self._error(computer)
         request = self._request(call, computer)
-        step = self._step(call, computer.platform) if call.shows_screen else None
+        step: dict[str, object] | None = None
+        more = call.tool_name == "local.click" and any(
+            call.arguments.get(name) is not None for name in _MORE_THAN_A_CLICK
+        )
+        if more:
+            if not isinstance(call.arguments.get("window"), str):
+                return self._error("Name the window, from local_windows.", computer.name)
+            asked = _more_than_a_click(call.arguments, computer.platform)
+            if isinstance(asked, str):
+                return self._error(asked, computer.name)
+            step = asked
+        elif call.shows_screen:
+            step = self._step(call, computer.platform)
         if step is not None:
-            shown = await self._act(call, computer, step)
+            # A bot without leave to read gets the action done, and nothing is pictured for it.
+            seen = call if call.shows_screen else replace(call, shows_picture=False)
+            shown = await self._act(seen, computer, step)
+            if more and shown is not None and _UNKNOWN_STEP in _said(shown):
+                return self._error(_OLD_COMPUTER, computer.name)
             if shown is not None:
-                return shown
+                return shown if call.shows_screen else without_screen(shown)
+            if more:
+                return self._error(_OLD_COMPUTER, computer.name)
         running = 0.0
         if call.tool_name in _COMMANDS:
             # A command may run longer than any other call is waited for.
@@ -217,6 +248,8 @@ class ConnectorExecution:
             and not outcome.is_error
         ):
             return await self._opened(call, computer, outcome)
+        if call.tool_name == "local.type" and not call.shows_screen:
+            return without_screen(outcome)
         return outcome
 
     async def _ask(
@@ -256,7 +289,7 @@ class ConnectorExecution:
         with no element may follow a picture, so it stays an ordinary job too.
         """
         given = call.arguments
-        point = {key: given[key] for key in ("x", "y") if key in given}
+        point = {key: given[key] for key in ("x", "y") if given.get(key) is not None}
         if not isinstance(given.get("window"), str) or (point and not call.shows_picture):
             return None
         element = given.get("element")
@@ -292,7 +325,9 @@ class ConnectorExecution:
         """Does one action and reads its window in the same trip, or None when nothing was done
         because the computer does not know how."""
         window = call.arguments["window"]
-        picture = "x" in step or "y" in step
+        # Reading a window forgets its last picture, so a bot that goes by one gets the next.
+        given = call.arguments
+        picture = call.shows_picture and any(given.get(at) is not None for at in ("x", "toX"))
         settle = _SETTLE_MS
         if computer.platform == "android":
             settle = _ANDROID_SIGHT_SETTLE_MS if picture else _ANDROID_SETTLE_MS
@@ -308,7 +343,8 @@ class ConnectorExecution:
                 "bot": computer.bot_name,
                 "picture": picture,
                 **({"quality": _PICTURE_QUALITY} if picture else {}),
-                "settleMs": settle,
+                # Calls side by side name elements by the numbers of one look, so none may read.
+                **({"settleMs": settle} if call.shows_screen else {"read": False}),
             },
             call.wait_seconds,
         )
@@ -339,6 +375,19 @@ class ConnectorExecution:
         for key in ("note", "reason"):
             if isinstance(value.get(key), str):
                 output[key] = value[key]
+        if isinstance(value.get("names"), list):
+            output["names"] = value["names"]
+        if not call.shows_screen:
+            # An older computer has read the window all the same.
+            note = output.get("note")
+            if stop == "done":
+                # Then a note is about the reading, and would sound as if the action had failed.
+                output.pop("note", None)
+                if note or "tree" in value:
+                    output["note"] = _RENUMBERED
+            elif "tree" in value and note != _UNKNOWN_STEP:
+                output["note"] = f"{note} {_RENUMBERED}" if note else _RENUMBERED
+            return ToolOutcome(cast("JsonValue", output))
         output.update(_shown(window, value, result.truncated))
         seen = await _picture_of(result) if picture else None
         if stop == "done" and "screen" not in output and not picture and call.shows_picture:
@@ -605,11 +654,51 @@ def without_screen(outcome: ToolOutcome) -> ToolOutcome:
     value = outcome.result
     if not isinstance(value, dict):
         return replace(outcome, picture=None)
-    kept = {key: item for key, item in value.items() if key not in ("screen", "window")}
+    kept = {key: item for key, item in value.items() if key not in ("screen", "window", "names")}
     tab = kept.get("result")
     if isinstance(tab, dict):
         kept["result"] = {key: item for key, item in tab.items() if key != "page"}
     return replace(outcome, result=kept, picture=None)
+
+
+def _said(outcome: ToolOutcome) -> tuple[object, ...]:
+    value = outcome.result if isinstance(outcome.result, dict) else {}
+    return value.get("note"), value.get("error")
+
+
+def _more_than_a_click(given: Mapping[str, object], platform: str) -> dict[str, object] | str:
+    """The step of a drag, a click with keys held, or a menu item, or why there is none."""
+    places = {key: given[key] for key in ("element", "x", "y") if given.get(key) is not None}
+    ends = {
+        key: given[name]
+        for key, name in (("element", "toElement"), ("x", "toX"), ("y", "toY"))
+        if given.get(name) is not None
+    }
+    holding, menu = given.get("holding"), given.get("menu")
+    if any(not str(place.get("element", "-")).strip() for place in (places, ends)):
+        return "Name an element by its number in the window's tree."
+    if sum((bool(ends), holding is not None, menu is not None)) != 1:
+        return "Give one of a place to drag to, keys to hold, or a menu item."
+    plain = given.get("button") in (None, "left") and not given.get("double")
+    if menu is not None:
+        if places or not plain:
+            return "A menu item needs no place, button or double click."
+        if platform == "android":
+            return "A phone has no menu bar."
+        return {"do": "menu", "path": menu}
+    if holding is not None:
+        if not plain:
+            return "A click with keys held is one click of the left button."
+        if platform == "android":
+            return "A phone has no keys to hold during a click."
+        return {"do": "click_holding", **places, "keys": holding}
+    if not plain or not places:
+        return "A drag goes from element, or x and y, to toElement, or toX and toY."
+    stroke: dict[str, object] = {"points": [places, ends], "ms": _DRAG_MS}
+    if platform == "android":
+        # A phone picks a thing up when the finger first rests on it.
+        stroke["holdMs"] = 650
+    return {"do": "touch", "strokes": [stroke]}
 
 
 def _is_home(given: Mapping[str, object], platform: str) -> bool:

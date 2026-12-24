@@ -20,7 +20,7 @@ from drover.agents import ToolCallRequest, ToolOutcome
 from drover.catalog import builtins
 from drover.connectors import ConnectorBroker, ScreenPreviews
 from drover.connectors.contracts import ConnectorJobResultRequest
-from drover.connectors.execution import ConnectorCall, ConnectorExecution
+from drover.connectors.execution import ConnectorCall, ConnectorExecution, _more_than_a_click
 from drover.connectors.service import PairedConnector
 from drover.data import DatabasePool
 from drover.desktop_screen.sentences import FAILED_SENTENCE
@@ -400,6 +400,162 @@ async def test_an_older_computer_is_asked_the_ordinary_way(
     )
     assert [kind for kind, _ in jobs] == ["screen_queue", "screen_click"]
     assert _value(outcome) == {"computer": "Mac mini", "done": True}
+
+
+_DRAG = {"element": "t3", "toX": 5, "toY": 6}
+_DRAG_STEP: dict[str, object] = {
+    "do": "touch",
+    "strokes": [{"points": [{"element": "t3"}, {"x": 5, "y": 6}], "ms": 500}],
+}
+
+
+@pytest.mark.parametrize(
+    ("platform", "given", "step"),
+    [
+        ("macos", _DRAG, _DRAG_STEP),
+        (
+            "android",
+            {"x": 1, "y": 2, "toElement": "9"},
+            {
+                "do": "touch",
+                "strokes": [
+                    {"points": [{"x": 1, "y": 2}, {"element": "9"}], "ms": 500, "holdMs": 650}
+                ],
+            },
+        ),
+        (
+            "macos",
+            {"element": "4", "holding": ["super"]},
+            {"do": "click_holding", "element": "4", "keys": ["super"]},
+        ),
+        ("macos", {"menu": ["File", "Save"]}, {"do": "menu", "path": ["File", "Save"]}),
+    ],
+)
+async def test_more_than_a_click_is_a_step_of_its_own(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    platform: str,
+    given: dict[str, object],
+    step: dict[str, object],
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform=platform)
+    outcome, jobs = await phone.run(
+        phone.call("local.click", {"window": "7", **given}), lambda kind, request: _DONE
+    )
+    ((kind, request),) = jobs
+    assert kind == "screen_queue" and request["steps"] == [step]
+    assert _value(outcome)["done"] is True and _value(outcome)["screen"]["tree"] == _TREE
+
+
+async def test_more_than_a_click_without_leave_to_read_keeps_the_screen_back(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="macos")
+    call = phone.call(
+        "local.click", {"window": "7", **_DRAG}, shows_screen=False, shows_picture=True
+    )
+    outcome, jobs = await phone.run(call, lambda kind, request: _DONE)
+    ((kind, request),) = jobs
+    assert kind == "screen_queue" and request["picture"] is False
+    # Another call of the same reply may name an element by the numbers of the last look.
+    assert request["read"] is False and "settleMs" not in request
+    assert _value(outcome)["done"] is True
+    # This computer read the window all the same.
+    assert "Look at it again" in _value(outcome)["note"]
+    unread = {"ran": 1, "stop": "done", "note": "The screen could not do that."}
+    outcome, _ = await phone.run(call, lambda kind, request: (unread, False))
+    assert _value(outcome)["done"] is True and "could not" not in _value(outcome)["note"]
+    kept, _ = await phone.run(call, lambda kind, request: ({"ran": 1, "stop": "done"}, False))
+    assert _value(kept) == {"computer": "Mac mini", "done": True}
+    assert outcome.picture is None and _TREE not in str(outcome.result)
+
+
+@pytest.mark.parametrize("may_read", [True, False])
+async def test_names_of_an_app_go_only_to_a_bot_that_may_read_the_screen(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, may_read: bool
+) -> None:
+    missed = {"note": "No menu item has that name.", "names": ["Secret plan.txt"]}
+    phone = await _phone(database, app_pool, "local.click", platform="macos")
+    call = phone.call("local.click", {"window": "7", "menu": ["File", "x"]}, shows_screen=may_read)
+    outcome, _ = await phone.run(
+        call, lambda kind, request: ({"ran": 0, "stop": "refused", **missed}, False)
+    )
+    assert _value(outcome)["note"] == missed["note"]
+    assert ("names" in _value(outcome)) is may_read
+
+
+async def test_names_of_choices_stay_back_from_a_bot_that_only_types(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.type", platform="macos")
+    missed = {"done": False, "note": "That is not one of the choices.", "names": ["Secret"]}
+    outcome, jobs = await phone.run(
+        phone.call("local.type", {"window": "7", "element": "4", "text": "x"}, shows_screen=False),
+        lambda kind, request: (missed, False),
+    )
+    assert [kind for kind, _ in jobs] == ["screen_type"]
+    assert _value(outcome) == {
+        "computer": "Mac mini",
+        "done": False,
+        "note": "That is not one of the choices.",
+    }
+
+
+async def test_extras_that_are_null_leave_a_plain_click(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="macos")
+    given: dict[str, object] = {"window": "7", "element": "4", "toElement": None, "menu": None}
+    given |= {"x": None, "y": None, "toX": None}
+    _, jobs = await phone.run(phone.call("local.click", given), lambda kind, request: _DONE)
+    ((_, request),) = jobs
+    assert request["steps"] == [{"do": "click", "element": "4"}]
+    assert request["picture"] is False
+
+
+async def test_a_computer_that_does_not_know_the_step_says_to_update(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="macos")
+    note = {"ran": 0, "stop": "refused", "note": "The job came without what it needs."}
+    outcome, _ = await phone.run(
+        phone.call("local.click", {"window": "7", "menu": ["File", "Save"]}),
+        lambda kind, request: (note, False),
+    )
+    assert outcome.is_error and "Update DroverHand on this computer" in str(outcome.result)
+
+
+async def test_an_older_computer_never_does_a_plain_click_instead(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="windows")
+    outcome, jobs = await phone.run(
+        phone.call("local.click", {"window": "7", **_DRAG}),
+        lambda kind, request: ({"error": "Unknown job kind."}, True),
+    )
+    assert [kind for kind, _ in jobs] == ["screen_queue"]
+    assert outcome.is_error and "Update DroverHand on this computer" in str(outcome.result)
+
+
+@pytest.mark.parametrize(
+    ("platform", "given"),
+    [
+        ("macos", {"element": "4", "toElement": "5", "holding": ["super"]}),
+        ("macos", {"element": "4", "menu": ["File", "Save"]}),
+        ("macos", {"menu": ["File", "Save"], "double": True}),
+        ("macos", {"toElement": "5"}),
+        ("macos", {"element": "", "toElement": "5"}),
+        ("macos", {"element": "4", "toElement": " "}),
+        ("macos", {"element": "4", "toElement": "5", "button": "right"}),
+        ("macos", {"element": "4", "holding": ["super"], "button": "right"}),
+        ("android", {"element": "4", "holding": ["super"]}),
+        ("android", {"menu": ["File", "Save"]}),
+    ],
+)
+def test_a_click_that_asks_for_two_things_is_not_sent(
+    platform: str, given: dict[str, object]
+) -> None:
+    assert isinstance(_more_than_a_click(given, platform), str)
 
 
 @pytest.mark.parametrize(

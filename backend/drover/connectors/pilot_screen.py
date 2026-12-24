@@ -15,6 +15,8 @@ CUT = "[cut]"
 # The computer writes an element's id at the start of its line: `[3]` on a desktop, `[e3]` in a
 # browser, `e3` on a phone. Anything shaped like an id later in the line is the screen's own text.
 _ELEMENT = re.compile(r"^\s*(?:-\s+)?(?:\[([^\]\r\n]{1,120})\]|(e[0-9]{1,12})(?=\s|$))\s*(.*)$")
+# A Mac also names text that a click can choose, such as a row of a list: `[t3]`.
+_TEXT = re.compile(r"t[0-9]{1,6}")
 _LABEL_SHAPE = re.compile(r"\[(c[0-9]+|none)\]", re.IGNORECASE)
 _POINT = re.compile(r"\s+at\s+-?[0-9]{1,5},-?[0-9]{1,5}\s*$")
 _FLAGS = re.compile(r"\[[^\]]*\]\s*$")
@@ -50,14 +52,19 @@ def label_screen(tree: str) -> LabelledScreen:
     written: list[str] = []
     candidates: list[PilotCandidate] = []
     length = 0
+    ids = [found.group(1) for found in map(_ELEMENT.match, tree.splitlines()) if found]
+    # Text gets only the room that the controls leave.
+    texts = MAX_CANDIDATES - sum(1 for name in ids if not _is_text(name))
     for raw in tree.splitlines():
         line = raw.rstrip()
         if not line or _of_the_computer(line):
             continue
         indent = " " * min(len(line) - len(line.lstrip()), 16)
         found = _ELEMENT.match(line)
-        if found is None:
-            shown = f"{indent}{_words(line)}"
+        text = found is not None and _is_text(found.group(1))
+        texts -= text
+        if found is None or (text and texts < 0):
+            shown = f"{indent}{_words(line if found is None else found.group(3))}"
         elif len(candidates) >= MAX_CANDIDATES:
             break
         else:
@@ -73,6 +80,10 @@ def label_screen(tree: str) -> LabelledScreen:
             break
         written.append(shown)
     return LabelledScreen("\n".join(written), tuple(candidates))
+
+
+def _is_text(name: str | None) -> bool:
+    return name is not None and _TEXT.fullmatch(name) is not None
 
 
 def names_elements(tree: str) -> bool:

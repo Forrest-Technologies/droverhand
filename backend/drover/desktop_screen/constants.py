@@ -88,9 +88,26 @@ QUEUE_TYPE: Final = "type"
 QUEUE_KEY: Final = "key"
 QUEUE_SCROLL: Final = "scroll"
 QUEUE_WAIT: Final = "wait"
+# These have words of their own. A computer that does not know them then refuses the step, and
+# never does a plain click instead.
+QUEUE_CLICK_HOLDING: Final = "click_holding"
+QUEUE_MENU: Final = "menu"
 QUEUE_ACTIONS: Final[frozenset[str]] = frozenset(
-    {QUEUE_CLICK, QUEUE_TOUCH, QUEUE_TYPE, QUEUE_KEY, QUEUE_SCROLL, QUEUE_WAIT}
+    {
+        QUEUE_CLICK,
+        QUEUE_CLICK_HOLDING,
+        QUEUE_MENU,
+        QUEUE_TOUCH,
+        QUEUE_TYPE,
+        QUEUE_KEY,
+        QUEUE_SCROLL,
+        QUEUE_WAIT,
+    }
 )
+
+HELD_KEYS: Final[frozenset[str]] = frozenset({"alt", "ctrl", "shift", "super"})
+MIN_MENU_NAMES: Final = 2
+MAX_MENU_NAMES: Final = 8
 
 QUEUE_DONE: Final = "done"
 QUEUE_TIMEOUT: Final = "timeout"

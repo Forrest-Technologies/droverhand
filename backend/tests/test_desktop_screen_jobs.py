@@ -1478,7 +1478,13 @@ async def test_a_queue_ends_when_the_lock_cannot_be_read() -> None:
 async def test_text_that_stays_in_a_field_after_a_no_counts_as_typed() -> None:
     class Changing(FakeScreen):
         async def type_text(
-            self, window: str, element: str | None, text: str, foreground: bool
+            self,
+            window: str,
+            element: str | None,
+            text: str,
+            foreground: bool,
+            *,
+            more: bool = False,
         ) -> ScreenAct:
             await super().type_text(window, element, text, foreground)
             # The field takes no exclamation mark.

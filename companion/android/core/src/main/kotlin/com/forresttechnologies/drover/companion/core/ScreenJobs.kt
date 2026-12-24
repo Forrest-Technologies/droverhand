@@ -710,6 +710,7 @@ class CompanionJobRouter(
         choices: ScreenChoices,
     ): LocalJobOutcome {
         if (
+            !spec.read ||
             end.reason == ConnectorRefusalCodes.PAUSED ||
             end.reason == ConnectorRefusalCodes.NEEDS_PERSON
         ) {
