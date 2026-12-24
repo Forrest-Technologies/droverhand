@@ -89,6 +89,9 @@ async def test_with_only_the_owner_password_a_database_behind_is_migrated_and_th
                 await behind.execute("SET ROLE drover_owner")
                 with monkeypatch.context() as earlier:
                     earlier.setattr(schema, "_STEPS", schema._STEPS[:-1])
+                    # This snapshot predates the Expo table and the Python migration that alters it.
+                    cutoff = PYTHON_MIGRATIONS.index("20261223120000_NotificationPreviews")
+                    earlier.setattr(schema, "_PYTHON_STEPS", schema._PYTHON_STEPS[:cutoff])
                     await schema.migrate(behind)
                 await behind.execute("RESET ROLE")
                 state = await read_migration_state(
@@ -132,6 +135,14 @@ async def test_with_only_the_owner_password_a_database_behind_is_migrated_and_th
                     check, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
                 )
                 assert state.applied == MIGRATION_IDS[-1]
+                assert (
+                    await check.fetchval(
+                        """SELECT count(*) FROM information_schema.columns
+                       WHERE table_name='expo_push_registrations'
+                       AND column_name IN ('preview_session', 'preview_digest')"""
+                    )
+                    == 2
+                )
                 assert migration_readiness_problem(state) is None
             finally:
                 await check.close()

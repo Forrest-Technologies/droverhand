@@ -171,9 +171,9 @@ type Props = {
     bots: Bot[]
     request: Request
     back: () => void
-    details: () => void
+    botMenu: React.ReactNode
     updated: (t: Thread) => void
-    openSkill: (id: string) => void
+    openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
     openMessage: LookupLinks['openMessage']
     shortcuts: FindShortcuts
@@ -200,7 +200,7 @@ export default function Chat({
     bots,
     request,
     back,
-    details,
+    botMenu,
     updated,
     openSkill,
     openPage,
@@ -1730,7 +1730,7 @@ export default function Chat({
                 })}>
                 <Icon name="Search" color={c.sub} />
             </Button>
-            {bot && <Button title="All chats" icon="☰" press={details} />}
+            {botMenu}
             {!uncertainDecision && <Button
                 ref={node => {
                     if (node && returnToReload.current) {
@@ -2291,6 +2291,9 @@ export default function Chat({
                                         <Button title="Chat settings" press={() => setOptions(true)}>
                                             <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                                         </Button>
+                                    )}
+                                    {width < layout.phone && !inline && (
+                                        <Button title="Skills" press={() => openSkill()} style={{ paddingHorizontal: layout.small }} />
                                     )}
                                     <ContextMeter meter={meter} main={thread.isMain} memory={memory} />
                                     {!inline && <View style={s.fill} />}

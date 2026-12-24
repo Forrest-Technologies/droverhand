@@ -12,9 +12,11 @@ from drover.http import BAD_REQUEST_TYPE, Problem
 from drover.policy import Policy
 from drover.push.channel import Channel
 from drover.push.expo_service import ExpoPushService
+from drover.push.previews import digest, lookup
 from drover.push.service import Devices
 from drover.spaces import require_space
 from drover.throttle import FixedWindows
+from drover.vault import Vault
 
 
 class Query(BaseModel):
@@ -35,6 +37,17 @@ class Setting(BaseModel):
     notifies: StrictBool
 
 
+class PushPreview(BaseModel):
+    kind: str
+    botId: UUID
+    botName: str
+    threadId: UUID
+    spaceId: UUID
+    replyText: str | None
+    conversationTitle: str | None
+    approvalTool: str | None
+
+
 class ExpoDevice(BaseModel):
     token: str
     installationId: UUID
@@ -47,7 +60,11 @@ class ExpoDevice(BaseModel):
 
 
 def push_routes(
-    auth: Authentication, pool: DatabasePool, policy: Policy, channel: Channel | None
+    auth: Authentication,
+    pool: DatabasePool,
+    policy: Policy,
+    channel: Channel | None,
+    vault: Vault | None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     # The person is known by then, so the limit is theirs whatever address they come from.
@@ -66,7 +83,14 @@ def push_routes(
         identity = await auth.require(request)
         if not expo.is_allowed:
             raise Problem(404)
-        if not await expo.turn_on(identity.user_id, body.token, body.installationId):
+        key = request.headers.get("Push-Preview-Key")
+        if not await expo.turn_on(
+            identity.user_id,
+            body.token,
+            body.installationId,
+            identity.session_id if key else None,
+            digest(key, identity.stamp) if key else None,
+        ):
             return JSONResponse(
                 {
                     "type": BAD_REQUEST_TYPE,
@@ -106,6 +130,10 @@ def push_routes(
         d = body.device
         await current.set_device(d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint)
 
+    @router.post("/push/device/focus", status_code=204)
+    async def focus(request: Request, body: Query, tab: UUID, active: bool) -> None:
+        await (await devices(request)).focus(body.endpoint, tab, active)
+
     @router.post("/push/device/off", status_code=204)
     async def remove(request: Request, body: Query) -> None:
         await (await devices(request)).remove(body.endpoint)
@@ -134,6 +162,21 @@ def push_routes(
         if status != 204:
             raise Problem(503, "The notification distributor could not accept the test.")
         return None
+
+    @router.get("/push/preview", response_model=PushPreview)
+    async def preview(
+        request: Request, response: Response, detailed: bool = False
+    ) -> dict[str, object]:
+        if not vault or not expo.is_allowed:
+            raise Problem(404)
+        response.headers["Cache-Control"] = "private, no-store"
+        return await lookup(
+            pool,
+            vault,
+            request.headers.get("Push-Reference", ""),
+            request.headers.get("Push-Preview-Key", ""),
+            detailed,
+        )
 
     @router.get("/push/wake")
     async def wake(

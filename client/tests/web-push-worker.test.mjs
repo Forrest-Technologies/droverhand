@@ -21,6 +21,13 @@ function worker(options = {}) {
     let subscription = options.subscription === undefined ? { endpoint, unsubscribe: async () => true } : options.subscription
     const self = {
         location: { origin },
+        caches: { async open(name) {
+            assert.equal(name, 'drover-notification-settings')
+            return { async match(path) {
+                assert.equal(path, '/notification-content/' + userId)
+                return options.level ? { text: async () => options.level } : undefined
+            } }
+        } },
         registration: {
             pushManager: {
                 async getSubscription() {
@@ -52,6 +59,7 @@ function worker(options = {}) {
             if (options.wakeStatus) return json(options.wakeStatus, { title: 'refused' })
             return json(200, {
                 body: 'Ada finished.',
+                ...options.content,
                 threadId,
                 spaceId,
                 notifies: options.notifies ?? true,
@@ -69,6 +77,7 @@ function worker(options = {}) {
     }
     vm.runInNewContext(source, {
         self,
+        notificationHeads: ['head'],
         fetch: fetchImpl,
         URL,
         URLSearchParams,
@@ -214,4 +223,26 @@ test('an open same-origin window is navigated only to the authorized chat', asyn
     await current.click({ threadId, spaceId, user: userId })
     assert.deepEqual(navigated, [`${origin}/chats/${threadId}`])
     assert.deepEqual(current.opened, [])
+})
+
+test('only detailed alerts show sanitized reply or approval previews and never arbitrary images', async () => {
+    const content = { botName: 'Ada', botId: otherId, replyText: 'Ready\n\u202enow', approvalTool: 'Send email', icon: 'https://example.invalid/' }
+    for (const [level, title, body] of [
+        ['private', 'DroverHand', 'Something changed. Open DroverHand to see it.'],
+        [undefined, 'Ada', 'Your reply is ready.'],
+        ['detailed', 'Ada', 'Ready now'],
+    ]) {
+        const current = worker({ level, content })
+        await current.push({ kind: 'run.finished', thread: threadId, user: userId })
+        const notice = current.shown[0]
+        assert.equal(notice.title, title)
+        assert.equal(notice.init.body, body)
+        assert.equal(notice.init.icon, level === 'private' ? undefined : 'head')
+        assert.doesNotMatch(JSON.stringify(notice.init.data), /Ada|Ready|Send email/)
+    }
+    const current = worker({ level: 'detailed', content })
+    await current.push({ kind: 'approval.waiting', thread: threadId, user: userId })
+    await current.push({ kind: 'secret_input.waiting', thread: threadId, user: userId })
+    assert.equal(current.shown[0].init.body, 'Review Send email')
+    assert.doesNotMatch(current.shown[1].init.body, /Ready|Send email/)
 })

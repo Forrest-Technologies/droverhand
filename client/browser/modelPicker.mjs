@@ -92,7 +92,7 @@ async function inEditor(page, size) {
         await button(/^Model, Sample reader large, USD 2\.50 in/).waitFor()
         assert.ok(await focused(closed(page)))
         await closed(page).press('Space')
-        await search.waitFor()
+        await search.and(page.locator(':focus')).waitFor()
         await page.keyboard.press('Escape')
         await search.waitFor({ state: 'detached' })
         assert.ok(await focused(closed(page)), 'Escape gives the focus back')
@@ -120,8 +120,12 @@ async function inEditor(page, size) {
         await open()
         await closed(page).click()
         await text('This connection does not list its models. Type the name it expects.').waitFor()
+        await field('Model ID').and(page.locator(':focus')).waitFor()
         assert.ok(await focused(field('Model ID')))
         await capture('picker-empty')
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.type('my-own/new')
+        assert.equal(await field('Model ID').inputValue(), 'my-own/new')
         await page.keyboard.press('Escape')
 
         // While the provider is asked, the picker says so.

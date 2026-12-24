@@ -127,7 +127,7 @@ async function proposals(page, size) {
         assert.deepEqual(last(), { method: 'POST', endpoint: `/tool-calls/${call}/skill-decision`, body: { approved: true, ...edited } })
         await capture('proposal-saved')
         await key('Open in Skills')
-        await page.waitForURL(origin + '/connections/skills')
+        await page.waitForURL(origin + '/skills')
         await page.getByText(/^Proposed by Sample scout, approved by Sample owner on /).waitFor()
         await capture('proposal-in-library')
 

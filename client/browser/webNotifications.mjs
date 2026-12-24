@@ -115,7 +115,24 @@ async function check(page, app, policy, width, scheme) {
     const recheck = result => request('Check again', 'notifications', result)
     const enable = result => request('Turn on notifications', 'enableNotifications', result)
     const disable = result => request('Turn off notifications', 'disableNotifications', result)
+    response = Promise.withResolvers()
+    response.resolve(off)
     await page.goto('https://sample.example.test/')
+    await capture('welcome', 'Stay updated on your bots')
+    assert.deepEqual(actions.splice(0), ['notifications'])
+    assert.equal(await page.evaluate(() => window.permissionRequests), 0)
+    if (width === 360) {
+        await button('Maybe later').click()
+    } else {
+        response = Promise.withResolvers()
+        await button('Enable notifications').press('Enter')
+        await capture('enrolling', 'Turning notifications on…')
+        assert.deepEqual(actions.splice(0), ['enableNotifications'])
+        response.resolve(denied)
+        await capture('denial', 'Blocked by this browser')
+        await button('Close notifications').press('Enter')
+    }
+    await dialog.waitFor({ state: 'hidden' })
     await press('Settings')
     await page.getByText('Your account in this browser').waitFor()
     assert.deepEqual(actions, [])
@@ -133,6 +150,17 @@ async function check(page, app, policy, width, scheme) {
     await enable(on)
     await capture('enabled', 'On in this browser')
     await dialog.getByText(/Crew/).waitFor()
+    for (const [name, text] of [['Detailed', /Include a short reply/], ['Private', /Show only that/]]) {
+        if (width === 360) await button(name).click()
+        else await button(name).press('Enter')
+        await dialog.getByText(text).waitFor()
+        const stored = await page.evaluate(async user => {
+            const cache = await caches.open('drover-notification-settings')
+            return (await cache.match('/notification-content/' + user)).text()
+        }, session.userId)
+        assert.equal(stored, name.toLowerCase())
+    }
+    await button('Close notifications').focus()
     await disable(new Error('Sample private error'))
     await capture('disable-error', 'Couldn’t turn notifications off')
     await recheck({ ...on, permission: 'denied' })

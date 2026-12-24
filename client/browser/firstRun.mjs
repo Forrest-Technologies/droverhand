@@ -169,6 +169,8 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
     assert.equal(await field('Setup code').inputValue(), '')
     pending.resolve()
     await page.setViewportSize({ width: 1280, height: 800 })
+    await button('Maybe later').press('Enter')
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await button('Finish later').press('Enter')
     await button('Set up your first bot').click()
     await button('Connect a model').press('Enter')
