@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -21,9 +22,10 @@ from drover.agents.events import (
     TextDelta,
     UsageRecorded,
 )
-from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError, TenantWork
+from drover.worker import stream as stream_module
 from drover.worker.execute import Runner
-from drover.worker.ledger import Claim, LeaseLost, append, claim_next
+from drover.worker.ledger import Claim, LeaseLost, announce, append, claim_next, write_event
 from drover.worker.options import RunOptions
 from drover.worker.stream import RunStream, utf16_units
 
@@ -108,6 +110,33 @@ async def queue_run(database: asyncpg.Connection, seed: Seed, *, notify: bool = 
     if notify:
         await database.execute("SELECT pg_notify('drover_runs','')")
     return run
+
+
+async def add_child(database: asyncpg.Connection, seed: Seed, root: Claim) -> Claim:
+    """A running child of ``root``, held by the same worker."""
+    child_run, child_thread = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
+           VALUES($1,$2,$3,$4,$3,'delegation',now())""",
+        child_thread,
+        seed.space,
+        seed.user,
+        seed.bot,
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
+           root_run_id,depth,status,tainted,attempt,lease_owner,lease_expires_at,last_event_seq)
+           VALUES($1,$2,$3,$4,$5,'delegation',$6,$6,1,'running',false,$7,$8,now()+interval '45 seconds',0)""",
+        child_run,
+        seed.space,
+        child_thread,
+        seed.bot,
+        seed.user,
+        root.run,
+        root.attempt,
+        root.owner,
+    )
+    return replace(root, run=child_run, thread=child_thread, root=root.run)
 
 
 async def events(database: asyncpg.Connection, run: UUID) -> list[tuple[str, dict[str, object]]]:
@@ -256,6 +285,209 @@ async def test_a_chunk_is_written_when_the_flush_interval_passes(
     assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
 
     assert deltas(await events(database, seed.runs[0])) == ["Hello", " there"]
+
+
+async def test_a_timed_flush_that_fails_is_tried_again_after_a_growing_wait(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    timers = Timers()
+    stream = RunStream(app_pool, sleep=timers.sleep)
+    claim = replace(claimed, stream=stream)
+    failing = True
+
+    async def write(*args: Any) -> None:
+        if failing:
+            raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+        await write_event(*args)
+
+    monkeypatch.setattr(stream_module, "write_event", write)
+
+    async def stored() -> bool:
+        return bool(
+            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        )
+
+    try:
+        async with asyncio.timeout(10):
+            await stream.delta(claim, uuid4(), 0, "text", "kept")
+            for wait in (0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 5.0, 5.0):
+                await timers.asked(wait)
+                assert sum(not future.done() for _, future in timers.waiting) == 1
+                timers.fire(wait)
+            await timers.asked(5.0)
+            failing = False
+            timers.fire(5.0)
+            await until(stored)
+    finally:
+        await stream.aclose()
+
+    assert deltas(await events(database, claim.run)) == ["kept"]
+
+
+async def test_a_timed_flush_the_database_refuses_for_good_is_not_tried_again(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    timers = Timers()
+    stream = RunStream(app_pool, sleep=timers.sleep)
+    claim = replace(claimed, stream=stream)
+    refused = asyncio.Event()
+
+    async def write(work: TenantWork, *_: Any) -> None:
+        refused.set()
+        await work.connection.fetchval("SELECT 'text'::jsonb")
+
+    monkeypatch.setattr(stream_module, "write_event", write)
+    try:
+        async with asyncio.timeout(10):
+            await stream.delta(claim, uuid4(), 0, "text", "refused")
+            await timers.asked(0.1)
+            [timer] = stream._timers
+            timers.fire(0.1)
+            await refused.wait()
+            await asyncio.wait(
+                {timer, asyncio.create_task(timers.asked(0.2))}, return_when="FIRST_COMPLETED"
+            )
+            assert timer.done() and not timers.pending(0.2)
+            # The text is still owed: the run's next write meets the error and fails the run.
+            with pytest.raises(asyncpg.InvalidTextRepresentationError):
+                async with claim.begin(app_pool) as work:
+                    await append(work, claim, "step.started", {})
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.parametrize("text", ["one\0two", "one\ud83dtwo"], ids=["nul", "surrogate"])
+async def test_text_the_database_cannot_hold_is_streamed_and_stored_with_a_replacement(
+    database: asyncpg.Connection, app_pool: DatabasePool, text: str
+) -> None:
+    seed = await seed_runs(database)
+
+    assert await Runner(
+        app_pool,
+        scripted(TextDelta(text, None), RunFinished("completed")),
+        sleep=Timers().sleep,
+    ).run_one()
+
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
+    assert row and (row["status"], row["error"]) == ("completed", None)
+    assert deltas(await events(database, seed.runs[0])) == ["one\ufffdtwo"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["one\ufffdtwo"]
+
+
+async def test_an_emoji_sent_in_two_halves_is_kept_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    script = scripted(
+        TextDelta("\ud83d", None), TextDelta("\ude00", None), RunFinished("completed")
+    )
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["\U0001f600"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["\U0001f600"]
+
+
+HALF, OTHER = "\ud83d", "\ude00"
+
+
+async def test_an_emoji_cut_by_the_size_limit_is_shown_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    script = scripted(
+        TextDelta("a" * 511 + HALF, None), TextDelta(OTHER + " b", None), RunFinished("completed")
+    )
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["a" * 511, "\U0001f600 b"]
+    stored = await database.fetchval("SELECT parts FROM messages WHERE role='assistant'")
+    assert [part["text"] for part in json.loads(stored)] == ["a" * 511 + "\U0001f600 b"]
+
+
+async def test_an_emoji_cut_by_the_flush_interval_is_shown_whole(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    timers = Timers()
+
+    async def stored() -> bool:
+        return bool(
+            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        )
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Hi " + HALF, None)
+        await timers.asked(0.1)
+        timers.fire(0.1)
+        await until(stored)
+        yield TextDelta(OTHER, None)
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["Hi ", "\U0001f600"]
+
+
+@pytest.mark.parametrize("then", ["another part", "the end"])
+async def test_half_an_emoji_whose_part_ends_without_the_rest_is_shown_as_a_replacement(
+    database: asyncpg.Connection, app_pool: DatabasePool, then: str
+) -> None:
+    seed = await seed_runs(database)
+    more = [ReasoningDelta("Hm.", None)] if then == "another part" else []
+    script = scripted(TextDelta("a" * 511 + HALF, None), *more, RunFinished("completed"))
+
+    assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
+
+    found = await events(database, seed.runs[0])
+    assert deltas(found) == ["a" * 511, "\ufffd", *(event.text for event in more)]
+    assert [data["partIndex"] for kind, data in found if kind == "message.delta"] == [
+        0,
+        0,
+        *(1 for _ in more),
+    ]
+    assert [kind for kind, _ in found][-2:] == ["message.completed", "run.completed"]
+
+
+async def test_an_emoji_is_shown_whole_when_another_run_of_the_tree_writes_between_its_halves(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    root = replace(claimed, stream=stream)
+    child = await add_child(database, seed, root)
+    first, second = uuid4(), uuid4()
+    try:
+        await stream.delta(child, first, 0, "text", "one " + HALF)
+        await stream.delta(root, second, 0, "text", "root" + HALF)
+        await stream.delta(child, first, 0, "text", OTHER + " two " + HALF)
+        async with root.begin(app_pool) as work:
+            await append(work, root, "usage.recorded", {"step": 1})
+            # Left without a commit: all it carried is still owed.
+        async with root.begin(app_pool) as work:
+            await append(work, root, "usage.recorded", {"step": 1})
+            await work.commit()
+        await stream.delta(child, first, 0, "text", OTHER)
+        async with child.begin(app_pool) as work:
+            await append(work, child, "usage.recorded", {"step": 1})
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    found = await events(database, root.run)
+    assert deltas(found) == ["one ", "root", "\ufffd", "\U0001f600 two ", "\U0001f600"]
 
 
 async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_starts_a_part(
@@ -421,6 +653,91 @@ async def test_a_chunk_carried_by_a_transaction_that_rolls_back_is_written_by_th
     assert deltas(found) == ["kept whole"]
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [asyncpg.ConnectionDoesNotExistError("connection was closed"), asyncio.CancelledError()],
+    ids=lambda answer: type(answer).__name__,
+)
+async def test_what_a_commit_with_no_answer_may_have_kept_is_not_written_again(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: BaseException,
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    claim = replace(claimed, stream=stream)
+    commit, lost = TenantWork.commit, False
+
+    async def unanswered(work: TenantWork) -> None:
+        nonlocal lost
+        await commit(work)
+        if not lost:
+            lost = True
+            raise answer
+
+    monkeypatch.setattr(TenantWork, "commit", unanswered)
+    claim.calls.announce = ("message.completed", {"message": "said"})
+    claim.calls.asked.append({"toolCallId": "c1"})
+    try:
+        await stream.delta(claim, uuid4(), 0, "text", "said")
+        with pytest.raises(type(answer)):
+            async with claim.begin(app_pool) as work:
+                await announce(work, claim)
+                await append(work, claim, "usage.recorded", {"step": 1})
+                await work.commit()
+        async with claim.begin(app_pool) as work:
+            await announce(work, claim)
+            await append(work, claim, "run.failed", {})
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    assert [kind for kind, _ in await events(database, claim.run)] == [
+        "message.delta",
+        "message.completed",
+        "tool.requested",
+        "usage.recorded",
+        "run.failed",
+    ]
+
+
+async def test_what_a_refused_commit_took_is_written_by_the_next(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+    await database.execute(
+        """CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+           $$BEGIN RAISE EXCEPTION 'refused as it commits'; END$$;
+           CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON run_events
+           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()"""
+    )
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    claim = replace(claimed, stream=stream)
+    claim.calls.announce = ("message.completed", {"message": "said"})
+    try:
+        await stream.delta(claim, uuid4(), 0, "text", "said")
+        with pytest.raises(asyncpg.RaiseError):
+            async with claim.begin(app_pool) as work:
+                await announce(work, claim)
+                await work.commit()
+        await database.execute("DROP TRIGGER refuse ON run_events")
+        async with claim.begin(app_pool) as work:
+            await announce(work, claim)
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    assert [kind for kind, _ in await events(database, claim.run)] == [
+        "message.delta",
+        "message.completed",
+    ]
+
+
 async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
@@ -429,29 +746,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
     assert claimed
     stream = RunStream(app_pool, sleep=Timers().sleep)
     root = replace(claimed, stream=stream)
-    child_run, child_thread = uuid4(), uuid4()
-    await database.execute(
-        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
-           VALUES($1,$2,$3,$4,$3,'delegation',now())""",
-        child_thread,
-        seed.space,
-        seed.user,
-        seed.bot,
-    )
-    await database.execute(
-        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
-           root_run_id,depth,status,tainted,attempt,lease_owner,lease_expires_at,last_event_seq)
-           VALUES($1,$2,$3,$4,$5,'delegation',$6,$6,1,'running',false,$7,$8,now()+interval '45 seconds',0)""",
-        child_run,
-        seed.space,
-        child_thread,
-        seed.bot,
-        seed.user,
-        root.run,
-        root.attempt,
-        root.owner,
-    )
-    child = replace(root, run=child_run, thread=child_thread, root=root.run)
+    child = await add_child(database, seed, root)
     first, second = uuid4(), uuid4()
     try:
         await stream.delta(child, first, 0, "text", "child ")
@@ -462,7 +757,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
             await work.commit()
         # A child that ended without its text does not take the tree down with it.
         await stream.delta(child, first, 0, "text", "never stored")
-        await database.execute("UPDATE runs SET status='cancelled' WHERE id=$1", child_run)
+        await database.execute("UPDATE runs SET status='cancelled' WHERE id=$1", child.run)
         async with root.begin(app_pool) as work:
             await append(work, root, "usage.recorded", {"step": 2})
             await work.commit()
@@ -473,7 +768,7 @@ async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(
         "SELECT run_id,type,data FROM run_events WHERE root_run_id=$1 ORDER BY seq", root.run
     )
     assert [(row["run_id"], row["type"], json.loads(row["data"]).get("text")) for row in rows] == [
-        (child_run, "message.delta", "child says"),
+        (child.run, "message.delta", "child says"),
         (root.run, "message.delta", "root says"),
         (root.run, "usage.recorded", None),
         (root.run, "usage.recorded", None),
