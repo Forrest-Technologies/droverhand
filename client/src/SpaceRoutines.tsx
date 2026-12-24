@@ -26,7 +26,7 @@ export default function SpaceRoutines(props: Props) {
     const own = mine || !props.manage
     return (
         <>
-            <Row title="Routines" detail={props.space} press={() => selectPanel('routines')} />
+            <Row title="Routines" press={() => selectPanel('routines')} />
             {panel === 'routines' && (
                 <Panel key={String(own)} {...props} mine={own} choose={choose} close={() => selectPanel()} />
             )}

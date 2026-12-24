@@ -57,6 +57,10 @@ async function check(page, origin, width, scheme) {
         const path = url.pathname
         const reply = (status, json) => route.fulfill({ status, json })
         const refuse = status => reply(status, { title: [password, code, newPassword].join(' ') })
+        if (path === '/api/push/key') {
+            assert.equal(req.method(), 'GET')
+            return reply(200, { publicKey: null, problem: 'unconfigured' })
+        }
         if (path === '/api/session') return reply(401, {})
         if (path === '/api/setup') return reply(404, {})
         if (path === '/api/antiforgery') return route.fulfill({

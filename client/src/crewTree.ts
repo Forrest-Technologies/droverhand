@@ -111,11 +111,11 @@ export function botPreferences(
 
 // undefined leaves the saved picture untouched. null is an explicit return to a character or symbol.
 export function portraitEdit(
-    bot: Pick<Definition, 'fileId' | 'sheetFileId' | 'liveFace'>,
+    bot: Pick<Definition, 'fileId' | 'sheetFileId'>,
     picture: string | null | undefined,
     symbol: string,
 ) {
-    if (bot.sheetFileId || bot.liveFace || picture === undefined) return {}
+    if (bot.sheetFileId || picture === undefined) return {}
     if (picture) return { portrait: picture, previousFile: bot.fileId }
     return bot.fileId ? { symbol: symbol.trim(), previousFile: bot.fileId } : {}
 }

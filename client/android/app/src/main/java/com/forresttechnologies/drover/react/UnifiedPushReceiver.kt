@@ -36,6 +36,7 @@ class UnifiedPushReceiver : BroadcastReceiver() {
 
     @SuppressLint("MissingPermission")
     private fun showWake(context: Context) {
+        if (MainActivity.inForeground) return
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         ensureChannel(context)

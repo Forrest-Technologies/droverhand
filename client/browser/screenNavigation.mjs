@@ -45,6 +45,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
     const pending = randomUUID()
     const release = Promise.withResolvers()
     const base = '/api/spaces/' + space.id
+    const sandbox = '/bots/' + bot.id + '/sandbox'
+    const checking = Promise.withResolvers()
     let signed = false
     let empty = false
     page.on('pageerror', error => errors.push(error.message))
@@ -84,6 +86,16 @@ async function exercise(page, width, theme, out, policy, fresh) {
         if (request.method() !== 'GET') writes.push(endpoint)
         reads.push(endpoint)
         if (endpoint === '/bots') return reply([bot])
+        if (endpoint === sandbox) {
+            if (reads.filter(name => name === sandbox).length === 1) {
+                await checking.promise
+                return reply({}, 503)
+            }
+            return reply({
+                available: true, hasSandbox: true, state: 'running', desktop: true, desktopOffered: true,
+                lastUsedAt: main.lastActivityAt, pauseKeepsProcesses: false, botWorking: false,
+            })
+        }
         if (endpoint === '/connectors') return reply(fresh ? computers : [])
         if (endpoint === '/threads') return reply([main, side])
         if (endpoint === '/projects/' + project.id + '/threads') return reply([side])
@@ -118,6 +130,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
                 parts: [{ kind: 'text', text: chat.isMain ? 'Sample main reply' : 'Sample private reply' }],
             }] })
         }
+        if (endpoint === '/skills') return reply({ skills: [], maxCharacters: null, maxSkills: null })
         if (endpoint === '/projects') return reply(empty ? [] : [project])
         if (endpoint === '/projects/' + project.id) return reply(project)
         if (endpoint.endsWith('/skill-proposals')) return reply({ proposals: [] })
@@ -143,6 +156,31 @@ async function exercise(page, width, theme, out, policy, fresh) {
             path: path.join(process.env.DROVER_NAV_SHOTS, (fresh ? 'office-' : '') + width + '-' + theme + '-' + state + '.png'),
         })
     }
+    async function checkSettings() {
+        const groups = {
+            You: ['Change password', 'My reply style', 'About you', 'Notifications', 'Chat on this device', 'About', 'Sign out'],
+            'This space': ['Bot defaults', 'Shared instructions', 'Approvals', 'Voice', 'Fallback models', 'Usage', 'Routines'],
+            'This server': ['Status'],
+        }
+        if (space.role === 'owner') groups['This space'].push('Rules for all bots')
+        else assert.equal(await button('Rules for all bots').count(), 0)
+        if (width === 360) groups['This space'].push('Knowledge')
+        for (const [name, items] of Object.entries(groups)) {
+            const heading = page.getByRole('heading', { name, exact: true })
+            const group = heading.locator('..')
+            await heading.waitFor()
+            for (const item of items) {
+                assert.equal(await button(item).count(), 1, item)
+                assert.equal(await group.getByRole('button', { name: item, exact: true }).count(), 1, name + ' / ' + item)
+            }
+            if (name === 'You') await group.getByTestId('appearance').waitFor()
+            if (name === 'This space') {
+                const role = group.getByText(space.role, { exact: true })
+                assert.ok(await role.evaluate(node => node.scrollWidth <= node.clientWidth))
+            }
+            if (name === 'This server') await group.getByText(origin, { exact: true }).waitFor()
+        }
+    }
     const chat = '/chats/' + side.id
     const detail = '/projects/' + project.id
     try {
@@ -155,9 +193,63 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Sign in')
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await at(chat)
+        const menu = 'Bot menu for ' + bot.name
+        const records = '/talk/' + bot.id
+        const composer = page.getByTestId('chat-composer')
+        const draft = 'Review the field notes before sending.'
+        await composer.fill(draft)
+        const botReads = () => reads.filter(name => name === '/bots' || name.startsWith('/bots/') || name === '/skills')
+        const beforeMenu = botReads()
+        await key(menu)
+        await button('Edit bot').waitFor()
+        await button('Bot chats').and(page.locator(':focus')).waitFor()
+        await capture('bot-menu')
+        await page.keyboard.press('Escape')
+        await button('Edit bot').waitFor({ state: 'hidden' })
+        await button(menu).and(page.locator(':focus')).waitFor()
+        assert.deepEqual(botReads(), beforeMenu)
+        await at(chat)
+        await act(menu)
+        await key('Files')
+        await at(records + '/files')
+        await page.getByText('No files exchanged with ' + bot.name + ' yet.').waitFor()
+        await page.goBack()
+        await at(chat)
+        await page.waitForFunction(draft => document.querySelector('[data-testid=chat-composer]')?.value === draft, draft)
+        await key(menu)
+        await act('Memory')
+        await at(records + '/memory')
+        await button('Edit note').waitFor()
+        await act('Refresh')
+        await button('Edit note').waitFor()
+        await at(records + '/memory')
+        await key('Back to chat')
+        await at(chat)
+        await act(menu)
+        await key('Computer')
+        await at('/crew/' + bot.id + '/sandbox')
+        await page.getByText('Checking sandbox…').waitFor()
+        await capture('computer-loading')
+        checking.resolve()
+        await page.getByText('Couldn’t check this sandbox.', { exact: false }).waitFor()
+        await capture('computer-failed')
+        await act('Refresh sandbox')
+        await page.getByText('Running', { exact: true }).waitFor()
+        await capture('bot-computer')
+        await act('Back to chat')
+        await at(chat)
+        await page.waitForFunction(draft => document.querySelector('[data-testid=chat-composer]')?.value === draft, draft)
+        await composer.fill('')
         await page.reload()
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await capture('chat')
+        await key('Skills')
+        await button('New skill').waitFor()
+        await at('/skills')
+        await capture('skills')
+        await act('Back to conversation')
+        await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
+        await at(chat)
         await key(/^Chat settings/)
         await act('Export')
         await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
@@ -231,7 +323,12 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await act('Settings')
         await at('/settings')
         await button('Chat on this device').waitFor()
+        await checkSettings()
         await capture('settings')
+        await button('Bot defaults').scrollIntoViewIfNeeded()
+        await capture('space-settings')
+        await button('Status').scrollIntoViewIfNeeded()
+        await capture('server-settings')
         await key('Status')
         await at('/settings/status')
         await button('Close status').waitFor()
@@ -262,8 +359,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
         assert.equal(await history.getByRole('button', { name: /^Message actions,/ }).count(), 3)
         assert.equal(await page.getByText('Sample private reply', { exact: true }).count(), 0)
         await capture('shared')
-        await act('All chats')
-        const records = '/talk/' + bot.id
+        await act(menu)
+        await act('Bot chats')
         await at(records + '/side')
         await button('Main chat').waitFor()
         await button('Delete ' + side.title).waitFor()
@@ -317,6 +414,19 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await button('Open crew').waitFor()
         assert.ok(!reads.includes('/bots/' + bot.id + '/definition'))
         await key('Open crew')
+        user.displayName = 'Sample member ' + 'with a long name '.repeat(8).trim()
+        space.name = 'Sample team ' + 'with a long name '.repeat(8).trim()
+        await page.goto(origin + '/settings/rules')
+        await button('Open settings').waitFor()
+        assert.equal(await button('Rules for all bots').count(), 0)
+        await key('Open settings')
+        await at('/settings')
+        await checkSettings()
+        await capture('member-settings')
+        await act('Status')
+        await page.getByText('Only space owners and admins can see health checks.').waitFor()
+        await key('Close status')
+        await at('/settings')
         empty = true
         await act('Projects')
         await page.getByText('Create a project to group related chats.').waitFor()
@@ -327,6 +437,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         console.error(width, theme, new URL(page.url()).pathname, errors, (await page.locator('body').innerText()).slice(0, 500))
         throw error
     } finally {
+        checking.resolve()
         release.resolve()
     }
 }

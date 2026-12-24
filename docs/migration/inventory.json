@@ -936,6 +936,7 @@
       "outcome": "A signed app receives a notification and opens its conversation. Each supported channel has a switch.",
       "touches": [
         "client/src/Notifications.tsx",
+        "client/src/NotificationChoices.tsx",
         "client/src/pushHandlers.ts",
         "client/apple/Push",
         "client/android/app/src/main"
@@ -5326,6 +5327,8 @@
       "sources": [
         "client/src/App.tsx",
         "client/src/Feedback.tsx",
+        "client/src/Jump.tsx",
+        "client/src/jumpSearch.ts",
         "client/src/Modal.tsx",
         "client/src/Modal.linux.tsx",
         "client/src/Modal.windows.tsx",
@@ -5338,7 +5341,9 @@
         "client/src/ui.tsx"
       ],
       "tests": [
-        "client/tests/androidBackStack.test.mjs"
+        "client/tests/androidBackStack.test.mjs",
+        "client/tests/jump.test.mjs",
+        "client/browser/jump.mjs"
       ],
       "evidence": [
         "pr1858-apps",
@@ -5628,6 +5633,7 @@
         "TurnOffPush",
         "MovePushDevice",
         "GetPushDeviceState",
+        "SetPushDeviceFocus",
         "TestPushDevice",
         "GetPushWakeText"
       ],
@@ -5660,6 +5666,7 @@
         "client/src/push/web.ts",
         "client/src/push/webHost.ts",
         "client/src/Notifications.tsx",
+        "client/src/NotificationChoices.tsx",
         "client/browser/pushWorker.js"
       ],
       "evidence": [
@@ -5678,6 +5685,7 @@
       "tested": "offline",
       "operations": [
         "TurnOnExpoPush",
+        "GetPushPreview",
         "TurnOffExpoPush"
       ],
       "actions": [
@@ -5690,7 +5698,9 @@
       ],
       "sources": [
         "client/src/Notifications.tsx",
+        "client/src/NotificationChoices.tsx",
         "client/apple/Push/DroverPushModule.mm",
+        "client/apple/NotificationService/NotificationService.swift",
         "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverPushModule.kt"
       ],
       "tests": [
@@ -5761,6 +5771,7 @@
       ],
       "sources": [
         "client/src/Notifications.tsx",
+        "client/src/NotificationChoices.tsx",
         "client/src/androidNotificationPreference.ts",
         "client/src/push/unified.ts",
         "client/src/androidUnifiedPush.ts",

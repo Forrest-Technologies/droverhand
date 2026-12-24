@@ -306,17 +306,21 @@ picture or seeded character. The call state and captions remain available with e
 
 ### 1. Conversations
 
-Use the first column for Chats, search, Runs and the inbox, with Projects, Crew, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
+Use the first column for Chats, search, Runs and the inbox, with Projects, Knowledge, Crew, Skills, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
 
 Center the conversation and composer. At desktop width the standard Front Office column includes 720 px of text and two 28 px gutters. Daybreak retains its 960–1100 px column. Keep Wide and Full available. At 1000 px on browsers and Catalyst the sidebar can collapse to icons. Chat on this device stores its expanded width. Catalyst keeps its local zoom shortcuts.
 
-Use the header for bot identity and All chats for side chats, files and memory. Preserve author labels in shared chats. Each message retains its time format, actions and exact timestamp in the inspector. A fine pointer reveals ordinary actions on hover or focus. Touch shows a persistent button. The current model opens settings inside the composer. Keep the compact control for limited space and for a hidden status bar.
+Keep the bot’s identity in the header. Its **Bot menu** opens **Bot chats** for the main and side chats, **Files** for exchanges, **Memory** for notes and **Computer** for the bot’s sandbox in Crew. **Bot skills** opens `/crew/{botId}/skills`. Members can read the assigned skills. Owners and admins get the same switches as in the bot editor and can open **Edit bot** from the menu. Opening the menu uses the current conversation’s bot without fetching its settings. **Back to chat** returns to the originating thread.
+
+Preserve author labels in shared chats. Each message retains its time format, actions and exact timestamp in the inspector. A fine pointer reveals ordinary actions on hover or focus. Touch shows a persistent button. The current model opens settings inside the composer. Keep the compact control for limited space and for a hidden status bar.
 
 Group adjacent tool-only history from the same run and local day. Opening a group restores each message in order. Keep live work, mixed content, search and quote destinations separate. Keep the transcript mounted during message inspection.
 
 On wider panes, Projects, bot records and Connections share section navigation beside their content. Narrow layouts wrap the same choices above it. Settings and Computers use the available width for parallel columns. Focused decisions use a full pane or a 560 px inspector by default. Native modal handling retains the owning view's close and discard checks.
 
-Settings, Connections and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
+Group Settings by who a choice affects. **You** holds the account, personal notes and reply style, notifications, device preferences, appearance, app information and sign-out. **This space** shows the current role, offers other spaces to switch to and groups shared bot controls, usage and routines. The narrow layout also puts Knowledge here. **This server** shows the address and opens Status. Everyone can read server policy. Health checks depend on the space role and server policy. Keep the same headings and panel addresses when the columns stack.
+
+Settings, Connections, Skills and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
 
 The Memory list has two groups: the notes a person writes once for every bot of theirs, and the notes of this bot. A ring beside the model shows how full the bot's context was on the last run, without a number, and opens what filled it. The summary sits closed in the conversation's settings, because the server writes it only where somebody reads it. [What a person's bots remember](../ux/memory.md) and [the model picker](../ux/model-picker.md) have the states and words.
 
@@ -401,7 +405,7 @@ A person connects a tool server, chooses which bots can use it, reviews changes 
 
 ### 3b. Rules for all bots
 
-Its job: write a rule once for every bot in the space, lock the ones no bot may be let off, and see how many bots each is off for. It opens from the account menu ("Rules", `/rules`), the way Instructions does, until the space has a Settings screen.
+Its job: write a rule once for every bot in the space, lock the ones no bot may be let off, and see how many bots each is off for. Owners and admins open Rules for all bots under Settings → This space (`/settings/rules`). The older `/rules` address opens the same panel.
 
 - The list and the builder are the bot editor's Rules section, with the same sentence, switch, change, remove and undo. A rule here carries "Off for N bots" as a badge when it is off for any bot, and a "Locked" switch an owner or admin turns on or off; locking it switches it back on for every bot it was off for.
 - A rule for all bots names a kind of tool, never one bot's tool, so "tool is" is not offered. It is not written as a sentence and not tried here: both need one bot's tools and model, so they stay in that bot's Rules section.
@@ -421,7 +425,11 @@ Every run whose conversation this person can see, newest first, filterable by bo
 
 ### 5. Setup and Status
 
-Setup is three steps with one decision each: create your account, connect a model (base address and key, with a "test" button that reports the result in plain words), create your first bot. Status is a single page of rows, each green, amber, or red with a sentence: database, migrations, each model connection, each tool connection, sandbox provider, push, background workers, key ring backup.
+Create an account, connect and test a model, then name the lead bot. An owner or admin can leave setup and return from empty Chats. Once the bot exists, offer a private computer if the server and space permit one. Turning it on leaves the network and desktop off and sets only the command tool to ask for approval. The computer starts on first use. Keep existing settings and permissions intact. If the computer is unavailable or saving fails, the person can still open chat.
+
+In the first empty conversation, offer one job. Check installed tools if the person just enabled the computer, or plan the day otherwise. Choosing the job fills an empty draft for review. Only Send starts a run.
+
+Status is a single page of rows, each green, amber, or red with a sentence: database, migrations, each model connection, each tool connection, sandbox provider, push, background workers, key ring backup.
 
 ## Accessibility
 

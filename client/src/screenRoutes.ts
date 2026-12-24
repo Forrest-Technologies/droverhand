@@ -1,27 +1,29 @@
 import { isUuid } from './attachmentBounds.ts'
 import type { Bot, Request, Thread } from './client.ts'
 
-export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Connections', 'Computers', 'Settings'] as const
+export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'] as const
 export type Tab = typeof tabs[number]
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
-    Git: '/connections/git', Phone: '/connections/phone', Skills: '/connections/skills',
+    Git: '/connections/git', Phone: '/connections/phone',
     Extensions: '/connections/extensions',
 } as const
 export type ConnectionTab = keyof typeof connections
 const settings = {
+    about: 'about', password: 'change-password', appearance: 'appearance', device: 'chat', notifications: 'notifications',
     Status: 'status', 'Fallback models': 'fallback-models', usage: 'usage', voiceOptions: 'voice',
     instructions: 'instructions', rules: 'rules', approvals: 'approvals', routines: 'routines',
     defaults: 'bot-defaults', replyStyle: 'reply-style', aboutYou: 'about-you',
 } as const
 export type Setting = keyof typeof settings
 export type RecordsTab = 'Chats' | 'Files' | 'Memory'
-export type CrewView = 'edit' | 'console' | 'tools' | 'initiative' | 'create'
+export type CrewView = 'edit' | 'console' | 'tools' | 'skills' | 'initiative' | 'create'
 export type Screen =
     | { tab: 'Chats'; thread?: string; bot?: string; project?: string; records?: RecordsTab; create?: boolean }
     | { tab: 'Projects'; project?: string; file?: string }
     | { tab: 'Knowledge'; base?: string; page?: string }
     | { tab: 'Crew'; bot?: string; view?: CrewView }
+    | { tab: 'Skills' }
     | { tab: 'Connections'; section?: ConnectionTab }
     | { tab: 'Settings'; panel?: Setting }
     | { tab: 'Computers' }
@@ -69,6 +71,7 @@ export function readScreen(path: string): Screen | undefined {
     if (clean === '/knowledge') return { tab: 'Knowledge' }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }
+    if (clean === '/skills' || clean === '/connections/skills') return { tab: 'Skills' }
     if (clean === '/computers') return { tab: 'Computers' }
     if (clean === '/settings') return { tab: 'Settings' }
     for (const panel of Object.keys(settings) as Setting[]) {
@@ -95,7 +98,7 @@ export function readScreen(path: string): Screen | undefined {
     if ((root === 'bots' || root === 'crew') && !child) {
         if (!part) return { tab: 'Crew', bot: id, view: 'edit' }
         if (part === 'sandbox') return { tab: 'Crew', bot: id, view: 'console' }
-        if (part === 'initiative' || part === 'tools') return { tab: 'Crew', bot: id, view: part }
+        if (part === 'initiative' || part === 'tools' || part === 'skills') return { tab: 'Crew', bot: id, view: part }
     }
     if (root !== 'talk') return
     if (part === 'work' && valid(child) && valid(last)) return { tab: 'Chats', thread: last, bot: child }

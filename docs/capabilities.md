@@ -1,27 +1,24 @@
 # Capabilities
 
-One row per capability. The first column is the `area:` label every open issue carries. The link in the last column lists the open issues for that capability as GitHub shows them now.
+Find the area that matches what you want to do. Each link opens the tracker filtered to that area. See the [self-hosting guide](self-hosting.md) for setup, the [roadmap](../ROADMAP.md) for direction and the [architecture guide](architecture/README.md) for implementation details.
 
-This page holds no status of its own, so it cannot go stale: the link is the status. A capability is not described as finished, complete or as good as it can be while its link shows an open issue (`AGENTS.md` section 13a). The sentence in the middle column says what works today in the area. It is not a statement that nothing is left.
-
-To see the same list with priority, complexity, recent closes and the open pull requests that mention it, run `scripts/area-status.sh <area>`.
-
-| Area | What works today | Open work |
+| Area | What you can do | Open work |
 | --- | --- | --- |
-| computers | A bot with a sandbox runs commands, reads and writes files and, where the sandbox has a screen, uses it and hands it over to a person. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+computers%22) |
-| routines | A routine runs a bot's prompt on a cron schedule in a time zone, in a new conversation or the last one. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+routines%22) |
-| voice | A bot can place and check outbound phone calls through a connected phone provider, and a bot can have a live avatar face on a call. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+voice%22) |
-| group chats | A bot can hand work to a bot below it, and a message can mention another bot so it answers with its own grants. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+group+chats%22) |
-| pages | A bot can show a stored card in the conversation, and HTML a bot writes can open on a separate preview domain. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+pages%22) |
-| tools | A person connects an MCP server with no authentication, a header or a sign-in and grants its tools to a bot, and the tool gate checks the grant on every call. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+tools%22) |
-| memory | A bot keeps notes per person that can be read, edited, forgotten and restored, and an operator can connect a memory service. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+memory%22) |
-| apps | The browser and Android apps share one client, and Android takes shared text, links, pictures and documents. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+apps%22) |
-| install | `docker compose up --build` starts a server, and a signed Android preview APK is on the releases page. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+install%22) |
-| settings | A person signs in, connects a model during setup and sets appearance, and an operator sets server limits. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+settings%22) |
-| models | A person connects a provider by key or sign-in, sets fallback models and sees cost per run and per bot. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+models%22) |
-| security | Each space's data is separated by PostgreSQL row-level security, grants narrow down the bot tree, and stored credentials are encrypted. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+security%22) |
+| apps | Use Chats, Projects and Crew in the browser or a native app. The shared React and React Native client has hosts for Android, iOS, macOS, Windows and Linux. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+apps%22) |
+| install | Build the Python server and browser app from source with Compose. Use the setup code from the server log to create the first account. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+install%22) |
+| settings | Change appearance and chat preferences, switch spaces, review space usage and check the server policy in Settings. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+settings%22) |
+| models | Connect a model with a key or supported sign-in. Pick a model for a bot, set fallback models and review usage. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+models%22) |
+| tools | Connect a tool server and choose which tools a bot may use. The server checks each call against the effective grant, rules and approval requirements. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+tools%22) |
+| computers | Give a bot a sandbox for commands and files, or pair a computer and choose what to share. Screen access depends on the computer and its permissions. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+computers%22) |
+| memory | Review, edit or forget the notes a bot keeps for you. Project instructions give chats in a project shared context. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+memory%22) |
+| pages | Organize knowledge pages, follow their links and search them. A bot can also show a card in a conversation. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+pages%22) |
+| group chats | See who wrote each message in a shared chat. A bot can delegate work to a bot below it, which uses its own grants. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+group+chats%22) |
+| routines | Schedule a prompt in a chosen time zone or trigger a routine with a webhook. Review deliveries and pause the routine when needed. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+routines%22) |
+| voice | On supported devices, dictate a message, hear a reply or start a live call. Outbound phone calls require a connected provider and tool access. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+voice%22) |
+| security | Database policies isolate tenant data. Administrators can grant connected tools directly to a bot. Inherited access can only narrow, and the vault protects stored credentials. | [Open issues](https://github.com/Forrest-Technologies/droverhand/issues?q=is:issue+is:open+label:%22area:+security%22) |
 
-## Adding or changing a row
+## Following an area
 
-- A new area needs a new `area:` label, an entry in `scripts/area-status.sh`, an option in the Area list of `.github/ISSUE_TEMPLATE/task.yml`, and a row here.
-- Change the middle column only to match what the code does today. Do not put counts, percentages or status words here.
+From the repository root, run `scripts/area-status.sh apps` or `scripts/area-status.sh "group chats"` to see priorities, recent closures and related pull requests.
+
+Keep one row per area. When adding an area, update the tracker label, [Task form](../.github/ISSUE_TEMPLATE/task.yml) and [area report](../scripts/area-status.sh) together. Keep counts and progress in the tracker.
