@@ -178,7 +178,7 @@ class MacApi(Protocol):
 
     def go_to_end(
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
-    ) -> bool: ...
+    ) -> bool | None: ...
 
 
 class _ProcBsdInfo(ctypes.Structure):
@@ -708,7 +708,7 @@ class _CtypesMacApi:
 
     def go_to_end(
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
-    ) -> bool:
+    ) -> bool | None:
         true = _symbol_pointer(self._cf, "kCFBooleanTrue")
         false = _symbol_pointer(self._cf, "kCFBooleanFalse")
         with self._at(pid, line.x, line.y) as found:
@@ -720,11 +720,11 @@ class _CtypesMacApi:
                 or self._words(found, "AXSubrole") == _AX_SECURE
                 or self._words(found, "AXValue") != line.holds
             ):
-                return False
+                return None
             with self._attribute(found, "AXFocused") as focused:
                 has = None if focused is None else self._read_cf_bool(focused)[1]
             if has is not False:
-                return has is True
+                return True if has else None
             # macOS counts in UTF-16 units.
             length = len(line.holds.encode("utf-16-le")) // 2
             behind = self._ax_value(_AX_RANGE, (ctypes.c_long * 2)(length, 0))
@@ -856,11 +856,12 @@ def macos_go_to_end(
     stopped: Callable[[], bool],
     *,
     api: MacApi | None = None,
-) -> bool:
-    """Gives the keyboard to this line, behind what it holds. False when text would replace that."""
+) -> bool | None:
+    """Gives the keyboard to this line, behind what it holds. None when it is not to be seen,
+    and False when text would replace what it holds."""
     backend = _mac_backend(api)
     if backend is None or not _valid_pid(pid):
-        return False
+        return None
     try:
         return backend.go_to_end(pid, window_id, line, stopped)
     except Exception:  # noqa: BLE001 - fail closed: nothing is typed over what a person wrote

@@ -380,7 +380,12 @@ class ConnectorExecution:
         if not call.shows_screen:
             # An older computer has read the window all the same.
             note = output.get("note")
-            if "tree" in value and note != _UNKNOWN_STEP:
+            if stop == "done":
+                # Then a note is about the reading, and would sound as if the action had failed.
+                output.pop("note", None)
+                if note or "tree" in value:
+                    output["note"] = _RENUMBERED
+            elif "tree" in value and note != _UNKNOWN_STEP:
                 output["note"] = f"{note} {_RENUMBERED}" if note else _RENUMBERED
             return ToolOutcome(cast("JsonValue", output))
         output.update(_shown(window, value, result.truncated))

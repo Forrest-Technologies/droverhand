@@ -133,10 +133,10 @@ class FakeMacApi:
 
     def go_to_end(
         self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
-    ) -> bool:
+    ) -> bool | None:
         if self.raise_elements:
             raise OSError("sample unreadable")
-        return window_id == 7 and not stopped()
+        return True if window_id == 7 and not stopped() else None
 
     def accessibility_trusted(self) -> bool | None:
         if self.raise_accessibility:

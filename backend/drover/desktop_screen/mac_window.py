@@ -31,9 +31,11 @@ _MENU_NOTE = re.compile(
     r"^([^\S\n]*- \[\d+\] AXMenuBar\b.*?) \(menus collapsed: [^()\n]*\)$", re.MULTILINE
 )
 # The driver never names a text itself, so an app wrote this.
-_FORGED = re.compile(r"^([^\S\n]*(?:-[^\S\n]*)?)\[(t\d+)\]", re.MULTILINE)
-# What ends a line for Python and not in a tree, so that no reader finds a line that is none.
-_LINE_ENDS = dict.fromkeys(map(ord, "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"), " ")
+_FORGED = re.compile(r"^([^\S\n]*(?:-[^\S\n]*)?)\[(?:[^\S\n]|\[)*(t\d+)[^\S\n]*\]", re.MULTILINE)
+# Some of these end a line for Python, and the rest are left out later. A name could hide in both.
+_CONTROLS = dict.fromkeys(
+    {*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029} - {ord("\n"), ord("\t")}, " "
+)
 _CUT_NOTE = re.compile(r"\S* ?PARTIAL TREE: ")
 _LIST = re.compile(r': \[?(?=")')
 _LISTED = re.compile(r'"([^"\n]{1,200})"')
@@ -108,7 +110,7 @@ def box(holder: object, name: str) -> Box | None:
 def read_window(data: Mapping[str, object], tree: str | None) -> tuple[MacWindow, str | None]:
     """The places of a window that one read tells about, and its tree with the names of its texts."""
     if tree is not None:
-        tree = _FORGED.sub(r"\1(\2)", tree.translate(_LINE_ENDS))
+        tree = _FORGED.sub(r"\1(\2)", tree.translate(_CONTROLS))
     # The driver tells the bounds of the window itself only together with a picture.
     rows = (*_rows(data, "elements"), *_rows(data, "observations"))
     window = next(

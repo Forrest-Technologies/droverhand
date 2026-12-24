@@ -462,6 +462,9 @@ async def test_more_than_a_click_without_leave_to_read_keeps_the_screen_back(
     assert _value(outcome)["done"] is True
     # This computer read the window all the same.
     assert "Look at it again" in _value(outcome)["note"]
+    unread = {"ran": 1, "stop": "done", "note": "The screen could not do that."}
+    outcome, _ = await phone.run(call, lambda kind, request: (unread, False))
+    assert _value(outcome)["done"] is True and "could not" not in _value(outcome)["note"]
     kept, _ = await phone.run(call, lambda kind, request: ({"ran": 1, "stop": "done"}, False))
     assert _value(kept) == {"computer": "Mac mini", "done": True}
     assert outcome.picture is None and _TREE not in str(outcome.result)

@@ -390,14 +390,6 @@ def _not_done(sentence: str, code: str | None = None) -> LocalJobOutcome:
     return _ok(_action_result(False, sentence, code))
 
 
-def _with_names(outcome: LocalJobOutcome, names: list[str]) -> LocalJobOutcome:
-    """Names that an app shows go beside the sentence. The server keeps them from a bot that may not
-    read the screen, and a person who paused keeps them too."""
-    if outcome.result.get("reason") is None:
-        outcome.result["names"] = names
-    return outcome
-
-
 def _error(sentence: str, code: str | None = None) -> LocalJobOutcome:
     result: dict[str, Any] = {"error": sentence}
     if code is not None:
@@ -1032,6 +1024,13 @@ class ScreenJobs:
         with self._lock:
             return self._paused or self._pauses != self._job_pauses
 
+    def _with_names(self, outcome: LocalJobOutcome, names: list[str]) -> LocalJobOutcome:
+        """Names that an app shows go beside the sentence. The server keeps them from a bot that may
+        not read the screen, and a person who paused keeps them too."""
+        if outcome.result.get("reason") is None and not self._interrupted():
+            outcome.result["names"] = names
+        return outcome
+
     def _stop_if_interrupted(self) -> None:
         if self._interrupted():
             raise _ScreenStopped()
@@ -1110,7 +1109,7 @@ class ScreenJobs:
             self._stopped_by_the_person()
             return answer(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
         except NotAmongError as refusal:
-            return _with_names(answer(str(refusal)), refusal.names)
+            return self._with_names(answer(str(refusal)), refusal.names)
         except ConnectorRefusedError as refusal:
             return answer(str(refusal))
         except asyncio.CancelledError:
@@ -1675,7 +1674,7 @@ class ScreenJobs:
             ended = await self._step(window, step, ran + 1, started)
             if ended is not None:
                 came = await self._ended(job, ran, ended)
-                return came if ended.names is None else _with_names(came, ended.names)
+                return came if ended.names is None else self._with_names(came, ended.names)
             ran += 1
         return await self._ended(job, ran, _QueueEnd(QUEUE_DONE))
 

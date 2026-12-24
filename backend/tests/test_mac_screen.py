@@ -112,7 +112,7 @@ class Mac:
         self.app = "com.sample.mail"
         self.there = True
         self.parts: list[tuple[str, Box]] = []
-        self.adds = True
+        self.adds: bool | None = True
         self.lines: list[tuple[int, int, FilledLine]] = []
         self.focused: tuple[str, str] | None = None
         self.shows()
@@ -141,7 +141,7 @@ class Mac:
 
     def go_to_end(
         self, pid: int, window: int, line: FilledLine, stopped: Callable[[], bool]
-    ) -> bool:
+    ) -> bool | None:
         assert not stopped()
         self.lines.append((pid, window, line))
         return self.adds
@@ -324,7 +324,53 @@ async def test_text_goes_behind_what_a_line_holds(mac: tuple[Mac, CuaDriverScree
     assert sum(name == TYPE_TOOL for name, _ in made.driver.calls()) == typed
     # The rest of a text goes on behind its first piece, also where macOS does not show the line.
     assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+    with pytest.raises(ConnectorRefusedError):
+        await screen.type_text(WINDOW, "3", "y", False, more=True)
+    made.adds = None
+    assert await screen.field(WINDOW, "3") is ScreenField.OPEN
     assert await screen.type_text(WINDOW, "3", "y", False, more=True) is ScreenAct.DONE
+    assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+    with pytest.raises(ConnectorRefusedError):
+        await screen.type_text(WINDOW, "3", "x", False)
+
+
+async def test_only_the_first_piece_of_a_text_is_not_more_of_it() -> None:
+    pieces: list[tuple[str, bool]] = []
+
+    class Pieces(MacFake):
+        async def type_text(
+            self,
+            window: str,
+            element: str | None,
+            text: str,
+            foreground: bool,
+            *,
+            more: bool = False,
+        ) -> ScreenAct:
+            pieces.append((text, more))
+            return ScreenAct.DONE
+
+    jobs = _jobs(Pieces())
+    await _listed(jobs)
+    text = "a few words " * 7
+    step: dict[str, object] = {"do": "type", "element": "4", "text": text}
+    assert (await jobs.do("screen_queue", _queue([step]), CALLER)).result["ran"] == 1
+    assert "".join(piece for piece, _ in pieces) == text
+    assert [more for _, more in pieces] == [False, *[True] * (len(pieces) - 1)] != [False]
+
+
+async def test_nothing_is_dropped_in_a_password_field(mac: tuple[Mac, CuaDriverScreen]) -> None:
+    made, screen = mac
+    secret = _row("AXTextField", 220, 300, element_index=3, subrole="AXSecureTextField")
+    made.shows(elements=[_window(), BUTTON, secret])
+    await screen.read_tree(WINDOW)
+    drop = _stroke(ScreenTarget("1", None, None), ScreenTarget("3", None, None))
+    with pytest.raises(ConnectorRefusedError) as kept:
+        await screen.touch(WINDOW, [drop], False)
+    assert str(kept.value) == msg.SECURE_FIELD_SENTENCE
+    # A window that cannot be read may hold one too.
+    made.driver.answers(WINDOW_STATE_TOOL, {"elements": None})
+    assert await screen.field(WINDOW, None) is ScreenField.MAY_BE_SECURE
 
 
 async def test_each_piece_of_text_reads_no_more_than_it_needs(
@@ -462,7 +508,9 @@ def test_an_app_cannot_write_the_name_of_a_text() -> None:
     assert '- [t1] AXStaticText = "Row 1"' in tree
 
 
-@pytest.mark.parametrize("start", ["[t1]", "-[t1]", "-  [t1]", " \t- [t1]"])
+@pytest.mark.parametrize(
+    "start", ["[t1]", "-[t1]", "-  [t1]", " \t- [t1]", "-\x01 [t1]", "- [[ t1 ]]"]
+)
 @pytest.mark.parametrize("end", ["\n", "\r", "\u2028", "\x85"])
 def test_no_reader_finds_a_name_that_an_app_wrote(start: str, end: str) -> None:
     page = _row("AXTextArea", 220, 300, element_index=3)
@@ -607,7 +655,8 @@ async def test_a_step_that_says_too_little_or_too_much_does_nothing(
 
 
 async def test_names_that_an_app_shows_stay_beside_the_sentence() -> None:
-    result, _ = await _one({"do": "menu", "path": ["File", "No"]})
+    step: dict[str, object] = {"do": "menu", "path": ["File", "No"]}
+    result, _ = await _one(step)
     assert result["note"] == msg.NO_MENU_ITEM_SENTENCE and result["names"] == ["Save", "Share"]
 
 

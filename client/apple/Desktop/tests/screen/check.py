@@ -81,7 +81,9 @@ class Check:
         note = " ".join([str(answer.result.get("note") or ""), *map(str, names)]).strip()
         # The last thing the window noticed is what was asked for, or nothing reached it at all.
         passed = (
-            wanted in note and not logged if note else logged[-1:] == ([wanted] if wanted else [])
+            bool(wanted) and wanted in note and not logged
+            if note
+            else logged[-1:] == ([wanted] if wanted else [])
         )
         self.failed += not passed
         print(f"{'ok' if passed else 'FAILED':6} {took:5.2f}s {name}", flush=True)
@@ -208,7 +210,9 @@ async def use(check: Check) -> None:
         text=rest,
     )
     await use_another_app()
-    await check.step("leave the field", "Press me 1", do="click", element=check.named('"Press me"'))
+    await check.step(
+        "leave the field", f"Notes one/two{long}.", do="type", element=notes, text="."
+    )
     await check.step("click in a field", "", do="click", element=check.named("(Name)"))
     await check.step("type where that click went", f"Name Ada L.{rest}?", do="type", text="?")
     check.jobs.take_over = False

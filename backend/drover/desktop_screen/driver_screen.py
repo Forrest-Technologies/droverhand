@@ -306,8 +306,9 @@ class ScreenSystem:
     # screen, at the middle of it.
     is_at: Callable[[int, int, str, Box], bool] | None = None
     # Gives the keyboard to a line of text of a window, behind what it holds, and says whether text
-    # typed there now is added. A line that has the keyboard already stays as it is.
-    go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool] | None = None
+    # typed there now is added, or None when macOS does not show that line there. A line that has
+    # the keyboard already stays as it is.
+    go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool | None] | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -516,7 +517,7 @@ class CuaDriverScreen(ScreenBase):
             look.far.add(index)
             read = await self._read_fields(target, limits)
         if read is None:
-            return ScreenField.UNKNOWN
+            return self._untold(element)
         aimed, gtk4 = read.rows, None
         if element is not None:
             aimed, gtk4 = read.now(index, seen)
@@ -524,7 +525,7 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.UNKNOWN
         given = element is not None and (not self._on_linux or _takes_text(aimed[0]))
         if not given:
-            if self._on_mac and read.hide:
+            if self._on_mac and any(map(_is_password, _all_rows(read.data))):
                 return ScreenField.MAY_BE_SECURE
             # The text lands in the field that has the keyboard, and the driver does not say which.
             if not read.whole or read.hide or not await self._others_are_open(target):
@@ -539,6 +540,12 @@ class CuaDriverScreen(ScreenBase):
             with self._gate:
                 self._aims[aim] = gtk4
         return field
+
+    def _untold(self, element: str | None) -> ScreenField:
+        """What to say of a window that could not be read."""
+        if self._on_mac and element is None:
+            return ScreenField.MAY_BE_SECURE
+        return ScreenField.UNKNOWN
 
     def _note_filled(self, aim: tuple[str, str | None], row: object) -> None:
         frame, holds = box(row, "frame"), DriverAnswer.text(row, "value")
@@ -656,12 +663,22 @@ class CuaDriverScreen(ScreenBase):
             or any(point.dx or point.dy for point in points)
         ):
             raise ConnectorRefusedError(msg.ONLY_A_DRAG_SENTENCE)
+        if self._is_secure(window, points[-1].target.element):
+            # Text that is dropped in a field is typed in it.
+            raise ConnectorRefusedError(msg.SECURE_FIELD_SENTENCE)
         arguments: dict[str, object] = dict(self._target(window).arguments())
         arguments["from_x"], arguments["from_y"] = await self._point(window, points[0].target)
         arguments["to_x"], arguments["to_y"] = await self._point(window, points[-1].target)
         arguments["duration_ms"] = strokes[0].ms
         arguments["delivery_mode"] = _delivery(foreground)
         return _came(await self._call(DRAG_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
+
+    def _is_secure(self, window: str, element: str | None) -> bool:
+        with self._gate:
+            look = self._looks.get(window)
+        index = None if element is None else element_index(element)
+        seen = None if look is None or index is None else look.elements.get(index)
+        return seen is not None and seen.field is ScreenField.SECURE
 
     async def choose_menu(self, window: str, path: Sequence[str], foreground: bool) -> ScreenAct:
         if not self._on_mac:
@@ -717,8 +734,8 @@ class CuaDriverScreen(ScreenBase):
             finally:
                 # A person can take the screen back while the thread still waits for the program.
                 stopped.set()
-            # The line kept the keyboard since the piece before, so the text goes on behind it.
-            if not added and not more:
+            # The piece before gave the keyboard to a line that macOS does not show.
+            if not added and not (more and added is None):
                 raise ConnectorRefusedError(msg.FILLED_LINE_SENTENCE)
         return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
