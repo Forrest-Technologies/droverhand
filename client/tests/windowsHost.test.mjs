@@ -1,13 +1,14 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { createWindowsFileOperations } from '../src/windowsFiles.ts'
+import { createWindowsFileOperations, createWindowsFolderChoice } from '../src/windowsFiles.ts'
 import { composerKeys } from '../src/composerKeys.windows.ts'
 import { fillStyle, partStyle, turnStyle } from '../src/windowsFill.ts'
 import { windowsMedia } from '../src/windowsMedia.ts'
 import { added, announcer, textOf } from '../src/windowsLive.ts'
 import { terminalKey, screenKey } from '../src/sandboxKeys.ts'
-import { claimOf, heldKeys, keyOf, leaveKey, pressOf } from '../src/windowsKeys.ts'
+import { claimOf, escapeKey, findKeys, heldKeys, keyOf, leaveKey, pressOf } from '../src/windowsKeys.ts'
+import { findCommand } from '../src/findShortcuts.ts'
 import { wheelLinesOf } from '../src/screenAccess.ts'
 
 test('a dropped file is read by its ticket and a closed save dialog reports a cancelled save', async () => {
@@ -30,6 +31,28 @@ test('a dropped file is read by its ticket and a closed save dialog reports a ca
     assert.equal(await files.save({ name: 'closed.txt', bytes: new Uint8Array([97]) }), false)
     assert.equal(await files.save({ name: ' ', bytes: new Uint8Array([97]) }), undefined)
     assert.deepEqual(calls, [['pick', 0], ['pick', 7], ['save', 'closed.txt', 'YQ=='], ['save', 'download', 'YQ==']])
+})
+
+test('only the Markdown files of a chosen Windows folder are read, by their place in the list', async () => {
+    const texts = { 1: 'Trail notes', 3: '\u00e9' }
+    const read = []
+    const choose = createWindowsFolderChoice({
+        pickPages: async () => ['Notes/photo.png', 'Notes/index.md', 'Notes/.git/a.md', 'Notes/trails/North.MD', 'Notes/broken.md'],
+        async readPage(place) {
+            read.push(place)
+            return Buffer.from(place === 4 ? [0xff] : texts[place]).toString('base64')
+        },
+    })
+    assert.deepEqual(await choose(), {
+        files: [{ path: 'index.md', text: 'Trail notes' }, { path: 'trails/North.MD', text: '\u00e9' }], others: 3,
+    })
+    assert.deepEqual(read, [1, 3, 4])
+    assert.equal(await createWindowsFolderChoice({ pickPages: async () => null })(), null)
+})
+
+test('each find key that Windows takes means a find command', () => {
+    assert.deepEqual(findKeys.map((key) => findCommand(keyOf(key), true)), ['find', 'global', 'next', 'previous', 'next', 'previous'])
+    assert.equal(keyOf(escapeKey).key, 'Escape')
 })
 
 test('a live face that is not a JPEG is refused and leaves the picture alone', () => {
@@ -125,7 +148,7 @@ test('each native module the entry point asks for exists in the Windows host', (
     const wanted = new Set(
         ['../index.windows.js', '../src/bridge.windows.ts', '../src/deviceSettings.windows.ts', '../src/toolReturn.windows.ts',
             '../src/confirm.windows.ts', '../src/wheel.windows.ts', '../src/screenKeys.windows.ts',
-            '../src/TextField.windows.tsx']
+            '../src/TextField.windows.tsx', '../src/findPlatform.windows.ts', '../src/knowledgeFolder.windows.ts']
             .flatMap((path) => [...read(path).matchAll(/windowsModule(?:<[\s\S]*?>)?\('(\w+)'\)/g)].map((match) => match[1])),
     )
     const project = read('../windows/app/DroverHand/DroverHand.vcxproj')

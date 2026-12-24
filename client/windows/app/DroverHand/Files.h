@@ -38,6 +38,10 @@ std::optional<std::filesystem::path> ChooseFile(HWND owner);
 std::optional<std::filesystem::path> ChooseSave(HWND owner, const std::string &name);
 std::optional<std::filesystem::path> ChooseFolder(HWND owner);
 
+/** Every file below the folder. Links are left out, so nothing outside it is read. */
+std::vector<std::filesystem::path> FilesIn(const std::filesystem::path &folder);
+Bytes ReadPage(const std::filesystem::path &path);
+
 void SaveFile(const std::filesystem::path &target, const Bytes &data);
 /** A plain file name. Folders, control characters and reserved device names are removed. */
 std::wstring SafeName(const std::string &name);

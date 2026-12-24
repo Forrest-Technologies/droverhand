@@ -1,9 +1,10 @@
 import React, { useImperativeHandle, useRef, useState } from 'react'
-import { FlatList, Platform, Pressable, View } from 'react-native'
+import { FlatList, Platform, View } from 'react-native'
 import { focusControl } from './Feedback'
 import { counted, treeStep, type TreeRow } from './knowledge'
+import { Pressable } from './Pressable'
 import { layout, useTheme } from './theme'
-import { Icon, T, s } from './ui'
+import { Icon, T, listKeys, s } from './ui'
 
 type Node = React.ComponentRef<typeof View>
 export type TreeFocus = { focus: (page?: string) => void }
@@ -68,6 +69,8 @@ export default function KnowledgeTree({ ref, rows, selected, open, choose }: Pro
     )
 }
 
+type Press = { nativeEvent: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }; preventDefault: () => void }
+
 function TreeLine({ row, stop, selected, hold, focus, press }: {
     row: TreeRow
     stop: boolean
@@ -80,6 +83,12 @@ function TreeLine({ row, stop, selected, hold, focus, press }: {
     const folder = row.kind === 'folder'
     const unchecked = !folder && row.page.tainted
     const name = folder ? `${row.name}, ${counted(row.pages, 'page')}` : row.page.title + (unchecked ? ', not checked' : '')
+    const onKeyDown = (event: Press) => {
+        const { key, ctrlKey, metaKey, altKey } = event.nativeEvent
+        // Enter is already a press of the row, and so is Space on Windows.
+        if (key === 'Enter' || key === ' ' && Platform.OS === 'windows') return
+        if (!ctrlKey && !metaKey && !altKey && press(key)) event.preventDefault()
+    }
     return (
         <Pressable ref={hold} accessibilityLabel={name} onPress={() => { press('Enter') }} onFocus={focus}
             {...(Platform.OS === 'web' ? {
@@ -88,12 +97,11 @@ function TreeLine({ row, stop, selected, hold, focus, press }: {
                 'aria-level': row.level,
                 'aria-selected': selected,
                 'aria-expanded': folder ? row.open : undefined,
-                onKeyDown: (event: { nativeEvent: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }; preventDefault: () => void }) => {
-                    const { key, ctrlKey, metaKey, altKey } = event.nativeEvent
-                    // Enter is already a press of the row.
-                    if (key !== 'Enter' && !ctrlKey && !metaKey && !altKey && press(key)) event.preventDefault()
-                },
-            } : { accessibilityRole: 'button', accessibilityState: { selected, expanded: folder ? row.open : undefined } })}
+                onKeyDown,
+            } : {
+                accessibilityRole: 'button', accessibilityState: { selected, expanded: folder ? row.open : undefined },
+                ...(Platform.OS === 'windows' ? { onKeyDown, keyDownEvents: listKeys } : {}),
+            })}
             style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [s.row, {
                 minHeight: layout.target, paddingVertical: layout.small, paddingRight: layout.gap,
                 paddingLeft: layout.gap + Math.min(row.level - 1, 8) * layout.inset,

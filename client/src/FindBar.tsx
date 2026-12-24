@@ -13,6 +13,8 @@ type Props = {
     bot: string
     /** A person asked for find, so the field takes the focus once. */
     asked: { taken: boolean }
+    /** Holds whether the focus is in the bar. */
+    within: React.RefObject<boolean>
     loading: boolean
     /** Set while the server holds earlier messages. */
     earlier?: () => void
@@ -25,13 +27,14 @@ const nextMatch = 'Next match'
 const searchEarlier = 'Search earlier messages'
 const closeFind = 'Close find'
 
-export default function FindBar({ store, bot, asked, loading, earlier, close, choose }: Props) {
+export default function FindBar({ store, bot, asked, within, loading, earlier, close, choose }: Props) {
     const c = useTheme()
     const { find } = store
     const view = useFindView(store)
     const field = useRef<React.ComponentRef<typeof Input>>(null)
     const buttons = useRef(new Map<string, React.ComponentRef<typeof View>>())
     useBackAction(true, close)
+    useEffect(() => () => { within.current = false }, [within])
     useLayoutEffect(() => {
         if (asked.taken) return
         asked.taken = true
@@ -83,6 +86,7 @@ export default function FindBar({ store, bot, asked, loading, earlier, close, ch
     )
     return (
         <View accessibilityLabel="Find" accessibilityRole="search" testID="find-bar"
+            onFocus={() => { within.current = true }} onBlur={() => { within.current = false }}
             {...(Platform.OS === 'web' ? {
                 onKeyDown: (event: { nativeEvent: FindPress; preventDefault: () => void }) => {
                     if (event.nativeEvent.key !== 'Escape') return
@@ -96,6 +100,11 @@ export default function FindBar({ store, bot, asked, loading, earlier, close, ch
                 autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false}
                 returnKeyType="next" submitBehavior="submit"
                 onSubmitEditing={() => { if (Platform.OS !== 'web') find.next() }}
+                {...(Platform.OS === 'windows' ? {
+                    // Enter alone submits.
+                    keyDownEvents: [{ code: 'Enter', shiftKey: true }, { code: 'Enter', ctrlKey: true }],
+                    onKeyDown: (event: { nativeEvent: FindPress }) => press(event.nativeEvent),
+                } : {})}
                 onKeyPress={event => {
                     if (Platform.OS === 'web' && press(event.nativeEvent as FindPress)) event.preventDefault()
                 }} />

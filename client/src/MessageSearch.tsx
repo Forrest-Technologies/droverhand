@@ -16,7 +16,7 @@ import { filterChips } from './searchFilters'
 import { FilterChips, FilterPanel } from './SearchPanel'
 import { recentRows, resultRows, searchState, type RecentRow, type ResultRow } from './searchResults'
 import { cardLayout, layout, searchLayout, useTheme } from './theme'
-import { Button, Face, Icon, Input, Problem, T, ringRoom, s } from './ui'
+import { Button, Face, Icon, Input, Problem, T, listKeys, ringRoom, s } from './ui'
 import { mayTakeFocus } from './searchPlatform'
 import { useSearchView, type SearchStore } from './useConversationSearch'
 import { useRowFocus } from './useRowFocus'
@@ -53,6 +53,7 @@ export default function MessageSearch(props: Props) {
     const filters = useRef<Node>(null)
     const wanted = useRef<'field' | 'opener'>(undefined)
     const leaving = useRef(false)
+    const toEnd = useRef(false)
     const [typing, setTyping] = useState(false)
     const idle = view.phase === 'idle'
     const found = useMemo(() => idle ? [] : resultRows(view, bots, threads), [view, bots, threads, idle])
@@ -104,8 +105,27 @@ export default function MessageSearch(props: Props) {
         else if (key.length === 1 && key !== ' ') {
             search.type(view.query + key)
             field.current?.focus()
+            toEnd.current = Platform.OS === 'windows'
         } else return
         event.preventDefault()
+    }
+    // Windows leaves the cursor before a letter that was typed on a row.
+    useEffect(() => {
+        if (!toEnd.current) return
+        toEnd.current = false
+        field.current?.setSelection(view.query.length, view.query.length)
+    }, [view.query])
+    function pressField(event: Press) {
+        const { key, isComposing } = event.nativeEvent
+        if (isComposing) return
+        if (key === 'ArrowDown' && taken && stops.length) {
+            event.preventDefault()
+            moveTo(0)
+        } else if (key === 'Enter' && Platform.OS === 'web') {
+            // Left alone, the field would give up the focus.
+            event.preventDefault()
+            search.submit()
+        } else if (key === 'Escape' && view.open) close()
     }
     function remove(row: RecentSearch) {
         const at = view.recent.indexOf(row)
@@ -187,6 +207,8 @@ export default function MessageSearch(props: Props) {
                 const inside = currentTarget.contains(target)
                 if (event.nativeEvent.key === 'Escape' && !event.nativeEvent.isComposing && view.open && inside) close()
             },
+        } : Platform.OS === 'windows' ? {
+            onKeyDown: (event: Press) => { if (event.nativeEvent.key === 'Escape' && view.open) close() },
         } : {})}>
             <View style={[s.row, { gap: layout.small, flexWrap: 'wrap' }]}>
                 {wide && !view.open ? <>
@@ -225,18 +247,10 @@ export default function MessageSearch(props: Props) {
                                 Keyboard.dismiss()
                                 search.submit()
                             }}
-                            onKeyPress={event => {
-                                const { key, isComposing } = event.nativeEvent as Press['nativeEvent']
-                                if (isComposing) return
-                                if (key === 'ArrowDown' && taken && stops.length) {
-                                    event.preventDefault()
-                                    moveTo(0)
-                                } else if (key === 'Enter' && Platform.OS === 'web') {
-                                    // Left alone, the field would give up the focus.
-                                    event.preventDefault()
-                                    search.submit()
-                                } else if (key === 'Escape' && view.open) close()
-                            }}
+                            onKeyPress={pressField}
+                            {...(Platform.OS === 'windows' ? {
+                                onKeyDown: pressField, keyDownEvents: view.open ? [{ code: 'ArrowDown' }, { code: 'Escape' }] : [],
+                            } : {})}
                         />
                         {/* Tab goes from the words to the filters. Escape closes the search from the keyboard. */}
                         {view.open && <Button title="Close search" icon="×" press={close} tabIndex={-1}
@@ -260,7 +274,10 @@ export default function MessageSearch(props: Props) {
                         </View>
                     }
                     renderItem={({ item }) => (
-                        <View {...(Platform.OS === 'web' && item.kind !== 'heading' ? { onKeyDown: (event: Press) => pressRow(event, item) } : {})}>
+                        <View {...((Platform.OS === 'web' || Platform.OS === 'windows') && item.kind !== 'heading' ? {
+                            onKeyDown: (event: Press) => pressRow(event, item),
+                            ...(Platform.OS === 'windows' ? { keyDownEvents: listKeys } : {}),
+                        } : {})}>
                             {draw(item)}
                         </View>
                     )} />

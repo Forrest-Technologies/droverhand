@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { PanResponder, Platform, Pressable, View } from 'react-native'
+import { PanResponder, Platform, View } from 'react-native'
 import { watchDrawing } from './drawingInput'
 import { counted, type KnowledgeGraph } from './knowledge'
 import { dotName, drawingOf, fit, places, roomForTitles, zoomed, type Dot, type Drawing, type Place, type View as Shown } from './knowledgeGraph'
 import { Heading } from './KnowledgePieces'
+import { Pressable } from './Pressable'
 import { knowledgeLayout as k, layout, useTheme } from './theme'
 import { Button, T, s } from './ui'
 

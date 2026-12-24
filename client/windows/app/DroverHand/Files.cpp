@@ -17,6 +17,8 @@ namespace drover {
 namespace {
 
 constexpr int64_t kChunk = 64 * 1024;
+constexpr size_t kMaxFolderFiles = 100'000;
+constexpr int64_t kMaxPage = 16 * 1024 * 1024;
 constexpr char kUnreadable[] = "The file could not be read.";
 constexpr char kUnsaved[] = "The file could not be saved.";
 // Identifies DroverHand to Windows attachment scanning.
@@ -123,6 +125,29 @@ std::optional<std::filesystem::path> ChooseSave(HWND owner, const std::string &n
     dialog->SetFileName(safe.c_str());
     if (const auto extension = std::filesystem::path(safe).extension().wstring(); extension.size() > 1) dialog->SetDefaultExtension(extension.c_str() + 1);
     return Show(dialog, owner, kUnsaved);
+}
+
+std::vector<std::filesystem::path> FilesIn(const std::filesystem::path &folder) {
+    std::vector<std::filesystem::path> files;
+    using Walk = std::filesystem::recursive_directory_iterator;
+    for (const auto &entry : Walk(folder, std::filesystem::directory_options::skip_permission_denied)) {
+        std::error_code ignored;
+        if (entry.symlink_status(ignored).type() != std::filesystem::file_type::regular) continue;
+        if (files.size() == kMaxFolderFiles) throw std::runtime_error("This folder holds too many files. Choose a smaller one.");
+        files.push_back(entry.path());
+    }
+    return files;
+}
+
+Bytes ReadPage(const std::filesystem::path &path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto size = file ? static_cast<int64_t>(file.tellg()) : -1;
+    if (size < 0) throw std::runtime_error(kUnreadable);
+    if (size > kMaxPage) throw std::runtime_error("A page in this folder is too large.");
+    Bytes data(static_cast<size_t>(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(size))) throw std::runtime_error(kUnreadable);
+    return data;
 }
 
 void SaveFile(const std::filesystem::path &target, const Bytes &data) {

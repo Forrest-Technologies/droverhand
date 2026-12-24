@@ -112,8 +112,19 @@ export default function KnowledgeEditor({ request, guard, page, path, pages, max
     )
     const count = draft.text.length
     const least = 2 * layout.gap + knowledgeLayout.textLines * s.mono.lineHeight
+    type Press = { nativeEvent: Parameters<typeof sendGesture>[0]; stopPropagation: () => void }
+    const pressed = (event: Press) => {
+        const escape = event.nativeEvent.key === 'Escape'
+        if (!escape && !sendGesture(event.nativeEvent)) return
+        event.stopPropagation()
+        if (escape) leave()
+        else save()
+    }
+    // A field on Windows gives up these keys, and a button passes them on.
+    const keys = Platform.OS === 'windows'
+        ? { onKeyDown: pressed, keyDownEvents: [{ code: 'Escape' }, { code: 'Enter', ctrlKey: true }] } : {}
     return (
-        <View style={s.fill}><View style={s.fill} {...(Platform.OS === 'web' ? {
+        <View style={s.fill}><View style={s.fill} {...(Platform.OS === 'windows' ? { onKeyDownCapture: pressed } : {})} {...(Platform.OS === 'web' ? {
             // A text field on the web keeps its keys to itself, so they are read on their way in.
             onKeyDownCapture: (event: { nativeEvent: Parameters<typeof sendGesture>[0]; preventDefault: () => void }) => {
                 const key = event.nativeEvent
@@ -140,17 +151,17 @@ export default function KnowledgeEditor({ request, guard, page, path, pages, max
                     <Reply text={pageBody(other)} />
                 </View>}
                 <View>
-                    <Field ref={title} label="Title" value={draft.title} editable={!busy} onChangeText={title => set({ ...draft, title })} />
+                    <Field ref={title} {...keys} label="Title" value={draft.title} editable={!busy} onChangeText={title => set({ ...draft, title })} />
                     {under('title')}
                 </View>
                 <View style={{ gap: layout.small }}>
-                    <Field label="Path" value={draft.path} editable={!busy} onChangeText={path => set({ ...draft, path })}
+                    <Field {...keys} label="Path" value={draft.path} editable={!busy} onChangeText={path => set({ ...draft, path })}
                         autoCapitalize="none" autoCorrect={false} spellCheck={false} />
                     <T kind="sub">Folder and name, such as concepts/network. Links to this page follow when you change it.</T>
                     {under('path')}
                 </View>
                 <View style={{ gap: layout.small }}>
-                    <Field ref={text} label="Text" value={draft.text} editable={!busy} multiline
+                    <Field ref={text} {...keys} label="Text" value={draft.text} editable={!busy} multiline
                         onChangeText={text => set({ ...draft, text })}
                         onSelectionChange={event => { cursor.current = event.nativeEvent.selection }}
                         onContentSizeChange={event => grow(event.nativeEvent.contentSize.height + 2 * layout.line)}

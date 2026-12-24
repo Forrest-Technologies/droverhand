@@ -53,6 +53,11 @@ struct WheelEvent {
     int turn = 0;
     REACT_FIELD(sideways)
     bool sideways = false;
+    /** The mouse, counted from the corner of the view. */
+    REACT_FIELD(x)
+    double x = 0;
+    REACT_FIELD(y)
+    double y = 0;
 };
 
 /** The view whose wheel turns are reported. */
@@ -217,6 +222,7 @@ struct AppModule {
             .motion = [this] { motionChanged(!winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()); },
             .key = [this](int key) { keyed(key); },
             .text = [this](std::string text) { typed(std::move(text)); },
+            .shortcut = [this](int key) { shortcut(key); },
             .refocus = [dialogs = dialogs_] {
                 if (dialogs->empty()) return false;
                 const auto root = RootOf(dialogs->back().content);
@@ -294,6 +300,11 @@ struct AppModule {
         context_.UIDispatcher().Post([claimed = std::set<int>(keys.begin(), keys.end())] { Host::Shared().ClaimKeys(claimed); });
     }
 
+    REACT_METHOD(WatchKeys, L"watchKeys")
+    void WatchKeys(std::vector<int> keys) noexcept {
+        context_.UIDispatcher().Post([watched = std::set<int>(keys.begin(), keys.end())] { Host::Shared().WatchKeys(watched); });
+    }
+
     /** Gives a dialog the keyboard, and its first control the focus unless one has it. The place is a view of its opener. */
     // React Native shows its views in the same queue, so every view sent before is in place by then.
     REACT_METHOD(ViewsMounted, L"viewsMounted")
@@ -338,12 +349,14 @@ struct AppModule {
             if (watched->view) watched->view.PointerWheelChanged(watched->token);
             watched->view = view ? comp::CompositionUIService::ComponentFromReactTag(context, view) : nullptr;
             if (!watched->view) return;
-            watched->token = watched->view.PointerWheelChanged([report](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
-                const auto turned = args.GetCurrentPoint(-1).Properties();
+            watched->token = watched->view.PointerWheelChanged([report, view](const auto &, const comp::Input::PointerRoutedEventArgs &args) {
+                const auto point = args.GetCurrentPoint(view);
+                const auto turned = point.Properties();
+                const auto place = point.Position();
                 const bool sideways = turned.IsHorizontalMouseWheel();
                 // Shift turns the wheel sideways, and down becomes right, as in other Windows apps.
                 const bool shifted = !sideways && (args.KeyModifiers() & keys::Shift) == keys::Shift;
-                report({shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted});
+                report({shifted ? -turned.MouseWheelDelta() : turned.MouseWheelDelta(), sideways || shifted, place.X, place.Y});
                 args.Handled(true);
             });
         });
@@ -401,6 +414,8 @@ struct AppModule {
     std::function<void(int)> keyed;
     REACT_EVENT(typed, L"droverText")
     std::function<void(std::string)> typed;
+    REACT_EVENT(shortcut, L"droverShortcut")
+    std::function<void(int)> shortcut;
     REACT_EVENT(noticeOpened, L"droverNotice")
     std::function<void(std::string)> noticeOpened;
 

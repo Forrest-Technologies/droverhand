@@ -38,6 +38,16 @@ function Open-Chat {
     Find '*northern trail is closed*' | Out-Null
 }
 
+function Wait-Focus([string]$Name) {
+    Wait-For "'$Name' to have the focus" { $automation::FocusedElement.Current.Name -like $Name } | Out-Null
+}
+
+# How far apart two parts of a drawing are.
+function Measure-Distance($One, $Other) {
+    $a, $b = $One.Current.BoundingRectangle, $Other.Current.BoundingRectangle
+    [Math]::Sqrt([Math]::Pow($a.X - $b.X, 2) + [Math]::Pow($a.Y - $b.Y, 2))
+}
+
 # A Windows file dialog: the field takes a path, and button 1 accepts it. PowerShell cannot use the
 # controls of Windows' own dialogs through automation, so the path is pasted. A save dialog ignores
 # text that arrives in another way.
@@ -124,6 +134,139 @@ try {
         Find 'Close search' 'Button' | Out-Null
         Push-Keys 0x1B
         Wait-Gone 'Close search'
+    }
+
+    Check 'the find keys work anywhere in the window' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Enter 'Find in conversation*' 'trail'
+        function Read-Match { (Get-Elements | Where-Object { $_.Current.Name -match '^\d+ of \d+$' } | Select-Object -First 1).Current.Name }
+        $first = Wait-For 'the matches' { Read-Match }
+        $total = [int]($first -split ' ')[-1]
+        if ($total -lt 2) { throw "There are only $total matches." }
+        function Step-Match([byte[]]$Keys, [string]$Wanted) {
+            $before = Read-Match
+            Push-Keys $Keys
+            Wait-For "another match than $before" { $now = Read-Match; $now -and $now -ne $before -and (!$Wanted -or $now -eq $Wanted) } | Out-Null
+        }
+        # In the field: Enter, and Shift with it for the one before.
+        Step-Match 0x0D
+        Step-Match (0x10, 0x0D) $first
+        Save-Picture 'find'
+        # In the message field: F3, and Shift with it.
+        Click (Find 'Message*' 'Edit')
+        Step-Match 0x72
+        Step-Match (0x10, 0x72) $first
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        # From the field, closing gives the focus back to where the person was.
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        Wait-Focus 'Message*'
+    }
+
+    Check 'arrow keys move through what the search found' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0x10, 0x46
+        Wait-Focus 'Search messages'
+        Enter 'Search messages' 'trail'
+        Wait-Server 'searched "trail"'
+        Find '*: Can you check the trail*' 'Button' | Out-Null
+        Push-Keys 0x28
+        Wait-Focus '*: Can you check the trail*'
+        Push-Keys 0x28
+        Wait-Focus '*northern trail is closed*'
+        Push-Keys 0x26
+        Wait-Focus '*: Can you check the trail*'
+        # A letter goes on with the words.
+        Push-Keys 0x53
+        Wait-Focus 'Search messages'
+        Push-Keys 0x58
+        Wait-For 'both letters at the end' {
+            (Find 'Search messages' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value.Trim() -eq 'trailsx'
+        } | Out-Null
+        Find '*: Can you check the trail*' 'Button' | Out-Null
+        Push-Keys 0x28
+        Wait-Focus '*: Can you check the trail*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close search'
+    }
+
+    Check 'knowledge pages work with the keyboard, the wheel and a folder' {
+        Set-Width 1024
+        # The pages and the open page stand side by side.
+        Press 'Collapse sidebar' 'Button'
+        try {
+            Press 'Knowledge' 'Button'
+            Find 'Edit page' 'Button' | Out-Null
+            (Find 'trails, 3 pages' 'Button').SetFocus()
+            Push-Keys 0x27
+            Find 'Old bridge, not checked' 'Button' | Out-Null
+            Push-Keys 0x28
+            Wait-Focus 'Northern trail'
+            Push-Keys 0x25
+            Wait-Focus 'trails, 3 pages'
+            Push-Keys 0x25
+            Wait-Gone 'Old bridge, not checked'
+            Push-Keys 0x26
+            Wait-Focus 'Sample guide'
+            Save-Picture 'knowledge'
+
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Sample guide again'
+            Click (Find 'Title' 'Edit')
+            Push-Keys 0x11, 0x0D
+            Wait-Server 'page saved "Sample guide again"'
+            Find 'Page saved.' | Out-Null
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Not kept'
+            Click (Find 'Title' 'Edit')
+            Push-Keys 0x1B
+            Find 'Leave without saving?' | Out-Null
+            Push-Keys 0x1B
+            Wait-Gone 'Leave without saving?'
+            Find 'Save page' 'Button' | Out-Null
+            Start-Sleep -Seconds 1
+            Push-Keys 0x1B
+            Press 'Discard changes' 'Button'
+            Wait-Gone 'Save page'
+
+            # Without room beside the name it is in the menu.
+            if (!(Get-Elements | Where-Object { $_.Current.Name -eq 'Show links' })) { Press 'Knowledge base actions' 'Button' }
+            Press 'Show links' 'Button'
+            $north, $south = (Find 'Northern trail, links to 1 page*' 'Button'), (Find 'Southern loop, links to 0 pages*' 'Button')
+            Start-Sleep -Seconds 1
+            $apart = Measure-Distance $north $south
+            $a, $b = $north.Current.BoundingRectangle, $south.Current.BoundingRectangle
+            Move-Mouse (($a.X + $a.Right + $b.X + $b.Right) / 4) (($a.Y + $a.Bottom + $b.Y + $b.Bottom) / 4)
+            Turn-Wheel 1
+            Wait-For 'the drawing to grow' { (Measure-Distance $north $south) -gt $apart * 1.2 } | Out-Null
+            Save-Screen 'knowledge-links'
+            Turn-Wheel -1
+            Wait-For 'the drawing to shrink' { (Measure-Distance $north $south) -lt $apart * 1.1 } | Out-Null
+            $north.SetFocus()
+            Push-Keys 0x1B
+            Wait-Gone 'Zoom in'
+
+            $folder = New-Item (Join-Path $env:TEMP 'drover-pages\sub') -ItemType Directory -Force
+            [IO.File]::WriteAllText("$($folder.Parent.FullName)\first.md", 'First')
+            [IO.File]::WriteAllText("$($folder.Parent.FullName)\picture.png", 'not a page')
+            [IO.File]::WriteAllText("$folder\second.md", 'Second')
+            Press 'Knowledge base actions' 'Button'
+            Press 'Import pages' 'Button'
+            Press 'Choose folder' 'Button'
+            Answer-Dialog '1152' $folder.Parent.FullName
+            Wait-Server 'reviewed .*first\.md=First .*sub/second\.md=Second'
+            Save-Screen 'knowledge-import'
+            Press 'Import 2 pages' 'Button'
+            Wait-Server 'imported 2 sample-review'
+            Find 'Imported 2 pages*' | Out-Null
+        } finally { Press 'Show sidebar' 'Button' }
     }
 
     Check 'the offered skill is announced' {

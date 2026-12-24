@@ -38,7 +38,7 @@ export default function KnowledgeLinks({
     const start = graph?.pages.find(item => item.id === page) ?? graph?.pages.find(item => item.path === 'index') ?? graph?.pages[0]
     const drawn = useMemo(() => graph && large && !all && start ? nearPages(graph, start.id) : graph, [graph, large, all, start])
     return (
-        <View style={s.fill} {...(Platform.OS === 'web' ? {
+        <View style={s.fill} {...(Platform.OS === 'web' || Platform.OS === 'windows' ? {
             onKeyDown: (event: { nativeEvent: { key: string }; preventDefault: () => void }) => {
                 if (event.nativeEvent.key !== 'Escape') return
                 event.preventDefault()

@@ -49,6 +49,15 @@ constexpr int kTitleReach = 16;
 constexpr int kMinZoom = -2;
 constexpr int kMaxZoom = 5;
 
+int Down(int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; }
+
+/** The key of a message with the keys held beside it, as HoldKeys names them. */
+int KeyOf(const MSG &message) {
+    return static_cast<int>(message.wParam) | Down(VK_SHIFT, kShift) | Down(VK_CONTROL, kControl) | Down(VK_MENU, kAlt);
+}
+
+bool WindowsKey() { return GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0; }
+
 std::vector<std::wstring> Arguments() {
     int count = 0;
     std::vector<std::wstring> out;
@@ -332,7 +341,7 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     if (code == HC_ACTION && removed == PM_REMOVE && message->message >= WM_KEYFIRST && message->message <= WM_KEYLAST) {
         Shared().lastKey_ = message->time;
     }
-    if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnHeldKey(*message)) message->message = WM_NULL;
+    if (code == HC_ACTION && removed == PM_REMOVE && (Shared().OnHeldKey(*message) || Shared().OnShortcut(*message))) message->message = WM_NULL;
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN &&
         (message->wParam == VK_ESCAPE || message->wParam == VK_TAB)) {
         // A question of Windows keeps its focus.
@@ -390,11 +399,10 @@ bool Host::OnHeldKey(const MSG &message) {
         if (key & kAlt) altUsed_ = true;
         return true;
     };
-    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
-    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
+    const int key = KeyOf(message);
     if (!heldText_) {
         // An input method that is composing gets its keys as VK_PROCESSKEY, so they are never claimed.
-        if (message.message != WM_KEYDOWN || !held_.contains(key) || down(VK_LWIN, 1) || down(VK_RWIN, 1)) return false;
+        if (message.message != WM_KEYDOWN || !held_.contains(key) || WindowsKey()) return false;
         return send(key | (message.lParam & (1 << 30) ? kRepeat : 0));
     }
     if (message.message == WM_SYSCHAR) {
@@ -424,6 +432,13 @@ bool Host::OnHeldKey(const MSG &message) {
         return true;
     }
     return held_.contains(key) && send(key);
+}
+
+bool Host::OnShortcut(const MSG &message) {
+    if (message.message != WM_KEYDOWN || !shortcuts_.contains(KeyOf(message)) || WindowsKey() || GetAncestor(message.hwnd, GA_ROOT) != window_) return false;
+    const std::lock_guard lock(gate_);
+    if (events_.shortcut) events_.shortcut(KeyOf(message));
+    return true;
 }
 
 bool Host::OnKey(WPARAM key, bool main) {
