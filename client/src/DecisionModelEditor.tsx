@@ -1,3 +1,4 @@
+import { useTheme } from './theme'
 import React, { useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import type { Request } from './client'
@@ -16,6 +17,7 @@ type Props = {
 }
 
 export default function DecisionModelEditor({ request, state, initial, rekey, cancel, saved }: Props) {
+    const c = useTheme()
     const { connection, kinds } = state
     const [draft, update] = useState(() => decisionDraft(initial, connection))
     const [key, setKey] = useState('')
@@ -57,7 +59,7 @@ export default function DecisionModelEditor({ request, state, initial, rekey, ca
     }
 
     return (
-        <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
             {rekey ? (
                 <View style={s.group}>
                     <T kind="name">{provider.displayName}</T>
