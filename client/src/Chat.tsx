@@ -1695,11 +1695,11 @@ export default function Chat({
             ]}
         >
             {width < layout.phone && <Button title="Back to chats" icon="‹" press={back} />}
-            <Face
-                bot={bot}
-                pose={run ? 'Rest' : pose}
-                size={desktop?.header ?? layout.identity}
-            />
+            {width < layout.phone ? (
+                <Button title="Jump" press={() => shortcuts.run('jump')} style={{ paddingHorizontal: 0 }}>
+                    <Face bot={bot} pose={run ? 'Rest' : pose} size={layout.identity} />
+                </Button>
+            ) : <Face bot={bot} pose={run ? 'Rest' : pose} size={desktop?.header ?? layout.identity} />}
             <View style={s.fill}>
                 <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
                     {name}

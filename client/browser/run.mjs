@@ -38,6 +38,7 @@ import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 import { checkSkills } from './skills.mjs'
 import { checkFind } from './find.mjs'
+import { checkJump } from './jump.mjs'
 import { checkSearch } from './search.mjs'
 import { checkKnowledge } from './knowledge.mjs'
 import { checkMemory } from './memory.mjs'
@@ -184,6 +185,7 @@ async function main() {
     await checkWaitingRuns(page)
     await checkSkills(owned.browser, built.out)
     await checkFind(owned.browser, built.out)
+    await checkJump(owned.browser, built.out)
     await checkSearch(owned.browser, built.out)
     await checkKnowledge(owned.browser, built.out)
     await checkMemory(owned.browser, built.out)

@@ -10,6 +10,7 @@ export const connections = {
 } as const
 export type ConnectionTab = keyof typeof connections
 const settings = {
+    about: 'about', password: 'change-password', appearance: 'appearance', device: 'chat', notifications: 'notifications',
     Status: 'status', 'Fallback models': 'fallback-models', usage: 'usage', voiceOptions: 'voice',
     instructions: 'instructions', rules: 'rules', approvals: 'approvals', routines: 'routines',
     defaults: 'bot-defaults', replyStyle: 'reply-style', aboutYou: 'about-you',

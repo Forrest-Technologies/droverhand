@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
 import { Modal } from './Modal'
+import { useSettings, useDismissal } from './ScreenNavigation'
 import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
 import { Pending, movesFocus } from './Feedback'
 import type { Request } from './client'
@@ -27,7 +28,8 @@ const progress = {
 
 export default function Notifications({ request, crew }: { request: Request; crew?: () => void }) {
     const c = useTheme()
-    const [visible, show] = useState(false)
+    const { panel, choose } = useSettings()
+    const visible = panel === 'notifications'
     const [result, setResult] = useState<DeliveryPreference>()
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
@@ -63,12 +65,11 @@ export default function Notifications({ request, crew }: { request: Request; cre
         }
     }
 
-    function open() {
-        show(true)
-        void run('notifications')
-    }
+    useEffect(() => {
+        if (visible) void run('notifications')
+    }, [visible])
 
-    const close = () => show(false)
+    const close = () => choose()
     const action = result?.action
     const native = host !== 'web'
     const primary = !result?.openSettings && (action === 'enableNotifications' || (native && action === 'notifications'))
@@ -80,7 +81,7 @@ export default function Notifications({ request, crew }: { request: Request; cre
             <Row
                 title="Notifications"
                 detail={native ? 'Alerts for your account on this device' : 'Your account in this browser'}
-                press={open}
+                press={() => choose('notifications')}
             />
             {visible && (
                 <Modal
@@ -90,6 +91,7 @@ export default function Notifications({ request, crew }: { request: Request; cre
                     supportedOrientations={['portrait', 'landscape']}
                     onRequestClose={close}
                 >
+                    <NotificationDismissal close={close} />
                     <View style={[StyleSheet.absoluteFill, s.muted, { backgroundColor: c.base }]} />
                     <SafeAreaView style={s.fill}>
                         <ScrollView
@@ -197,4 +199,9 @@ function DistributorChoices({ apps, enable }: {
             />
         </>
     )
+}
+
+function NotificationDismissal({ close }: { close: () => void }) {
+    useDismissal(close)
+    return null
 }
