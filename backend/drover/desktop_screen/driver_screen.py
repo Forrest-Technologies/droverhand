@@ -15,6 +15,7 @@ import re
 import threading
 import unicodedata
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -29,7 +30,11 @@ from drover.desktop_screen.constants import (
     MIN_PICTURE_SIDE,
 )
 from drover.desktop_screen.driver_process import DriverAnswer, DriverProcess
-from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError
+from drover.desktop_screen.errors import (
+    ConnectorRefusedError,
+    DriverFailedError,
+    TextLeftError,
+)
 from drover.desktop_screen.models import (
     ScreenAct,
     ScreenButton,
@@ -195,6 +200,8 @@ class FieldWrite(StrEnum):
     LEFT = "left"
     # The field holds something else than what was typed, or less of it.
     CHANGED = "changed"
+    # The text is there, but the next one would land in front of it.
+    CURSOR_STAYED = "cursor_stayed"
     # The text was sent, and nobody can say what became of it.
     UNSURE = "unsure"
 
@@ -204,6 +211,8 @@ class Written:
     came: FieldWrite
     # The field with the text in it. Without this a bot has to look again.
     field: Gtk4Field | None = None
+    # What can be in the field now, although the bot hears no.
+    left: str = ""
 
 
 FieldTextsFn = Callable[[int], Awaitable[FieldTexts | None]]
@@ -214,6 +223,7 @@ _WRITE_REFUSALS = {
     FieldWrite.HIDDEN: msg.SECURE_FIELD_SENTENCE,
     FieldWrite.LEFT: msg.LEFT_IN_FIELD_SENTENCE,
     FieldWrite.CHANGED: msg.CHANGED_TEXT_SENTENCE,
+    FieldWrite.CURSOR_STAYED: msg.CURSOR_STAYED_SENTENCE,
     FieldWrite.UNSURE: msg.UNSURE_TYPING_SENTENCE,
 }
 
@@ -440,18 +450,23 @@ class CuaDriverScreen(ScreenBase):
         data = answer.data()
         if answer.is_error or data is None or not isinstance(data.get("elements"), list):
             return None
-        # What nothing can be done with can still be a password field.
-        rows = _all_rows(data)
+        # On Linux what nothing can be done with can still be a password field.
+        rows = _all_rows(data) if self._on_linux else _rows(data.get("elements"))
         cut = (
             DriverAnswer.flag(data, "truncated") is True
-            or DriverAnswer.flag(data, "observations_truncated") is True
             or len(rows) > MAX_ELEMENTS
+            or (
+                self._on_linux
+                and (
+                    not isinstance(data.get("observations"), list)
+                    or DriverAnswer.flag(data, "observations_truncated") is True
+                )
+            )
         )
         whole = (
             not cut
             and DriverAnswer.flag(data, "degraded") is not True
             and DriverAnswer.flag(data, "elements_complete") is not False
-            and (not self._on_linux or isinstance(data.get("observations"), list))
         )
         rows = rows[:MAX_ELEMENTS]
         return _Fields(data, rows, whole, cut, await self._field_texts(target.pid, rows))
@@ -488,7 +503,9 @@ class CuaDriverScreen(ScreenBase):
                 or read.of(read.rows) is not ScreenField.OPEN
             ):
                 return False
-            if not read.whole and (not away or (read.cut and read.rows)):
+            # Of a window that it cannot read the driver gives only the window itself.
+            found = any(_role(row) != "window" for row in read.rows)
+            if not read.whole and (not away or (read.cut and found)):
                 return False
         return True
 
@@ -549,7 +566,7 @@ class CuaDriverScreen(ScreenBase):
         if written.field is not None:
             self._keep(aim, written.field)
         if written.came in _WRITE_REFUSALS:
-            raise ConnectorRefusedError(_WRITE_REFUSALS[written.came])
+            raise TextLeftError(_WRITE_REFUSALS[written.came], written.left)
         return written.came is FieldWrite.TYPED
 
     def _keep(self, aim: tuple[str, str | None], field: Gtk4Field) -> None:
@@ -750,17 +767,38 @@ class CuaDriverScreen(ScreenBase):
         if tree is not None and self._on_linux and not _is_all_known(tree, rows):
             tree = None
         tree = _without_secrets(tree, rows, texts)
+        seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, _seen(data, texts))
+                self._looks[window] = _Look(snapshot, seen)
             else:
                 self._looks.pop(window, None)
         text = _bounded(tree, MAX_TREE_CHARACTERS)
         if not text or not text.strip():
             return answer, None
         return answer, f"{TREE_HEADER}\n{text}"
+
+    async def _seen_twice(
+        self, target: _WindowTarget, seen: dict[int, _Seen], texts: FieldTexts | None
+    ) -> dict[int, _Seen]:
+        """Only what they hold tells GTK 4 fields with one name apart, so that is read again.
+
+        The driver and the program answer one after the other, and the fields can change between.
+        """
+        names = Counter(field.own_name for field in (() if texts is None else texts.fields))
+        alike = [
+            index
+            for index, item in seen.items()
+            if item.gtk4 is not None and names[item.gtk4.own_name] > 1
+        ]
+        read = await self._read_fields(target) if alike else None
+        again = {} if read is None else _seen(read.data, read.texts)
+        for index in alike:
+            if again.get(index) != seen[index]:
+                seen[index] = replace(seen[index], field=ScreenField.UNKNOWN, gtk4=None)
+        return seen
 
     def _pictured(
         self,
@@ -860,8 +898,12 @@ def _is_password(element: object) -> bool:
     return any(kind is not None and kind.strip().casefold() in _PASSWORD_ROLES for kind in kinds)
 
 
+def _role(row: object) -> str:
+    return (DriverAnswer.text(row, "role") or "").strip().casefold()
+
+
 def _is_gtk4_field(element: object) -> bool:
-    return (DriverAnswer.text(element, "role") or "").strip().casefold() in _GTK4_FIELD_ROLES
+    return _role(element) in _GTK4_FIELD_ROLES
 
 
 def _rows(value: object) -> list[object]:
@@ -876,12 +918,12 @@ def _all_rows(data: dict[str, object] | None) -> list[object]:
 
 
 def _takes_text(row: object) -> bool:
-    return (DriverAnswer.text(row, "role") or "").strip().casefold() in _LINUX_TEXT_ROLES
+    return _role(row) in _LINUX_TEXT_ROLES
 
 
 def _is_unreadable(row: object) -> bool:
     """The Linux driver leaves the kind of an element out when it could not read it."""
-    return not (DriverAnswer.text(row, "role") or "").strip()
+    return not _role(row)
 
 
 def _words(row: object) -> str:
@@ -897,8 +939,7 @@ def _name(row: object) -> str | None:
 
 def _kind(element: object) -> tuple[str, str | None]:
     """What does not change about an element while a bot types into it."""
-    role = (DriverAnswer.text(element, "role") or "").strip().casefold()
-    return role, _name(element) if _is_gtk4_field(element) else None
+    return _role(element), _name(element) if _is_gtk4_field(element) else None
 
 
 def _is_row_of(row: object, field: Gtk4Field) -> bool:

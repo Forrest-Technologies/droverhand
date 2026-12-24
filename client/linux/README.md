@@ -64,7 +64,7 @@ Open **Computers** and choose **Pair this computer**. It works as in the [Window
 - **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
 - **Esc pauses the screen** from any app while a bot uses it.
 - **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act.
-- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program confirms that the screen shows exactly those words. DroverHand types into such a field itself, because the driver picks another field when the one it was given takes no text. It types only into the field that the bot saw, and reads afterwards what the field made of the text.
+- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program gives no sign that the screen shows something else. DroverHand types into such a field itself, because the driver picks another field when the one it was given takes no text. It types only into the field that the bot saw, and reads afterwards what the field made of the text.
 
 `DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.
 
@@ -87,9 +87,11 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 
 - No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
 - Notifications arrive only while the app is open. Pressing one shows the app, but does not open its chat.
-- An empty password field of a GTK 4 program gives no sign of what it is. Words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English. Without them a bot can start to type there, and its text is taken back as soon as the field hides it. When DroverHand cannot tell that text from the person's, it removes nothing and asks for the person. While a field of the program hides its text, a bot also cannot type into its fields without a name.
+- An empty password field of a GTK 4 program gives no sign of what it is. Words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English. Without them a bot can start to type there. Once the field hides that text, DroverHand removes it, but only when it is still exactly what the bot typed. Otherwise it removes nothing and asks for the person. What a person types in the instant between that check and the removal can be lost. While a field of the program hides its text, a bot also cannot type into its fields without a name.
+- A GTK 4 field can hide its text behind an unusual character, such as `x` in place of a dot. A password made only of that character, such as `xxxx`, cannot be told from ordinary text.
 - A bot cannot name one of several GTK 4 fields that look the same, such as two empty fields without a name. It has to click the field first and then type.
-- A bot has to look again when a GTK 4 field changed since its last look, when a field shortens or changes what is typed, and before it can type more than 32 characters into a field that keeps the cursor in place.
+- A bot has to look again when a GTK 4 field changed since its last look, and when a field shortens or changes what is typed.
+- Some GTK 4 fields keep the cursor in front of new text and do not let it be moved. There a bot types at most 32 characters at a time, and has to press End before the next ones.
 - In a program that is not made with GTK 4, text for a field that takes none, such as a read-only one, goes to the field that has the keyboard. The driver does not say that it will.
 - A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.

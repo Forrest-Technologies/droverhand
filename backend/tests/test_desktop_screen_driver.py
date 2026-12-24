@@ -14,7 +14,7 @@ import json
 import logging
 import sys
 import zipfile
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -60,6 +60,7 @@ from drover.desktop_screen.errors import (
     ConnectorRefusedError,
     DriverFailedError,
     ScreenStartError,
+    TextLeftError,
 )
 from drover.desktop_screen.models import (
     ScreenAct,
@@ -79,6 +80,7 @@ from drover.desktop_screen.picture_format import (
 )
 from drover.desktop_screen.sentences import (
     CHANGED_TEXT_SENTENCE,
+    CURSOR_STAYED_SENTENCE,
     LEFT_IN_FIELD_SENTENCE,
     SAME_FIELDS_SENTENCE,
     SECURE_FIELD_SENTENCE,
@@ -861,6 +863,11 @@ class Gtk4:
         self.asked: list[int] = []
         self.wrote: list[tuple[int, Gtk4Field | None, str]] = []
         self.write = FieldWrite.TYPED
+        # Something that happens between the answers of the driver and of the program.
+        self.trade: Callable[[int], Awaitable[FieldTexts | None]] | None = None
+
+    async def answer(self, pid: int) -> FieldTexts | None:
+        return await (self.trade or self.ask)(pid)
 
     async def ask(self, pid: int) -> FieldTexts | None:
         self.asked.append(pid)
@@ -869,7 +876,7 @@ class Gtk4:
     async def write_field(self, pid: int, field: Gtk4Field | None, text: str) -> Written:
         self.wrote.append((pid, field, text))
         if self.write is not FieldWrite.TYPED or field is None:
-            return Written(self.write)
+            return Written(self.write, left="" if self.write is FieldWrite.HIDDEN else "left")
         return Written(self.write, replace(field, words=field.words + text))
 
     def typed_by_the_driver(self) -> int:
@@ -900,7 +907,7 @@ class Gtk4:
                 app_of=lambda pid: None,
                 locked=lambda: False,
                 elevated=lambda pid: False,
-                field_texts=self.ask,
+                field_texts=self.answer,
                 write_field=self.write_field,
             )
         )
@@ -1073,25 +1080,27 @@ async def test_a_bot_types_on_in_a_gtk4_field_without_a_name(tmp_path: Path) -> 
             (FieldWrite.HIDDEN, SECURE_FIELD_SENTENCE),
             (FieldWrite.LEFT, LEFT_IN_FIELD_SENTENCE),
             (FieldWrite.CHANGED, CHANGED_TEXT_SENTENCE),
+            (FieldWrite.CURSOR_STAYED, CURSOR_STAYED_SENTENCE),
             (FieldWrite.UNSURE, UNSURE_TYPING_SENTENCE),
         ):
             gtk.write = write
-            with pytest.raises(ConnectorRefusedError) as refused:
+            with pytest.raises(TextLeftError) as refused:
                 await screen.type_text(WINDOW, "1", "x", False)
             assert str(refused.value) == sentence
+            assert refused.value.text == ("" if write is FieldWrite.HIDDEN else "left")
         assert not gtk.typed_by_the_driver()
         # A check that says no counts for what is typed after it.
         gtk.texts, gtk.write = None, FieldWrite.TYPED
         assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
         with pytest.raises(ConnectorRefusedError) as unknown:
             await screen.type_text(WINDOW, "1", "x", False)
-        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 7
+        assert str(unknown.value) == UNKNOWN_FIELD_SENTENCE and len(gtk.wrote) == 8
         # Other programs move the caret themselves.
         gtk.has({"element_index": 1, "role": "entry", "label": "City"})
         await screen.read_tree(WINDOW)
         assert await screen.field(WINDOW, "1") is ScreenField.OPEN
         assert await screen.type_text(WINDOW, "1", "London", False) is ScreenAct.DONE
-        assert len(gtk.wrote) == 7 and gtk.typed_by_the_driver() == 1
+        assert len(gtk.wrote) == 8 and gtk.typed_by_the_driver() == 1
     finally:
         await screen.aclose()
 
@@ -1142,7 +1151,15 @@ _ENTRY = {"element_index": 2, "role": "entry", "label": "Name"}
         ({**_window(_ENTRY), "degraded": True}, False, ScreenField.OPEN),
         # A row that nothing can be done with says enough.
         (_window({"role": "password text", "label": "Password"}), True, ScreenField.UNKNOWN),
+        # The driver leaves those rows out when it is not sure of the window. Of one that it
+        # cannot read at all it gives only the window.
         ({"elements": [_ENTRY]}, True, ScreenField.UNKNOWN),
+        ({"elements": [_ENTRY], "degraded": True}, False, ScreenField.UNKNOWN),
+        (
+            {"elements": [{"element_index": 0, "role": "window"}], "degraded": True},
+            False,
+            ScreenField.OPEN,
+        ),
         (
             {**_window({**_ENTRY, "role": "password text"}), "truncated": True},
             False,
@@ -1273,6 +1290,63 @@ async def test_a_gtk4_field_of_the_last_look_is_the_one_that_counts(tmp_path: Pa
         gtk.shows("Ada Ly")
         assert await field("3", _text_box(1, "Ada Ly"), places="/n") is ScreenField.OPEN
         assert await field("3", _text_box(1, "Ada Ly"), places="/m") is ScreenField.UNKNOWN
+    finally:
+        await screen.aclose()
+
+
+async def test_gtk4_fields_that_trade_their_texts_during_a_look_are_none_of_them(
+    tmp_path: Path,
+) -> None:
+    gtk = Gtk4(tmp_path)
+    gtk.shows("Ada", "Eve", "London")
+    ada, eve = _text_box(1, "Ada", "Name"), _text_box(2, "Eve", "Name")
+    city = _text_box(3, "London", "City")
+    screen = await gtk.start()
+
+    def looks() -> int:
+        return sum(tool == WINDOW_STATE_TOOL for tool, _ in gtk.fake.calls())
+
+    async def trade(pid: int) -> FieldTexts | None:
+        # The program answers right after the driver read the window.
+        ada, eve = _text_box(1, "Eve", "Name"), _text_box(2, "Ada", "Name")
+        gtk.has(ada, eve, city, places=("/a", "/e", "/c"))
+        return await Gtk4.ask(gtk, pid)
+
+    try:
+        gtk.has(ada, eve, city, places=("/a", "/e", "/c"))
+        await screen.read_tree(WINDOW)
+        assert looks() == 2
+        assert await screen.field(WINDOW, "1") is ScreenField.OPEN
+        gtk.has(ada, eve, city, places=("/a", "/e", "/c"))
+        gtk.trade = trade
+        await screen.read_tree(WINDOW)
+        assert await screen.field(WINDOW, "1") is ScreenField.UNKNOWN
+        assert await screen.field(WINDOW, "2") is ScreenField.UNKNOWN
+        assert await screen.field(WINDOW, "3") is ScreenField.OPEN
+        # Names that tell all fields apart need no second read.
+        gtk.trade = None
+        gtk.has(ada, city)
+        before = looks()
+        await screen.read_tree(WINDOW)
+        assert looks() == before + 1
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize("role", ["AXTextField", "Edit"])
+async def test_rows_without_a_number_count_only_on_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    monkeypatch.setattr("drover.desktop_screen.driver_screen.MAX_ELEMENTS", 400)
+    fake = FakeDriver(tmp_path)
+    notes = [{"role": "text", "label": f"Line {number}"} for number in range(500)]
+    window = _window({"element_index": 1, "role": role, "label": "Name"}, *notes)
+    screen = await fake.start()
+    try:
+        for more in ({}, {"observations_truncated": True}, {"observations": None}):
+            fake.answers(WINDOW_STATE_TOOL, {**window, **more})
+            assert await screen.field(WINDOW, None) is ScreenField.OPEN
+            assert await screen.field(WINDOW, "1") is ScreenField.OPEN
     finally:
         await screen.aclose()
 

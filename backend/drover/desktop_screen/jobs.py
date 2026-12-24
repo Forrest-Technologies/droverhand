@@ -80,6 +80,7 @@ from drover.desktop_screen.constants import (
 )
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
+    TextLeftError,
     _ClosedError,
     _ScreenStopped,
 )
@@ -1343,7 +1344,11 @@ class ScreenJobs:
         self, window: str, element: str | None, chunk: str
     ) -> Callable[[bool], Awaitable[ScreenAct]]:
         async def run(foreground: bool) -> ScreenAct:
-            came = await self._screen.type_text(window, element, chunk, foreground)
+            try:
+                came = await self._screen.type_text(window, element, chunk, foreground)
+            except TextLeftError as error:
+                self._remember(window, error.text)
+                raise
             if came is ScreenAct.DONE:
                 self._remember(window, chunk)
             return came

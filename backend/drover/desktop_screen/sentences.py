@@ -63,6 +63,10 @@ CHANGED_TEXT_SENTENCE: Final = (
     "The field did not take that text as it was, so it can hold only a part of it. Look at the "
     "window to see what the field holds before you type more."
 )
+CURSOR_STAYED_SENTENCE: Final = (
+    "That text is in the field, but the cursor stayed in front of it. Press End before you type "
+    "more there."
+)
 UNSURE_TYPING_SENTENCE: Final = (
     "The text was sent, but this computer could not check what became of it. Look at the window "
     "before you type again, so that nothing is typed twice."

@@ -23,6 +23,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +73,8 @@ _ATSPI_FOCUSED_STATE: Final = 12
 _ATSPI_PARAGRAPH: Final = 4
 # As many characters as the driver reads of a field.
 _FIELD_CHARACTERS: Final = 4096
+# How many characters of a text that can be dots are asked for one by one.
+_CHECKED_CHARACTERS: Final = 32
 _PARAGRAPH_END: Final = re.compile("\r\n|[\n\r\u2029]")
 _MAX_FIELDS: Final = 500
 _FIELDS_LIMIT_SECONDS: Final = 5.0
@@ -1529,12 +1532,21 @@ def _text_of(bus: LinuxBus, field: _Field, start: int, end: int) -> str:
     return _Reader(bus.call(program, item.path, _ATSPI_TEXT, "GetText", "ii", body)).string()
 
 
-def _character(bus: LinuxBus, field: _Field, place: int) -> str:
-    """What the field holds there. GTK 4.20 gives dots for a hidden text, but not for this."""
+def _characters(bus: LinuxBus, field: _Field, start: int, end: int) -> str:
+    """What the field holds there. GTK 4.20 gives dots for a hidden text, but not one by one."""
     program, item = field
-    body = _body_numbers(place)
-    code = _Reader(bus.call(program, item.path, _ATSPI_TEXT, "GetCharacterAtOffset", "i", body))
-    return chr(min(code.u32(), sys.maxunicode))
+
+    def one(place: int) -> str:
+        body = _body_numbers(place)
+        reply = bus.call(program, item.path, _ATSPI_TEXT, "GetCharacterAtOffset", "i", body)
+        return chr(min(_Reader(reply).u32(), sys.maxunicode))
+
+    return "".join(map(one, range(start, end)))
+
+
+def _can_be_dots(text: str) -> bool:
+    """GTK draws one character for all that it hides, and can leave the last typed one."""
+    return len(text) - max(Counter(text).values()) <= 1
 
 
 def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
@@ -1548,11 +1560,13 @@ def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
     body = _body_numbers(0, _ATSPI_PARAGRAPH)
     answer = bus.call(program, item.path, _ATSPI_TEXT, "GetStringAtOffset", "iu", body)
     drawn = _Reader(answer).string()[:_FIELD_CHARACTERS]
+    some = held[:_CHECKED_CHARACTERS]
     hides = (
         marked
         or drawn not in (held, _PARAGRAPH_END.split(held, maxsplit=1)[0])
         or MASKS.issuperset(held)
-        or _character(bus, field, 0) != held[0]
+        # A program can choose any character for the dots, also one that the text starts with.
+        or (_can_be_dots(held) and _characters(bus, field, 0, len(some)) != some)
     )
     return held, hides
 
@@ -1665,22 +1679,27 @@ def linux_field_texts(
 class _Sending:
     """Whether a thread may still change a field, and whether it did."""
 
-    def __init__(self) -> None:
+    def __init__(self, ends: float) -> None:
         self._gate = threading.Lock()
+        self._ends = ends
         self._stopped = False
         self._sent = False
 
     def begin(self) -> bool:
         with self._gate:
-            if not self._stopped:
-                self._sent = True
-            return not self._stopped
+            # The one who waits can be too busy to say that the time is up.
+            may = not self._stopped and time.monotonic() < self._ends
+            self._sent = self._sent or may
+            return may
 
     def stop(self) -> bool:
         """Nothing begins after this. Returns whether something had."""
         with self._gate:
             self._stopped = True
             return self._sent
+
+
+_NOTHING_TYPED: Final = Written(FieldWrite.NOT_TYPED)
 
 
 async def linux_write_field(
@@ -1693,7 +1712,7 @@ async def linux_write_field(
     open_bus: BusOpener | None = None,
 ) -> Written:
     """Types into this field of a GTK 4 program, or into the one that has the keyboard."""
-    sending = _Sending()
+    sending = _Sending(time.monotonic() + _FIELDS_LIMIT_SECONDS)
 
     def ask(bus: LinuxBus, ends: float) -> Written:
         return _write(bus, _aim(bus, pid, expected, ends), expected, text, sending, ends)
@@ -1706,7 +1725,7 @@ async def linux_write_field(
     finally:
         # The thread goes on after a stop. It may not type any more.
         sent = sending.stop()
-    return written or Written(FieldWrite.UNSURE if sent else FieldWrite.NOT_TYPED)
+    return written or (Written(FieldWrite.UNSURE, left=text) if sent else _NOTHING_TYPED)
 
 
 def _aim(bus: LinuxBus, pid: int, expected: Gtk4Field | None, ends: float) -> _Field | FieldWrite:
@@ -1735,15 +1754,15 @@ def _write(
     if hides:
         return Written(FieldWrite.HIDDEN)
     if expected is not None and not _described(field, held).is_still(expected):
-        return Written(FieldWrite.NOT_TYPED)
+        return _NOTHING_TYPED
     caret, length = _caret_and_length(bus, field)
     _in_time(ends)
     if not sending.begin():
-        return Written(FieldWrite.NOT_TYPED)
+        return _NOTHING_TYPED
     program, item = field
     body = _body_insert(caret, text)
     if not _read_bool(bus.call(program, item.path, _ATSPI_EDITABLE, "InsertText", "isi", body)):
-        return Written(FieldWrite.NOT_TYPED)
+        return _NOTHING_TYPED
     return _settle(bus, field, text, caret, length, sending)
 
 
@@ -1754,28 +1773,37 @@ def _settle(
     caret, length = _caret_and_length(bus, field)
     end = start + max(0, length - before)
     took = _text_of(bus, field, start, end) if end > start else ""
+    there = _characters(bus, field, start, min(end, start + len(text)))
     held, hides = _held(bus, field)
     # An empty field gives no sign that it will show dots.
-    if hides or any(character in MASKS - set(text) for character in took):
-        return Written(_take_back(bus, field, text, start, end, length))
-    if took != text:
-        return Written(FieldWrite.CHANGED)
+    dots = any(character in MASKS - set(text) for character in took) or (
+        len(took) > 1 and len(set(took)) == 1 and not text.startswith(took)
+    )
+    if hides or dots or (not took.startswith(there) and _can_be_dots(took)):
+        came = _take_back(bus, field, text, start, end, caret)
+        return Written(came, left=text if came is FieldWrite.LEFT else "")
+    # What it holds last counts, as far as that was read.
+    last = held[start:end]
+    if not took == there == text or last != text[: max(0, _FIELD_CHARACTERS - start)]:
+        return Written(FieldWrite.CHANGED, left=last or there)
     # A line of text leaves the caret in front of what is inserted, unless the person moved it.
     if caret == start and not (sending.begin() and _moved(bus, field, end)):
-        return Written(FieldWrite.UNSURE)
+        return Written(FieldWrite.CURSOR_STAYED, left=text)
     return Written(FieldWrite.TYPED, _described(field, held))
 
 
 def _take_back(
-    bus: LinuxBus, field: _Field, text: str, start: int, end: int, length: int
+    bus: LinuxBus, field: _Field, text: str, start: int, end: int, caret: int
 ) -> FieldWrite:
     """Removes what a bot typed into a field that hides it, when that is surely what is there."""
     if start == end:
         return FieldWrite.HIDDEN
     program, item = field
     try:
-        there = "".join(_character(bus, field, place) for place in range(start, end))
-        if not text.startswith(there):
+        there = _characters(bus, field, start, min(end, start + len(text) + 1))
+        now, length = _caret_and_length(bus, field)
+        # Whoever types there moves the caret. Only the next call can still come too late.
+        if there != text[: end - start] or now != caret:
             return FieldWrite.LEFT
         body = _body_numbers(start, end)
         call = (program, item.path, _ATSPI_EDITABLE, "DeleteText", "ii", body)
