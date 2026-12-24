@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import asyncpg
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, Response
@@ -213,12 +213,15 @@ def create_app(
         )
 
     @app.exception_handler(PoolBusyError)
-    async def busy(request: Request, error: PoolBusyError) -> Response:
+    async def busy(request: Request | WebSocket, error: PoolBusyError) -> Response | None:
         _LOG.warning(
             "%s %s waited too long for a database connection",
-            request.method,
+            request.scope.get("method", "WebSocket"),
             getattr(request.scope.get("route"), "path", ""),
         )
+        if isinstance(request, WebSocket):
+            await request.close(code=1013)  # "Try again later", as the 503 says to a request.
+            return None
         return problem_reply(request, Problem(503, "The server is busy. Try again in a moment."))
 
     @app.exception_handler(asyncpg.CharacterNotInRepertoireError)

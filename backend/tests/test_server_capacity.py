@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import resource
+import secrets
 import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -18,11 +20,13 @@ import pytest
 import uvicorn
 import uvloop
 import websockets.asyncio.client
+import websockets.exceptions
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from h11._connection import DEFAULT_MAX_INCOMPLETE_EVENT_SIZE
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_database_pool import test_dsn
-from test_run_feed import Stream, _signed_in
+from test_run_feed import Stream, _Hog, _signed_in, _small_pool
 from test_runs_postgres import Seed, _seed
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
@@ -35,6 +39,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.data.pool import PoolBusyError
 from drover.runs.repository import Runs
 from drover.startup import MAX_CONNECTIONS, ListeningServer, connection_limit, server_config
+from drover.vault import Vault
 
 
 @asynccontextmanager
@@ -381,6 +386,53 @@ async def test_a_request_that_waits_too_long_for_a_connection_is_answered_503(
             assert (await client.get("/api/setup")).status_code != 503
     finally:
         await pool.close()
+
+
+class _Sent:
+    """Records what the app sends on a WebSocket."""
+
+    def __init__(self, app: ASGIApp, sent: list[Message]) -> None:
+        self.app, self.sent = app, sent
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def record(message: Message) -> None:
+            self.sent.append(message)
+            await send(message)
+
+        await self.app(scope, receive, record if scope["type"] == "websocket" else send)
+
+
+async def test_a_socket_opened_while_the_pool_is_busy_is_told_to_try_again(
+    database: asyncpg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    seed = await _seed(database)
+    identity = await _signed_in(database, seed)
+    async with _small_pool(database, 1) as pool:
+        app, bearer = _api(pool, vault=Vault([secrets.token_bytes(32)]))
+        sent: list[Message] = []
+        app.add_middleware(_Sent, sent=sent)
+        hog = _Hog(pool)
+        path = f"/api/spaces/{seed.space_id}/bots/{uuid4()}/sandbox/terminals/any/stream"
+        async with _served(app) as (origin, served):
+            try:
+                async with asyncio.timeout(30):
+                    while not served.started:  # noqa: ASYNC110 - uvicorn has no event for it.
+                        await asyncio.sleep(0.01)
+                    await hog.take(1)
+                    with pytest.raises(websockets.exceptions.InvalidStatus) as refused:
+                        await websockets.asyncio.client.connect(
+                            origin.replace("http", "ws", 1) + path,
+                            additional_headers={"Authorization": bearer(identity)},
+                        )
+            finally:
+                await hog.give_back()
+
+    # 1013 is "try again later". uvicorn answers a socket closed before it is accepted with 403.
+    assert [(message["type"], message.get("code")) for message in sent] == [
+        ("websocket.close", 1013)
+    ]
+    assert refused.value.response.status_code == 403
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 
 async def test_a_timeout_that_was_not_the_wait_for_a_connection_is_not_called_busy(
