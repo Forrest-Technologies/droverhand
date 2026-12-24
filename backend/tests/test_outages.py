@@ -42,6 +42,18 @@ async def test_a_connection_or_pool_that_is_gone_is_a_database_that_was_away(
     assert database_was_away(raised.value)
 
 
+async def test_a_pool_that_is_closing_is_a_database_that_was_away(app_pool: DatabasePool) -> None:
+    pool = app_pool.raw_pool
+    held = await pool.acquire()
+    closing = asyncio.create_task(pool.close())
+    await asyncio.sleep(0)
+    with pytest.raises(asyncpg.InterfaceError, match="pool is closing") as raised:
+        await pool.acquire()
+    assert database_was_away(raised.value)
+    await pool.release(held)
+    await closing
+
+
 async def test_a_wrong_use_of_a_connection_is_not_a_database_that_was_away(
     database: asyncpg.Connection,
 ) -> None:
@@ -87,6 +99,7 @@ async def test_a_network_error_counts_only_when_a_database_connection_met_it(
         asyncpg.OutdatedSchemaCacheError("the schema changed"),
         asyncpg.ReadOnlySQLTransactionError("cannot execute UPDATE in a read-only transaction"),
         asyncpg.IdleInTransactionSessionTimeoutError("terminating connection"),
+        asyncpg.TransactionTimeoutError("terminating connection"),
     ],
     ids=lambda error: type(error).__name__,
 )

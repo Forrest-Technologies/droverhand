@@ -8,9 +8,9 @@ from collections.abc import Iterator
 import asyncpg
 
 # The database was away, restarting, out of room, or chose this transaction to give way, its schema
-# changed under a prepared statement, it was a standby for a moment, or it ended a session that
-# stood still. The same work can succeed when it is tried again. Any other refusal is a statement
-# that never will.
+# changed under a prepared statement, it was a standby for a moment, or it ended a session whose
+# transaction stood still or took too long. The same work can succeed when it is tried again. Any
+# other refusal is a statement that never will.
 _AWAY = (
     asyncpg.PostgresConnectionError,
     asyncpg.OperatorInterventionError,
@@ -21,6 +21,7 @@ _AWAY = (
     asyncpg.OutdatedSchemaCacheError,
     asyncpg.ReadOnlySQLTransactionError,
     asyncpg.IdleInTransactionSessionTimeoutError,
+    asyncpg.TransactionTimeoutError,
 )
 # asyncpg says that a connection is gone, and that it was used wrongly, with one class. Only its
 # words tell them apart.
