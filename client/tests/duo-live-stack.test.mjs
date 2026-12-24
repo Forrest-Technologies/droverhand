@@ -116,3 +116,24 @@ test('both sample models keep parser details out of malformed request responses'
         }
     }
 })
+
+test('a gallery scene can request a tool in either sample model response format', async () => {
+    const call = { index: 0, id: 'sample', type: 'function', function: { name: 'time_now', arguments: '{}' } }
+    const server = await startDuoSampleModel(async () => ({ tool_calls: [call] }))
+    try {
+        const send = stream => fetch(server.baseUrl + '/chat/completions', {
+            method: 'POST', body: JSON.stringify({ model: sampleModelId, stream }),
+        })
+        const { choices } = await (await send(false)).json()
+        assert.deepEqual(choices[0].message.tool_calls, [call])
+        assert.equal(choices[0].finish_reason, 'tool_calls')
+
+        const stream = await (await send(true)).text()
+        const chunks = stream.split('\n').filter(line => line.startsWith('data: {'))
+            .flatMap(line => JSON.parse(line.slice(6)).choices)
+        assert.deepEqual(chunks.flatMap(chunk => chunk.delta.tool_calls ?? []), [call])
+        assert.equal(chunks.at(-1).finish_reason, 'tool_calls')
+    } finally {
+        await server.close()
+    }
+})

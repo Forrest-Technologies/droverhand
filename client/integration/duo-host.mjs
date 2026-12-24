@@ -14,9 +14,10 @@ import { sampleAltModelId, sampleModelId, startDuoSampleModel } from './duo-mode
 import { databaseSettings, postgresImage, python, servingSettings, writeKeys } from './python-server.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const gallery = process.argv.includes('--readme') ? await import('../../docs/images/readme/scenes.mjs') : null
 const sampleEmail = 'sample.1854.duo@example.test'
-const sampleName = 'Sample 1854 duo'
-const sampleBot = 'Sample bot 1854 duo'
+const sampleName = gallery ? 'Sample astronomy club' : 'Sample 1854 duo'
+const sampleBot = gallery?.lead ?? 'Sample bot 1854 duo'
 const reservedPort = 8080
 
 const owned = {
@@ -65,7 +66,7 @@ async function main() {
     const samplePassword = `Sample-1854-duo-${secret()}`
 
     await startPostgres(pgPort, passwords.superuser)
-    owned.model = await startDuoSampleModel()
+    owned.model = await startDuoSampleModel(gallery?.reply)
     const origin = `http://127.0.0.1:${serverPort}`
     assertLoopbackOrigin(origin)
 
@@ -80,7 +81,10 @@ async function main() {
     check(initialized.exitCode === 0, 'database initialized', 0, initialized.exitCode)
 
     // The server and the worker sign in as drover_app and never hold the other two passwords.
-    const serving = servingSettings({ pgPort, appPassword: passwords.app, serverPort, keys, files })
+    const serving = servingSettings({
+        pgPort, appPassword: passwords.app, serverPort, keys, files,
+        webRoot: gallery ? path.join(repository, 'client/dist/browser') : undefined,
+    })
     owned.server = startProcess([], serving, serverLog)
     watchProcess(owned.server, 'SERVER_EXIT')
     await waitForReady(origin, owned.server)
@@ -90,6 +94,8 @@ async function main() {
     const setupCode = await waitForSetupCode(serverLog)
     await bootstrapSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
     check(!stopped(owned.server) && !stopped(owned.worker), 'Python API and worker stayed running', true)
+
+    if (gallery) return cleanup()
 
     const statePath = path.join(owned.work, 'state.json')
     await fs.writeFile(
@@ -155,11 +161,17 @@ async function bootstrapSampleSpace(origin, setupCode, password, modelBaseUrl) {
         ...scope,
         key: await request('newBot', scope),
         name: sampleBot,
-        instructions: 'Reply with the sample text only.',
+        instructions: gallery?.instructions ?? 'Reply with the sample text only.',
         connection: created.id,
         model: sampleModelId,
     })
     check(typeof bot?.summary?.id === 'string', 'create bot id', 'bot id')
+    if (gallery) {
+        await gallery.capture({
+            origin, email: sampleEmail, password, request, scope,
+            bot: bot.summary.id, connection: created.id, model: sampleModelId,
+        })
+    }
     await request('logout', scope)
 }
 
