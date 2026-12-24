@@ -310,7 +310,9 @@ Use the first column for Chats, search, Runs and the inbox, with Projects, Crew,
 
 Center the conversation and composer. At desktop width the standard Front Office column includes 720 px of text and two 28 px gutters. Daybreak retains its 960–1100 px column. Keep Wide and Full available. At 1000 px on browsers and Catalyst the sidebar can collapse to icons. Chat on this device stores its expanded width. Catalyst keeps its local zoom shortcuts.
 
-Use the header for bot identity and All chats for side chats, files and memory. Preserve author labels in shared chats. Each message retains its time format, actions and exact timestamp in the inspector. A fine pointer reveals ordinary actions on hover or focus. Touch shows a persistent button. The current model opens settings inside the composer. Keep the compact control for limited space and for a hidden status bar.
+Keep the bot’s identity in the header. Its **Bot menu** opens **Bot chats** for the main and side chats, **Files** for exchanges, **Memory** for notes and **Computer** for the bot’s sandbox in Crew. **Bot skills** opens `/crew/{botId}/skills`. Members can read the assigned skills. Owners and admins get the same switches as in the bot editor and can open **Edit bot** from the menu. Opening the menu uses the current conversation’s bot without fetching its settings. **Back to chat** returns to the originating thread.
+
+Preserve author labels in shared chats. Each message retains its time format, actions and exact timestamp in the inspector. A fine pointer reveals ordinary actions on hover or focus. Touch shows a persistent button. The current model opens settings inside the composer. Keep the compact control for limited space and for a hidden status bar.
 
 Group adjacent tool-only history from the same run and local day. Opening a group restores each message in order. Keep live work, mixed content, search and quote destinations separate. Keep the transcript mounted during message inspection.
 

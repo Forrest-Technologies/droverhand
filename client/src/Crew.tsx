@@ -7,7 +7,7 @@ import MemorySearch from './MemorySearch'
 import MemoryServiceSwitch from './MemoryServiceSwitch'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
-import BotSkills from './BotSkills'
+import BotSkills, { BotSkillPanel } from './BotSkills'
 import { skillsOn, type BotSkills as SkillsOn } from './skills'
 import SandboxAccess, { type Sandbox } from './SandboxAccess'
 import { policies, sandboxDraft, type SandboxFields } from './sandboxDraft'
@@ -74,11 +74,12 @@ type Props = {
     loading: boolean
     git: () => void
     connections: () => void
-    skills: () => void
+    skills: (id?: string) => void
+    returnToChat?: () => void
     /** Opens the pages that a bot keeps. */
     knowledge: (bot: string) => void
 }
-export type CrewPanel = Panel | { view: 'initiative'; bot: Bot }
+export type CrewPanel = Panel | { view: 'initiative'; bot: Bot } | { view: 'skills'; bot: Bot }
 type Panel =
     | { view: 'create' }
     | { view: 'console'; bot: Bot }
@@ -99,7 +100,8 @@ export default function Crew({
     loading,
     git,
     connections,
-    skills,
+    skills: openSkill,
+    returnToChat,
     knowledge,
 }: Props) {
     const c = useTheme(),
@@ -110,14 +112,20 @@ export default function Crew({
     const recipient = bots.find(bot => bot.id === notifyId)
     const wide = width >= layout.workspace
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
+    const skills = () => openSkill()
     const back = () => setPanel(undefined)
+    const backTitle = returnToChat ? 'Back to chat' : 'Back to crew'
     useBackAction(manage && panel?.view === 'tools', () => {
         if (beforeLeave.current) beforeLeave.current(back)
         else back()
     })
     if (panel?.view === 'initiative') return <InitiativePanel bot={panel.bot} request={request} close={back} />
+    if (panel?.view === 'skills') return (
+        <BotSkillPanel key={panel.bot.id} bot={panel.bot} {...{ request, manage, openSkill, backTitle }}
+            back={returnToChat ?? back} />
+    )
     if (panel?.view === 'console') return (
-        <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, back, git }}
+        <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, backTitle, git }} back={returnToChat ?? back}
             edit={() => setPanel({ view: 'edit', bot: panel.bot, sandbox: true })} />
     )
     if (manage && panel?.view === 'tools') return <Tools key={panel.bot.id} bot={panel.bot} guard={beforeLeave} {...{ request, back }} />
@@ -125,7 +133,7 @@ export default function Crew({
         return (
             <Profile
                 key={panel.view === 'create' ? 'new' : panel.bot.id}
-                {...{ beforeLeave, panel, request, bots, back, connections, space, role, origin }}
+                {...{ beforeLeave, panel, request, bots, back, backTitle, returnToChat, connections, space, role, origin }}
                 manageSkills={skills}
                 knowledge={knowledge}
                 saved={(copy) => {
@@ -366,6 +374,8 @@ function Profile({
     request,
     bots,
     back,
+    backTitle,
+    returnToChat,
     saved,
     connections,
     manageSkills,
@@ -379,6 +389,8 @@ function Profile({
     request: Request
     bots: Bot[]
     back: () => void
+    backTitle: string
+    returnToChat?: () => void
     saved: (copy?: Bot) => void
     connections: () => void
     manageSkills: () => void
@@ -758,7 +770,7 @@ function Profile({
         } else if (section) {
             navigateSection()
         } else {
-            leave()
+            leave(returnToChat)
         }
     })
     if (pending && bot) {
@@ -1551,7 +1563,8 @@ function Profile({
                     }}
                     selected={section}
                     select={navigateSection}
-                    back={() => afterAutomation(() => leave())}
+                    backTitle={backTitle}
+                    back={() => afterAutomation(() => leave(returnToChat))}
                     locked={saving || choosing}
                     save={
                         dirty &&
@@ -1591,7 +1604,7 @@ function Profile({
     return (
         <View style={[s.fill, { maxWidth: c.settings?.page.maxWidth ?? layout.page, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                <Button title="Back to crew" icon="‹" disabled={saving || choosing} press={() => leave()} />
+                <Button title={backTitle} icon="‹" disabled={saving || choosing} press={() => leave(returnToChat)} />
                 <View style={s.fill}>
                     <T one kind="name">
                         {move ? 'Move bot' : bot ? 'Edit bot' : 'New bot'}

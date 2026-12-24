@@ -182,7 +182,46 @@ async function exercise(page, size) {
         assert.equal(last().method, 'DELETE')
         skills.push({ id: randomUUID(), name: 'triage-new-issues', description: 'Sorts new issues by area. Use when an issue has no label.', steps: 'Read it.' })
 
+        // Go straight to the current bot, then back to the same chat.
+        const conversation = origin + '/chats/' + thread.id
+        const menu = 'Bot menu for ' + bot.name
+        if (narrow) space.role = 'admin'
+        await page.goto(conversation)
+        await key(menu)
+        await act('Edit bot')
+        await page.waitForURL(origin + '/crew/' + bot.id)
+        await button(/^Skills, 1 skill$/).waitFor()
+        if (!narrow) {
+            const instructions = field('What should this bot do?')
+            await instructions.fill('Review the route together.')
+            await key('Back to chat')
+            await act('Keep editing')
+            assert.equal(await instructions.inputValue(), 'Review the route together.')
+            await act('Back to chat')
+            await key('Discard changes')
+        } else await key('Back to chat')
+        await page.waitForURL(conversation)
+        await act(menu)
+        await key('Bot skills')
+        await page.waitForURL(origin + '/crew/' + bot.id + '/skills')
+        const assigned = page.getByRole('switch', { name: 'export-report for ' + bot.name, exact: true })
+        await assigned.waitFor()
+        assert.ok(await assigned.isChecked())
+        await capture('conversation-skills')
+        await assigned.press('Space')
+        await page.waitForFunction(() => !document.querySelector('[role=switch][aria-checked=true]'))
+        assert.equal(last().method, 'DELETE')
+        assert.equal(on.get(bot.id).size, 0)
+        await assigned.click()
+        await page.waitForFunction(() => document.querySelector('[role=switch][aria-checked=true]'))
+        assert.equal(last().method, 'PUT')
+        assert.equal(on.get(bot.id).size, 1)
+        await page.reload()
+        await assigned.waitFor()
+        assert.ok(await assigned.isChecked())
+
         // One bot's switches, then its limit.
+        space.role = 'owner'
         await page.goto(origin + '/crew/' + bot.id)
         if (!narrow) {
             const instructions = field('What should this bot do?')
@@ -310,6 +349,26 @@ async function exercise(page, size) {
         await button('Download skill').waitFor()
         assert.equal(await field('Steps').count() + await button('Save skill').count(), 0)
         await capture('member-reading')
+
+        bot.name = other.name + ' on the survey team'
+        on.get(bot.id).delete(triage.id)
+        await page.goto(conversation)
+        await key('Bot menu for ' + bot.name)
+        await button('Bot skills').waitFor()
+        await capture('member-bot-menu')
+        assert.equal(await button('Edit bot').count(), 0)
+        await act('Bot skills')
+        await button('export-report').waitFor()
+        assert.equal(await button('triage-new-issues').count(), 0)
+        assert.equal(await page.getByRole('switch').count(), 0)
+        assert.equal(await button('Manage skills').count(), 0)
+        await capture('member-bot-skills')
+        await key('export-report')
+        await button('Download skill').waitFor()
+        on.get(bot.id).clear()
+        await page.goto(origin + '/crew/' + bot.id + '/skills')
+        await text('This bot has no skills yet.').waitFor()
+        await capture('member-bot-skills-empty')
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

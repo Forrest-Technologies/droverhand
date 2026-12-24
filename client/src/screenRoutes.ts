@@ -16,7 +16,7 @@ const settings = {
 } as const
 export type Setting = keyof typeof settings
 export type RecordsTab = 'Chats' | 'Files' | 'Memory'
-export type CrewView = 'edit' | 'console' | 'tools' | 'initiative' | 'create'
+export type CrewView = 'edit' | 'console' | 'tools' | 'skills' | 'initiative' | 'create'
 export type Screen =
     | { tab: 'Chats'; thread?: string; bot?: string; project?: string; records?: RecordsTab; create?: boolean }
     | { tab: 'Projects'; project?: string; file?: string }
@@ -95,7 +95,7 @@ export function readScreen(path: string): Screen | undefined {
     if ((root === 'bots' || root === 'crew') && !child) {
         if (!part) return { tab: 'Crew', bot: id, view: 'edit' }
         if (part === 'sandbox') return { tab: 'Crew', bot: id, view: 'console' }
-        if (part === 'initiative' || part === 'tools') return { tab: 'Crew', bot: id, view: part }
+        if (part === 'initiative' || part === 'tools' || part === 'skills') return { tab: 'Crew', bot: id, view: part }
     }
     if (root !== 'talk') return
     if (part === 'work' && valid(child) && valid(last)) return { tab: 'Chats', thread: last, bot: child }

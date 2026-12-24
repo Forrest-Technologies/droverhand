@@ -170,7 +170,7 @@ type Props = {
     bots: Bot[]
     request: Request
     back: () => void
-    details: () => void
+    botMenu: React.ReactNode
     updated: (t: Thread) => void
     openSkill: (id: string) => void
     openPage: LookupLinks['openPage']
@@ -198,7 +198,7 @@ export default function Chat({
     bots,
     request,
     back,
-    details,
+    botMenu,
     updated,
     openSkill,
     openPage,
@@ -1720,7 +1720,7 @@ export default function Chat({
                 })}>
                 <Icon name="Search" color={c.sub} />
             </Button>
-            {bot && <Button title="All chats" icon="☰" press={details} />}
+            {botMenu}
             {!uncertainDecision && <Button
                 ref={node => {
                     if (node && returnToReload.current) {

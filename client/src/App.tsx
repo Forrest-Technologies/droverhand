@@ -37,6 +37,7 @@ import WorkspaceSettings from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
+import { Menu, type MenuItem } from './KnowledgePieces'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
 import { DialogShade } from './Modal'
@@ -519,6 +520,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [section, setSection] = useState<ConnectionTab>('Models')
     const [skill, setSkill] = useState<string>()
     const [records, setRecords] = useState<RecordsTab>('Chats')
+    const [shortcutChat, setShortcutChat] = useState<string>()
     const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
     const [unavailable, setUnavailable] = useState('')
     const dismiss = React.useRef<(() => void) | null>(null)
@@ -547,6 +549,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     }
     function configure(next?: CrewPanel, replace = false) {
         if (!next && closing.current) return closing.current()
+        setShortcutChat(undefined)
         setCrewPanel(next)
         if (!next || next.view === 'move') visit('/crew', replace)
         else if (next.view === 'create') visit('/crew/new', replace)
@@ -578,6 +581,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     }
     function load(next: Tab, incoming?: Screen, path?: string) {
         const replace = !!path
+        setShortcutChat(undefined)
         setUnavailable('')
         setCrewPanel(undefined)
         setPanel(undefined)
@@ -614,7 +618,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 if (!target?.view) return
                 const view = target.view
                 const bot = crew.find(b => b.id === target.bot)
-                if (!canManage && view !== 'console' && view !== 'initiative')
+                if (!canManage && view !== 'console' && view !== 'initiative' && view !== 'skills')
                     setUnavailable('These bot settings aren’t available in this space.')
                 else if (view === 'create') configure({ view }, true)
                 else if (bot) configure({ bot, view }, true)
@@ -784,6 +788,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         ++serial.current
         setLoading(false)
         setUnavailable('')
+        setShortcutChat(undefined)
         visit(chatPath(t.id), replace)
         setCreating(false)
         setName('')
@@ -824,6 +829,29 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setError('')
         setRevision((v) => v + 1)
     }
+    function botMenu(bot: Bot, chat: string) {
+        function records(tab: RecordsTab) {
+            side(bot, tab)
+            setShortcutChat(chat)
+        }
+        function crew(view: 'edit' | 'console' | 'skills') {
+            load('Crew')
+            configure({ bot, view })
+            setShortcutChat(chat)
+        }
+        const items: MenuItem[] = [
+            { title: 'Bot chats', mark: 'Chats', press: () => records('Chats') },
+            { title: 'Bot skills', mark: 'Controls', press: () => crew('skills') },
+            { title: 'Computer', mark: 'Computers', press: () => crew('console') },
+        ]
+        if (canManage) items.push({ title: 'Edit bot', mark: 'Pencil', press: () => crew('edit') })
+        items.push(
+            { title: 'Files', mark: 'File', press: () => records('Files') },
+            { title: 'Memory', mark: 'Personal', press: () => records('Memory') },
+        )
+        return <Menu title={'Bot menu for ' + bot.name} mark="Menu" items={items} />
+    }
+    const returnToChat = shortcutChat ? () => load('Chats', { tab: 'Chats', thread: shortcutChat }) : undefined
     function explore(p: Project, file?: string) {
         visit(projectPath(p.id, file))
         setProject(p)
@@ -907,6 +935,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         if (creating) closeName()
         else if (tab === 'Projects' && project) navigate(() => load('Projects'))
         else if (tab === 'Chats' && thread && !wide) navigate(() => load('Chats'))
+        else if (picker && returnToChat) returnToChat()
         else if (picker) load(tab)
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
@@ -1006,7 +1035,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const head = (
         <View style={[s.bar, { borderColor: c.line }]}>
             {!picker && tab === 'Chats' && <BrandMark />}
-            {picker && <Button icon="‹" title="Go back" press={() => load(tab)} />}
+            {picker && <Button icon="‹" title={returnToChat ? 'Back to chat' : 'Go back'} press={returnToChat ?? (() => load(tab))} />}
             <View style={s.fill}>
                 <T one kind={picker ? 'name' : 'title'}>
                     {title}
@@ -1019,7 +1048,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 <Button title="New" disabled={loading} press={() => setCreating(true)} />
             )}
             {tab !== 'Settings' && (
-                <Button icon="↻" title="Refresh" press={() => (picker ? side(picker) : load(tab))} />
+                <Button icon="↻" title="Refresh" press={() => (picker ? side(picker, records) : load(tab))} />
             )}
         </View>
     )
@@ -1108,6 +1137,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             role={space.role}
             origin={address}
             panel={crewPanel}
+            returnToChat={returnToChat}
             setPanel={configure}
             space={space.name}
             {...{ bots, request, open, loading }}
@@ -1117,7 +1147,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 connection('Git')
             })}
             connections={() => navigate(() => load('Connections'))}
-            skills={() => openSkills()}
+            skills={openSkills}
             knowledge={bot => openKnowledge({ bot })}
         />
     ) : tab === 'Settings' ? (
@@ -1339,7 +1369,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                             configure({ view: 'edit', bot, behavior: true })
                                         } } : { title: 'What ' + bot.name + ' remembers', open: () => side(bot, 'Memory') })}
                                         back={() => load('Chats')}
-                                        details={() => bot && side(bot)}
+                                        botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}
                                         openPage={openKnowledge}
                                         openMessage={openMessage}

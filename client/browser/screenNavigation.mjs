@@ -45,6 +45,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
     const pending = randomUUID()
     const release = Promise.withResolvers()
     const base = '/api/spaces/' + space.id
+    const sandbox = '/bots/' + bot.id + '/sandbox'
+    const checking = Promise.withResolvers()
     let signed = false
     let empty = false
     page.on('pageerror', error => errors.push(error.message))
@@ -84,6 +86,16 @@ async function exercise(page, width, theme, out, policy, fresh) {
         if (request.method() !== 'GET') writes.push(endpoint)
         reads.push(endpoint)
         if (endpoint === '/bots') return reply([bot])
+        if (endpoint === sandbox) {
+            if (reads.filter(name => name === sandbox).length === 1) {
+                await checking.promise
+                return reply({}, 503)
+            }
+            return reply({
+                available: true, hasSandbox: true, state: 'running', desktop: true, desktopOffered: true,
+                lastUsedAt: main.lastActivityAt, pauseKeepsProcesses: false, botWorking: false,
+            })
+        }
         if (endpoint === '/connectors') return reply(fresh ? computers : [])
         if (endpoint === '/threads') return reply([main, side])
         if (endpoint === '/projects/' + project.id + '/threads') return reply([side])
@@ -155,6 +167,53 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Sign in')
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await at(chat)
+        const menu = 'Bot menu for ' + bot.name
+        const records = '/talk/' + bot.id
+        const composer = page.getByTestId('chat-composer')
+        const draft = 'Review the field notes before sending.'
+        await composer.fill(draft)
+        const botReads = () => reads.filter(name => name === '/bots' || name.startsWith('/bots/') || name === '/skills')
+        const beforeMenu = botReads()
+        await key(menu)
+        await button('Edit bot').waitFor()
+        await button('Bot chats').and(page.locator(':focus')).waitFor()
+        await capture('bot-menu')
+        await page.keyboard.press('Escape')
+        await button('Edit bot').waitFor({ state: 'hidden' })
+        await button(menu).and(page.locator(':focus')).waitFor()
+        assert.deepEqual(botReads(), beforeMenu)
+        await at(chat)
+        await act(menu)
+        await key('Files')
+        await at(records + '/files')
+        await page.getByText('No files exchanged with ' + bot.name + ' yet.').waitFor()
+        await page.goBack()
+        await at(chat)
+        await page.waitForFunction(draft => document.querySelector('[data-testid=chat-composer]')?.value === draft, draft)
+        await key(menu)
+        await act('Memory')
+        await at(records + '/memory')
+        await button('Edit note').waitFor()
+        await act('Refresh')
+        await button('Edit note').waitFor()
+        await at(records + '/memory')
+        await key('Back to chat')
+        await at(chat)
+        await act(menu)
+        await key('Computer')
+        await at('/crew/' + bot.id + '/sandbox')
+        await page.getByText('Checking sandbox…').waitFor()
+        await capture('computer-loading')
+        checking.resolve()
+        await page.getByText('Couldn’t check this sandbox.', { exact: false }).waitFor()
+        await capture('computer-failed')
+        await act('Refresh sandbox')
+        await page.getByText('Running', { exact: true }).waitFor()
+        await capture('bot-computer')
+        await act('Back to chat')
+        await at(chat)
+        await page.waitForFunction(draft => document.querySelector('[data-testid=chat-composer]')?.value === draft, draft)
+        await composer.fill('')
         await page.reload()
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await capture('chat')
@@ -262,8 +321,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
         assert.equal(await history.getByRole('button', { name: /^Message actions,/ }).count(), 3)
         assert.equal(await page.getByText('Sample private reply', { exact: true }).count(), 0)
         await capture('shared')
-        await act('All chats')
-        const records = '/talk/' + bot.id
+        await act(menu)
+        await act('Bot chats')
         await at(records + '/side')
         await button('Main chat').waitFor()
         await button('Delete ' + side.title).waitFor()
@@ -327,6 +386,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         console.error(width, theme, new URL(page.url()).pathname, errors, (await page.locator('body').innerText()).slice(0, 500))
         throw error
     } finally {
+        checking.resolve()
         release.resolve()
     }
 }
