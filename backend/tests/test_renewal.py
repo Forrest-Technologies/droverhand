@@ -241,3 +241,17 @@ async def test_stale_tool_rotation_cannot_overwrite_newer_secret(
     assert not await service.rotate_oauth_tokens(
         space, user, connection, row["id"], row["secret_id"], user, rotated
     )
+
+
+async def test_a_look_for_sign_ins_to_renew_leaves_its_audit_row(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    renewal = SignInRenewal(app_pool, Vault([b"a" * 32]), DEFAULT)
+
+    await renewal.renew_due()
+
+    rows = await database.fetch("SELECT function_name,row_count FROM sys.audit ORDER BY id")
+    assert [tuple(row) for row in rows] == [
+        ("model_sign_ins_due", 0),
+        ("tool_sign_ins_running_out", 0),
+    ]
