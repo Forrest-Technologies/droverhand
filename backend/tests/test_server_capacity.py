@@ -85,10 +85,15 @@ def test_the_server_takes_far_more_connections_than_open_tabs_reach() -> None:
 @pytest.mark.parametrize(
     ("soft", "hard", "raised_to", "connections"),
     [
-        (1024, 1_048_576, 4352, 4096),
+        (1024, 1_048_576, 5120, 4096),
         (1_048_576, 1_048_576, None, 4096),
         (resource.RLIM_INFINITY, resource.RLIM_INFINITY, None, 4096),
-        (256, resource.RLIM_INFINITY, 4352, 4096),
+        (256, resource.RLIM_INFINITY, 5120, 4096),
+        # A limit that only fits the connections is raised for the files beside them.
+        (4352, 1_048_576, 5120, 4096),
+        # As much headroom as the hard limit leaves, then fewer connections.
+        (1024, 4600, 4600, 4096),
+        (1024, 4096, 4096, 3840),
         (1024, 1024, None, 768),
     ],
 )

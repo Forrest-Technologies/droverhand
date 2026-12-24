@@ -72,11 +72,17 @@ def load_policy(env: Mapping[str, str]) -> tuple[Policy, KeyProtection]:
 
 
 MAX_CONNECTIONS = 4096
-"""Connections and requests in progress taken at once. Past it uvicorn answers every request 503,
-health checks included, so it is set far above what open tabs reach. Live streams get half."""
-_OTHER_FILES = 256
-"""Open files kept for everything that is not a connection to this server: database sessions,
-attached files, sandboxes and the pipes of child processes."""
+"""With this many connections open, or requests in progress, uvicorn answers each further request
+503, health checks included, so it is set far above what open tabs reach. It is not a cap on
+connections: idle keep-alive connections are accepted past it, and a WebSocket upgrade is never
+refused by it, though an open socket counts towards it. Live streams get at most half; WebSockets
+and connector long polls are outside that half."""
+_OTHER_FILES = 1024
+"""Open files asked for beside the connections, for everything else: database sessions, attached
+files, sandboxes (each may hold 64 proxied connections of two files) and the pipes of child
+processes."""
+_FEWEST_OTHER_FILES = 256
+"""Where the hard limit leaves less, the files still kept from connections."""
 
 
 def connection_limit() -> int:
@@ -99,7 +105,7 @@ def connection_limit() -> int:
             soft = raised
         except (OSError, ValueError):
             pass  # The limit stays as it was, and the server takes what fits under it.
-    return min(MAX_CONNECTIONS, max(soft - _OTHER_FILES, soft // 2))
+    return min(MAX_CONNECTIONS, max(soft - _FEWEST_OTHER_FILES, soft // 2))
 
 
 def server_config(
