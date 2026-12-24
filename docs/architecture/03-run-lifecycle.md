@@ -344,7 +344,7 @@ Appending events runs `UPDATE runs SET last_event_seq = last_event_seq + n WHERE
 
 ### Keeping the write rate sane
 
-Model output arrives token by token, and a tool's output piece by piece. The engine coalesces both (deltas per message part, tool output per call and stream) and flushes at most every 100 ms or 512 characters, whichever comes first, and always before any other event, so the log keeps the order things happened in. Persisted events are the coalesced chunks, and live subscribers receive exactly what was persisted, after commit. Live and replay are the same bytes: an event's data is published as the database returned it, because `jsonb` orders keys its own way.
+Model output arrives token by token, and a tool's output piece by piece. The engine coalesces both (deltas per message part, tool output per call and stream) and flushes at most every 100 ms or 512 characters, whichever comes first, and always before any other event, so the log keeps the order things happened in. A timed flush that fails keeps its text and is tried again after a wait that doubles, up to 5 seconds, unless another write carries the text first. Persisted events are the coalesced chunks, and live subscribers receive exactly what was persisted, after commit. Live and replay are the same bytes: an event's data is published as the database returned it, because `jsonb` orders keys its own way.
 
 Live delivery inside a server is a convenience, not the record. A subscriber that falls behind loses the oldest events from its queue and reads them from the table, which the gapless number makes safe.
 

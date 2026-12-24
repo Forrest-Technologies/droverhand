@@ -43,6 +43,9 @@ from drover.worker.options import RunOptions
 
 _LOG = logging.getLogger(__name__)
 
+# The longest wait before a timed flush that failed is tried again.
+_LONGEST_RETRY_WAIT = 5.0
+
 type Sleep = Callable[[float], Awaitable[object]]
 
 
@@ -157,20 +160,26 @@ class RunStream:
 
     async def _flush_later(self, chunk: _Chunk) -> None:
         """Write the chunk when the flush interval passes, unless something wrote it first."""
-        await self._sleep(self._options.delta_flush_interval)
-        try:
-            async with self._gate:
-                if self._chunk is chunk:
-                    await self._flush()
-        except LeaseLost:
-            _LOG.debug("A timed flush of run %s found the run taken over", chunk.claim.run)
-        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as error:
-            # The chunk stays buffered, so the next write carries it and reports the failure.
-            _LOG.warning(
-                "A timed flush of run %s failed with %s; the next write retries it",
-                chunk.claim.run,
-                type(error).__name__,
-            )
+        wait = self._options.delta_flush_interval
+        while True:
+            await self._sleep(wait)
+            try:
+                async with self._gate:
+                    if self._chunk is chunk:
+                        await self._flush()
+                return
+            except LeaseLost:
+                _LOG.debug("A timed flush of run %s found the run taken over", chunk.claim.run)
+                return
+            except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as error:
+                # The chunk stays buffered: the next write carries it, or this timer does.
+                wait = min(wait * 2, _LONGEST_RETRY_WAIT)
+                _LOG.warning(
+                    "A timed flush of run %s failed with %s; trying again in %.1f s",
+                    chunk.claim.run,
+                    type(error).__name__,
+                    wait,
+                )
 
     def _drop(self, chunk: _Chunk) -> None:
         if self._chunk is chunk:

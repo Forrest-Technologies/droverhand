@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -22,8 +23,9 @@ from drover.agents.events import (
     UsageRecorded,
 )
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError
+from drover.worker import stream as stream_module
 from drover.worker.execute import Runner
-from drover.worker.ledger import Claim, LeaseLost, append, claim_next
+from drover.worker.ledger import Claim, LeaseLost, append, claim_next, write_event
 from drover.worker.options import RunOptions
 from drover.worker.stream import RunStream, utf16_units
 
@@ -256,6 +258,46 @@ async def test_a_chunk_is_written_when_the_flush_interval_passes(
     assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
 
     assert deltas(await events(database, seed.runs[0])) == ["Hello", " there"]
+
+
+async def test_a_timed_flush_that_fails_is_tried_again_after_a_growing_wait(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    timers = Timers()
+    stream = RunStream(app_pool, sleep=timers.sleep)
+    claim = replace(claimed, stream=stream)
+    failing = True
+
+    async def write(*args: Any) -> None:
+        if failing:
+            raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+        await write_event(*args)
+
+    monkeypatch.setattr(stream_module, "write_event", write)
+
+    async def stored() -> bool:
+        return bool(
+            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        )
+
+    try:
+        async with asyncio.timeout(10):
+            await stream.delta(claim, uuid4(), 0, "text", "kept")
+            for wait in (0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 5.0, 5.0):
+                await timers.asked(wait)
+                assert sum(not future.done() for _, future in timers.waiting) == 1
+                timers.fire(wait)
+            await timers.asked(5.0)
+            failing = False
+            timers.fire(5.0)
+            await until(stored)
+    finally:
+        await stream.aclose()
+
+    assert deltas(await events(database, claim.run)) == ["kept"]
 
 
 async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_starts_a_part(
