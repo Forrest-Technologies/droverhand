@@ -215,3 +215,35 @@ async def test_a_stopped_hub_is_replaced_before_the_next_viewer_attaches() -> No
     await current.detach(next_key)
     await HUBS.drop_if_empty(space, sandbox, current)
     HUBS.reset()
+
+
+@pytest.mark.parametrize("failure", [ConnectionError, TimeoutError])
+async def test_the_last_viewer_failing_stops_the_hub_without_cancelling_its_own_send(
+    failure: type[Exception],
+) -> None:
+    async def capture() -> Picture:
+        return _png()
+
+    async def keep() -> None:
+        return None
+
+    sends: list[asyncio.Task[object]] = []
+    closed: list[str] = []
+
+    async def send(payload: bytes | dict[str, object]) -> None:
+        del payload
+        task = asyncio.current_task()
+        assert task is not None
+        sends.append(task)
+        raise failure
+
+    async def close(problem: str) -> None:
+        closed.append(problem)
+
+    hub = ScreenHub(capture, keep, updates_per_second=50, watch_seconds=3600, viewers_limit=1)
+    await hub.attach(Viewer(uuid4(), send, close))
+    await asyncio.sleep(0.1)
+
+    assert closed == ["The screen stream ended."]
+    assert hub.stopped and not hub.viewers
+    assert sends[0].done() and not sends[0].cancelled()

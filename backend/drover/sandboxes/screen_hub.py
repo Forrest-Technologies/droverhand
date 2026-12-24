@@ -191,6 +191,9 @@ class ScreenHub:
 
     async def _stop(self) -> None:
         self.stopped = True
+        # A send that failed may be the caller. It ends by itself and must not be cancelled,
+        # neither here nor as the capture loop ends.
+        self._sends.difference_update({asyncio.current_task()})
         task = self._task
         self._task = None
         if task is not None:
