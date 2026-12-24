@@ -23,7 +23,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 136
+    assert len(overrides) == 137
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -32,6 +32,7 @@ MATRIX = (
     ("AllowPrivateAddresses", "true", "false"),
     ("MaxModelListBytes", "8388608", "2097152"),
     ("MaxModelsPerConnection", "5000", "1000"),
+    ("MaxModelStreamMinutes", "30", "30"),
     ("AllowToolConnections", "true", "false"),
     ("MaxToolResponseBytes", "8388608", "2097152"),
     ("MaxToolsPerConnection", "500", "200"),
@@ -307,6 +308,7 @@ def test_hosted_without_a_list_offers_no_kind_of_model_provider() -> None:
         ("MaxSchedulesPerBot", "21"),
         ("MaxSandboxRetentionDays", "15"),
         ("MaxModelsPerConnection", "1001"),
+        ("MaxModelStreamMinutes", "31"),
         ("MinScheduleIntervalMinutes", "1"),
         ("MaxLookFramesPerState", "13"),
         ("MaxLookFrameEdgePixels", "257"),

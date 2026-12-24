@@ -4,8 +4,9 @@ import json
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
+import asyncpg
 import pytest
 from agent_framework import (
     BaseChatClient,
@@ -39,6 +40,7 @@ from drover.agents import (
     ToolOutcome,
     UsageRecorded,
 )
+from drover.data import database_was_away
 from drover.redaction import Secrets
 
 
@@ -281,6 +283,64 @@ async def test_tool_failure_is_redacted_and_reported_as_an_error() -> None:
     assert finished.is_error
     assert "secret provider detail" not in finished.result
     assert "The tool failed." in finished.result
+
+
+class _AwayGovernor(_Governor):
+    """A governor whose database goes away: as the tool runs, or as a refusal is recorded."""
+
+    async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+        self.invoked.append(request)
+        raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+
+    async def refused(
+        self, call: str, model_name: str, reason: str, *, held: ApprovalRequested | None
+    ) -> None:
+        raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+
+
+@pytest.mark.parametrize("verdict", ["run", "refuse"])
+async def test_a_database_that_goes_away_in_a_tool_call_ends_the_execution(
+    verdict: Literal["run", "refuse"],
+) -> None:
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": "x"})],
+            [Content.from_text("The tool failed, so I stop.")],
+        ]
+    )
+    governor = _AwayGovernor({"lookup": ToolCallDecision(verdict, "No.")})
+
+    with pytest.raises(Exception, match="database") as raised:
+        await _collect(
+            AgentRuntime(), _request(tools=[_tool()]), client, governor, MemorySessionStore()
+        )
+
+    assert database_was_away(raised.value)
+    assert len(client.requests) == 1, "the model is not told that the tool failed"
+
+
+class _SlowGovernor(_Governor):
+    """A governor whose tool gives its own statement a time limit, as a search does."""
+
+    async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+        self.invoked.append(request)
+        raise asyncpg.QueryCanceledError("canceling statement due to statement timeout")
+
+
+async def test_a_tool_whose_own_time_limit_ran_out_has_failed_and_the_model_goes_on() -> None:
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": "x"})],
+            [Content.from_text("I could not search.")],
+        ]
+    )
+
+    events = await _collect(
+        AgentRuntime(), _request(tools=[_tool()]), client, _SlowGovernor(), MemorySessionStore()
+    )
+
+    assert ToolCallFinished("call-1", True, '{"error":"The tool failed."}') in events
+    assert events[-1] == RunFinished("completed")
 
 
 async def test_approval_survives_a_new_runtime_and_runs_exactly_once() -> None:

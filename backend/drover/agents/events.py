@@ -56,14 +56,27 @@ class RunFinished:
     outcome: Literal["completed", "waiting"]
 
 
+# The most tokens one call is recorded with: the largest whole number every client reads exactly
+# from JSON. A run at it is past any token limit, and a thousand of them add up within a bigint.
+MOST_TOKENS = 2**53 - 1
+
+
 @dataclass(frozen=True, slots=True)
 class UsageRecorded:
+    """A model call's token counts. A provider's count is only its word, and one too large to
+    store must not cost the run its reply: it is recorded as the most there can be."""
+
     input_tokens: int
     output_tokens: int
     cached_input_tokens: int
     reasoning_tokens: int
     # What the input was made of, when the call's request was measured.
     context: ContextUse | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        for name in ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens"):
+            if getattr(self, name) > MOST_TOKENS:
+                object.__setattr__(self, name, MOST_TOKENS)
 
 
 @dataclass(frozen=True, slots=True)

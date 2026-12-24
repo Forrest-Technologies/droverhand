@@ -406,8 +406,13 @@ class DesktopScreenHost:
             ending.remove_changed(self._tell)
             ending.dispose()
         self._drop_asking()
-        if ended is not None:
-            await ended.aclose()
+        try:
+            if ending is not None:
+                # It may still have a menu to close, and it needs the driver for that.
+                await ending.ended()
+        finally:
+            if ended is not None:
+                await ended.aclose()
 
     def _checks_locked(self) -> tuple[ScreenCheck, ...]:
         if not self._report.offered:

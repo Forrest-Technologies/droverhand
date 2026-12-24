@@ -5,6 +5,7 @@ import os
 import secrets
 import tempfile
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -412,6 +413,60 @@ async def test_realtime_call_translates_provider_audio_and_transcripts() -> None
         {"type": "ended", "reason": "provider"},
     ]
     assert wire.sent[0]["type"] == "input_audio_buffer.append"
+    assert wire.closed
+
+
+class _SilentWire(_Wire):
+    """A provider that says nothing. ``stuck`` is one that takes no audio either."""
+
+    def __init__(self, *, stuck: bool) -> None:
+        super().__init__([])
+        self._stuck = stuck
+
+    async def send(self, value: Mapping[str, object]) -> None:
+        if self._stuck:
+            raise TimeoutError
+        await super().send(value)
+
+    async def receive(self) -> Mapping[str, object] | None:
+        await asyncio.Event().wait()
+        return None
+
+
+@pytest.mark.parametrize(
+    ("stuck", "seconds", "ending"),
+    [
+        (
+            True,
+            60,
+            [
+                {"type": "failed", "message": "The live voice provider could not be reached."},
+                {"type": "ended", "reason": "provider"},
+            ],
+        ),
+        (False, 0.05, [{"type": "ended", "reason": "time_limit"}]),
+    ],
+)
+async def test_a_send_that_times_out_is_the_providers_failure_and_not_the_time_limit(
+    stuck: bool, seconds: float, ending: list[dict[str, object]]
+) -> None:
+    wire = _SilentWire(stuck=stuck)
+
+    async def open_wire(plan: RealtimePlan) -> _Wire:
+        return wire
+
+    provider = RealtimeCallProvider(
+        cast(RealtimeResolver, _Resolver(replace(_plan(), max_seconds=seconds))), open_wire
+    )
+    async with asyncio.timeout(10):
+        outputs = [
+            item
+            async for item in provider.connect(
+                uuid4(), uuid4(), uuid4(), _waiting_audio(b"microphone")
+            )
+        ]
+
+    assert outputs[1:] == ending
     assert wire.closed
 
 

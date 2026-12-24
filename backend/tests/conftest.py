@@ -12,12 +12,14 @@ from drover.data import DatabasePool
 from drover.schema import configure_database, migrate
 
 
-async def connect_test_database(name: str) -> asyncpg.Connection:
+async def connect_test_database(
+    name: str, *, command_timeout: float | None = None
+) -> asyncpg.Connection:
     raw = os.environ.get("DROVER_TEST_POSTGRES")
     if not raw:
         pytest.fail("DROVER_TEST_POSTGRES is required for database tests")
     if raw.startswith(("postgres://", "postgresql://")):
-        return await asyncpg.connect(raw, database=name, timeout=8)
+        return await asyncpg.connect(raw, database=name, timeout=8, command_timeout=command_timeout)
     options = {
         k.strip().lower(): v for key in raw.split(";") for k, sep, v in [key.partition("=")] if sep
     }
@@ -28,6 +30,7 @@ async def connect_test_database(name: str) -> asyncpg.Connection:
         password=options["password"],
         database=name,
         timeout=8,
+        command_timeout=command_timeout,
     )
 
 
