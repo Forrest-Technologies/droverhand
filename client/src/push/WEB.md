@@ -6,7 +6,7 @@ The shared browser transport owns the lifecycle. The screen uses the existing no
 
 ## Notification actions
 
-Settings → Notifications already calls these actions. Opening the dialog and **Check again** only read status. Only **Turn on notifications** may ask the browser for permission. Launch, sign-in, restore, `notifications`, and `syncNotifications` never prompt and never subscribe a person who has not opted in.
+Settings → Notifications already calls these actions. Opening the dialog and **Check again** only read status. The signed-in workspace also offers **Enable notifications** on supported sites. **Maybe later** defers one reminder until the first accepted chat run. The browser stores this choice per origin. Only **Enable notifications** and **Turn on notifications** may ask the browser for permission. Launch, sign-in, restore, `notifications`, and `syncNotifications` never prompt and never subscribe a person who has not opted in.
 
 | Action | Person's job | Result |
 | --- | --- | --- |
@@ -74,7 +74,11 @@ The adapter never logs those values.
 
 [`client/browser/pushWorker.js`](../../browser/pushWorker.js) is classic script, not a module. It adds `push` and `notificationclick` listeners only.
 
+After registration or restore, a visible and focused tab pauses server delivery to its own endpoint with `POST /api/push/device/focus`. The tab renews every 15 seconds and releases on blur or visibility loss. The pause expires after 30 seconds if the tab disappears without sending the release. A late release from another tab cannot clear the current pause.
+
 On `push` it accepts only `{ kind, thread, user }` with a known kind and UUID identifiers. It asks `GET /api/push/wake` with the page cookie and `Push-Endpoint`. On 403 it unsubscribes and shows nothing. On 409 or 401 it shows nothing. If wake text is unavailable it shows only `Something changed. Open DroverHand to see it.` and stores no thread. `notifies: false` shows nothing.
+
+The worker reads only the account’s preview level from the origin’s `drover-notification-settings` cache. Standard shows the bot and event with a bundled portrait. Detailed may show a short reply, approval tool name or failed conversation title from the authenticated wake response. Secret input always uses fixed text. Private hides the bot and event. No preview text or image is stored in notification data.
 
 On `notificationclick` it ignores `data.url` and every other target. It opens a route only when all of these hold:
 

@@ -4,7 +4,7 @@ Opt-in Expo registration for the shared client. The shared device transport owns
 
 ## UX hookup
 
-Settings → Notifications shows the choice for the signed-in account on this device across spaces on the current server. Opening it and choosing **Check again** only read status. Only **Turn on notifications** can request permission. On iOS and Mac, **Open notification settings** takes a person who previously denied permission to Settings and resumes enrollment when they return with permission. A person can still turn off an existing registration when the device blocks delivery. A failed registration offers a retry. An uncertain change offers a read-only status check.
+Settings → Notifications shows the choice for the signed-in account on this device across spaces on the current server. Opening it and choosing **Check again** only read status. On iOS, Mac and Android, the signed-in workspace also offers **Enable notifications** and one reminder after **Maybe later** when a new chat run starts. Both **Enable notifications** and **Turn on notifications** use the same explicit permission request. On iOS and Mac, **Open notification settings** takes a person who previously denied permission to Settings and resumes enrollment when they return with permission. A person can still turn off an existing registration when the device blocks delivery. A failed registration offers a retry. An uncertain change offers a read-only status check.
 
 Preferences calls the first three actions through the workspace request. The host owns synchronization, rotation and taps.
 
@@ -24,6 +24,8 @@ The Apple live entry binds `DroverPush` and these actions. An unconfigured host 
 A push is a wake-up. The payload is untrusted. The host refreshes the inbox through the signed-in session. It never opens a URL, thread, or other target named by the notification.
 
 ## What the host wires
+
+Foreground inbox updates are silent. Android suppresses local alerts from both distributors while the activity is resumed. The Apple delegate suppresses presentation in the active app. Windows posts a system notification only when another app is in front. A focused browser temporarily pauses delivery for its own subscription. Expo carries a generic alert at every level. On iPhones with the notification service, an opaque reference lets the extension fetch a preview from the signed-in server and attach a bundled bot portrait. Private skips that lookup.
 
 Use the shared client’s `push` instance. The example below illustrates standalone construction for tests. Pass `configured: true` only when this build has an Expo project. A missing project fails closed: `enable`, `sync`, and `rotate` do not ask for a token and do not call the server.
 
@@ -65,7 +67,7 @@ Call `leave()` before `session.signOut()`. Sign-out drops credentials first, so 
 
 ## Wake-ups
 
-`readWake` accepts the notification data object, or an envelope whose `data` field holds it. The only accepted payload is `{ kind: 'wake' }`. Extra fields, including `url`, `thread`, `user`, and any target address, are ignored. When nobody is signed in, the result is `{ refreshInbox: false }`.
+`readWake` accepts the notification data object, or an envelope whose `data` field holds it. Only `kind: 'wake'` can refresh the inbox. On iPhone a reference can select a chat only after the server verifies it and the current inbox contains the chat. Extra fields, including `url`, `thread`, `user`, and any target address, are ignored. When nobody is signed in, the result is `{ refreshInbox: false }`.
 
 The host then lists the inbox through the existing authenticated client. It does not follow a link from the notification.
 

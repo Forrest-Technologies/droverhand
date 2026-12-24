@@ -243,7 +243,7 @@ test('the Computers screen uses the shared handlers, origin, tokens and accessib
     const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
     assert.match(app, /'Computers'/)
     assert.match(app, /tab === 'Computers' \?[\s\S]*<Computers request=\{request\} space=\{space\.name\} origin=\{address\} \/>/)
-    assert.ok(app.includes('key={JSON.stringify([address, person.account, space.id])}'))
+    assert.ok(app.includes('key={JSON.stringify([address, person.userId, person.account, space.id])}'))
     assert.match(screen, /request<ConnectorComputer\[\]>\('connectors'\)/)
     assert.match(screen, /request<ConnectorPairing>\('createConnectorPairing'\)/)
     assert.match(screen, /request<ConnectorComputer>\(\s*'setConnectorBots'/)

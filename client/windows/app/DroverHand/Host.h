@@ -72,7 +72,7 @@ public:
     bool Stays() const { return stays_; }
     void SetStays(bool stays);
     /** Shows a Windows notification, unless the person is in the app. An urgent one also shows over the app's dialogs. */
-    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat);
+    void Notify(const std::wstring &title, const std::wstring &body, bool urgent, std::string chat, const std::string &portrait);
     void ClearNotice();
     /** Keeps an icon beside the clock while bots can use this computer. */
     void ShowSharing(bool sharing);
@@ -105,7 +105,7 @@ private:
     void RemoveIcon();
     /** Adds an icon that the taskbar refused, with the notification it was for. */
     void RetryIcon();
-    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body);
+    void ShowIcon(UINT extra, const std::wstring &title, const std::wstring &body, HICON portrait = nullptr);
 
     HWND window_ = nullptr;
     UINT taskbarCreated_ = 0;

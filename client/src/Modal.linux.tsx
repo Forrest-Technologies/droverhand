@@ -1,6 +1,7 @@
 import React from 'react'
 import { Modal as Base, type ModalProps } from 'react-native'
 import { Found } from './findMarks'
+import { NotificationContent } from './NotificationChoices'
 import { PageLinks } from './pageLinks'
 import { NavigationContext } from './ScreenNavigation'
 import { Theme } from './theme'
@@ -34,6 +35,7 @@ export function DialogShade() {
  * covers it. So DialogShade draws it, with what the dialog reads from the place where it was opened.
  */
 export function Modal({ visible = true, ...props }: ModalProps) {
+    const content = React.useContext(NotificationContent)
     const theme = React.useContext(Theme)
     const characters = React.useContext(Characters)
     const pictures = React.useContext(Pictures)
@@ -49,7 +51,9 @@ export function Modal({ visible = true, ...props }: ModalProps) {
                         <NavigationContext.Provider value={navigation}>
                             <Found.Provider value={found}>
                                 <PageLinks.Provider value={links}>
-                                    <Base {...props} />
+                                    <NotificationContent.Provider value={content}>
+                                        <Base {...props} />
+                                    </NotificationContent.Provider>
                                 </PageLinks.Provider>
                             </Found.Provider>
                         </NavigationContext.Provider>
