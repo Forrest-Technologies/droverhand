@@ -87,7 +87,11 @@ def box(holder: object, name: str) -> Box | None:
 
 def read_window(data: Mapping[str, object], tree: str | None) -> tuple[MacWindow, str | None]:
     """The places of a window that one read tells about, and its tree with the names of its texts."""
-    window = box(data, "window_bounds")
+    # The driver tells the bounds of the window itself only together with a picture.
+    rows = (*_rows(data, "elements"), *_rows(data, "observations"))
+    window = next(
+        (box(row, "frame") for row in rows if DriverAnswer.text(row, "role") == "AXWindow"), None
+    )
     if window is None:
         return MacWindow(), tree
     elements = {

@@ -39,8 +39,14 @@ class Check:
         self.failed = 0
 
     async def find(self) -> None:
-        listed = (await self.jobs.do("screen_windows", ROOT, CALLER)).result["windows"]
-        self.window = next(item["id"] for item in listed if item["title"] == "Screen fixture")
+        for _ in range(20):
+            listed = (await self.jobs.do("screen_windows", ROOT, CALLER)).result["windows"]
+            ours = [item["id"] for item in listed if item["title"] == "Screen fixture"]
+            if ours:
+                self.window = ours[0]
+                return
+            await asyncio.sleep(0.5)
+        raise LookupError(f"The window is not among {listed}")
 
     async def look(self, *, find: str | None = None, picture: bool = False) -> None:
         request = {**ROOT, "window": self.window, "treeOnly": not picture}

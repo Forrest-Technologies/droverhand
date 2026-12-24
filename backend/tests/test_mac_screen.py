@@ -1,0 +1,484 @@
+"""What a bot can do on a Mac beyond a click: list text, menus, choices, drags and held keys.
+
+The driver is the scripted stand-in of test_desktop_screen_driver. client/apple/Desktop/tests/screen
+does the same with the real one on a real desktop.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_desktop_screen_driver import WINDOW, FakeDriver
+from test_desktop_screen_fakes import FakeScreen, png_header
+from test_desktop_screen_jobs import CALLER, _jobs, _listed, _queue
+
+from drover.connectors.pilot_screen import MAX_CANDIDATES, label_screen
+from drover.desktop_screen import sentences as msg
+from drover.desktop_screen.driver_screen import (
+    CLICK_TOOL,
+    DRAG_TOOL,
+    LIST_WINDOWS_TOOL,
+    MAC_READ,
+    MENU_TOOL,
+    SCROLL_TOOL,
+    TEXTS_HEADER,
+    TREE_HEADER,
+    VALUE_TOOL,
+    WINDOW_STATE_TOOL,
+    CuaDriverScreen,
+    ScreenSystem,
+)
+from drover.desktop_screen.errors import ConnectorRefusedError
+from drover.desktop_screen.limits import ScreenChoices, ScreenLimits
+from drover.desktop_screen.mac_window import listed_items, read_window, without_notes
+from drover.desktop_screen.models import (
+    ScreenAct,
+    ScreenButton,
+    ScreenDirection,
+    ScreenField,
+    ScreenStroke,
+    ScreenTarget,
+    ScreenTouchPoint,
+)
+from drover.desktop_screen.tree_text import ScreenTreeText
+
+BOUNDS = {"x": 200.0, "y": 100.0, "width": 800.0, "height": 600.0}
+
+
+def _row(role: str, x: float, y: float, **more: Any) -> dict[str, Any]:
+    return {"role": role, "frame": {"x": x, "y": y, "w": 100.0, "h": 20.0}, **more}
+
+
+BUTTON = _row("AXButton", 220, 120, element_index=1, label="Send")
+POPUP = _row("AXPopUpButton", 220, 160, element_index=2, label="Color", value="Red")
+TEXTS = [
+    _row("AXStaticText", 400, 200, label="Row 1", value="Row 1", parent_index=0),
+    _row("AXStaticText", 400, 230, label="Row 2", value="Row 2", parent_index=0),
+    # A click on the words of a button is a click on the button.
+    _row("AXStaticText", 220, 120, label="Send", value="Send", parent_index=1),
+    # This row is scrolled out of the window.
+    _row("AXStaticText", 400, 900, label="Row 40", value="Row 40", parent_index=0),
+]
+TREE = """- [0] AXWindow "Sample"
+  - [1] AXButton "Send"
+    - AXStaticText = "Send"
+  - [2] AXPopUpButton = "Red" (Color)
+  - AXTable
+    - AXStaticText = "Row 1"
+    - AXStaticText = "Row 2"
+    - AXStaticText = "Row 40"
+"""
+
+
+def _window(**more: Any) -> dict[str, Any]:
+    return {"element_index": 0, "role": "AXWindow", "label": "Sample", "frame": BOUNDS, **more}
+
+
+def _state(**more: Any) -> dict[str, Any]:
+    return {
+        "snapshot_id": "s0000000a",
+        # The driver gives these with a picture only.
+        "window_bounds": BOUNDS,
+        "elements": [_window(), BUTTON, POPUP],
+        "observations": TEXTS,
+        "tree_markdown": TREE,
+        **more,
+    }
+
+
+class Mac:
+    """A window of the stand-in driver, twice as sharp as the screen has points."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.driver = FakeDriver(tmp_path)
+        self.shown = frozenset({"Row 2"})
+        self.asked: list[tuple[int, float, float]] = []
+        self.focused: tuple[str, str] | None = None
+        self.shows()
+        for tool in (CLICK_TOOL, DRAG_TOOL, MENU_TOOL, SCROLL_TOOL, VALUE_TOOL):
+            self.driver.answers(tool, {"effect": "unverifiable"})
+        self.front(77)
+
+    def shows(self, **more: Any) -> None:
+        self.driver.answers(WINDOW_STATE_TOOL, _state(**more), png_header(1600, 1200))
+
+    def front(self, window: int) -> None:
+        windows = [
+            {"pid": 4242, "window_id": 77, "app_name": "Sample", "z_index": 1 + (window == 77)},
+            {"pid": 5, "window_id": 6, "app_name": "Other", "z_index": 1 + (window == 6)},
+        ]
+        self.driver.answers(LIST_WINDOWS_TOOL, {"windows": windows})
+
+    def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
+        self.asked.append((pid, x, y))
+        return self.shown
+
+    async def start(self) -> CuaDriverScreen:
+        return await self.driver.start(
+            ScreenSystem(
+                app_of=lambda pid: "com.sample.mail",
+                locked=lambda: False,
+                elevated=lambda pid: False,
+                focused_kind=lambda pid, window: self.focused,
+                words_at=self.words_at,
+            )
+        )
+
+    def last(self, tool: str) -> dict[str, Any]:
+        return [arguments for name, arguments in self.driver.calls() if name == tool][-1]
+
+
+@pytest.fixture
+async def mac(tmp_path: Path) -> AsyncIterator[tuple[Mac, CuaDriverScreen]]:
+    made = Mac(tmp_path)
+    screen = await made.start()
+    try:
+        yield made, screen
+    finally:
+        await screen.aclose()
+
+
+def _stroke(*places: ScreenTarget, ms: int = 500, dx: float = 0) -> ScreenStroke:
+    return ScreenStroke(tuple(ScreenTouchPoint(place, dx) for place in places), ms)
+
+
+async def test_text_without_a_number_has_a_name_of_its_own(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    _, screen = mac
+    tree = await screen.read_tree(WINDOW)
+    assert tree is not None and tree.startswith(TEXTS_HEADER)
+    assert '- [t1] AXStaticText = "Row 1"' in tree and '- [t2] AXStaticText = "Row 2"' in tree
+    # Neither the words of a button nor what is out of the window can be clicked by a name.
+    assert '- AXStaticText = "Send"' in tree and '- AXStaticText = "Row 40"' in tree
+
+
+async def test_a_click_on_text_goes_to_its_place_while_it_is_there(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    await screen.read_tree(WINDOW)
+    # The window moved since the look. Its corner is what counts.
+    made.shows(window_bounds={**BOUNDS, "x": 210.0})
+    target = ScreenTarget("t2")
+    assert await screen.click(WINDOW, target, ScreenButton.LEFT, True, False) is ScreenAct.DONE
+    assert made.asked == [(4242, 460.0, 240.0)]
+    sent = made.last(CLICK_TOOL)
+    assert (sent["x"], sent["y"], sent["count"]) == (500, 280, 2)
+    assert "element_token" not in sent
+    await screen.scroll(WINDOW, target, ScreenDirection.DOWN, 3, False)
+    assert made.last(SCROLL_TOOL)["x"] == 500
+
+    clicks = len(made.driver.calls())
+    made.shown = frozenset({"Row 9"})
+    with pytest.raises(ConnectorRefusedError, match="not where the last look found it"):
+        await screen.click(WINDOW, target, ScreenButton.LEFT, False, False)
+    made.shown = frozenset({"Row 2"})
+    made.shows(window_bounds={**BOUNDS, "width": 700.0})
+    with pytest.raises(ConnectorRefusedError) as resized:
+        await screen.click(WINDOW, target, ScreenButton.LEFT, False, False)
+    assert str(resized.value) == msg.STALE_ELEMENT_SENTENCE
+    with pytest.raises(ConnectorRefusedError):
+        await screen.click(WINDOW, ScreenTarget("t9"), ScreenButton.LEFT, False, False)
+    assert all(name != CLICK_TOOL for name, _ in made.driver.calls()[clicks:])
+
+
+async def test_a_click_with_keys_held_goes_to_the_place_of_an_element(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    await screen.read_tree(WINDOW)
+    came = await screen.click_holding(WINDOW, ScreenTarget("1"), ["super", "alt"], True)
+    assert came is ScreenAct.DONE
+    sent = made.last(CLICK_TOOL)
+    assert sent["modifier"] == ["cmd", "option"] and sent["delivery_mode"] == "foreground"
+    assert (sent["x"], sent["y"]) == (140, 60) and "element_token" not in sent
+
+    # The driver would press whatever is there now, so an element that moved is not clicked.
+    moved = {**BUTTON, "frame": {"x": 220.0, "y": 300.0, "w": 100.0, "h": 20.0}}
+    made.shows(elements=[_window(), moved, POPUP])
+    with pytest.raises(ConnectorRefusedError) as gone:
+        await screen.click_holding(WINDOW, ScreenTarget("1"), ["super"], True)
+    assert str(gone.value) == msg.STALE_ELEMENT_SENTENCE
+
+
+async def test_one_straight_finger_is_a_drag_and_nothing_else_is(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    await screen.read_tree(WINDOW)
+    row, button = ScreenTarget("t2"), ScreenTarget("1")
+    assert await screen.touch(WINDOW, [_stroke(row, button)], False) is ScreenAct.DONE
+    sent = made.last(DRAG_TOOL)
+    assert [sent[name] for name in ("from_x", "from_y", "to_x", "to_y")] == [500, 280, 140, 60]
+    assert sent["duration_ms"] == 500 and sent["delivery_mode"] == "background"
+    for strokes in (
+        [_stroke(row, button), _stroke(row, button)],
+        [_stroke(row, button, row)],
+        [_stroke(row, dx=0.3)],
+        [_stroke(row, ms=10_001)],
+    ):
+        with pytest.raises(ConnectorRefusedError) as refused:
+            await screen.touch(WINDOW, strokes, False)
+        assert str(refused.value) == msg.ONLY_A_DRAG_SENTENCE
+
+
+async def test_a_menu_never_brings_a_window_forward_unasked(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    path = ["File", "Save"]
+    assert await screen.choose_menu(WINDOW, path, False) is ScreenAct.DONE
+    assert made.last(MENU_TOOL)["path"] == path
+    made.front(6)
+    before = sum(name == MENU_TOOL for name, _ in made.driver.calls())
+    assert await screen.choose_menu(WINDOW, path, False) is ScreenAct.NOT_IN_BACKGROUND
+    assert sum(name == MENU_TOOL for name, _ in made.driver.calls()) == before
+    assert await screen.choose_menu(WINDOW, path, True) is ScreenAct.DONE
+
+
+async def test_a_name_that_is_not_there_answers_with_the_names_that_are(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    said = 'segment 1 "No" was not found under "File". Items there: "Save", "Sh\u0007are". Do more.'
+    made.driver.answers(MENU_TOOL, {"refusal": {"code": "gone", "message": said}}, is_error=True)
+    with pytest.raises(ConnectorRefusedError) as items:
+        await screen.choose_menu(WINDOW, ["File", "No"], False)
+    assert str(items.value) == msg.no_menu_item_sentence(["Save", "Share"])
+    # The rest of what the driver says is never passed on.
+    assert "Do more" not in str(items.value)
+    assert listed_items(None) == [] and listed_items("No such item.") == []
+
+
+async def test_a_pop_up_button_takes_the_name_of_a_choice(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    assert not screen.takes_value(WINDOW, "2")
+    await screen.read_tree(WINDOW)
+    assert screen.takes_value(WINDOW, "2")
+    assert not screen.takes_value(WINDOW, "1") and not screen.takes_value(WINDOW, "t1")
+    assert await screen.set_value(WINDOW, "2", "Blue") is ScreenAct.DONE
+    sent = made.last(VALUE_TOOL)
+    assert sent["value"] == "Blue" and sent["element_token"] == "s0000000a:2"  # noqa: S105 - MCP token
+
+
+@pytest.mark.parametrize(
+    ("focused", "field"),
+    [
+        (("AXTextField", ""), ScreenField.OPEN),
+        (("AXTable", ""), ScreenField.OPEN),
+        (("AXTextField", "AXSecureTextField"), ScreenField.SECURE),
+        # A page that keeps its fields to itself, or no answer, on a window that was cut.
+        (("AXWebArea", ""), ScreenField.UNKNOWN),
+        (None, ScreenField.UNKNOWN),
+    ],
+)
+async def test_text_without_an_element_follows_the_keyboard(
+    mac: tuple[Mac, CuaDriverScreen], focused: tuple[str, str] | None, field: ScreenField
+) -> None:
+    made, screen = mac
+    made.focused = focused
+    made.shows(elements_complete=False)
+    await screen.read_tree(WINDOW)
+    assert await screen.field(WINDOW, None) is field
+    # Text in a list is no field.
+    assert await screen.field(WINDOW, "t1") is ScreenField.UNKNOWN
+
+
+async def test_a_cut_window_says_so_without_the_words_of_the_driver(
+    mac: tuple[Mac, CuaDriverScreen],
+) -> None:
+    made, screen = mac
+    note = "\n\n\u26a0\ufe0f PARTIAL TREE: the budget ran out. Retry with a larger max_elements."
+    bar = "- [9] AXMenuBar [actions=[cancel]]"
+    menus = f"{bar} (menus collapsed: run an item with invoke_menu path)\n"
+    made.shows(truncated=True, tree_markdown=f"{TREE}{menus}{note}")
+    tree = await screen.read_tree(WINDOW)
+    assert tree is not None and tree.endswith(f"{bar}\n{msg.TREE_CUT_LINE}")
+    assert "PARTIAL" not in tree and "invoke_menu" not in tree
+    asked = made.last(WINDOW_STATE_TOOL)
+    assert {name: asked[name] for name in MAC_READ} == MAC_READ
+    await screen.read_whole_tree(WINDOW)
+    assert made.last(WINDOW_STATE_TOOL)["max_elements"] == 5_000
+
+
+async def test_other_systems_read_and_refuse_as_before(tmp_path: Path) -> None:
+    driver = FakeDriver(tmp_path)
+    driver.answers(WINDOW_STATE_TOOL, _state())
+    screen = await driver.start()
+    try:
+        assert await screen.read_tree(WINDOW) == f"{TREE_HEADER}\n{TREE}"
+        assert "max_elements" not in driver.calls()[-1][1]
+        await screen.read_whole_tree(WINDOW)
+        assert "max_elements" not in driver.calls()[-1][1]
+        assert not screen.takes_value(WINDOW, "2")
+        for work, sentence in (
+            (screen.touch(WINDOW, [_stroke(ScreenTarget("1"))], False), msg.NO_TOUCH_SENTENCE),
+            (screen.choose_menu(WINDOW, ["File", "Save"], False), msg.NO_MENU_SENTENCE),
+            (
+                screen.click_holding(WINDOW, ScreenTarget("1"), ["shift"], False),
+                msg.NO_HELD_KEYS_SENTENCE,
+            ),
+        ):
+            with pytest.raises(ConnectorRefusedError) as refused:
+                await work
+            assert str(refused.value) == sentence
+    finally:
+        await screen.aclose()
+
+
+def test_lines_of_a_text_never_take_the_name_of_a_row() -> None:
+    row = '- AXStaticText = "Row 1"'
+    data = {"elements": [_window()], "observations": TEXTS[:1]}
+    window, named = read_window(data, f"- [3] AXTextArea\n{row}")
+    assert named == '- [3] AXTextArea\n- [t1] AXStaticText = "Row 1"'
+    assert window.places["t1"].words == "Row 1"
+    # Two lines and one row: nothing says which line is the row.
+    twice = f'- [3] AXTextArea = "x\n{row}\ny"\n{row}'
+    assert read_window(data, twice)[1] == twice
+
+
+@pytest.mark.parametrize(
+    "bounds", [None, 7, {"x": 1}, {**BOUNDS, "width": 0}, {**BOUNDS, "x": True}]
+)
+def test_a_window_without_a_frame_names_no_text(bounds: object) -> None:
+    data = _state(elements=[_window(frame=bounds), BUTTON])
+    window, tree = read_window(data, TREE)
+    assert tree == TREE and window.places == {}
+    assert read_window({}, TREE) == (window, TREE)
+    assert without_notes(TREE) == TREE
+
+
+def test_a_control_comes_before_the_text_that_says_the_same() -> None:
+    tree = ScreenTreeText.read('- [t1] AXStaticText = "Name"\n- [4] AXTextField (Name)')
+    assert tree.element("Name") == ("4", False)
+    rows = ScreenTreeText.read('- [t1] AXStaticText = "Row 1"\n- [t2] AXStaticText = "Row 2"')
+    assert rows.element("Row 2") == ("t2", False)
+    assert rows.element("Row") == (None, True)
+
+
+def test_text_takes_only_the_room_that_controls_leave() -> None:
+    texts = [f'- [t{n}] AXStaticText = "Row {n}"' for n in range(1, MAX_CANDIDATES + 1)]
+    screen = label_screen("\n".join([*texts, '- [7] AXButton "Send"']))
+    names = [candidate.element for candidate in screen.candidates]
+    assert len(names) == MAX_CANDIDATES and names[-1] == "7"
+    assert f"Row {MAX_CANDIDATES}" in screen.text
+
+
+class MacFake(FakeScreen):
+    """A screen that does what only a Mac does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.done: list[tuple[object, ...]] = []
+        self.came = ScreenAct.DONE
+        self.whole: str | None = None
+        self.values: set[str] = set()
+
+    async def click_holding(
+        self, window: str, target: ScreenTarget, keys: Sequence[str], foreground: bool
+    ) -> ScreenAct:
+        self.done.append(("holding", target.element, *keys))
+        return self.came
+
+    async def choose_menu(self, window: str, path: Sequence[str], foreground: bool) -> ScreenAct:
+        self.done.append(("menu", *path, foreground))
+        return ScreenAct.DONE if foreground else self.came
+
+    def takes_value(self, window: str, element: str) -> bool:
+        return element in self.values
+
+    async def set_value(self, window: str, element: str, value: str) -> ScreenAct:
+        self.done.append(("value", element, value))
+        return ScreenAct.DONE
+
+    async def read_whole_tree(self, window: str) -> str | None:
+        return self.whole
+
+
+async def _one(step: dict[str, object], change: Callable[[Any], None] | None = None) -> Any:
+    screen = MacFake()
+    jobs = _jobs(screen, limits=ScreenLimits.for_platform("macos"))
+    await _listed(jobs)
+    if change is not None:
+        change((screen, jobs))
+    result = await jobs.do("screen_queue", _queue([step]), CALLER)
+    return result.result, screen.done
+
+
+async def test_a_step_can_use_a_menu_hold_keys_and_choose() -> None:
+    result, done = await _one({"do": "menu", "path": ["File", "Save"]})
+    assert result["ran"] == 1 and done == [("menu", "File", "Save", False)]
+    result, done = await _one({"do": "click_holding", "element": "4", "keys": ["super"]})
+    assert result["ran"] == 1 and done == [("holding", "4", "super")]
+    result, done = await _one(
+        {"do": "type", "element": "4", "text": "Blue"}, lambda made: made[0].values.add("4")
+    )
+    assert result["ran"] == 1 and done == [("value", "4", "Blue")]
+
+
+@pytest.mark.parametrize(
+    ("step", "sentence"),
+    [
+        ({"do": "menu"}, msg.MENU_PATH_SENTENCE),
+        ({"do": "menu", "path": ["File"]}, msg.MENU_PATH_SENTENCE),
+        ({"do": "menu", "path": ["File", " "]}, msg.MENU_PATH_SENTENCE),
+        ({"do": "menu", "path": ["Apple", "Restart\u2026"]}, msg.REFUSED_MENU_SENTENCE),
+        ({"do": "menu", "path": [" apple ", "Lock Screen"]}, msg.REFUSED_MENU_SENTENCE),
+        ({"do": "menu", "path": ["Finder", "Empty  Trash..."]}, msg.REFUSED_MENU_SENTENCE),
+        ({"do": "menu", "path": ["Finder", "Services", "New Terminal"]}, msg.REFUSED_MENU_SENTENCE),
+        ({"do": "click_holding", "element": "4"}, msg.HELD_KEYS_SENTENCE),
+        ({"do": "click_holding", "element": "4", "keys": ["a"]}, msg.HELD_KEYS_SENTENCE),
+        (
+            {"do": "click_holding", "element": "4", "keys": ["alt", "alt"]},
+            msg.HELD_KEYS_SENTENCE,
+        ),
+    ],
+)
+async def test_a_step_that_says_too_little_or_too_much_does_nothing(
+    step: dict[str, object], sentence: str
+) -> None:
+    result, done = await _one(step)
+    assert (result["ran"], result["note"], done) == (0, sentence, [])
+
+
+async def test_the_person_can_allow_every_menu_item_as_they_can_every_key() -> None:
+    def allow(made: Any) -> None:
+        made[1].choices = ScreenChoices(refuse_keys=False)
+
+    result, done = await _one({"do": "menu", "path": ["Finder", "Empty Trash"]}, allow)
+    assert result["ran"] == 1 and len(done) == 1
+
+
+async def test_a_menu_comes_forward_only_when_the_person_allows_it() -> None:
+    def behind(made: Any) -> None:
+        made[0].came = ScreenAct.NOT_IN_BACKGROUND
+
+    def allowed(made: Any) -> None:
+        behind(made)
+        made[1].take_over = True
+
+    step: dict[str, object] = {"do": "menu", "path": ["File", "Save"]}
+    result, done = await _one(step, behind)
+    assert result["ran"] == 0 and done == [("menu", "File", "Save", False)]
+    result, done = await _one(step, allowed)
+    assert result["ran"] == 1 and done[-1] == ("menu", "File", "Save", True)
+
+
+async def test_a_search_reads_on_when_the_window_was_cut() -> None:
+    screen = MacFake()
+    jobs = _jobs(screen)
+    await _listed(jobs)
+    screen.on_tree = lambda count: f'- [1] row "One"\n{msg.TREE_CUT_LINE}'
+    screen.whole = '- [1] row "One"\n- [2] row "Two"'
+    request = {**_queue([]), "treeOnly": True}
+    read: Callable[[str], Awaitable[Any]] = lambda find: jobs.do(
+        "screen_tree", {**request, "find": find}, CALLER
+    )
+    assert (await read("one")).result == {"tree": '- [1] row "One"', "truncated": True}
+    assert (await read("two")).result == {"tree": '- [2] row "Two"', "truncated": False}

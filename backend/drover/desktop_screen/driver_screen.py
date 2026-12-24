@@ -1048,7 +1048,8 @@ class CuaDriverScreen(ScreenBase):
         now = box(answer.data(), "window_bounds")
         if answer.is_error or not answer.picture or now is None:
             raise DriverFailedError("The screen driver did not say where the window is.")
-        if (now.width, now.height) != (seen.width, seen.height):
+        # The program and the system may round the size of a window differently.
+        if abs(now.width - seen.width) > 1 or abs(now.height - seen.height) > 1:
             raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
         words_at = self._system.words_at
         if is_text and words_at is not None:

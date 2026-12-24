@@ -86,6 +86,8 @@ class FakeMacApi:
         self.raise_requests = False
         self.accessibility_requests = 0
         self.recording_requests = 0
+        self.focused: tuple[str, str] | None = ("AXTextField", "")
+        self.raise_elements = False
 
     def bundle_id(self, pid: int) -> str | None:
         del pid
@@ -112,6 +114,16 @@ class FakeMacApi:
         if self.raise_own:
             raise OSError("sample unreadable")
         return self.own_uid
+
+    def focused_kind(self, pid: int, window_id: int) -> tuple[str, str] | None:
+        if self.raise_elements:
+            raise OSError("sample unreadable")
+        return self.focused if window_id == 7 else None
+
+    def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
+        if self.raise_elements:
+            raise OSError("sample unreadable")
+        return frozenset({f"{x:g},{y:g}"})
 
     def accessibility_trusted(self) -> bool | None:
         if self.raise_accessibility:
@@ -413,6 +425,19 @@ def test_macos_app_identity_and_lock_and_session_fail_closed() -> None:
     assert posix_host.macos_session_active(api=api) is False
     api.raise_console = True
     assert posix_host.macos_session_active(api=api) is False
+
+
+def test_macos_element_reads_fail_closed() -> None:
+    api = FakeMacApi()
+    system = posix_host.screen_system(system="macos", mac_api=api)
+    assert system.focused_kind is not None and system.words_at is not None
+    assert system.focused_kind(12, 7) == ("AXTextField", "")
+    assert system.focused_kind(12, 8) is None and system.focused_kind(0, 7) is None
+    assert system.words_at(12, 3, 4) == {"3,4"} and system.words_at(0, 3, 4) == frozenset()
+    api.focused = ("", "AXSecureTextField")
+    assert system.focused_kind(12, 7) is None
+    api.raise_elements = True
+    assert system.focused_kind(12, 7) is None and system.words_at(12, 3, 4) == frozenset()
 
 
 def test_macos_elevation_compares_users_and_fails_closed() -> None:

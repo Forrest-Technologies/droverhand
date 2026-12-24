@@ -20,7 +20,7 @@ from drover.agents import ToolCallRequest, ToolOutcome
 from drover.catalog import builtins
 from drover.connectors import ConnectorBroker, ScreenPreviews
 from drover.connectors.contracts import ConnectorJobResultRequest
-from drover.connectors.execution import ConnectorCall, ConnectorExecution
+from drover.connectors.execution import ConnectorCall, ConnectorExecution, _more_than_a_click
 from drover.connectors.service import PairedConnector
 from drover.data import DatabasePool
 from drover.desktop_screen.sentences import FAILED_SENTENCE
@@ -400,6 +400,96 @@ async def test_an_older_computer_is_asked_the_ordinary_way(
     )
     assert [kind for kind, _ in jobs] == ["screen_queue", "screen_click"]
     assert _value(outcome) == {"computer": "Mac mini", "done": True}
+
+
+_DRAG = {"element": "t3", "toX": 5, "toY": 6}
+_DRAG_STEP: dict[str, object] = {
+    "do": "touch",
+    "strokes": [{"points": [{"element": "t3"}, {"x": 5, "y": 6}], "ms": 500}],
+}
+
+
+@pytest.mark.parametrize(
+    ("platform", "given", "step"),
+    [
+        ("macos", _DRAG, _DRAG_STEP),
+        (
+            "android",
+            {"x": 1, "y": 2, "toElement": "9"},
+            {
+                "do": "touch",
+                "strokes": [
+                    {"points": [{"x": 1, "y": 2}, {"element": "9"}], "ms": 500, "holdMs": 650}
+                ],
+            },
+        ),
+        (
+            "macos",
+            {"element": "4", "holding": ["super"]},
+            {"do": "click_holding", "element": "4", "keys": ["super"]},
+        ),
+        ("macos", {"menu": ["File", "Save"]}, {"do": "menu", "path": ["File", "Save"]}),
+    ],
+)
+async def test_more_than_a_click_is_a_step_of_its_own(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    platform: str,
+    given: dict[str, object],
+    step: dict[str, object],
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform=platform)
+    outcome, jobs = await phone.run(
+        phone.call("local.click", {"window": "7", **given}), lambda kind, request: _DONE
+    )
+    ((kind, request),) = jobs
+    assert kind == "screen_queue" and request["steps"] == [step]
+    assert _value(outcome)["done"] is True and _value(outcome)["screen"]["tree"] == _TREE
+
+
+async def test_more_than_a_click_without_leave_to_read_keeps_the_screen_back(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="macos")
+    call = phone.call(
+        "local.click", {"window": "7", **_DRAG}, shows_screen=False, shows_picture=True
+    )
+    outcome, jobs = await phone.run(call, lambda kind, request: _DONE)
+    ((kind, request),) = jobs
+    assert kind == "screen_queue" and request["picture"] is False
+    assert _value(outcome)["done"] is True
+    assert outcome.picture is None and _TREE not in str(outcome.result)
+
+
+async def test_an_older_computer_never_does_a_plain_click_instead(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click", platform="windows")
+    outcome, jobs = await phone.run(
+        phone.call("local.click", {"window": "7", **_DRAG}),
+        lambda kind, request: ({"error": "Unknown job kind."}, True),
+    )
+    assert [kind for kind, _ in jobs] == ["screen_queue"]
+    assert outcome.is_error and "Update DroverHand on this computer" in str(outcome.result)
+
+
+@pytest.mark.parametrize(
+    ("platform", "given"),
+    [
+        ("macos", {"element": "4", "toElement": "5", "holding": ["super"]}),
+        ("macos", {"element": "4", "menu": ["File", "Save"]}),
+        ("macos", {"menu": ["File", "Save"], "double": True}),
+        ("macos", {"toElement": "5"}),
+        ("macos", {"element": "4", "toElement": "5", "button": "right"}),
+        ("macos", {"element": "4", "holding": ["super"], "button": "right"}),
+        ("macos", {"element": "4", "toElement": None}),
+        ("android", {"element": "4", "holding": ["super"]}),
+    ],
+)
+def test_a_click_that_asks_for_two_things_is_not_sent(
+    platform: str, given: dict[str, object]
+) -> None:
+    assert isinstance(_more_than_a_click(given, platform), str)
 
 
 @pytest.mark.parametrize(
