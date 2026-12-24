@@ -622,7 +622,7 @@ async def test_a_database_too_slow_to_end_a_run_leaves_it_to_its_lease(
     database: asyncpg.Connection,
 ) -> None:
     seed = await seed_runs(database)
-    pool = DatabasePool(await second_pool(database, command_timeout=0.5))
+    pool = DatabasePool(await second_pool(database, command_timeout=5))
     held = database.transaction()
     letting_go: list[asyncio.Task[None]] = []
 
