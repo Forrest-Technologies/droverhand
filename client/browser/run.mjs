@@ -138,6 +138,9 @@ async function main() {
     await checkTypingSpace(page, page.getByLabel('Password'), signIn, 240)
     await page.setViewportSize({ width: 1280, height: 800 })
     await signIn.press('Enter')
+    const later = page.getByRole('button', { name: 'Maybe later', exact: true })
+    await later.press('Enter', { timeout: 15000 })
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     // Inbox excerpts can contain the same words. Require the actual message.
     const transcript = page.getByTestId('chat-history')
@@ -160,6 +163,9 @@ async function main() {
         'The sample bot name must fit in the narrow chat header.',
     )
     await send.click()
+    await later.click({ timeout: 15000 })
+    assert.equal(await page.evaluate(() => localStorage.getItem('drover.notificationOffer')), 'dismissed')
+    assert.equal(await page.evaluate(() => Notification.permission), 'default')
     await transcript.getByText(sampleReply).waitFor({ timeout: 15000 })
     await transcript.getByText(sampleHello).waitFor()
     await checkLayouts(page, composer)

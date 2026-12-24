@@ -33,7 +33,7 @@ import {
 import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
-import WorkspaceSettings from './WorkspaceSettings'
+import WorkspaceSetting from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
@@ -41,13 +41,16 @@ import { Menu, type MenuItem } from './KnowledgePieces'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
 import { DialogShade } from './Modal'
-import Preferences from './Preferences'
+import { PersonalPreferences, PreferenceEditor, SpacePreferences } from './Preferences'
+import { NotificationContent, useNotificationContent } from './NotificationChoices'
+import { NotificationOnboarding, watchInbox } from './Notifications'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
-import { alertsFor, appAlerts, sendAlert, whileHidden } from './appAlerts'
+import Skills from './SkillScreens'
+import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
 import { SharingBar } from './ThisComputer'
@@ -186,7 +189,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     }, [c.light, person, space])
     if (!busy && person && space) return (
         <ThemedWorkspace
-            key={JSON.stringify([address, person.account, space.id])}
+            key={JSON.stringify([address, person.userId, person.account, space.id])}
             firstRun={!!setup?.open && space === person.spaces[0]}
             {...{ space, person, setSpace, logout, address, catalog, scheme, reducedMotion, passwordReset, setPasswordReset }}
         />
@@ -424,9 +427,16 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     )
     const styles = useAppearance(scoped, catalog)
     const { refresh } = styles
+    const content = useNotificationContent(props.address, person.userId)
+    const [startedRun, setStartedRun] = useState(false)
     const request = useCallback<Request>(<T,>(...args: Parameters<Request>) => {
         const [action] = args
         const response = scoped<T>(...args)
+        if (action === 'send' && Platform.OS !== 'windows') {
+            void response.then(result => {
+                if (result && typeof result === 'object' && 'run' in result && result.run) setStartedRun(true)
+            }, () => {})
+        }
         if (action === 'importExtension' || action === 'removeExtension') {
             void response.then(() => refresh(action === 'removeExtension'), () => {})
         }
@@ -438,11 +448,14 @@ function ThemedWorkspace({ catalog, scheme, reducedMotion, ...props }: Workspace
     useEffect(() => { syncSystemBars(c.light) }, [c.light])
     return (
         <Theme.Provider value={c}>
-            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
-                <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
-                <Workspace {...props} {...{ styles, request }} />
-                <DialogShade />
-            </SafeAreaView>
+            <NotificationContent.Provider value={content}>
+                <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                    <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
+                    <NotificationOnboarding request={scoped} startedRun={startedRun} />
+                    <Workspace {...props} {...{ styles, request }} />
+                    <DialogShade />
+                </SafeAreaView>
+            </NotificationContent.Provider>
         </Theme.Provider>
     )
 }
@@ -460,6 +473,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [hidden, collapse] = useState(false)
     const thisComputer = desktopSharing()
     const alerts = appAlerts()
+    const { level } = React.useContext(NotificationContent)
     const unalerted = React.useRef<Signal[]>([])
     // Signing out removes this screen, so nothing may stay shared behind it.
     useEffect(() => () => void thisComputer?.stop(), [thisComputer])
@@ -519,6 +533,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [panel, setPanel] = useState<Setting>()
     const [section, setSection] = useState<ConnectionTab>('Models')
     const [skill, setSkill] = useState<string>()
+    const [skillChat, setSkillChat] = useState<string>()
     const [records, setRecords] = useState<RecordsTab>('Chats')
     const [shortcutChat, setShortcutChat] = useState<string>()
     const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
@@ -538,9 +553,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPanel(next)
         visit(settingsPath(next))
     }
-    function connection(next: ConnectionTab, item?: string) {
+    function connection(next: ConnectionTab) {
         setSection(next)
-        setSkill(item)
         visit(connections[next])
     }
     function read(next: KnowledgePlace, replace = false) {
@@ -587,6 +601,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPanel(undefined)
         setSection('Models')
         setSkill(undefined)
+        setSkillChat(next === 'Skills' && tab === 'Chats' ? thread?.id : undefined)
         setRemovedProject('')
         setTab(next)
         setError('')
@@ -599,7 +614,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setFocus(undefined)
         ++serial.current
         setLoading(false)
-        visit(path ?? '/' + next.toLowerCase(), replace)
+        visit(next === 'Skills' ? '/skills' : path ?? '/' + next.toLowerCase(), replace)
         setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
         if (incoming?.tab === 'Settings') {
             if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
@@ -632,10 +647,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 setRecent(result.list)
                 if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
                 const { list, thread, bot } = result
+                const tapped = list.find(item => item.notificationTarget)
                 if (target.records && bot) {
                     side(bot, target.records, true)
                     if (target.create && bot.status !== 'paused') setCreating(true)
                 } else if (thread) show(thread, undefined, true)
+                else if (tapped) show(tapped, undefined, true)
                 else if (wide && list.length) {
                     const latest = list.reduce((prev, v) =>
                         Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
@@ -709,6 +726,16 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             ++serial.current
         }
     }, [])
+    const publish = React.useEffectEvent((item: Notice, number: number, revision: number) => {
+        if (number !== readNumber.current || revision !== serial.current || item.level !== level) return
+        const target = recent.find(t => t.id === item.thread)
+        const portrait = target && level !== 'private' ? characters.get(target.botId) : undefined
+        if (alerts) sendAlert(alerts, item, portrait)
+    })
+    async function present(news: ReturnType<typeof alertsFor>, list: Thread[], number: number, revision: number) {
+        const item = await prepareAlert(request, news, bots, list, level)
+        if (item) publish(item, number, revision)
+    }
     const openAlert = React.useEffectEvent((id: string) => {
         const chat = recent.find((item) => item.id === id)
         // Without a chat, several sent one. The list shows them first.
@@ -728,14 +755,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 setRecent(list)
                 const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
                 unalerted.current = []
-                if (alerts && news.length) void sendAlert(request, alerts, news, bots)
+                const tapped = list.find(item => item.notificationTarget)
+                if (tapped) return navigate(() => show(tapped))
+                if (!news.length || !alerts?.on()) return
+                void present(news, list, number, revision).catch(() => {})
             })
             .catch(() => {
                 if (number === readNumber.current && revision === serial.current)
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = !guide && (tab === 'Chats' || wide || !!alerts)
+    const watching = !guide && (tab === 'Chats' || wide || watchInbox)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined
@@ -882,8 +912,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const beforeLeave = React.useRef<((leave: () => void) => void) | null>(null)
     function openSkills(item?: string) {
         navigate(() => {
-            load('Connections')
-            connection('Skills', item)
+            load('Skills')
+            setSkill(item)
         })
     }
     function navigate(leave: () => void) {
@@ -925,6 +955,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     })
     useEffect(() => watchFindKeys(shortcuts), [shortcuts])
     useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
+    const backToChat = tab === 'Skills' && skillChat
+        ? () => navigate(() => load('Chats', { tab: 'Chats', thread: skillChat }))
+        : undefined
     const canStepBack =
         creating ||
         (tab === 'Projects' && !!project) ||
@@ -937,6 +970,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         else if (tab === 'Chats' && thread && !wide) navigate(() => load('Chats'))
         else if (picker && returnToChat) returnToChat()
         else if (picker) load(tab)
+        else if (backToChat) backToChat()
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
     const shared = useShareReview(request, space.name, (target, recipients) => {
@@ -987,9 +1021,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    // The bar at the bottom has no room for Knowledge, so Settings leads there.
+    // On phones, Settings leads to Knowledge and both the composer and Crew lead to Skills.
     const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
-    const nav = choices.filter(t => wide || t !== 'Knowledge').map((t) => (
+    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills')).map((t) => (
         <Button
             key={t}
             active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
@@ -1009,7 +1043,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }
         >
             <Icon
-                name={t === 'Knowledge' ? 'File' : t}
+                name={t === 'Knowledge' ? 'File' : t === 'Skills' ? 'Pencil' : t}
                 color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
@@ -1028,7 +1062,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             )}
         </Button>
     ))
-    const configuring = tab === 'Settings' || tab === 'Connections' ||
+    const configuring = tab === 'Settings' || tab === 'Connections' || tab === 'Skills' ||
         (tab === 'Crew' && crewPanel && crewPanel.view !== 'console')
     const settingsSize = configuring ? settingsLayout(width, height, catalyst, zoom, fontScale) : undefined
     const title = picker?.name ?? tab
@@ -1152,62 +1186,68 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         />
     ) : tab === 'Settings' ? (
         <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns, settingsSize?.columns]}>
-            <View style={[s.column, settingsSize?.column]}>
-                <T kind="title">{person.displayName}</T>
-                <T one kind="mono">
-                    {address}
-                </T>
+            <View style={[s.column, settingsSize?.column, s.group]}>
+                <T kind="title">You</T>
+                <T kind="name" one>{person.displayName}</T>
                 <ChangePassword request={request} account={person.account} logout={logout} />
-                <T kind="name">Current space</T>
-                {person.spaces.map((v) => (
-                    <Row
-                        key={v.id}
-                        title={v.name}
-                        detail={v.role}
-                        active={space.id === v.id}
-                        press={() => {
-                            if (v.id !== space.id) addresses?.write('/chats', true)
-                            setSpace(v)
-                        }}
-                    />
-                ))}
                 {person.sessionOnly && (
                     <T kind="sub">
                         Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
                         last until sign-out or quit.
                     </T>
                 )}
-                {!wide && (
-                    <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
-                        press={() => load('Knowledge')} />
-                )}
-                <WorkspaceSettings request={request} manage={canManage} space={space.name} />
-                <Usage request={request} manage={canManage} bots={bots} show={show} />
-                <SpaceRoutines
-                    request={request}
-                    manage={canManage}
-                    space={space.name}
-                    bots={bots}
-                    open={(bot, routine) => {
-                        load('Crew')
-                        if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
-                    }}
-                />
+                <PersonalPreferences request={request} space={space.name}
+                    crew={bots.length ? () => load('Crew') : undefined} />
+                <ChatDisplay {...display} sidebar={desktop?.wide} />
+                <About />
+                <AppearancePanel {...styles} />
+                <Button title="Sign out" destructive style={s.listAction} disabled={loading}
+                    press={() => work(logout, () => {}, false, 'Signing out…')} />
             </View>
             <View style={[s.column, settingsSize?.column]}>
-                <T kind="title">Preferences</T>
-                <Preferences
-                    crew={bots.length ? () => load('Crew') : undefined}
-                    request={request}
-                    manage={canManage}
-                    space={space.name}
-                    connections={() => load('Connections')}
-                />
-                <ChatDisplay {...display} sidebar={desktop?.wide} />
-                <AppearancePanel {...styles} />
-                <About />
-                <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
+                <View style={s.group}>
+                    <T kind="title">This space</T>
+                    <View style={s.row}>
+                        <View style={s.fill}><T kind="name" one>{space.name}</T></View>
+                        <T kind="sub">{space.role}</T>
+                    </View>
+                    {person.spaces.length > 1 && (
+                        <View style={s.group}>
+                            <T kind="name">Switch space</T>
+                            {person.spaces.filter(v => v.id !== space.id).map(v => (
+                                <Row key={v.id} title={v.name} detail={v.role} press={() => {
+                                    addresses?.write('/chats', true)
+                                    setSpace(v)
+                                }} />
+                            ))}
+                        </View>
+                    )}
+                    <SpacePreferences request={request} manage={canManage} space={space.name} />
+                    <WorkspaceSetting panel="Fallback models" request={request} manage={canManage} space={space.name} />
+                    <Usage request={request} manage={canManage} bots={bots} show={show} />
+                    <SpaceRoutines
+                        request={request}
+                        manage={canManage}
+                        space={space.name}
+                        bots={bots}
+                        open={(bot, routine) => {
+                            load('Crew')
+                            if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
+                        }}
+                    />
+                    {!wide && (
+                        <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                            press={() => load('Knowledge')} />
+                    )}
+                </View>
+                <View style={[s.group, { marginTop: layout.section }]}>
+                    <T kind="title">This server</T>
+                    <T one kind="mono">{address}</T>
+                    <WorkspaceSetting panel="Status" request={request} manage={canManage} space={space.name} />
+                </View>
             </View>
+            <PreferenceEditor request={request} manage={canManage} space={space.name}
+                connections={() => load('Connections')} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
@@ -1308,7 +1348,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             ) : tab === 'Computers' ? (
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
-                                <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} skill={skill} request={request} space={space.name} manage={canManage} />
+                                <Connections key={section} {...{ beforeLeave, section, request }} choose={connection}
+                                    openSkill={openSkills} space={space.name} manage={canManage} />
+                            ) : tab === 'Skills' ? (
+                                <Skills {...{ beforeLeave, skill, request, backToChat }} space={space.name} manage={canManage} />
                             ) : tab === 'Knowledge' ? (
                                 <KnowledgeScreen
                                     request={request}

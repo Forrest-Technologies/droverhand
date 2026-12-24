@@ -173,3 +173,15 @@ async def test_receipt_fixtures() -> None:
             ["ticket-sample-1"]
         )
         assert receipts == [], fixture
+
+
+@pytest.mark.asyncio
+async def test_mutable_alert_keeps_fallback_and_only_adds_opaque_reference() -> None:
+    seen: list[tuple[str, bytes]] = []
+    channel = ExpoPushChannel(_fixture_post("accepted", seen))
+    ref = secrets.token_urlsafe(40)
+    await channel.send(f"ExponentPushToken[sample-{secrets.token_hex(6)}]", ref)
+    body = json.loads(seen[0][1])
+    assert body["mutableContent"] is True
+    assert body["data"] == {"kind": "wake", "reference": ref}
+    assert body["title"] == ALERT_TITLE and body["body"] == ALERT_BODY

@@ -369,7 +369,8 @@ Native only, because the web does these in CSS:
 
 ### Bot looks and live avatars
 
-The Look card offers `Character` and `Picture`. A picture can be uploaded or generated from a description.
+The Look card offers `Character`, `Picture` and `Symbol`. A picture can be uploaded or generated from a description.
+Changing the default look preserves the live avatar for expanded calls. Only a saved legacy animation locks the look editor.
 Its **Live avatar** settings hold the bot's provider and face ID. Space admins connect Simli or Talking Avatar in
 Voice settings. Simli can list the account's faces, and the editor links to its default faces for direct entry by ID. Talking Avatar accepts an ID from its published face library.
 Each provider uses a separate encrypted space credential and only the bot's speech audio for lip sync. The expanded
@@ -1208,8 +1209,13 @@ This part describes the current React client. The words and states are in [docs/
 
 This part describes the current React client. The words and states are in [docs/ux/skills.md](../ux/skills.md).
 
+The space’s library lives at `/skills`. The old `/connections/skills` bookmark opens the library and replaces the address.
+The wide sidebar lists Skills. On phones the composer and Crew open the same library. When opened from a conversation,
+the library keeps its thread ID in memory so the person can return to that chat. The bot editor still owns per-bot choices.
+
 | Module in `client/src` | Does |
 | --- | --- |
+| `SkillScreens.tsx` | The library, editor, read-only view and bot assignments |
 | `skillHandlers.ts`, `skillAnswers.ts` | Send the skill requests and read the answers. A refusal keeps the server's sentence |
 | `skillImportFile.ts` | Keeps a chosen file between its review and its import, so both send the same bytes. A screen gets its name and never its bytes. Signing out drops it |
 | `SkillImport.tsx`, `SkillReview.tsx`, `importReview.ts` | The import: ask, choose, review, keep |

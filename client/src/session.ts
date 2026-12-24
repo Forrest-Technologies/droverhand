@@ -256,7 +256,7 @@ export function createSession(options: ClientOptions) {
             credentials: options.mode === 'browser' ? 'include' : 'omit',
             fetch: fetchImpl,
             timeoutMs: wait,
-            headers: allowedHeaders(headers),
+            headers: allowedHeaders(path, headers),
         })
         if (!pin) changed(current)
         if (stamp) checkHold(stamp)
@@ -692,10 +692,16 @@ export function createSession(options: ClientOptions) {
 
 export type Session = ReturnType<typeof createSession>
 
-function allowedHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+function allowedHeaders(path: string, headers?: Record<string, string>): Record<string, string> | undefined {
     if (!headers) return undefined
     const allowed: Record<string, string> = {}
     for (const [name, value] of Object.entries(headers)) {
+        const preview = path === '/api/push/preview'
+        const proof = name === 'Push-Preview-Key' && (preview || path === '/api/push/expo')
+        if ((proof || (preview && name === 'Push-Reference')) && typeof value === 'string' && value) {
+            allowed[name] = value
+            continue
+        }
         if (name.toLowerCase() !== 'push-endpoint' || typeof value !== 'string' || !value) {
             throw new Error('The request could not be sent.')
         }

@@ -341,14 +341,14 @@ test('built-in characters have stable artwork for each active state', async () =
         assert.equal(new Set(pictures).size, pictures.length)
     }
 })
-test('a profile preserves images unless explicitly changed and protects live or animated looks', async () => {
+test('a profile can replace a live bot’s still picture and preserves saved animations', async () => {
     const { portraitEdit } = await import('../src/crewTree.ts')
     const photo = { fileId: 'previous' }
     assert.deepEqual(portraitEdit(photo, undefined, ''), {})
     assert.deepEqual(portraitEdit(photo, null, ''), { previousFile: 'previous', symbol: '' })
     assert.deepEqual(portraitEdit(photo, null, ' 🌿 '), { previousFile: 'previous', symbol: '🌿' })
     assert.deepEqual(portraitEdit(photo, 'new', ''), { previousFile: 'previous', portrait: 'new' })
-    assert.deepEqual(portraitEdit({ ...photo, liveFace: true }, 'new', ''), {})
+    assert.deepEqual(portraitEdit({ ...photo, liveFace: true }, 'new', ''), { previousFile: 'previous', portrait: 'new' })
     assert.deepEqual(portraitEdit({ ...photo, sheetFileId: 'sprite' }, null, ''), {})
 })
 

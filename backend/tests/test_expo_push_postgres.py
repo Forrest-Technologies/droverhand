@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -50,11 +52,13 @@ class FakeExpoChannel:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.references: dict[str, str | None] = {}
         self.outcomes: dict[str, ExpoPushSendResult] = {}
         self.receipts: list[ExpoPushReceipt] = []
 
-    async def send(self, token: str) -> ExpoPushSendResult:
+    async def send(self, token: str, reference: str | None = None) -> ExpoPushSendResult:
         self.sent.append(token)
+        self.references[token] = reference
         return self.outcomes.get(token, ExpoPushSendResult(PushOutcome.DELIVERED, "ticket-fake-1"))
 
     async def read_receipts(self, ticket_ids: Sequence[str]) -> list[ExpoPushReceipt]:
@@ -216,12 +220,15 @@ async def test_expo_registration_rls_token_transfer_and_validation(
 
 @pytest.mark.asyncio
 async def test_expo_delivery_and_receipt_polling(
+    monkeypatch: pytest.MonkeyPatch,
     app_pool: DatabasePool,
     database: asyncpg.Connection[asyncpg.Record],
 ) -> None:
     space_id, user_id, email, password = await _seed_person(database, app_pool, "expo-worker")
     policy = Policy.resolve("self_hosted", {"AllowExpoPush": "true"})
-    app = _app(app_pool, policy)
+    vault = Vault([secrets.token_bytes(32)])
+    app = create_app(app_pool, Tickets([Fernet.generate_key()]), vault=vault, policy=policy)
+    proof = str(uuid4())
     addr_ok = f"ExponentPushToken[sample-ok-{secrets.token_hex(4)}]"
     addr_gone = f"ExponentPushToken[sample-gone-{secrets.token_hex(4)}]"
 
@@ -251,7 +258,9 @@ async def test_expo_delivery_and_receipt_polling(
         thread_id = UUID(thread.json()["id"])
         assert (
             await client.put(
-                "/api/push/expo", json={"token": addr_ok, "installationId": str(uuid7())}
+                "/api/push/expo",
+                headers={"Push-Preview-Key": proof},
+                json={"token": addr_ok, "installationId": str(uuid7())},
             )
         ).status_code == 204
         assert (
@@ -263,7 +272,7 @@ async def test_expo_delivery_and_receipt_polling(
     fake = FakeExpoChannel()
     fake.outcomes[addr_ok] = ExpoPushSendResult(PushOutcome.DELIVERED, "ticket-ok-1")
     fake.outcomes[addr_gone] = ExpoPushSendResult(PushOutcome.SUBSCRIPTION_GONE, None)
-    queue = PushQueue(app_pool, None, expo=fake, policy=policy)
+    queue = PushQueue(app_pool, None, expo=fake, policy=policy, vault=vault)
     claim = Claim(
         run=uuid7(),
         space=space_id,
@@ -274,9 +283,68 @@ async def test_expo_delivery_and_receipt_polling(
         bot=bot_id,
         audience=user_id,
     )
+    for position, run, text in [(1, claim.run, "Original reply"), (2, uuid7(), "Later reply")]:
+        await database.execute(
+            """INSERT INTO runs
+            (id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+             depth,status,tainted,attempt,last_event_seq)
+            VALUES($1,$2,$3,$4,$5,'message',$1,0,'completed',false,1,0)""",
+            run,
+            space_id,
+            thread_id,
+            bot_id,
+            user_id,
+        )
+        await database.execute(
+            """INSERT INTO messages
+            (id,space_id,audience_user_id,thread_id,position,role,run_id,parts)
+            VALUES($1,$2,$3,$4,$5,'assistant',$6,$7::jsonb)""",
+            uuid7(),
+            space_id,
+            user_id,
+            thread_id,
+            position,
+            run,
+            json.dumps([{"type": "text", "text": text}]),
+        )
     web_retry, expo_retry = await queue.deliver_all(Wake(claim, "run.finished"))
     assert not web_retry and not expo_retry
     assert set(fake.sent) == {addr_ok, addr_gone}
+
+    ref = fake.references[addr_ok]
+    assert ref and str(user_id) not in ref and str(thread_id) not in ref
+    assert fake.references[addr_gone] is None
+    headers = {"Push-Reference": ref, "Push-Preview-Key": proof}
+    async with _client(app) as extension:
+        path = "/api/push/preview"
+        assert (await extension.get(path)).status_code == 403
+        for change in [{"Push-Reference": "X" + ref[1:]}, {"Push-Preview-Key": str(uuid4())}]:
+            assert (await extension.get(path, headers=headers | change)).status_code == 403
+        with monkeypatch.context() as patch:
+            later = time.time() + 3700
+            patch.setattr("drover.push.previews.time.time", lambda: later)
+            assert (await extension.get(path, headers=headers)).status_code == 403
+        result = await extension.get(path, headers=headers)
+        assert result.status_code == 200
+        assert "no-store" in result.headers["cache-control"]
+        assert result.json() == {
+            "kind": "run.finished",
+            "botId": str(bot_id),
+            "botName": "Helper",
+            "spaceId": str(space_id),
+            "threadId": str(thread_id),
+            "replyText": None,
+            "conversationTitle": None,
+            "approvalTool": None,
+        }
+        rich = await extension.get(path + "?detailed=true", headers=headers)
+        assert rich.json() == result.json() | {"replyText": "Original reply"}
+        async with _client(app) as owner:
+            await _sign_in(owner, email, password)
+            mute = f"/api/spaces/{space_id}/bots/{bot_id}/notify"
+            assert (await owner.put(mute, json={"notifies": False})).is_success
+            assert (await extension.get(path, headers=headers)).status_code == 404
+            assert (await owner.put(mute, json={"notifies": True})).is_success
 
     rows = await database.fetch(
         "SELECT id, token, pending_ticket_id FROM expo_push_registrations WHERE user_id = $1",
@@ -295,6 +363,8 @@ async def test_expo_delivery_and_receipt_polling(
     fake.receipts = [ExpoPushReceipt("ticket-ok-1", PushOutcome.SUBSCRIPTION_GONE)]
     handled = await ExpoPushReceipts(app_pool, fake, policy).check()
     assert handled == 1
+    async with _client(app) as extension:
+        assert (await extension.get(path, headers=headers)).status_code == 403
     assert (
         await database.fetchval(
             "SELECT count(*) FROM expo_push_registrations WHERE user_id = $1",

@@ -119,3 +119,13 @@ Preflight also ties the packaged notices and the three embedded frameworks to th
 - No device install
 - No change to the development identifier, default simulator build, or Mac Catalyst build
 - No Expo access token, APNs key, or committed project UUID
+
+## iPhone notification service
+
+Use the existing push-enabled app profile. Register the explicit extension ID `ai.droverhand.client.NotificationService` with the same Apple team and App ID prefix. Create an App Store Connect provisioning profile for the extension that permits the host Keychain group. The signer checks both profiles and signs the extension before the app.
+
+For a local release, export `DROVER_APPLE_NOTIFICATION_PROFILE` with the absolute path to that profile before packaging and signing. For an unsigned build check, set `DROVER_APPLE_NOTIFICATION_SERVICE=true`. The simulator always embeds the service. Builds without it retain generic background alerts.
+
+For the Apple preview workflow, set the `apple-preview` environment variable `IOS_NOTIFICATION_SERVICE` to `true` and its secret `IOS_NOTIFICATION_PROFILE_BASE64` to the base64-encoded extension profile. The build step reads only the switch. The signing step decodes the profile in its temporary directory. Keep the existing Expo and production push settings.
+
+Deploy the server and worker with the migration before installing the new build. Open the app once to sync existing consent. On a signed phone, send a reply with the app closed and check Standard, Detailed and Private. Check a muted bot, a request for private input, a tap and an unreachable server. Verify generic fallback with the server unreachable and verify that no preview is available after sign-out.

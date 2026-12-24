@@ -175,6 +175,10 @@ export default function Crew({
             <FlatList
                 contentContainerStyle={s.inset}
                 data={data}
+                ListHeaderComponent={width < layout.phone ? (
+                    <Row title="Skills" detail="Browse the skills in this space"
+                        face={<Icon name="Pencil" color={c.sub} />} press={skills} />
+                ) : undefined}
                 keyExtractor={(row) => row[0].bot.id}
                 renderItem={({ item: row }) => {
                     const paired = row.length === 2
@@ -1151,7 +1155,8 @@ function Profile({
                     return (
                         <>
                             <LookEditor
-                                bot={{ ...bot, fileId: original.fileId, emoji: original.emoji, character: original.character }}
+                                bot={{ ...bot, fileId: original.fileId, sheetFileId: original.sheetFileId,
+                                    emoji: original.emoji, character: original.character }}
                                 draft={draft}
                                 preview={portraitAt}
                                 originalIndex={originalIndex}
@@ -1164,7 +1169,6 @@ function Profile({
                                 choosing={choosing}
                                 locked={saving || choosing}
                                 broken={broken}
-                                protectedLook={!!(original.liveFace || original.sheetFileId)}
                             />
                             {generating && (
                                 <GeneratePortrait bot={bot.id} {...{ request, connections }}

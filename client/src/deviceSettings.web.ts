@@ -1,3 +1,4 @@
+import { browserStorage } from './push/webHost.ts'
 import client from '../package.json' with { type: 'json' }
 import type { SendShortcut } from './typing'
 
@@ -34,3 +35,40 @@ export async function notices() {
 
 // Browser zoom already scales the whole page and owns its shortcuts.
 export function useWorkspaceZoom() { return 1 }
+
+export const notificationOffers = {
+    async read(key: string) {
+        const storage = browserStorage()
+        return storage ? storage.getItem(key) : 'dismissed'
+    },
+    async save(key: string, value: string) {
+        browserStorage()?.setItem(key, value)
+    },
+}
+
+// The push worker can read Cache Storage while every tab is closed. Store only the level.
+function contentPath(user: string) {
+    return '/notification-content/' + encodeURIComponent(user)
+}
+
+type PreferenceCache = {
+    match(key: string): Promise<{ text(): Promise<string> } | undefined>
+    put(key: string, value: Response): Promise<void>
+}
+
+function preferences() {
+    const browser = globalThis as unknown as { caches: { open(name: string): Promise<PreferenceCache> } }
+    return browser.caches.open('drover-notification-settings')
+}
+
+export const backgroundPreviews = true
+
+export const notificationContent = {
+    async read(_address: string, user: string) {
+        const entry = await (await preferences()).match(contentPath(user))
+        return entry?.text()
+    },
+    async save(_address: string, user: string, level: string) {
+        await (await preferences()).put(contentPath(user), new Response(level))
+    },
+}

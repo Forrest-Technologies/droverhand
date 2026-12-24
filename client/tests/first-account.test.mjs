@@ -149,6 +149,7 @@ test('a device creates the first account, exchanges it for native tokens, and ke
     try {
         const person = await request('createFirstAccount', account(server.origin))
         assert.deepEqual(person, {
+            userId: signed.userId,
             sessionOnly: false,
             account: email,
             displayName: 'Ada',

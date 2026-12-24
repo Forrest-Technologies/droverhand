@@ -227,7 +227,7 @@ async function exercise(page, width, mode, fresh) {
         await composer.fill('Sample unsent note')
         await button('Collapse sidebar').press('Space')
         if (fresh) {
-            for (const name of ['Chats', 'Projects', 'Crew', 'Connections', 'Computers', 'Settings'])
+            for (const name of ['Chats', 'Projects', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'])
                 await button(name).waitFor()
             await capture('collapsed')
         }

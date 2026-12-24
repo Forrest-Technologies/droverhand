@@ -306,7 +306,7 @@ picture or seeded character. The call state and captions remain available with e
 
 ### 1. Conversations
 
-Use the first column for Chats, search, Runs and the inbox, with Projects, Crew, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
+Use the first column for Chats, search, Runs and the inbox, with Projects, Knowledge, Crew, Skills, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
 
 Center the conversation and composer. At desktop width the standard Front Office column includes 720 px of text and two 28 px gutters. Daybreak retains its 960–1100 px column. Keep Wide and Full available. At 1000 px on browsers and Catalyst the sidebar can collapse to icons. Chat on this device stores its expanded width. Catalyst keeps its local zoom shortcuts.
 
@@ -318,7 +318,9 @@ Group adjacent tool-only history from the same run and local day. Opening a grou
 
 On wider panes, Projects, bot records and Connections share section navigation beside their content. Narrow layouts wrap the same choices above it. Settings and Computers use the available width for parallel columns. Focused decisions use a full pane or a 560 px inspector by default. Native modal handling retains the owning view's close and discard checks.
 
-Settings, Connections and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
+Group Settings by who a choice affects. **You** holds the account, personal notes and reply style, notifications, device preferences, appearance, app information and sign-out. **This space** shows the current role, offers other spaces to switch to and groups shared bot controls, usage and routines. The narrow layout also puts Knowledge here. **This server** shows the address and opens Status. Everyone can read server policy. Health checks depend on the space role and server policy. Keep the same headings and panel addresses when the columns stack.
+
+Settings, Connections, Skills and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
 
 The Memory list has two groups: the notes a person writes once for every bot of theirs, and the notes of this bot. A ring beside the model shows how full the bot's context was on the last run, without a number, and opens what filled it. The summary sits closed in the conversation's settings, because the server writes it only where somebody reads it. [What a person's bots remember](../ux/memory.md) and [the model picker](../ux/model-picker.md) have the states and words.
 
@@ -403,7 +405,7 @@ A person connects a tool server, chooses which bots can use it, reviews changes 
 
 ### 3b. Rules for all bots
 
-Its job: write a rule once for every bot in the space, lock the ones no bot may be let off, and see how many bots each is off for. It opens from the account menu ("Rules", `/rules`), the way Instructions does, until the space has a Settings screen.
+Its job: write a rule once for every bot in the space, lock the ones no bot may be let off, and see how many bots each is off for. Owners and admins open Rules for all bots under Settings → This space (`/settings/rules`). The older `/rules` address opens the same panel.
 
 - The list and the builder are the bot editor's Rules section, with the same sentence, switch, change, remove and undo. A rule here carries "Off for N bots" as a badge when it is off for any bot, and a "Locked" switch an owner or admin turns on or off; locking it switches it back on for every bot it was off for.
 - A rule for all bots names a kind of tool, never one bot's tool, so "tool is" is not offered. It is not written as a sentence and not tried here: both need one bot's tools and model, so they stay in that bot's Rules section.

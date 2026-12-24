@@ -56,18 +56,23 @@ async function exercise(page, size) {
     const imported = Promise.withResolvers()
     const answers = []
     const detail = () => ({ ...skill, ...kept, botIds: [host.bot.id], updatedAt: '2026-12-22T12:00:00Z', document: '' })
+    const trail = { ...extension.parts.skills[1], id: randomUUID(), steps: 'Read the sample list.',
+        updatedAt: '2026-12-22T12:00:00Z', document: '', trusted: false, botIds: [],
+        origin: { source: 'import', cameFrom: extension.name } }
     const host = await skillHost(page, size, async ({ endpoint, method, body, query }) => {
         if (endpoint === '/skills') return [{ skills: [{ ...skill, ...kept, botCount: 1 }], maxCharacters: null, maxSkills: null, ...propose }]
         if (endpoint === '/skills/bot-proposals') {
             propose.botsMayPropose = body.enabled
             return [body]
         }
+        if (endpoint === '/skills/' + trail.id) return [trail]
         if (endpoint === '/skills/' + skill.id) return [detail()]
         if (endpoint === '/skills/import/review' && answers.length) return answers.shift()
         if (endpoint === '/skills/import/review') return [body.extensionId
             ? review('third', [plain('close-a-trail')], { cameFrom: extension.name, commit: null })
             : body.folders.length ? first : review('all', [], { found })]
         if (endpoint === '/skills/import' && body.reviewed === 'first') return [{ skills: [], review: second }]
+        if (endpoint === '/skills/import' && body.extensionId) return [{ skills: [trail], review: null }]
         if (endpoint === '/skills/import') {
             await imported.promise
             kept = { trusted: false, origin: outside, missingKeys: ['REPORT_KEY'], files: files.map(({ path, size }) => ({ path, size })) }
@@ -97,7 +102,7 @@ async function exercise(page, size) {
     }
     try {
         // The panel asks for one thing. Every refusal keeps the server's sentence and a way to try again.
-        await page.goto(origin + '/connections/skills')
+        await page.goto(origin + '/skills')
         await key('Import skill')
         await text('Import skill').first().waitFor()
         assert.ok(await button('Review skill').isDisabled())
@@ -187,7 +192,7 @@ async function exercise(page, size) {
         await act(/^Skills, 1 skill$/)
         await button('Add as Ask for ' + bot.name).waitFor()
         await capture('imported-bot')
-        await page.goto(origin + '/connections/skills')
+        await page.goto(origin + '/skills')
         await button(`export-report, ${description}, From ${cameFrom}, Reference material, Needs REPORT_KEY, 1 bot`).waitFor()
         await capture('imported-library')
 
@@ -197,7 +202,7 @@ async function exercise(page, size) {
         await page.waitForFunction(() => document.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'true')
         assert.deepEqual(last(), { method: 'PUT', endpoint: '/skills/bot-proposals', body: { enabled: true } })
         propose = { botsMayPropose: true, botsMayProposeAllowed: false }
-        await act('Reload saved connections')
+        await act('Reload skills')
         await text('This server does not let bots propose skills.').waitFor()
         assert.ok(await proposals.isDisabled())
         await capture('proposals-off')
@@ -225,9 +230,13 @@ async function exercise(page, size) {
         await text('From Sample trails').waitFor()
         assert.deepEqual(last().body, { extensionId: extension.id, part: 1, folders: [] })
         await capture('extension-review')
+        await act('Import skill')
+        await key('Open close-a-trail')
+        await page.waitForURL(origin + '/skills')
+        await text('Edit close-a-trail').waitFor()
 
         space.role = 'member'
-        await page.goto(origin + '/connections/skills')
+        await page.goto(origin + '/skills')
         await button(/^export-report, /).waitFor()
         assert.equal(await button('Import skill').count() + await proposals.count(), 0)
         assert.deepEqual(errors, [])

@@ -108,8 +108,20 @@ class MainActivity : ReactActivity() {
         super.onStop()
     }
 
+    companion object {
+        @Volatile
+        var inForeground = false
+            private set
+    }
+
+    override fun onPause() {
+        inForeground = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        inForeground = true
         refreshWindowInsets()
     }
 

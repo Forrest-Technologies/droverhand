@@ -12,7 +12,9 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT, Policy
 from drover.push.channel import Channel
 from drover.push.expo_channel import ExpoPushChannelProtocol, PushOutcome
+from drover.push.previews import reference
 from drover.push.service import Devices
+from drover.vault import Vault
 from drover.worker.ledger import Claim
 
 _KINDS = {"completed": "run.finished", "failed": "run.failed", "waiting": "approval.waiting"}
@@ -32,11 +34,13 @@ class PushQueue:
         *,
         expo: ExpoPushChannelProtocol | None = None,
         policy: Policy = DEFAULT,
+        vault: Vault | None = None,
     ) -> None:
         self.pool = pool
         self.channel = channel
         self.expo = expo
         self.policy = policy
+        self.vault = vault
         self.pending: asyncio.Queue[Wake] = asyncio.Queue(maxsize=512)
 
     @property
@@ -101,7 +105,9 @@ class PushQueue:
                     kind = "secret_input.waiting"
             web_rows = (
                 await db.fetch(
-                    "SELECT * FROM push_subscriptions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10",
+                    """SELECT * FROM push_subscriptions WHERE user_id=$1
+                    AND (focused_until IS NULL OR focused_until <= now())
+                    ORDER BY created_at DESC LIMIT 10""",
                     c.user,
                 )
                 if self.channel is not None
@@ -109,7 +115,7 @@ class PushQueue:
             )
             expo_rows = (
                 await db.fetch(
-                    "SELECT id, token FROM expo_push_registrations WHERE user_id=$1 ORDER BY created_at",
+                    "SELECT id, token, preview_session FROM expo_push_registrations WHERE user_id=$1 ORDER BY created_at",
                     c.user,
                 )
                 if self._expo_on
@@ -128,12 +134,13 @@ class PushQueue:
         expo_retry: set[UUID] = set()
         if self.expo is not None and self._expo_on and expo_rows:
             expo_targets = [r for r in expo_rows if only_expo is None or r["id"] in only_expo]
-            expo_retry = await self._deliver_expo(c.user, expo_targets)
+            expo_retry = await self._deliver_expo(c, kind, expo_targets)
         return web_retry, expo_retry
 
-    async def _deliver_expo(self, user_id: UUID, rows: list[asyncpg.Record]) -> set[UUID]:
+    async def _deliver_expo(self, claim: Claim, kind: str, rows: list[asyncpg.Record]) -> set[UUID]:
         if self.expo is None:
             return set()
+        user_id = claim.user
         gone: list[UUID] = []
         later: set[UUID] = set()
         tickets: list[tuple[UUID, str]] = []
@@ -141,7 +148,21 @@ class PushQueue:
         for row in rows:
             reg_id: UUID = row["id"]
             try:
-                result = await self.expo.send(str(row["token"]))
+                ref = (
+                    reference(
+                        self.vault,
+                        user_id,
+                        reg_id,
+                        row["preview_session"],
+                        claim.space,
+                        claim.thread,
+                        claim.run,
+                        kind,
+                    )
+                    if self.vault and row["preview_session"]
+                    else None
+                )
+                result = await self.expo.send(str(row["token"]), ref)
             except Exception:
                 logging.getLogger(__name__).exception(
                     "An Expo push to installation %s failed; it will be tried again", reg_id
