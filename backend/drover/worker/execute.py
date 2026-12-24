@@ -641,20 +641,26 @@ class Runner:
             raise ValueError("Output limit exceeded")
         if claim.stream is None:
             raise RuntimeError("Model text is streamed by a runner")
+        if not step.parts or step.parts[-1][0] != kind:
+            step.parts.append((kind, []))
+        part, said = len(step.parts) - 1, step.parts[-1][1]
+        # A person waits for the first words of a part, so they are not batched.
+        first = bool(event.text) and not any(said)
+        said.append(event.text)
+        shown = not step.silent
         if not step.begun:
             async with claim.begin(self.pool) as work:
                 # RunSession.BeginStep writes step.started before the model is called, so it
                 # comes before the calls this step asks for: a call that arrived beside the
                 # step's first words is requested after it.
-                if claim.stream is not None:
-                    await claim.stream.carry(work, claim)
+                await claim.stream.carry(work, claim)
                 await begin_step(work, claim)
+                if first and shown:
+                    await claim.stream.first(work, claim, step.id, part, kind, event.text)
+                    shown = False
                 await work.commit()
-        if not step.parts or step.parts[-1][0] != kind:
-            step.parts.append((kind, []))
-        step.parts[-1][1].append(event.text)
-        if not step.silent:
-            await claim.stream.delta(claim, step.id, len(step.parts) - 1, kind, event.text)
+        if shown:
+            await claim.stream.delta(claim, step.id, part, kind, event.text, at_once=first)
 
     async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
         """A model call's usage is recorded with its reply, in the transaction that stores it

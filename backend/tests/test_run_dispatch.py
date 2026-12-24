@@ -38,7 +38,15 @@ from drover.worker import stream as stream_module
 from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
 from drover.worker.host import periodic, supervised
-from drover.worker.ledger import Claim, Claimed, LeaseState, claim_next, claim_runs, notify
+from drover.worker.ledger import (
+    Claim,
+    Claimed,
+    LeaseState,
+    claim_next,
+    claim_runs,
+    notify,
+    write_event,
+)
 from drover.worker.meter import MeteredUsage
 from drover.worker.options import RunOptions
 
@@ -328,14 +336,15 @@ async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_ov
 
     async def first(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
-        yield TextDelta("Partial ", None)
+        yield TextDelta("A ", None)
+        yield TextDelta("partial ", None)
         await timers.asked(0.1)
         timers.fire(0.1)
 
         async def stored() -> bool:
             return bool(
                 await database.fetchval(
-                    "SELECT count(*) FROM run_events WHERE type='message.delta'"
+                    "SELECT count(*)>1 FROM run_events WHERE type='message.delta'"
                 )
             )
 
@@ -361,7 +370,7 @@ async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_ov
     assert row and tuple(row) == ("running", 0, True, True), (
         "left as it is, with its lease released"
     )
-    assert deltas(await events(database, seed.runs[0])) == ["Partial "], (
+    assert deltas(await events(database, seed.runs[0])) == ["A ", "partial "], (
         "the open chunk is not written"
     )
 
@@ -390,6 +399,7 @@ async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_ov
     assert [kind for kind, _ in found] == [
         "run.started",
         "step.started",
+        "message.delta",
         "message.delta",
         "run.started",
         "step.discarded",
@@ -744,19 +754,26 @@ async def test_a_worker_that_stops_releases_a_run_whose_cleanup_fails(
     assert [kind for kind, _ in await events(database, seed.runs[0])] == ["run.started"]
 
 
+@pytest.mark.parametrize("before", [[], ["Fine"]], ids=["first words", "a chunk"])
 async def test_text_the_database_refuses_is_dropped_so_the_run_fails_at_once(
-    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    before: list[str],
 ) -> None:
     seed = await seed_runs(database)
 
-    async def refused(work: TenantWork, *_: object) -> None:
-        await work.connection.fetchval("SELECT 'text'::jsonb")
+    async def refused(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
+        if data["text"] == "Refused":
+            await work.connection.fetchval("SELECT 'text'::jsonb")
+        await write_event(work, claim, kind, data)
 
     monkeypatch.setattr(stream_module, "write_event", refused)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
-        yield TextDelta("Refused", None)
+        for text in [*before, "Refused"]:
+            yield TextDelta(text, None)
         yield RunFinished("completed")
 
     runner = Runner(app_pool, stores_replies(execute), sleep=Timers().sleep)
@@ -764,12 +781,11 @@ async def test_text_the_database_refuses_is_dropped_so_the_run_fails_at_once(
     row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", seed.runs[0])
     assert row and row["status"] == "failed"
     assert json.loads(row["error"])["code"] == "internal"
-    assert [kind for kind, _ in await events(database, seed.runs[0])] == [
-        "run.started",
-        "step.started",
-        "step.discarded",
-        "run.failed",
-    ]
+    # Refused first words take the step.started of their transaction with them.
+    step = ["step.started", "message.delta", "step.discarded"] if before else []
+    found = await events(database, seed.runs[0])
+    assert [kind for kind, _ in found] == ["run.started", *step, "run.failed"]
+    assert deltas(found) == before
 
 
 async def test_a_providers_words_the_database_cannot_hold_still_fail_the_run(
@@ -930,7 +946,8 @@ async def test_a_failure_that_cannot_be_written_with_what_is_owed_is_written_wit
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         nonlocal called
         called += 1
-        yield TextDelta("Paid for.", None)
+        yield TextDelta("Paid", None)
+        yield TextDelta(" for.", None)
         match owed:
             case "usage":
                 # The column takes 200 characters.
@@ -952,6 +969,7 @@ async def test_a_failure_that_cannot_be_written_with_what_is_owed_is_written_wit
     assert [kind for kind, _ in await events(database, seed.runs[0])] == [
         "run.started",
         "step.started",
+        "message.delta",
         "step.discarded",
         "run.failed",
     ]

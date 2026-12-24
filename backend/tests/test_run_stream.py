@@ -1,7 +1,8 @@
 """Model text is coalesced into bounded events, in the order things happened.
 
 Ported from the reference run engine's writer: a chunk is written at 512 UTF-16 code
-units or 100 ms, whichever comes first, and always before any other event.
+units or 100 ms, whichever comes first, and always before any other event. The first
+words of a part are written at once, so a test about a chunk has some said before it.
 """
 
 import asyncio
@@ -221,8 +222,9 @@ async def test_many_small_deltas_are_stored_as_chunks_of_the_size_limit(
         "message.completed",
         "run.completed",
     ]
-    # 103 pieces of five characters are the first to reach 512; the rest goes with the message.
-    assert [len(text) for text in deltas(found)] == [515, 515, 515, 455]
+    # The first piece is shown at once. 103 pieces of five characters are then the first to reach
+    # 512; the rest goes with the message.
+    assert [len(text) for text in deltas(found)] == [5, 515, 515, 515, 450]
     assert "".join(deltas(found)) == "word " * 400
     step = found[1][1]
     assert all(
@@ -251,13 +253,15 @@ async def test_the_size_limit_counts_utf16_code_units(
 ) -> None:
     seed = await seed_runs(database)
     script = scripted(
-        *(TextDelta("\U0001f600", None) for _ in range(300)), RunFinished("completed")
+        TextDelta("Hi", None),
+        *(TextDelta("\U0001f600", None) for _ in range(300)),
+        RunFinished("completed"),
     )
 
     assert await Runner(app_pool, script, sleep=Timers().sleep).run_one()
 
     # An emoji is two code units, so 256 of them fill a chunk, as in the reference.
-    assert [len(text) for text in deltas(await events(database, seed.runs[0]))] == [256, 44]
+    assert [len(text) for text in deltas(await events(database, seed.runs[0]))] == [2, 256, 44]
 
 
 async def test_a_chunk_is_written_when_the_flush_interval_passes(
@@ -267,12 +271,14 @@ async def test_a_chunk_is_written_when_the_flush_interval_passes(
     timers = Timers()
 
     async def stored() -> bool:
-        return bool(
-            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        found = await database.fetchval(
+            "SELECT count(*) FROM run_events WHERE type='message.delta'"
         )
+        return bool(found > 1)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
+        yield TextDelta("So: ", None)
         yield TextDelta("Hel", None)
         yield TextDelta("lo", None)
         assert not await stored()
@@ -284,7 +290,129 @@ async def test_a_chunk_is_written_when_the_flush_interval_passes(
 
     assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
 
-    assert deltas(await events(database, seed.runs[0])) == ["Hello", " there"]
+    assert deltas(await events(database, seed.runs[0])) == ["So: ", "Hello", " there"]
+
+
+async def test_the_first_words_of_a_step_are_written_with_its_start(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    timers = Timers()
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Hel", None)
+        rows = await database.fetch(
+            """SELECT type,xmin::text AS writer FROM run_events
+               WHERE type IN ('step.started','message.delta') ORDER BY seq"""
+        )
+        assert [row["type"] for row in rows] == ["step.started", "message.delta"]
+        assert rows[0]["writer"] == rows[1]["writer"], "one transaction wrote both"
+        yield TextDelta("lo", None)
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+
+    assert deltas(await events(database, seed.runs[0])) == ["Hel", "lo"]
+
+
+async def test_the_first_words_of_a_later_part_do_not_wait_for_the_flush_interval(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    timers = Timers()
+
+    async def shown(count: int) -> bool:
+        found = await database.fetchval(
+            "SELECT count(*) FROM run_events WHERE type='message.delta'"
+        )
+        return bool(found == count)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield ReasoningDelta("Hm.", None)
+        yield TextDelta("It", None)
+        await until(lambda: shown(2))
+        assert not timers.pending(0.1), "nothing waited for the interval"
+        yield TextDelta(" is", None)
+        assert await shown(2), "the rest of the part is batched"
+        assert timers.pending(0.1) == 1
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+
+    found = await events(database, seed.runs[0])
+    assert [
+        (data["kind"], data["partIndex"], data["text"])
+        for kind, data in found
+        if kind == "message.delta"
+    ] == [("reasoning", 0, "Hm."), ("text", 1, "It"), ("text", 1, " is")]
+
+
+async def test_the_first_words_of_a_part_that_could_not_be_written_are_tried_again(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    timers = Timers()
+    stream = RunStream(app_pool, sleep=timers.sleep)
+    claim = replace(claimed, stream=stream)
+    failing = True
+
+    async def write(*args: Any) -> None:
+        if failing:
+            raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+        await write_event(*args)
+
+    monkeypatch.setattr(stream_module, "write_event", write)
+
+    async def stored() -> bool:
+        return bool(
+            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        )
+
+    try:
+        async with asyncio.timeout(30):
+            message = uuid4()
+            await stream.delta(claim, message, 1, "text", "ke", at_once=True)
+            await timers.asked(0.1)
+            await stream.delta(claim, message, 1, "text", "pt")
+            timers.fire(0.1)
+            await timers.asked(0.2)
+            failing = False
+            timers.fire(0.2)
+            await until(stored)
+    finally:
+        await stream.aclose()
+
+    assert deltas(await events(database, claim.run)) == ["kept"]
+
+
+async def test_first_words_that_were_rolled_back_leave_no_half_behind(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    claim = replace(claimed, stream=stream)
+    message = uuid4()
+    try:
+        async with claim.begin(app_pool) as work:
+            await stream.first(work, claim, message, 0, "text", "lost " + HALF)
+            # Left without a commit.
+        async with claim.begin(app_pool) as work:
+            await stream.first(work, claim, message, 0, "text", "kept " + HALF)
+            await work.commit()
+        await stream.delta(claim, message, 0, "text", OTHER)
+        async with claim.begin(app_pool) as work:
+            await append(work, claim, "usage.recorded", {"step": 1})
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    assert deltas(await events(database, claim.run)) == ["kept ", "\U0001f600"]
 
 
 async def test_a_timed_flush_that_fails_is_tried_again_after_a_growing_wait(
@@ -421,12 +549,14 @@ async def test_an_emoji_cut_by_the_flush_interval_is_shown_whole(
     timers = Timers()
 
     async def stored() -> bool:
-        return bool(
-            await database.fetchval("SELECT count(*) FROM run_events WHERE type='message.delta'")
+        found = await database.fetchval(
+            "SELECT count(*) FROM run_events WHERE type='message.delta'"
         )
+        return bool(found > 1)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
+        yield TextDelta("So: ", None)
         yield TextDelta("Hi " + HALF, None)
         await timers.asked(0.1)
         timers.fire(0.1)
@@ -436,7 +566,7 @@ async def test_an_emoji_cut_by_the_flush_interval_is_shown_whole(
 
     assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
 
-    assert deltas(await events(database, seed.runs[0])) == ["Hi ", "\U0001f600"]
+    assert deltas(await events(database, seed.runs[0])) == ["So: ", "Hi ", "\U0001f600"]
 
 
 @pytest.mark.parametrize("then", ["another part", "the end"])
@@ -496,6 +626,7 @@ async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_st
     seed = await seed_runs(database)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        yield ReasoningDelta("Hm. ", None)
         yield ReasoningDelta("Think", None)
         yield ReasoningDelta("ing", None)
         yield TextDelta("It is ", None)
@@ -519,6 +650,7 @@ async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_st
     ] == [
         "run.started",
         "step.started",
+        ("message.delta", "reasoning", 0, "Hm. "),
         ("message.delta", "reasoning", 0, "Thinking"),
         ("message.delta", "text", 1, "It is "),
         "tool.requested",
@@ -539,7 +671,8 @@ async def test_cancelling_a_streaming_run_writes_the_buffered_text_before_run_ca
     streaming = asyncio.Event()
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
-        yield TextDelta("Once upon", None)
+        yield TextDelta("Once", None)
+        yield TextDelta(" upon", None)
         await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", claim.run)
         streaming.set()
         await asyncio.Event().wait()
@@ -559,10 +692,11 @@ async def test_cancelling_a_streaming_run_writes_the_buffered_text_before_run_ca
         "run.started",
         "step.started",
         "message.delta",
+        "message.delta",
         "step.discarded",
         "run.cancelled",
     ]
-    assert deltas(found) == ["Once upon"]
+    assert deltas(found) == ["Once", " upon"]
     assert await database.fetchval("SELECT status FROM runs") == "cancelled"
 
 
@@ -573,7 +707,8 @@ async def test_a_failing_model_keeps_the_text_it_streamed_before_the_step_is_dis
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
-        yield TextDelta("Partial", None)
+        yield TextDelta("Par", None)
+        yield TextDelta("tial", None)
         raise RuntimeError("synthetic provider failure")
 
     assert await Runner(app_pool, stores_replies(execute), sleep=Timers().sleep).run_one()
@@ -583,10 +718,11 @@ async def test_a_failing_model_keeps_the_text_it_streamed_before_the_step_is_dis
         "run.started",
         "step.started",
         "message.delta",
+        "message.delta",
         "step.discarded",
         "run.failed",
     ]
-    assert deltas(found) == ["Partial"]
+    assert deltas(found) == ["Par", "tial"]
 
 
 async def test_a_run_taken_over_writes_nothing_more(
@@ -597,6 +733,7 @@ async def test_a_run_taken_over_writes_nothing_more(
     streaming = asyncio.Event()
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        yield TextDelta("Fresh", None)
         yield TextDelta("Stale", None)
         await database.execute(
             "UPDATE runs SET lease_owner='another-worker',attempt=attempt+1 WHERE id=$1", claim.run
@@ -614,10 +751,9 @@ async def test_a_run_taken_over_writes_nothing_more(
     with pytest.raises(LeaseLost):
         await running
 
-    assert [kind for kind, _ in await events(database, seed.runs[0])] == [
-        "run.started",
-        "step.started",
-    ]
+    found = await events(database, seed.runs[0])
+    assert [kind for kind, _ in found] == ["run.started", "step.started", "message.delta"]
+    assert deltas(found) == ["Fresh"]
     row = await database.fetchrow("SELECT status,lease_owner,attempt FROM runs")
     assert row and tuple(row) == ("running", "another-worker", 1)
 

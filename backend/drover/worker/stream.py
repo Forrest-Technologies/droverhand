@@ -8,6 +8,11 @@ passed since its first piece, whichever comes first, and always before any
 other event of the tree, in that event's transaction. The log therefore keeps
 the order things happened in, and replay and live delivery read the same rows.
 
+The first words of a part do not wait for the interval. A step's first words are
+written by the transaction that writes its ``step.started`` (``first``); those of
+a later part are flushed as soon as they arrive (``at_once``), and are buffered
+and tried again like any other chunk when that flush fails.
+
 One writer at a time per tree: every transaction opened through a claim that
 carries the stream holds the stream's gate from before it takes a connection
 until it has ended, so the chunk an event carried is known to be stored, or
@@ -126,8 +131,42 @@ class RunStream:
         """A scope whose transactions take their turn at writing this tree."""
         return _GatedScope(self._pool.raw_pool, context, self)
 
-    async def delta(self, claim: Claim, message: UUID, part: int, kind: str, text: str) -> None:
-        """Add text to the part being streamed. Another part, message or run writes this one first."""
+    async def first(
+        self, work: TenantWork, claim: Claim, message: UUID, part: int, kind: str, text: str
+    ) -> None:
+        """Write a part's first words in ``work``, after what ``carry`` wrote there. Half of a
+        surrogate pair they end with waits for the part's next text, as a chunk's does."""
+        if work is not self._open:
+            raise TenantScopeError(
+                "Run events are written in a transaction begun through the claim."
+            )
+        chunk = _Chunk(claim, message, part, kind, [text])
+        half = chunk.half()
+        if half is not None:
+            text = text[:-1]
+            self._halves[claim.run] = half
+
+            def let_go() -> None:
+                self._halves.pop(claim.run, None)
+
+            self._undo.append(let_go)
+        if text:
+            await write_event(work, claim, "message.delta", chunk.data(text))
+
+    async def delta(
+        self,
+        claim: Claim,
+        message: UUID,
+        part: int,
+        kind: str,
+        text: str,
+        *,
+        at_once: bool = False,
+    ) -> None:
+        """Add text to the part being streamed. Another part, message or run writes this one first.
+
+        A chunk begun ``at_once`` is flushed without waiting for the interval. The caller does not
+        wait for that flush either, so a database that is away is met as a timed flush meets it."""
         if not text or self._closed:
             return
         async with self._gate:
@@ -143,7 +182,7 @@ class RunStream:
             chunk = self._chunk
             if chunk is None:
                 chunk = self._chunk = _Chunk(claim, message, part, kind)
-                chunk.timer = asyncio.create_task(self._flush_later(chunk))
+                chunk.timer = asyncio.create_task(self._flush_later(chunk, at_once))
                 self._timers.add(chunk.timer)
                 chunk.timer.add_done_callback(self._timers.discard)
             chunk.pieces.append(text)
@@ -234,11 +273,13 @@ class RunStream:
             await write_event(work, chunk.claim, "message.delta", chunk.data(text))
             await work.commit()
 
-    async def _flush_later(self, chunk: _Chunk) -> None:
-        """Write the chunk when the flush interval passes, unless something wrote it first."""
-        wait = self._options.delta_flush_interval
+    async def _flush_later(self, chunk: _Chunk, at_once: bool) -> None:
+        """Write the chunk when the flush interval passes, or now, unless something wrote it first."""
+        interval = self._options.delta_flush_interval
+        wait = 0.0 if at_once else interval
         while True:
-            await self._sleep(wait)
+            if wait:
+                await self._sleep(wait)
             try:
                 async with self._gate:
                     if self._chunk is chunk:
@@ -256,7 +297,7 @@ class RunStream:
                         type(error).__name__,
                     )
                     return
-                wait = min(wait * 2, _LONGEST_RETRY_WAIT)
+                wait = min(wait * 2, _LONGEST_RETRY_WAIT) if wait else interval
                 _LOG.warning(
                     "A timed flush of run %s failed with %s; trying again in %.1f s",
                     chunk.claim.run,
