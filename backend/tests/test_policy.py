@@ -1,6 +1,7 @@
 import json
 import secrets
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +14,8 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
-from drover.policy import DEFAULT, Policy, PolicyError, held_migration_settings
+from drover.policy import DEFAULT, UNLIMITED, Policy, PolicyError, held_migration_settings
+from drover.threads.search_limits import SearchLimits
 
 
 @pytest.mark.parametrize("preset", ["self_hosted", "hosted"])
@@ -21,7 +23,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 118
+    assert len(overrides) == 136
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -58,6 +60,9 @@ MATRIX = (
     ("MaxSkillCharacters", "20000", "10000"),
     ("MaxSkillsPerBot", "No limit", "20"),
     ("MaxSkillsPerSpace", "No limit", "200"),
+    ("MaxSkillImportBytes", "No limit", "10485760"),
+    ("MaxSkillFiles", "No limit", "200"),
+    ("AllowBotsProposingSkills", "true", "false"),
     ("LoosestApprovalLevel", "NeverAsk", "AskBeforeWrites"),
     ("MinScheduleIntervalMinutes", "1", "15"),
     ("InitiativeCheckMinutes", "15", "15"),
@@ -127,7 +132,15 @@ MATRIX = (
     ("MaxPilotSeconds", "120", "60"),
     ("MaxMemoryNoteCharacters", "1000", "500"),
     ("MaxMemoryCharactersPerPerson", "20000", "8000"),
+    ("MaxSharedMemoryCharactersPerPerson", "8000", "2000"),
+    ("MaxMemoryImportCharacters", "200000", "200000"),
     ("AllowMemoryService", "true", "false"),
+    ("AllowMemorySearch", "true", "false"),
+    ("MaxMemorySearchResults", "10", "10"),
+    ("MaxMemorySearchCharacters", "20000", "8000"),
+    ("MaxIndexedMessagesPerSpace", "No limit", "100000"),
+    ("MaxKnowledgePageCharacters", "No limit", "50000"),
+    ("MaxKnowledgePagesPerSpace", "No limit", "2000"),
     ("AllowInitiative", "true", "true"),
     ("AllowWebTools", "true", "false"),
     ("MaxWebPageBytes", "4194304", "1048576"),
@@ -137,6 +150,13 @@ MATRIX = (
     ("MaxLookFramesPerState", "24", "12"),
     ("MaxLookFrameEdgePixels", "512", "256"),
     ("MaxNativeRefreshesPerMinute", "120", "120"),
+    ("MaxSearchCandidates", "2000", "2000"),
+    ("MaxSearchSeconds", "5", "5"),
+    ("MaxSearchQueryLength", "200", "200"),
+    ("MaxConcurrentSearchesPerUser", "2", "2"),
+    ("MaxConcurrentSearchesPerSpace", "4", "4"),
+    ("MaxConcurrentSearches", "16", "16"),
+    ("MaxRecentSearchesPerPerson", "20", "20"),
     ("MaxPushTestsPerMinute", "5", "3"),
     ("MaxVoiceRecordingBytes", "26214400", "10485760"),
     ("MaxReadAloudCharacters", "No limit", "8000"),
@@ -569,6 +589,45 @@ def test_deployment_override_limits_and_disabled_capabilities() -> None:
             assert loaded.limit(name) == 2147483647
     with pytest.raises(ValueError):
         Policy.load({**settings, "drover__policy__rules__allowlocalscreen": "true"})
+
+
+def _bounds_search(rule: str, setting: int, field: str, space: str | None) -> None:
+    """Both presets start at one value, and only an operator of their own server may go past it."""
+
+    def effective(policy: Policy, chosen: int | None = None) -> int:
+        settings = json.dumps({} if space is None or chosen is None else {space: chosen})
+        limit = getattr(SearchLimits.resolve(policy, settings), field)
+        assert isinstance(limit, int)
+        return limit
+
+    assert effective(_self_hosted()) == effective(_hosted()) == setting
+    raised = _self_hosted({rule: str(setting * 10)})
+    assert effective(raised) == setting * 10
+    unlimited = _self_hosted({rule: "No limit"})
+    assert unlimited.values[rule] == "No limit"
+    assert effective(unlimited) == UNLIMITED
+    assert effective(_hosted({rule: "1"})) == 1
+    for looser in (str(setting + 1), "No limit"):
+        assert rule in _failure(partial(_hosted, {rule: looser}))
+    if space:
+        assert effective(_hosted(), 1) == 1
+        assert effective(_hosted(), setting + 1) == setting
+        assert effective(raised, setting * 11) == setting * 10
+
+
+def test_search_limits_have_defaults_a_hosted_cap_and_only_narrow() -> None:
+    _bounds_search("MaxSearchCandidates", 2000, "candidates", "max_search_candidates")
+    _bounds_search("MaxSearchSeconds", 5, "seconds", "max_search_seconds")
+    _bounds_search("MaxSearchQueryLength", 200, "characters", "max_search_query_length")
+
+
+def test_hosted_preset_sets_the_concurrent_search_rules() -> None:
+    person = "max_concurrent_searches_per_user"
+    space = "max_concurrent_searches_per_space"
+    _bounds_search("MaxConcurrentSearchesPerUser", 2, "per_user", person)
+    _bounds_search("MaxConcurrentSearchesPerSpace", 4, "per_space", space)
+    # The whole server's number is nothing a space has a say in.
+    _bounds_search("MaxConcurrentSearches", 16, "everywhere", None)
 
 
 def test_native_refresh_limit_is_independent_and_hosted_can_only_tighten() -> None:

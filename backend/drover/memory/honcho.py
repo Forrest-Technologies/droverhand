@@ -14,6 +14,8 @@ from drover.memory.service import flatten, quoted
 from drover.policy import Policy
 from drover.providers.transport import SecureTransport
 
+# What people see the service called.
+NAME = "Honcho"
 # The longest message the service takes.
 _MESSAGE_CHARACTERS = 25_000
 # How much of the person's message is searched with. The start says what it is about, and the service
@@ -93,6 +95,18 @@ def workspace(space: UUID, person: UUID) -> str:
     return f"/v3/workspaces/{UUID(bytes_le=digest[:16]).hex}"
 
 
+def service_name(policy: Policy) -> str | None:
+    """What people see this server's memory service called, or None when it has none."""
+    return NAME if _configured(policy) == "honcho" else None
+
+
+def _configured(policy: Policy) -> str:
+    """The memory provider this server is set to use, or an empty text when it uses none."""
+    if not policy.enabled("AllowMemoryService"):
+        return ""
+    return os.getenv("Drover__Memory__Provider", "").strip().lower()
+
+
 class MemoryRefused(OSError):
     """The memory service answered with an error status; the status says why, no content."""
 
@@ -114,8 +128,8 @@ class Honcho:
 
     @classmethod
     def load(cls, policy: Policy) -> "Honcho | None":
-        provider = os.getenv("Drover__Memory__Provider", "").strip().lower()
-        if not provider or not policy.enabled("AllowMemoryService"):
+        provider = _configured(policy)
+        if not provider:
             return None
         if provider != "honcho":
             raise ValueError("Unsupported memory provider")

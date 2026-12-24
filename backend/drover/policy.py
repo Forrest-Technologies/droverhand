@@ -9,7 +9,7 @@ from types import MappingProxyType
 from pydantic import BaseModel, ConfigDict
 
 _ROOT = Path(__file__).with_name("catalog")
-_MAX = 2147483647
+UNLIMITED = 2147483647
 
 
 class Rule(BaseModel):
@@ -28,10 +28,10 @@ class Rule(BaseModel):
                 raise ValueError(self.name)
             return value.lower(), int((value.lower() == "true") == (self.type == "Permission"))
         if self.isLimit:
-            limit = _MAX if value == "No limit" else int(value)
-            if not 1 <= limit <= _MAX:
+            limit = UNLIMITED if value == "No limit" else int(value)
+            if not 1 <= limit <= UNLIMITED:
                 raise ValueError(self.name)
-            return ("No limit" if limit == _MAX else str(limit)), (
+            return ("No limit" if limit == UNLIMITED else str(limit)), (
                 -limit if self.type == "Floor" else limit
             )
         if self.type == "Names":
@@ -245,7 +245,7 @@ class Policy:
         if not _RULES[name].isLimit:
             raise ValueError(name)
         value = self.values[name]
-        return _MAX if value == "No limit" else int(value)
+        return UNLIMITED if value == "No limit" else int(value)
 
     def enabled(self, name: str) -> bool:
         value = self.values[name]

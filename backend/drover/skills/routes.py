@@ -1,19 +1,30 @@
 """A space's skill library. Members read and download; owners and admins change."""
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.policy import Policy
 from drover.skills import service
+from drover.skills.contents import SkillContents, read_files
 from drover.skills.document import archive
-from drover.skills.service import BotSkills, SkillBody, SkillDetail, SkillLibrary
+from drover.skills.service import (
+    BotSkillProposals,
+    BotSkills,
+    SkillBody,
+    SkillDetail,
+    SkillLibrary,
+)
 
 
-def skill_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
+def skill_routes(
+    auth: Authentication, pool: DatabasePool, policy: Policy, files: FileSettings
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(
@@ -41,8 +52,15 @@ def skill_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
         _, scope = await access(request, space_id)
         async with scope.begin() as work:
             skill = await service.detail(work, skill_id)
+            file = await work.connection.fetchval(
+                "SELECT content_file_id FROM skills WHERE id=$1", skill_id
+            )
+        others = {}
+        if file is not None:
+            stored = SkillContents(files, space_id).path(file)
+            others = await read_files(stored, [other.path for other in skill.files])
         return Response(
-            archive(skill.name, skill.document, skill.updatedAt),
+            await asyncio.to_thread(archive, skill.name, skill.document, skill.updatedAt, others),
             media_type="application/zip",
             headers={"content-disposition": f'attachment; filename="{skill.name}.zip"'},
         )
@@ -74,6 +92,16 @@ def skill_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> AP
         async with scope.begin() as work:
             await service.remove(work, space_id, user, skill_id)
             await work.commit()
+
+    @router.put("/skills/bot-proposals")
+    async def bot_proposals(
+        request: Request, space_id: UUID, body: BotSkillProposals
+    ) -> BotSkillProposals:
+        user, scope = await access(request, space_id, change=True)
+        async with scope.begin() as work:
+            await service.let_bots_propose(work, space_id, user, policy, on=body.enabled)
+            await work.commit()
+        return body
 
     @router.get("/bots/{bot_id:uuid}/skills")
     async def for_bot(request: Request, space_id: UUID, bot_id: UUID) -> BotSkills:

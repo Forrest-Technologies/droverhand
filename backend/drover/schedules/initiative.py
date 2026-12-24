@@ -114,6 +114,16 @@ def quiet_end(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -> 
     return _local(datetime.combine(date, end), zone)
 
 
+def night_start(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -> datetime | None:
+    """When the quiet hours that hold ``moment`` began, else None."""
+    if quiet_end(quiet, zone, moment) is None:
+        return None
+    start = time.fromisoformat(str(quiet.get("start", "21:00")))
+    local = moment.astimezone(zone)
+    before = local.time().replace(tzinfo=None) < start
+    return _local(datetime.combine(local.date() - timedelta(days=int(before)), start), zone)
+
+
 def next_midnight(zone: ZoneInfo, after: datetime) -> datetime:
     local = after.astimezone(zone)
     return _local(datetime.combine(local.date() + timedelta(days=1), time.min), zone)

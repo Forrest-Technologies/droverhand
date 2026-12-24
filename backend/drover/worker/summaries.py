@@ -3,10 +3,11 @@
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -25,6 +26,7 @@ from drover.signins import load_signed_in_provider
 from drover.threads.handoff import reference_text
 from drover.vault import Vault
 from drover.worker.ledger import Claim, roll_up_usage
+from drover.worker.options import RunOptions
 
 MAX_SUMMARY_TOKENS = 1_000
 MAX_SUMMARY_CHARACTERS = 8_000
@@ -32,6 +34,8 @@ MAX_MESSAGE_CHARACTERS = 4_000
 MAX_MESSAGES_PER_SUMMARY = 200
 SUMMARY_AFTER_MESSAGES = 20
 SUMMARY_KEEPS_RECENT_MESSAGES = 6
+# How many messages one pass reads, not a limit on the conversation: later runs read on.
+MESSAGES_READ = 2_000
 
 INSTRUCTION = """You keep a running summary of one long conversation between a person and an assistant bot. You get the summary written so far, if there is one, and the messages that came after it. Write the new summary: one text that replaces the old one and covers both.
 
@@ -83,6 +87,9 @@ class _Pending:
 
 
 type SummaryAsk = Callable[[_Pending, str, UUID], Awaitable[SummaryAnswer]]
+# What came of a person's wish to shorten a conversation: everything before its latest messages is
+# in the summary, some of it is, nothing was left to add, or the conversation changed meanwhile.
+type Shortened = Literal["done", "partly", "nothing", "changed"]
 
 
 class ConversationSummarizer:
@@ -94,11 +101,13 @@ class ConversationSummarizer:
         vault: Vault,
         policy: Policy = DEFAULT,
         *,
+        options: RunOptions | None = None,
         ask: SummaryAsk | None = None,
     ) -> None:
         self._pool = pool
         self._vault = vault
         self._policy = policy
+        self._options = options or RunOptions()
         self._ask_override = ask
         self._logger = logging.getLogger(__name__)
 
@@ -107,41 +116,84 @@ class ConversationSummarizer:
         if not self._policy.enabled("AllowConversationSummaries"):
             return
         try:
-            pending = await self._prepare(claim)
-            if pending is None:
-                return
-            timeout = self._policy.limit("MaxConversationSummarySeconds")
-            remaining = pending.plan
-            while remaining.covered:
-                current = _fit(
-                    remaining,
-                    pending.context_tokens,
-                    [pending.config.api_key] if pending.config is not None else [],
-                )
-                prompt = framing(current)
-                answer = await asyncio.wait_for(
-                    (self._ask_override or self._ask)(pending, prompt, claim.user),
-                    timeout=timeout,
-                )
-                text = answer.text.strip()[:MAX_SUMMARY_CHARACTERS]
-                outcome = await self._store(claim, pending, current, answer, text)
-                if outcome != "written" or len(current.covered) == len(remaining.covered):
-                    return
-                # Recheck membership, message visibility and provider choice before another disclosure.
-                pending = await self._prepare(claim)
-                if pending is None or pending.plan.previous_through != current.through:
-                    return
-                remaining = pending.plan
+            await self._write(claim)
         except asyncio.CancelledError:
             raise
         except (asyncpg.PostgresError, RuntimeError, ValueError, OSError, KeyError, TypeError):
             self._logger.warning("Conversation summary failed after run %s", claim.run)
 
-    async def _prepare(self, claim: Claim) -> _Pending | None:
+    async def shorten(self, claim: Claim) -> Shortened:
+        """Summarize everything before the latest messages now, because a person asked, and make
+        the next run start from the summary. ``claim`` names the finished run that pays for it.
+
+        A conversation too long for one request keeps what was written when the time is up."""
+        end = time.monotonic() + self._policy.limit("MaxConversationSummarySeconds")
+        written = False
+        while True:
+            outcome = await self._write(claim, asked=True)
+            if outcome is None:
+                started = await self._start_from_summary(claim)
+                return "done" if written or started else "nothing"
+            if outcome != "written":
+                return "partly" if written else "changed"
+            if not written:
+                await self._start_from_summary(claim)
+            written = True
+            if time.monotonic() >= end:
+                return "partly"
+
+    async def _start_from_summary(self, claim: Claim) -> bool:
+        """Whether a bot that does not shorten by itself starts from the summary from now on."""
+        scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
+        async with scope.begin() as work:
+            changed = await work.connection.fetchval(
+                """UPDATE threads t SET starts_from_summary=true FROM bots b
+                    WHERE t.id=$1 AND b.id=t.bot_id AND NOT t.starts_from_summary
+                      AND t.summary_through_position>=coalesce(t.context_from_position,0)
+                      AND coalesce(b.memory_settings->>'compaction','summarization')
+                        <>'summarization' RETURNING true""",
+                claim.thread,
+            )
+            await work.commit()
+        return bool(changed)
+
+    async def _write(self, claim: Claim, *, asked: bool = False) -> str | None:
+        """Write the next summary, in as many calls as the model's context needs. None when there
+        is nothing to write, or what became of the last call's text."""
+        pending = await self._prepare(claim, asked=asked)
+        if pending is None:
+            return None
+        timeout = self._policy.limit("MaxConversationSummarySeconds")
+        while True:
+            remaining = pending.plan
+            current = _fit(
+                remaining,
+                pending.context_tokens,
+                [pending.config.api_key] if pending.config is not None else [],
+            )
+            prompt = framing(current)
+            answer = await asyncio.wait_for(
+                (self._ask_override or self._ask)(pending, prompt, claim.user),
+                timeout=timeout,
+            )
+            text = answer.text.strip()[:MAX_SUMMARY_CHARACTERS]
+            outcome = await self._store(claim, pending, current, answer, text)
+            if outcome != "written" or len(current.covered) == len(remaining.covered):
+                return outcome
+            # Recheck membership, message visibility and provider choice before another disclosure.
+            pending = await self._prepare(claim, asked=asked)
+            if pending is None or pending.plan.previous_through != current.through:
+                return outcome
+
+    async def _prepare(self, claim: Claim, *, asked: bool = False) -> _Pending | None:
+        """What to summarize next. ``asked`` when a person wants it now, however little it is and
+        whoever reads it."""
         scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
         async with scope.begin() as work:
             row = await work.connection.fetchrow(
                 """SELECT t.is_main,t.summary,t.summary_through_position,t.context_from_position,
+                          t.summary_wanted_at IS NOT NULL AND
+                            ($5=0 OR t.summary_wanted_at>now()-make_interval(days=>$5)) AS wanted,
                           b.status AS bot_status,b.model_connection_id,b.model,b.model_settings::text,
                           b.memory_settings::text,c.*,r.root_run_id,r.status AS run_status
                      FROM runs r JOIN threads t ON t.id=r.thread_id
@@ -153,6 +205,7 @@ class ConversationSummarizer:
                 claim.thread,
                 claim.bot,
                 claim.user,
+                self._options.summary_wanted_for_days,
             )
             if (
                 row is None
@@ -163,7 +216,9 @@ class ConversationSummarizer:
             ):
                 return None
             memory = _object(json.loads(row["memory_settings"] or "{}"))
-            if memory.get("compaction", "summarization") != "summarization":
+            read = memory.get("compaction", "summarization") == "summarization" or row["wanted"]
+            if not read and not asked:
+                # Neither the bot nor a person reads this conversation's summary.
                 return None
             previous = max(row["summary_through_position"] or 0, row["context_from_position"] or 0)
             catalog = await work.connection.fetchrow(
@@ -181,19 +236,24 @@ class ConversationSummarizer:
             )
             beyond = await work.connection.fetchrow(_BEYOND, claim.thread, previous)
             if beyond is None or not _may_be_due(
-                beyond["spoken"], beyond["most_tokens"], threshold, keep_recent
+                beyond["spoken"], beyond["most_tokens"], threshold, keep_recent, asked=asked
             ):
                 return None
             message_rows = await work.connection.fetch(
                 """SELECT id,position,role,parts::text,withheld,run_id,edited_at
                      FROM messages WHERE thread_id=$1 AND position>$2
                        AND position IS NOT NULL AND shelved_at IS NULL AND deleted_at IS NULL
-                    ORDER BY position""",
+                    ORDER BY position LIMIT $3""",
                 claim.thread,
                 previous,
+                MESSAGES_READ,
             )
             conversation = tuple(_message(item) for item in message_rows)
-            completed = _through_run(conversation, claim.run)
+            # Nothing runs while a person asks, so every message is settled.
+            completed = conversation if asked else _through_run(conversation, claim.run)
+            if not completed and len(conversation) == MESSAGES_READ:
+                # The run ended further on than this pass reads, so all of it came before.
+                completed = conversation
             plan = plan_summary(
                 row["summary"],
                 row["summary_through_position"],
@@ -201,6 +261,7 @@ class ConversationSummarizer:
                 completed,
                 token_threshold=threshold,
                 keep_recent=keep_recent,
+                asked=asked,
             )
             if plan is None:
                 return None
@@ -356,11 +417,17 @@ class ConversationSummarizer:
 
 
 def _may_be_due(
-    spoken: int, most_tokens: int, token_threshold: int | None, keep_recent: int | None
+    spoken: int,
+    most_tokens: int,
+    token_threshold: int | None,
+    keep_recent: int | None,
+    *,
+    asked: bool = False,
 ) -> bool:
     """Whether plan_summary could find a summary due, from counts alone."""
     due_by_size = token_threshold is not None and 0 < token_threshold <= most_tokens
-    return spoken > _keeps(keep_recent) and (spoken >= SUMMARY_AFTER_MESSAGES or due_by_size)
+    due = asked or spoken >= SUMMARY_AFTER_MESSAGES or due_by_size
+    return spoken > _keeps(keep_recent) and due
 
 
 def _keeps(keep_recent: int | None) -> int:
@@ -375,6 +442,7 @@ def plan_summary(
     *,
     token_threshold: int | None = None,
     keep_recent: int | None = None,
+    asked: bool = False,
 ) -> SummaryPlan | None:
     previous = max(previous_through or 0, context_from or 0)
     counted = [
@@ -389,7 +457,8 @@ def plan_summary(
     due_by_size = (
         token_threshold is not None and token_threshold > 0 and estimated >= token_threshold
     )
-    if len(counted) <= keep or (len(counted) < SUMMARY_AFTER_MESSAGES and not due_by_size):
+    due = asked or len(counted) >= SUMMARY_AFTER_MESSAGES or due_by_size
+    if len(counted) <= keep or not due:
         return None
     covering = min(len(counted) - keep, MAX_MESSAGES_PER_SUMMARY)
     through = (

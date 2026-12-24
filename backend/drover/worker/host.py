@@ -9,8 +9,10 @@ from contextlib import AsyncExitStack
 
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
+from drover.meaning.indexer import MeaningIndexer
 from drover.memory.honcho import Honcho
 from drover.memory.retry import ForgetRetry
+from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.push.channel import Channel
 from drover.push.expo_channel import ExpoPushChannel
 from drover.push.expo_service import ExpoPushReceipts
@@ -19,11 +21,13 @@ from drover.sandboxes import SandboxBroker, SandboxSweeper
 from drover.sandboxes.host import sandbox_host
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
+from drover.threads.search_backfill import SearchBackfill
 from drover.websearch.tool import configured as web_search_configured
 from drover.worker.feed import MemoryFeed
 from drover.worker.options import RunOptions
 from drover.worker.renewal import SignInRenewal
 from drover.worker.runtime import Runtime
+from drover.worker.summaries import ConversationSummarizer
 
 _LOG = logging.getLogger(__name__)
 
@@ -88,6 +92,9 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         stopping = asyncio.Event()
         _stop_on_sigterm(stopping)
     runtime.options = RunOptions.load(os.environ)
+    runtime.summaries = ConversationSummarizer(
+        runtime.pool, runtime.vault, runtime.policy, options=runtime.options
+    )
     # A malformed search address stops the worker here, as it stops the other server at start.
     web_search_configured()
     cleanup = UploadCleanup(runtime.pool, FileSettings.from_environment())
@@ -127,6 +134,16 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
             tasks.create_task(periodic(receipts.check, 300), name="expo-push-receipts")
         tasks.create_task(supervised(lambda: runtime.serve(push)), name="runs")
         tasks.create_task(periodic(cleanup.sweep, 60), name="upload-cleanup")
+        # Work only after an upgrade: once every space is indexed, a pass is one index lookup.
+        backfill = SearchBackfill(runtime.pool)
+        tasks.create_task(periodic(backfill.sweep, 60), name="search-backfill")
+        if runtime.policy.enabled("AllowMemorySearch"):
+            embeddings = EmbeddingService(
+                runtime.pool, runtime.vault, runtime.policy, EmbeddingOptions.load(os.environ)
+            )
+            # One statement a pass while no space has new text to index.
+            indexer = MeaningIndexer(runtime.pool, runtime.policy, embeddings)
+            tasks.create_task(periodic(indexer.sweep, 30), name="meaning-index")
         if provider is not None:
             sweeper = SandboxSweeper(runtime.pool, runtime.pool, runtime.vault, provider)
             tasks.create_task(periodic(sweeper.sweep, 30), name="sandbox-cleanup")

@@ -13,6 +13,7 @@ from test_run_shaping_postgres import _chunks, _events, _World, _world
 
 from drover.agents import ToolCallRequest
 from drover.data import DatabasePool
+from drover.memory.given import Note
 from drover.memory.honcho import Honcho
 from drover.policy import DEFAULT
 from drover.providers.transport import SecureTransport
@@ -20,7 +21,7 @@ from drover.worker.execute import Runner
 from drover.worker.feed import MemoryFeed
 from drover.worker.ledger import Claim
 from drover.worker.notes import handles, notes
-from drover.worker.recall import Note, Recalled, notes_text, recall
+from drover.worker.recall import Recalled, notes_text, recall
 from drover.worker.runtime import Runtime
 
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, SecretStr
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.meaning.index import keep_index
 from drover.policy import Policy
 from drover.providers.transport import outbound_host, private_literal
 from drover.vault import Vault
@@ -316,6 +317,7 @@ def model_routes(
                 await db.execute("DELETE FROM model_connections WHERE id=$1", connection_id)
             except asyncpg.ForeignKeyViolationError as exc:
                 raise Problem(409, "This connection is still in use.") from exc
+            await keep_index(work, space_id)
             await db.execute("DELETE FROM secrets WHERE id=$1 OR id=$2", own, row["secret_id"])
             await db.execute(
                 """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)

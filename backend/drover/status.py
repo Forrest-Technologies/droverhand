@@ -26,6 +26,7 @@ from drover.data import (
 )
 from drover.data.wakes import RECONNECT_SECONDS, gone
 from drover.http import Problem
+from drover.meaning.index import IndexState, read_state
 from drover.policy import Policy
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 
@@ -98,6 +99,19 @@ def _connection(row: asyncpg.Record, *, tool: bool) -> dict[str, object]:
         row["status"], ("warning", "Has not listed its tools yet." if tool else "Not checked yet.")
     )
     return _row(row["name"], state, summary, row["checked"], area="space")
+
+
+def _search_index(index: IndexState) -> dict[str, object]:
+    state = {"up_to_date": "ok", "waiting": "ok", "filling": "ok", "no_extension": "warning"}.get(
+        index.state, "off"
+    )
+    row = _row("Search by meaning", state, index.sentence, area="space")
+    if index.failing:
+        row["state"] = "problem"
+    if index.state == "no_extension":
+        # The heading of the self-hosting guide that says what to do.
+        row["guide"] = "search-by-meaning"
+    return row
 
 
 def _sandboxes(configured: bool, problem: str | None) -> dict[str, object]:
@@ -212,6 +226,7 @@ def status_routes(
                         WHERE status<>'disabled' ORDER BY name,id"""
                 )
                 rows.extend(_connection(item, tool=True) for item in tools)
+            rows.append(_search_index(await read_state(work, space_id, policy)))
         return {"serverRowsShown": server, "rows": rows}
 
     return router

@@ -26,6 +26,7 @@ from drover.data import (
     require_safe_runtime_role,
 )
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
+from drover.models.embeddings import EmbeddingOptions
 from drover.policy import PolicyError
 from drover.proxies import ProxySettingError, TrustedProxies
 from drover.push.channel import Channel
@@ -100,6 +101,7 @@ async def run() -> int:
     try:
         workers = RunOptions.load(os.environ).workers
         size = pool_size(os.environ, worker_pool_size(workers) if args.worker else API_POOL_SIZE)
+        EmbeddingOptions.load(os.environ)
     except ValueError as error:
         sys.stderr.write(f"{error}\n")
         return 1

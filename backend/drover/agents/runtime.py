@@ -193,8 +193,8 @@ class RunRequest:
     secrets: Sequence[str] = field(default=(), repr=False)
     # Told each model call's estimated input and whether it was shortened, before the call.
     estimated: Callable[[int, bool], None] | None = None
-    # The calls of a held round already settled when the run resumes (refused before anyone was
-    # asked, or declined), by model call id: each result as its row keeps it, and whether it
+    # The held calls already settled (refused before anyone was asked, now or before the run
+    # resumed, or declined), by model call id: each result as its row keeps it, and whether it
     # failed. Every model call is given these, whatever the framework made for them.
     settled: Mapping[str, tuple[JsonValue, bool]] = field(default_factory=dict)
 
@@ -389,7 +389,7 @@ class AgentRuntime:
             tools=[*tools, *(m.tool for m in meta)],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),
-                *([SettledResults(request.settled)] if request.settled else []),
+                SettledResults(request.settled),
                 # Inside the sanitizer: stream hooks run innermost first (the framework applies
                 # them in reverse), so a tools_use call becomes the real call before the gate
                 # prepares it, and every event names the real tool (ToolLookupChatClient sits
@@ -417,6 +417,8 @@ class AgentRuntime:
                         yield StepEstimated(step.tokens, step.shortened)
                     estimated = len(shaper.estimates)
                 for event in self._translate(update, gate, pending_calls, lookup):
+                    if shaper is not None and isinstance(event, UsageRecorded):
+                        event = replace(event, context=shaper.context_use(event.input_tokens))
                     if isinstance(event, ApprovalRequested):
                         decision = gate.prepared_decision(event.call_id)
                         if decision is not None and decision.verdict == "refuse":

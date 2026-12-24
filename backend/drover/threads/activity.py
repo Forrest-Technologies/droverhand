@@ -1,8 +1,10 @@
 """Conversation windows, reactions, context boundaries and historical tool events."""
 
+import logging
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import asyncpg
 from fastapi import APIRouter, Query, Request
 
 from drover.accounts.routes import Authentication
@@ -13,6 +15,7 @@ from drover.runs.contracts import RunEvent, UserSignal
 from drover.runs.signals import signal_users
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 
+_LOG = logging.getLogger(__name__)
 _TOOLS = [
     "tool.requested",
     "tool.approval_requested",
@@ -134,7 +137,8 @@ async def context(service: Threads, thread: UUID, *, clear: bool) -> dict[str, o
             (SELECT max(position) FROM messages WHERE thread_id=$1 AND shelved_at IS NULL) END,
             summary=CASE WHEN NOT $2 THEN summary END,
             summary_updated_at=CASE WHEN NOT $2 THEN summary_updated_at END,
-            summary_through_position=CASE WHEN NOT $2 THEN summary_through_position END WHERE id=$1""",
+            summary_through_position=CASE WHEN NOT $2 THEN summary_through_position END,
+            starts_from_summary=starts_from_summary AND NOT $2 WHERE id=$1""",
             thread,
             clear,
         )
@@ -151,6 +155,19 @@ async def context(service: Threads, thread: UUID, *, clear: bool) -> dict[str, o
         await work.commit()
     changed["attention"] = None
     return changed
+
+
+async def _want_summary(work: TenantWork, thread: UUID) -> None:
+    """Keep this conversation's summary up from now on. The summary is still read when it fails."""
+    try:
+        await work.connection.execute(
+            """UPDATE threads SET summary_wanted_at=now() WHERE id=$1 AND is_main
+                AND (summary_wanted_at IS NULL OR summary_wanted_at<now()-interval '1 day')""",
+            thread,
+        )
+        await work.commit()
+    except asyncpg.PostgresError as error:
+        _LOG.warning("Could not mark a summary as wanted: %s", type(error).__name__)
 
 
 def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
@@ -194,11 +211,15 @@ def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
         threads = await service(request, space_id)
         async with threads.scope.begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT is_main,summary,summary_through_position,summary_updated_at FROM threads WHERE id=$1",
+                """SELECT is_main,summary,summary_through_position,summary_updated_at,
+                    is_main AND coalesce(summary_wanted_at<now()-interval '1 day',true) AS unmarked
+                    FROM threads WHERE id=$1""",
                 thread_id,
             )
             if not row:
                 raise Problem(404)
+            if row["unmarked"]:
+                await _want_summary(work, thread_id)
             has_summary = row["is_main"] and row["summary"] is not None
             return {
                 "text": row["summary"] if has_summary else None,

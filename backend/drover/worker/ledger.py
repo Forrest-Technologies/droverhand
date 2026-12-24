@@ -77,6 +77,9 @@ class CallLog:
     # The run's end when a rule about replies stopped it (RunSession.EndByRule): the reply is
     # shown as the rule left it and not stored. The first rule to end it is the one reported.
     ended: Exception | None = None
+    # What the run's calls to the memory service change about its stored status, written after the
+    # run: True when it answers again, False when it stopped, None when the status is right.
+    memory_working: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

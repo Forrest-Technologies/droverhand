@@ -11,7 +11,14 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
-from drover.memory.contracts import MemoryNoteOrigin, MemoryNoteResponse, PlanEntryBody
+from drover.memory.contracts import (
+    BotMemoryNote,
+    BotMemoryResponse,
+    MemoryNoteOrigin,
+    MemoryNoteResponse,
+    PlanEntryBody,
+)
+from drover.memory.given import Note, given
 
 _NOTE_LOCK_SEED = 0x44524F5645520005
 _PLAN_LOCK_SEED = 0x44524F564552544E
@@ -78,6 +85,28 @@ def quoted(text: str) -> str:
 
 def _text_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
+
+
+def validate_text(text: str, limit: int) -> None:
+    """Refuse a note, already on one line, that says nothing or is longer than one may be."""
+    if not text:
+        raise MemoryProblem(400, "Write the note first.")
+    length = _text_length(text)
+    if length > limit:
+        raise MemoryProblem(
+            400,
+            f"A note may hold at most {limit} characters, and this one has {length}. "
+            "Keep one fact to a note, in fewer words.",
+        )
+
+
+def validate_total(used: int, adding: int, limit: int) -> None:
+    if used + adding > limit:
+        raise MemoryProblem(
+            400,
+            f"The notes hold {used} of the {limit} characters they may hold, and this note "
+            f"needs {adding}. Shorten or remove a note first.",
+        )
 
 
 def _json_object(raw: str) -> dict[str, object]:
@@ -156,9 +185,7 @@ class MemoryPlans:
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
 
-    async def list_memory(
-        self, access: Access, bot_id: UUID
-    ) -> tuple[bool, bool, list[MemoryNoteResponse]] | None:
+    async def list_memory(self, access: Access, bot_id: UUID) -> BotMemoryResponse | None:
         async with self._scope(access).begin() as work:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
@@ -178,7 +205,18 @@ class MemoryPlans:
             _, total, enabled = self._limits(bot["memory_settings"])
             await work.commit()
         used = sum(_text_length(cast(str, row["text"])) for row in rows)
-        return enabled, used * 10 >= total * 9, [_row_note(row, _origin(row)) for row in rows]
+        notes = (Note(row["id"], row["text"], row["updated_at"].timestamp()) for row in rows)
+        fits = given(notes, total) if enabled else frozenset()
+        return BotMemoryResponse(
+            enabled=enabled,
+            nearlyFull=used * 10 >= total * 9,
+            givenCharacters=sum(_text_length(row["text"]) for row in rows if row["id"] in fits),
+            allowanceCharacters=total,
+            notes=[
+                BotMemoryNote(**dict(_row_note(row, _origin(row))), given=row["id"] in fits)
+                for row in rows
+            ],
+        )
 
     async def add_note(self, access: Access, bot_id: UUID, text: str) -> MemoryNoteResponse | None:
         clean = flatten(text)
@@ -190,7 +228,7 @@ class MemoryPlans:
             self._validate_note(clean, note_limit, cast(str, bot["name"]), enabled)
             await self._lock(work.connection, bot_id, access.user_id, _NOTE_LOCK_SEED)
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, _text_length(clean), total_limit)
+            validate_total(used, _text_length(clean), total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -227,7 +265,7 @@ class MemoryPlans:
             # A note that gets shorter is always taken, also while the notes are over a lowered limit.
             if _text_length(clean) > old_length:
                 used = await self._used(work.connection, bot_id, access.user_id)
-                self._validate_total(used - old_length, _text_length(clean), total_limit)
+                validate_total(used - old_length, _text_length(clean), total_limit)
             if before["tainted"]:
                 row = await work.connection.fetchrow(
                     "UPDATE memories SET text=$1,updated_at=now() WHERE id=$2 RETURNING *",
@@ -295,7 +333,7 @@ class MemoryPlans:
                     f"{removed_length}, so it cannot be put back.",
                 )
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, removed_length, total_limit)
+            validate_total(used, removed_length, total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -484,24 +522,7 @@ class MemoryPlans:
     def _validate_note(text: str, limit: int, bot_name: str, enabled: bool) -> None:
         if not enabled:
             raise MemoryProblem(400, f"Memory is off for {bot_name}, so it keeps no notes.")
-        if not text:
-            raise MemoryProblem(400, "Write the note first.")
-        length = _text_length(text)
-        if length > limit:
-            raise MemoryProblem(
-                400,
-                f"A note may hold at most {limit} characters, and this one has {length}. "
-                "Keep one fact to a note, in fewer words.",
-            )
-
-    @staticmethod
-    def _validate_total(used: int, adding: int, limit: int) -> None:
-        if used + adding > limit:
-            raise MemoryProblem(
-                400,
-                f"The notes hold {used} of the {limit} characters they may hold, and this note "
-                f"needs {adding}. Shorten or remove a note first.",
-            )
+        validate_text(text, limit)
 
     @staticmethod
     def _validate_plan_text(text: str, limit: int) -> None:

@@ -21,6 +21,7 @@ from drover.bots.contracts import (
     BotVoiceBody,
     BuildLimitsBody,
     CreateBotRequest,
+    MemoryServiceBody,
     MemorySettingsBody,
     ModelSettingsBody,
     RunLimitsBody,
@@ -34,6 +35,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
 from drover.ids import uuid7
+from drover.memory.honcho import service_name
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes import (
@@ -92,6 +94,14 @@ def _camel(name: str) -> str:
     return head + "".join(part[:1].upper() + part[1:] for part in tail)
 
 
+def _check_skill_review(settings: MemorySettingsBody) -> None:
+    minutes, turns = settings.skillReviewMinutes, settings.skillReviewTurns
+    if minutes is not None and not 1 <= minutes <= 1440:
+        raise BotProblem("Choose from 1 minute to 1,440 minutes of quiet before a skill review.")
+    if turns is not None and not 1 <= turns <= 200:
+        raise BotProblem("Choose from 1 to 200 messages before a skill review.")
+
+
 def _snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
@@ -143,7 +153,7 @@ def _summary(row: asyncpg.Record) -> BotSummary:
     )
 
 
-def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
+def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None) -> BotDetail:
     summary = _summary(row)
     face = _json(row["avatar_text"])
     return BotDetail(
@@ -178,10 +188,20 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                     "maxNoteCharacters": None,
                     "maxNotesCharacters": None,
                     "compactAtPercent": None,
+                    "useMemoryService": True,
+                    "maxSearchResults": None,
+                    "maxSearchCharacters": None,
+                    "skillReviewMinutes": None,
+                    "skillReviewTurns": None,
                 },
             ),
             strict=False,
             extra="ignore",
+        ),
+        memoryService=(
+            MemoryServiceBody(name=memory_service, working=not row["memory_service_failed"])
+            if memory_service
+            else None
         ),
         sandboxPolicy=row["sandbox_policy"],
         sandboxSettings=SandboxSettingsBody.model_validate(
@@ -265,6 +285,7 @@ class Bots:
         self.files = files
         self._pool = pool
         self.policy = policy
+        self._memory_service = service_name(policy)
 
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
@@ -293,11 +314,14 @@ class Bots:
                        SELECT s.shared_with_bot_id FROM bot_sandbox_shares s
                        JOIN bots peer ON peer.id=s.shared_with_bot_id AND peer.status <> 'removed'
                        WHERE s.bot_id=b.id ORDER BY s.shared_with_bot_id
-                    ) AS shares FROM bots b WHERE b.id=$1 AND b.status <> 'removed'""",  # noqa: S608
+                    ) AS shares,
+                    EXISTS(SELECT 1 FROM memory_service_status
+                      WHERE failed_at > now()-interval '1 hour') AS memory_service_failed
+                    FROM bots b WHERE b.id=$1 AND b.status <> 'removed'""",  # noqa: S608
                 bot_id,
             )
             await work.commit()
-        return _detail(row, row["shares"]) if row else None
+        return _detail(row, row["shares"], self._memory_service) if row else None
 
     async def create(
         self,
@@ -836,11 +860,22 @@ class Bots:
                     work, request.modelSettings.fallbacks or [], (connection_id, model)
                 )
                 model_settings["fallbacks"] = [item.model_dump(mode="json") for item in validated]
-            memory_settings = (
-                request.memorySettings.model_dump(mode="json")
-                if request.memorySettings is not None
-                else _json(row["memory_settings"])
-            )
+            memory_settings = _json(row["memory_settings"])
+            if request.memorySettings is not None:
+                _check_skill_review(request.memorySettings)
+                kept = memory_settings.get("use_memory_service", True)
+                memory_settings = request.memorySettings.model_dump(mode="json")
+                if "useMemoryService" not in request.memorySettings.model_fields_set:
+                    # A client that does not know the switch leaves it as it was.
+                    memory_settings["useMemoryService"] = kept
+                for name in (
+                    "maxSearchResults",
+                    "maxSearchCharacters",
+                    "skillReviewMinutes",
+                    "skillReviewTurns",
+                ):
+                    if name not in request.memorySettings.model_fields_set:
+                        memory_settings[name] = _json(row["memory_settings"]).get(_snake(name))
             sandbox_settings = (
                 request.sandboxSettings.model_dump(mode="json")
                 if request.sandboxSettings is not None
@@ -857,7 +892,8 @@ class Bots:
                 else _json(row["run_limits"])
             )
             from drover.bots.defaults import Defaults
-            from drover.limits import UNLIMITED, Limits
+            from drover.limits import Limits
+            from drover.policy import UNLIMITED
 
             configuration = await work.connection.fetchrow(
                 "SELECT settings, settings->'bot_defaults' FROM spaces WHERE id=$1", access.space_id

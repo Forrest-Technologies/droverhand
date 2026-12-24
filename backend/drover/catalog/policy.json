@@ -251,6 +251,30 @@
     "type": "Limit"
   },
   {
+    "name": "MaxSkillImportBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSkillFiles",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowBotsProposingSkills",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
     "name": "LoosestApprovalLevel",
     "isLocked": true,
     "isLimit": false,
@@ -887,12 +911,76 @@
     "type": "Limit"
   },
   {
+    "name": "MaxSharedMemoryCharactersPerPerson",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxMemoryImportCharacters",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "AllowMemoryService",
     "isLocked": true,
     "isLimit": false,
     "selfHostedMayLoosen": false,
     "choices": [],
     "type": "Permission"
+  },
+  {
+    "name": "AllowMemorySearch",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxMemorySearchResults",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxMemorySearchCharacters",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxIndexedMessagesPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxKnowledgePageCharacters",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxKnowledgePagesPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
   },
   {
     "name": "AllowInitiative",
@@ -968,6 +1056,62 @@
   },
   {
     "name": "MaxNativeRefreshesPerMinute",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSearchCandidates",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSearchSeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSearchQueryLength",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxConcurrentSearchesPerUser",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxConcurrentSearchesPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxConcurrentSearches",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxRecentSearchesPerPerson",
     "isLocked": true,
     "isLimit": true,
     "selfHostedMayLoosen": false,

@@ -7,9 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from drover.agents.events import UsageRecorded
-from drover.policy import Policy
-
-UNLIMITED = 2147483647
+from drover.policy import UNLIMITED, Policy
 
 
 def _lower(*values: object) -> int:

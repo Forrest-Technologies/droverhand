@@ -77,12 +77,19 @@ def test_run_options_mirror_the_reference_defaults_and_settings() -> None:
         lease_renew_interval=15.0,
         delta_flush_interval=0.1,
         delta_flush_characters=512,
+        summary_wanted_for_days=30,
     )
     assert RunOptions.load({}) == RunOptions()
     loaded = RunOptions.load({"Runs__Workers": "3", "Runs__PollSeconds": "0.5"})
     assert (loaded.workers, loaded.poll_interval) == (3, 0.5)
     assert RunOptions.load({"Runs__Workers": "0"}).workers == 0
-    for bad in ({"Runs__Workers": "-1"}, {"Runs__Workers": "many"}, {"Runs__PollSeconds": "0"}):
+    assert RunOptions.load({"Runs__SummaryWantedForDays": "0"}).summary_wanted_for_days == 0
+    for bad in (
+        {"Runs__Workers": "-1"},
+        {"Runs__Workers": "many"},
+        {"Runs__PollSeconds": "0"},
+        {"Runs__SummaryWantedForDays": "-1"},
+    ):
         with pytest.raises(ValueError, match="Runs__|run engine"):
             RunOptions.load(bad)
 
