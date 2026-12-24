@@ -17,14 +17,21 @@ from drover.http import Problem
 from drover.policy import Policy
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
-from drover.sandboxes.screen_control import NOT_HELD, holds, release, renew, take
+from drover.sandboxes.screen_control import ControlLost, release, renew, take
 from drover.sandboxes.screen_hub import HUBS, ScreenHub, Viewer
 from drover.sandboxes.screen_wire import ScreenWireError, decode_text, encode_text, input_of
 from drover.spaces import require_space
 from drover.vault import Vault
 
 _LOG = logging.getLogger(__name__)
+# A person who is signed out or loses the role is cut off by the next check, at most 15 s after
+# the last one began, plus the time the message in hand and the check take. A lost role also
+# refuses the next input at once, because every input reads it under the sandbox's gate.
 _CHECK_SECONDS = 15.0
+# Control lasts LEASE_SECONDS from its last renewal. An input renews it only once it is this old,
+# so at least LEASE_SECONDS - _RENEW_SECONDS are left while it waits for the sandbox's gate,
+# under which the lease is read again.
+_RENEW_SECONDS = 5.0
 _MAX_INPUT_PER_SECOND = 500
 
 
@@ -67,6 +74,7 @@ def screen_routes(
         writes = asyncio.Lock()
         viewer_id = uuid4()
         controlling = False
+        renewed = 0.0
         inputs = 0
         window = time.monotonic()
         attached = False
@@ -134,8 +142,11 @@ def screen_routes(
             await send({"type": "ready", "control": False})
             last_check = time.monotonic()
             while True:
+                # What is left of the interval, so that messages do not put the check off.
+                # Never nothing: a check slower than the interval must not stop the reading.
+                due = max(0.1, last_check + _CHECK_SECONDS - time.monotonic())
                 try:
-                    message = await asyncio.wait_for(websocket.receive(), timeout=_CHECK_SECONDS)
+                    message = await asyncio.wait_for(websocket.receive(), timeout=due)
                 except TimeoutError:
                     message = None
                 now = time.monotonic()
@@ -149,10 +160,11 @@ def screen_routes(
                     if current_id != sandbox or current.provider_id != handle.provider_id:
                         await close_viewer("The sandbox was paused or replaced.")
                         break
-                    if controlling and not await renew(
-                        pool, space_id, identity.user_id, sandbox, viewer_id
-                    ):
-                        await lose_control()
+                    if controlling:
+                        if await renew(pool, space_id, identity.user_id, sandbox, viewer_id):
+                            renewed = now
+                        else:
+                            await lose_control()
                 if message is None:
                     continue
                 if message["type"] == "websocket.disconnect":
@@ -180,6 +192,7 @@ def screen_routes(
                                 viewer_id,
                             )
                             controlling = True
+                            renewed = now
                             viewer.control = True
                             hub.touch(viewer_id)
                             await runtime.note_stream_control(sandbox)
@@ -204,14 +217,14 @@ def screen_routes(
                         inputs += 1
                         if inputs > _MAX_INPUT_PER_SECOND:
                             raise ScreenWireError("Too much input was sent. Wait a moment.")
-                        if (
-                            not controlling
-                            or not await holds(pool, space_id, identity.user_id, sandbox, viewer_id)
-                            or not await renew(pool, space_id, identity.user_id, sandbox, viewer_id)
-                        ):
-                            controlling = False
-                            viewer.control = False
-                            raise SandboxRefusal(409, NOT_HELD)
+                        if not controlling:
+                            raise ControlLost
+                        if now - renewed >= _RENEW_SECONDS:
+                            if not await renew(
+                                pool, space_id, identity.user_id, sandbox, viewer_id
+                            ):
+                                raise ControlLost
+                            renewed = now
                         action = input_of(body)
                         await runtime.input(
                             bot_id,
@@ -225,6 +238,10 @@ def screen_routes(
                         continue
                     raise ScreenWireError("That screen message could not be read.")
                 except ScreenWireError as error:
+                    await send({"type": "error", "text": str(error)})
+                except ControlLost as error:
+                    controlling = False
+                    viewer.control = False
                     await send({"type": "error", "text": str(error)})
                 except SandboxRefusal as error:
                     await send({"type": "error", "text": str(error)})

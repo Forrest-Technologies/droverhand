@@ -769,7 +769,7 @@ class SandboxRuntime:
     async def _require_screen_viewer(self, row: asyncpg.Record, viewer: UUID | None) -> None:
         """Snapshot input cannot name a viewer, so a live lease refuses it. Stream input
         must be the socket that holds the unexpired lease."""
-        from drover.sandboxes.screen_control import HELD, NOT_HELD
+        from drover.sandboxes.screen_control import HELD, ControlLost
 
         async with self._scope().begin() as work:
             holder = await work.connection.fetchval(
@@ -778,12 +778,11 @@ class SandboxRuntime:
                 row["id"],
             )
             await work.commit()
-        if holder is None:
-            if viewer is not None:
-                raise SandboxRefusal(409, NOT_HELD)
-            return
-        if viewer is None or holder != viewer:
-            raise SandboxRefusal(409, HELD)
+        if viewer is None:
+            if holder is not None:
+                raise SandboxRefusal(409, HELD)
+        elif holder != viewer:
+            raise ControlLost
 
     async def _still_allowed(self, bot_id: UUID, sandbox: UUID) -> ControlState:
         """Whether the person still may, read with the gate held. When they may not, every
