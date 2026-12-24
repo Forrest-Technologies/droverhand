@@ -1,15 +1,19 @@
-A field that is removed while it has the focus crashed the app: GTK reports the
-loss of the focus after Basalt has freed the record that its handlers point at.
-Remove this file when a release of basalt-gtk has a fix.
+Three faults of basalt-gtk 0.2.17:
+
+- A field that was removed, or exchanged for another kind of field, while it had
+  the focus crashed the app. GTK reports the loss of the focus after Basalt has
+  freed the record that its handlers point at.
+- Moving only the caret of a field from JavaScript emptied the field.
+- A text without a limit of lines ended at its first line break.
+
+Remove a part of this file when a release of basalt-gtk has that fix.
 
 --- a/native/gtk/GtkTextInput.cpp
 +++ b/native/gtk/GtkTextInput.cpp
-@@ -432,13 +432,36 @@
-   gtk_widget_grab_focus(widget);
+@@ -106,6 +106,24 @@
+   return GTK_INPUT_PURPOSE_FREE_FORM;
  }
  
-+namespace {
-+
 +// GTK keeps a removed field alive while it still has the focus, and reports
 +// the loss of that focus after the next paint. No handler may outlive the
 +// Entry that it points at.
@@ -28,10 +32,33 @@ Remove this file when a release of basalt-gtk has a fix.
 +  g_object_unref(controllers);
 +}
 +
-+} // namespace
-+
- void GtkTextInputManager::remove(Tag tag) {
-   const auto it = entries_.find(tag);
+ } // namespace
+ 
+ void GtkTextInputManager::update(RnView *view, const ShadowView &shadowView) {
+@@ -138,10 +156,21 @@
+   // `scrollEnabled`, which decides the shape of the multiline peer and so
+   // rebuilds it on a change, the same place Windows and AppKit read it.
+   const bool scrollEnabled = props == nullptr || props->traits.scrollEnabled;
++  // Held, because the view lets go of the old widget when it makes another.
++  GtkWidget *former = entry.editable;
++  if (former != nullptr) {
++    g_object_ref(former);
++  }
+   GtkWidget *peer = rn_view_set_editable(view, TRUE, multiline ? TRUE : FALSE,
+                                          scrollEnabled ? TRUE : FALSE);
+-  const bool rebuilt = peer != entry.editable;
++  const bool rebuilt = peer != former;
+   entry.editable = peer;
++  if (former != nullptr) {
++    if (rebuilt) {
++      disconnectAll(former, &entry);
++    }
++    g_object_unref(former);
++  }
+ 
+   if (rebuilt) {
+ 
+@@ -437,8 +466,9 @@
    if (it == entries_.end()) {
      return;
    }
@@ -43,3 +70,45 @@ Remove this file when a release of basalt-gtk has a fix.
    // Null rather than RN_IS_VIEW, for the reason core/MountingWalk.h gives: the
    // view is alive by the time this runs, and a type check could not tell if it
    // were not.
+@@ -753,15 +783,18 @@
+         return true;
+       }
+       entry.applying = true;
+-      const auto text = args[1].isString() ? args[1].asString() : std::string{};
+-      rn_peer_set_text(entry.editable, text.c_str());
++      // No text means that only the selection moves.
++      if (args[1].isString()) {
++        const auto text = args[1].asString();
++        rn_peer_set_text(entry.editable, text.c_str());
++        entry.lastReportedText = text;
++      }
+       if (args.size() >= 4 && args[2].isInt()) {
+         const int start = static_cast<int>(args[2].asInt());
+         const int end = static_cast<int>(args[3].asInt());
+         rn_peer_select_region(entry.editable, start, end);
+       }
+       entry.applying = false;
+-      entry.lastReportedText = text;
+     }
+     return true;
+   }
+--- a/native/gtk/PangoTextLayout.cpp
++++ b/native/gtk/PangoTextLayout.cpp
+@@ -709,12 +709,15 @@
+     pango_layout_set_height(layout, -lineLimit);
+   } else {
+     pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_NONE);
+-    // Explicitly, because Pango's default height is -1 rather than 0, and -1 is
++    // Explicitly, because Pango's default height is -1, and -1 is
+     // indistinguishable from the `numberOfLines={1}` a limit of one line would
+     // set. `rn_pango_clip_height` reads the limit back off the layout and has
+     // nothing else to go on, so a paragraph that never asked for a limit has to
+     // say so in the one field that carries the answer.
+-    pango_layout_set_height(layout, 0);
++    //
++    // Not 0: Pango then stops after the first paragraph, also while it does not
++    // ellipsize, so a text with a line break lost everything after it.
++    pango_layout_set_height(layout, G_MAXINT);
+   }
+ 
+   return layout;

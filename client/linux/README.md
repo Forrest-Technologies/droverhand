@@ -12,7 +12,7 @@ A native app for x64 and ARM64. It draws the shared screens in `client/src` with
 | `package/` | The desktop entry |
 | `notices/` | The native components the app contains, and their terms |
 | `tools/` | Sources, notices and the checks that CI runs |
-| `patches/` | The one correction to Basalt that `build.sh` puts in before it compiles |
+| `patches/` | The corrections to Basalt that `build.sh` puts in before it compiles |
 | `sources.json` | The commit of every C++ source that is compiled into the app |
 | `../index.linux.js` | The entry point that binds the native modules to the shared client |
 
@@ -64,7 +64,7 @@ Open **Computers** and choose **Pair this computer**. It works as in the [Window
 - **Windows are read through AT-SPI**, the accessibility service. The package installs it. Many desktops keep it off. Then the first **Start sharing** says so, and the second one turns it on.
 - **Esc pauses the screen** from any app while a bot uses it.
 - **The desktop must say whether it is locked.** Without that answer a bot can neither look nor act.
-- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. When a GTK 4 program has a field that hides what it holds, a bot gets the words of none of that program's text fields and types in none of them.
+- **A password field is the person's.** GTK 4 does not mark one, and hands its real text to anyone who reads the window. So a bot gets the words of a GTK 4 text field, and types in it, only when the program confirms that the screen shows exactly those words.
 
 `DroverHandDesktop` does the work, over standard input and output as on Windows. It keeps the pairing in `~/.config/droverhand/desktop`, which only the person's account can read. Closing the pipe stops sharing, and a second process ends the commands of a bot when the helper crashes.
 
@@ -87,7 +87,7 @@ A merge to `develop` updates the fixed [Linux preview release](https://github.co
 
 - No calls, dictation, spoken replies or share sheet yet. The app leaves those controls out.
 - Notifications arrive only while the app is open. Pressing one shows the app, but does not open its chat.
-- An empty password field of a GTK 4 program gives no sign of what it is. Until something is in it, only words such as "Password" in the window keep a bot out, and those are English.
+- An empty password field of a GTK 4 program gives no sign of what it is. Until a second character is in it, only words such as "Password" in the window, or another field of that program that hides its text, keep a bot out. Those words are English.
 - A message has no menu on the right mouse button. Use **More** below the message.
 - The packages are not signed, and the app does not update itself.
 - Files cannot be dropped on the window or pasted into a message yet. Use the attach button.

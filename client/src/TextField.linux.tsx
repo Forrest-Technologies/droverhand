@@ -18,8 +18,8 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
     const [field, setField] = React.useState(0)
     // Only whether there is text. Some callers keep a secret out of the state.
     const [filled, setFilled] = React.useState(!!props.defaultValue)
-    // GTK gives the placeholder of a single line the color of the text.
-    const hint = !props.multiline && !(props.value ?? filled) && props.placeholderTextColor
+    // GTK gives the placeholder the color of the text.
+    const hint = !(props.value ?? filled) && props.placeholderTextColor
     const receive = React.useRef(onKeyDown)
     React.useLayoutEffect(() => { receive.current = onKeyDown })
     const held = (keyDownEvents ?? []).map((key) =>
