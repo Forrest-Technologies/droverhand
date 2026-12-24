@@ -6,7 +6,9 @@ the same with the real one on a real desktop.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,7 @@ from drover.desktop_screen.driver_screen import (
     CuaDriverScreen,
     ScreenSystem,
 )
-from drover.desktop_screen.errors import ConnectorRefusedError, NotAmongError
+from drover.desktop_screen.errors import ConnectorRefusedError, DriverFailedError, NotAmongError
 from drover.desktop_screen.models import (
     ScreenAct,
     ScreenButton,
@@ -172,17 +174,17 @@ async def test_a_drag_goes_from_element_to_element_in_one_picture(
     assert {name: read[name] for name in LONG_READ} == LONG_READ
 
 
-async def test_a_drag_between_points_reads_nothing(
+async def test_a_drag_between_points_goes_by_the_same_places(
     windows: tuple[Windows, CuaDriverScreen],
 ) -> None:
     made, screen = windows
     await screen.capture(WINDOW)
-    reads = len(made.sent(WINDOW_STATE_TOOL))
     ends = _drag(ScreenTarget(None, 10, 20), ScreenTarget(None, 30, 40))
     assert await screen.touch(WINDOW, ends, True) is ScreenAct.DONE
     (sent,) = made.sent(DRAG_TOOL)
     assert [sent[name] for name in ("from_x", "from_y", "to_x", "to_y")] == [10, 20, 30, 40]
-    assert "session" not in sent and len(made.sent(WINDOW_STATE_TOOL)) == reads
+    read = made.sent(WINDOW_STATE_TOOL)[-1]
+    assert read["session"] == sent["session"] == FIELD_CHECK_SESSION
 
 
 @pytest.mark.parametrize(
@@ -215,6 +217,19 @@ async def test_nothing_is_dropped_in_a_password_field(
     await screen.capture(WINDOW)
     with pytest.raises(ConnectorRefusedError) as refused:
         await screen.touch(WINDOW, _drag(ScreenTarget("1"), ScreenTarget("5")), True)
+    assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
+
+
+@pytest.mark.parametrize("end", [ScreenTarget("5"), ScreenTarget(None, 250, 60)])
+async def test_nothing_is_dropped_in_a_field_that_became_one_for_a_password(
+    windows: tuple[Windows, CuaDriverScreen], end: ScreenTarget
+) -> None:
+    made, screen = windows
+    made.shows([FILE, SIZE_FIELD])
+    await screen.capture(WINDOW)
+    made.shows([FILE, {**SIZE_FIELD, "is_password": True}])
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.touch(WINDOW, _drag(ScreenTarget("1"), end), True)
     assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
 
 
@@ -302,6 +317,37 @@ async def test_a_row_out_of_view_is_not_clicked(windows: tuple[Windows, CuaDrive
     assert str(refused.value) == msg.NOT_THERE_SENTENCE and not made.sent(DRAG_TOOL)
 
 
+async def test_a_row_whose_middle_is_not_its_own_is_not_clicked(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    row = {**FILE, "actions": ROWS}
+    button = _element(9, "Button", "Delete", 60, 102, parent_index=1, actions=["invoke"])
+    button["screenshot_frame"] = {"x": 60, "y": 102, "w": 20, "h": 16}
+    # The list ends above the middle of the row.
+    short = _element(9, "List", "Files", 0, 0)
+    short["screenshot_frame"]["h"] = 105
+    for shown in ([row, button], [{**row, "parent_index": 9}, short]):
+        made.shows(shown)
+        await screen.capture(WINDOW)
+        with pytest.raises(ConnectorRefusedError) as refused:
+            await screen.click(WINDOW, ScreenTarget("1"), ScreenButton.LEFT, False, False)
+        assert str(refused.value) == msg.NOT_THERE_SENTENCE
+    assert not made.sent(DRAG_TOOL) and not made.sent(CLICK_TOOL)
+
+
+async def test_a_row_of_a_tree_is_not_inside_the_row_it_belongs_to(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    above = _element(1, "TreeItem", "Folder", 20, 100, actions=ROWS)
+    below = _element(2, "TreeItem", "a.txt", 20, 120, parent_index=1, actions=ROWS)
+    made.shows([above, below])
+    await screen.capture(WINDOW)
+    came = await screen.click(WINDOW, ScreenTarget("2"), ScreenButton.LEFT, False, False)
+    assert came is ScreenAct.DONE and len(made.sent(DRAG_TOOL)) == 1
+
+
 def _item(name: str, y: int, *more: str, **other: Any) -> dict[str, Any]:
     # Windows lists an open menu beside its item, not below it.
     more_of_it = {"parent_index": None, "actions": ["invoke", *more], **other}
@@ -323,11 +369,22 @@ class Menus:
         self.below = {
             "File": [_item("Export\u2026\tCtrl+E", 30), SAVE, OFF, SHARE],
             "Share": [_item("Copy Link", 81)],
+            "Edit": [],
         }
+        # What is in the window beside the menus, and what else the driver says of it.
+        self.others: list[dict[str, Any]] = []
+        self.says: dict[str, Any] = {}
+        self.fails_at_read = 0
+        self.waits_at_read = 0
+        self.waiting = asyncio.Event()
+        # Windows' own menu bar keeps the keyboard until one more Escape.
+        self.bar_is_active = False
+        screen._system = replace(screen._system, in_menu=lambda window: self.bar_is_active)
         self.open: list[str] = []
         self.did: list[tuple[str, str]] = []
         self.reads = 0
         self.nested = False
+        self.draws_with_windows = True
         self._driver = screen._call
         monkeypatch.setattr(screen, "_call", self._call)
 
@@ -349,16 +406,25 @@ class Menus:
         data: dict[str, Any] = {"effect": "unverifiable"}
         if tool == WINDOW_STATE_TOOL:
             self.reads += 1
-            data = {"snapshot_id": f"s{self.reads}", "elements": self.shown()}
+            if self.reads == self.waits_at_read:
+                self.waiting.set()
+                await asyncio.Event().wait()
+            if self.reads == self.fails_at_read:
+                return DriverAnswer(True, None, (), None)
+            shown = [*self.shown(), *self.others]
+            data = {"snapshot_id": f"s{self.reads}", "elements": shown, **self.says}
         elif tool == KEY_TOOL:
             self.did.append((str(arguments["key"]), self.open.pop() if self.open else "the bar"))
+            if self.did[-1][1] == "the bar":
+                self.bar_is_active = False
         else:
             snapshot, _, number = str(arguments["element_token"]).partition(":")
             assert tool == CLICK_TOOL and snapshot == f"s{self.reads}"
             name = self.shown()[int(number)]["label"]
             self.did.append((str(arguments["delivery_mode"]), name))
-            if arguments.get("action") == "expand" and name in self.below:
+            if arguments.get("action") == "expand":
                 self.open.append(name)
+                self.bar_is_active = self.draws_with_windows
         return DriverAnswer(False, data, (), None)
 
 
@@ -417,7 +483,94 @@ async def test_a_menu_item_that_cannot_be_used_says_so(
     for path in (["File", "Undo"], ["File", "Save Copy"], ["Edit", "Undo"]):
         with pytest.raises(ConnectorRefusedError) as refused:
             await windows[1].choose_menu(WINDOW, path, False)
-        assert str(refused.value) == msg.NO_WINDOWS_MENU_ITEM_SENTENCE and not menus.open
+        assert str(refused.value) == msg.NO_WINDOWS_MENU_ITEM_SENTENCE
+        assert not menus.open and not menus.bar_is_active
+
+
+@pytest.mark.parametrize(
+    ("path", "sentence", "pressed"),
+    [
+        (["File", "Save Copy", "Copy Link"], msg.OPENS_NO_MENU_SENTENCE, ["File"]),
+        (["File", "Share"], msg.OPENS_A_MENU_SENTENCE, ["File"]),
+        (["File"], msg.OPENS_A_MENU_SENTENCE, []),
+    ],
+)
+async def test_a_path_that_does_not_end_on_its_only_item_presses_none(
+    windows: tuple[Windows, CuaDriverScreen],
+    menus: Menus,
+    path: list[str],
+    sentence: str,
+    pressed: list[str],
+) -> None:
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await windows[1].choose_menu(WINDOW, path, False)
+    assert str(refused.value) == sentence and not menus.open
+    assert [name for how, name in menus.did if how != "escape"] == pressed
+
+
+@pytest.mark.parametrize("by_windows", [True, False])
+async def test_a_menu_that_a_program_draws_gets_no_escape_too_many(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus, by_windows: bool
+) -> None:
+    menus.draws_with_windows = by_windows
+    with pytest.raises(NotAmongError):
+        await windows[1].choose_menu(WINDOW, ["File", "Share", "Nothing"], False)
+    escapes = [name for how, name in menus.did if how == "escape"]
+    assert escapes == ["Share", "File", *(["the bar"] if by_windows else [])]
+
+
+@pytest.mark.parametrize("by_windows", [True, False])
+async def test_a_stop_or_a_failure_leaves_no_menu_open(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus, by_windows: bool
+) -> None:
+    menus.draws_with_windows = by_windows
+    menus.fails_at_read = 3
+    with pytest.raises(DriverFailedError):
+        await windows[1].choose_menu(WINDOW, ["File", "Share", "Copy Link"], False)
+    assert not menus.open and not menus.bar_is_active
+    menus.did.clear()
+    menus.waits_at_read = menus.reads + 3
+    choosing = asyncio.create_task(
+        windows[1].choose_menu(WINDOW, ["File", "Share", "Copy Link"], False)
+    )
+    async with asyncio.timeout(5):
+        await menus.waiting.wait()
+    assert menus.open == ["File", "Share"]
+    choosing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await choosing
+    assert not menus.open and not menus.bar_is_active
+    assert ("background", "Copy Link") not in menus.did
+
+
+@pytest.mark.parametrize(
+    ("others", "says"),
+    [
+        ([{**SIZE_FIELD, "is_password": True}], {}),
+        ([], {"truncated": True}),
+        ([], {"elements_complete": False}),
+        ([], {"degraded": True}),
+    ],
+)
+async def test_no_menu_opens_in_a_window_that_may_show_a_password_field(
+    windows: tuple[Windows, CuaDriverScreen],
+    menus: Menus,
+    others: list[dict[str, Any]],
+    says: dict[str, Any],
+) -> None:
+    menus.others, menus.says = others, says
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False)
+    assert str(refused.value) == msg.WINDOWS_SECURE_MENU_SENTENCE and not menus.did
+
+
+async def test_no_menu_opens_in_a_window_that_cannot_be_read(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.fails_at_read = 1
+    with pytest.raises(DriverFailedError):
+        await windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False)
+    assert not menus.did
 
 
 async def test_a_menu_waits_while_the_window_has_a_password_field(

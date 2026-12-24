@@ -191,7 +191,7 @@ async def use(check: Check) -> None:
     # The window has a password field, and an item can paste.
     await step(
         "leave a menu near a password",
-        msg.SECURE_MENU_SENTENCE,
+        msg.WINDOWS_SECURE_MENU_SENTENCE,
         do="menu",
         path=["File", "Save Copy"],
     )
@@ -217,6 +217,16 @@ async def use_menus(check: Check) -> None:
         "miss an item in a menu in a menu", "Copy Link", do="menu", path=["File", "Share", "No"]
     )
     check.expect("leave no menu open", not in_a_menu())
+    await step(
+        "leave a menu on the way", msg.OPENS_A_MENU_SENTENCE, do="menu", path=["File", "Share"]
+    )
+    await step(
+        "press no item on the way",
+        msg.OPENS_NO_MENU_SENTENCE,
+        do="menu",
+        path=["File", "Save Copy", "Copy Link"],
+    )
+    check.expect("leave no menu open again", not in_a_menu())
     await step(
         "leave the recycle bin",
         msg.REFUSED_MENU_SENTENCE,

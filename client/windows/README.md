@@ -75,7 +75,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 `tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, sending and starting a line with Enter, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
 
-These scripts use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change three settings of the whole computer, one of them the time zone.
+`features.ps1`, `voice.ps1` and the other scripts that open the app use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change three settings of the whole computer, one of them the time zone.
 
 ## Releases
 

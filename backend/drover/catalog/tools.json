@@ -1715,7 +1715,7 @@
           },
           "minItems": 2,
           "maxItems": 8,
-          "description": "On a Mac or Windows, the names from the menu to the item, such as [\"File\", \"Export\"]. On a Mac, a name that is not there answers with the names that are."
+          "description": "On a Mac or Windows, the names from the menu to the item, such as [\"File\", \"Export\"]. A name that is not there answers with the names that are."
         },
         "computer": {
           "type": "string",

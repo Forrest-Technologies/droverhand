@@ -1389,8 +1389,10 @@ class ScreenJobs:
     async def _secure_refusal(self, window: str) -> str | None:
         """A menu can paste or fill in, so it waits while a password field can have the keyboard."""
         field = await self._screen.field(window, None)
-        secure = (ScreenField.SECURE, ScreenField.MAY_BE_SECURE)
-        return msg.SECURE_MENU_SENTENCE if field in secure else None
+        if field not in (ScreenField.SECURE, ScreenField.MAY_BE_SECURE):
+            return None
+        on_windows = self._limits.platform == "windows"
+        return msg.WINDOWS_SECURE_MENU_SENTENCE if on_windows else msg.SECURE_MENU_SENTENCE
 
     def _type(self, job: _TypeJob) -> _Checked:
         if job.window is None:
