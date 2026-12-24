@@ -119,7 +119,7 @@ REFUSED_MENU_SENTENCE: Final = (
 )
 TEXT_NOT_THERE_SENTENCE: Final = (
     "That text is not where the last look found it. It may be scrolled out of view or covered. "
-    "Scroll to it, then look at the window again."
+    "Scroll to it and look again, or click its place in a picture of the window."
 )
 NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE: Final = (
     "Only an Android phone or tablet lets a bot read its notifications. This computer does not."
