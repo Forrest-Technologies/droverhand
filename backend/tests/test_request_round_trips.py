@@ -17,6 +17,7 @@ import pytest
 from isolation_harness import server_dsn
 from test_message_send_keys import _ready
 
+from drover.accounts.service import Accounts
 from drover.data import DatabasePool
 
 # A transaction opens with its tenant in one message.
@@ -168,3 +169,20 @@ async def test_posting_a_message(
             "pg_notify",
             "COMMIT;",
         )
+
+
+async def test_signing_in_a_request_whose_cookie_is_due_for_renewal(
+    database: asyncpg.Connection, server_pool: DatabasePool, sent: list[str], tmp_path: Path
+) -> None:
+    client, account, space, _bot, _path = await _ready(database, server_pool, tmp_path)
+    await client.aclose()
+    accounts = Accounts(server_pool)
+    for _ in range(2):
+        sent.clear()
+        assert await accounts.check_session(account, space=space, renew=True) == (True, "owner")
+    _were(
+        sent,
+        _OPENED,
+        "UPDATE user_sessions SET last_seen_at",  # with the session, the person and the role
+        "COMMIT;",
+    )
