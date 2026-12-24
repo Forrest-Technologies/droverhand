@@ -21,7 +21,7 @@ export default function SpaceRules(props: Props) {
     const { panel, choose: selectPanel } = useSettings()
     return (
         <>
-            <Row title={title} detail={props.space} press={() => selectPanel('rules')} />
+            <Row title={title} press={() => selectPanel('rules')} />
             {panel === 'rules' && <Panel {...props} close={() => selectPanel()} />}
         </>
     )

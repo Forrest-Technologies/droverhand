@@ -33,14 +33,14 @@ import {
 import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
-import WorkspaceSettings from './WorkspaceSettings'
+import WorkspaceSetting from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
 import { DialogShade } from './Modal'
-import Preferences from './Preferences'
+import { PersonalPreferences, PreferenceEditor, SpacePreferences } from './Preferences'
 import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
@@ -1122,62 +1122,68 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         />
     ) : tab === 'Settings' ? (
         <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns, settingsSize?.columns]}>
-            <View style={[s.column, settingsSize?.column]}>
-                <T kind="title">{person.displayName}</T>
-                <T one kind="mono">
-                    {address}
-                </T>
+            <View style={[s.column, settingsSize?.column, s.group]}>
+                <T kind="title">You</T>
+                <T kind="name" one>{person.displayName}</T>
                 <ChangePassword request={request} account={person.account} logout={logout} />
-                <T kind="name">Current space</T>
-                {person.spaces.map((v) => (
-                    <Row
-                        key={v.id}
-                        title={v.name}
-                        detail={v.role}
-                        active={space.id === v.id}
-                        press={() => {
-                            if (v.id !== space.id) addresses?.write('/chats', true)
-                            setSpace(v)
-                        }}
-                    />
-                ))}
                 {person.sessionOnly && (
                     <T kind="sub">
                         Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
                         last until sign-out or quit.
                     </T>
                 )}
-                {!wide && (
-                    <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
-                        press={() => load('Knowledge')} />
-                )}
-                <WorkspaceSettings request={request} manage={canManage} space={space.name} />
-                <Usage request={request} manage={canManage} bots={bots} show={show} />
-                <SpaceRoutines
-                    request={request}
-                    manage={canManage}
-                    space={space.name}
-                    bots={bots}
-                    open={(bot, routine) => {
-                        load('Crew')
-                        if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
-                    }}
-                />
+                <PersonalPreferences request={request} space={space.name}
+                    crew={bots.length ? () => load('Crew') : undefined} />
+                <ChatDisplay {...display} sidebar={desktop?.wide} />
+                <About />
+                <AppearancePanel {...styles} />
+                <Button title="Sign out" destructive style={s.listAction} disabled={loading}
+                    press={() => work(logout, () => {}, false, 'Signing out…')} />
             </View>
             <View style={[s.column, settingsSize?.column]}>
-                <T kind="title">Preferences</T>
-                <Preferences
-                    crew={bots.length ? () => load('Crew') : undefined}
-                    request={request}
-                    manage={canManage}
-                    space={space.name}
-                    connections={() => load('Connections')}
-                />
-                <ChatDisplay {...display} sidebar={desktop?.wide} />
-                <AppearancePanel {...styles} />
-                <About />
-                <Button title="Sign out" disabled={loading} press={() => work(logout, () => {}, false, 'Signing out…')} />
+                <View style={s.group}>
+                    <T kind="title">This space</T>
+                    <View style={s.row}>
+                        <View style={s.fill}><T kind="name" one>{space.name}</T></View>
+                        <T kind="sub">{space.role}</T>
+                    </View>
+                    {person.spaces.length > 1 && (
+                        <View style={s.group}>
+                            <T kind="name">Switch space</T>
+                            {person.spaces.filter(v => v.id !== space.id).map(v => (
+                                <Row key={v.id} title={v.name} detail={v.role} press={() => {
+                                    addresses?.write('/chats', true)
+                                    setSpace(v)
+                                }} />
+                            ))}
+                        </View>
+                    )}
+                    <SpacePreferences request={request} manage={canManage} space={space.name} />
+                    <WorkspaceSetting panel="Fallback models" request={request} manage={canManage} space={space.name} />
+                    <Usage request={request} manage={canManage} bots={bots} show={show} />
+                    <SpaceRoutines
+                        request={request}
+                        manage={canManage}
+                        space={space.name}
+                        bots={bots}
+                        open={(bot, routine) => {
+                            load('Crew')
+                            if (bot) configure({ view: 'edit', bot, routine, behavior: !routine })
+                        }}
+                    />
+                    {!wide && (
+                        <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                            press={() => load('Knowledge')} />
+                    )}
+                </View>
+                <View style={[s.group, { marginTop: layout.section }]}>
+                    <T kind="title">This server</T>
+                    <T one kind="mono">{address}</T>
+                    <WorkspaceSetting panel="Status" request={request} manage={canManage} space={space.name} />
+                </View>
             </View>
+            <PreferenceEditor request={request} manage={canManage} space={space.name}
+                connections={() => load('Connections')} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
