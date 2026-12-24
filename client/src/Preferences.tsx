@@ -23,7 +23,6 @@ const labels = {
 }
 type Panel = keyof typeof labels
 const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
-const writing = { minHeight: 120, textAlignVertical: 'top' } as const
 
 export default function Preferences(props: Props & { crew?: () => void }) {
     const { panel: selected, choose: open } = useSettings()
@@ -65,6 +64,7 @@ function SettingsEditor({
     close,
 }: Props & { panel: Panel; close: () => void }) {
     const c = useTheme()
+    const writing = { minHeight: c.settings?.description ?? 120, textAlignVertical: 'top' } as const
     const [error, problem] = useState(''),
         [retry, refresh] = useState(0),
         [saving, busy] = useState(false)
@@ -187,7 +187,7 @@ function SettingsEditor({
                     )
                 )}
                 <ScrollView
-                    contentContainerStyle={s.page}
+                    contentContainerStyle={[s.page, c.settings?.page]}
                     automaticallyAdjustKeyboardInsets
                     keyboardDismissMode="interactive"
                     keyboardShouldPersistTaps="handled"
@@ -313,7 +313,7 @@ function SettingsEditor({
                                                 />
                                                 <Input
                                                     label="Shared instruction"
-                                                    style={writing}
+                                                    style={[writing, c.settings && { minHeight: c.settings.instructions }]}
                                                     multiline
                                                     value={entry.text}
                                                     maxLength={original.textLimit}

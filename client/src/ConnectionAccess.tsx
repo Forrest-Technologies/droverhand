@@ -8,7 +8,7 @@ import type { CatalogTool } from './toolConnections'
 import { useOptions } from './EditorChoices'
 import { FocusTarget, Pending } from './Feedback'
 import { Button, Face, Input, Problem, T, s } from './ui'
-import { feedback, useTheme } from './theme'
+import { feedback, layout, useTheme } from './theme'
 
 const pageSize = 4
 type Entry = Assignment | { error: string }
@@ -154,6 +154,8 @@ export function ConnectionAccess({ access, catalog, disabled }: {
 }) {
     const c = useTheme()
     const [advanced, expand] = useState('')
+    const [width, measure] = useState(0)
+    const inline = c.settings && width >= c.settings.inline
     const review = new Set(catalog?.filter(t => t.needsReview).map(t => t.id))
     const { crew, bots, rows, picked, pick, query, page, last, move, loadingPicks } = access
     const listed = catalog?.filter(t => t.state === 'available')
@@ -164,9 +166,10 @@ export function ConnectionAccess({ access, catalog, disabled }: {
         <T kind="name">Bot access</T>
         <T>Add a bot in Crew to give it access.</T>
     </View>
-    return <View style={s.group}>
+    return <View onLayout={event => measure(event.nativeEvent.layout.width)}
+        style={c.settings ? { gap: layout.inset } : s.group}>
         <View style={s.row}>
-            <View style={s.fill}><T kind="name">Bot access</T></View>
+            <View style={s.fill}><T kind={c.settings ? 'chatName' : 'name'}>Bot access</T></View>
             {listed && <T kind="sub">{listed.length === 1 ? '1 current tool' : listed.length + ' current tools'}</T>}
         </View>
         <T kind="sub">{listed ? 'Choose access for all current tools. Each tool keeps its approval and parent limits. New tools stay off.'
@@ -187,44 +190,46 @@ export function ConnectionAccess({ access, catalog, disabled }: {
             const choice = !catalog ? picked.includes(bot.id) ? 'Ask' : 'Off' : accessSummary(tools, changes)
             const open = advanced === bot.id
             const dirty = !!Object.keys(changes).length
-            const blocked = !!catalog && !assignment
             const name = bot.name + ', ' + bot.handle
+            const beside = inline || !assignment
             const identity = <>
-                <Face bot={bot} />
+                <Face bot={bot} size={c.settings?.target} />
                 <View style={s.fill}>
                     <T kind="name" lines={2}>{bot.name}</T>
                     <T kind="sub" one>{bot.handle}</T>
+                    {assignment && (choice === 'Custom' || choice === 'Unavailable') && <T kind="sub">{choice}</T>}
                     {dirty && <T kind="sub">Saved as {saved}</T>}
                 </View>
             </>
             return <View key={bot.id} style={s.group}>
-                <View style={[s.row, { backgroundColor: c.panel, borderRadius: s.button.borderRadius }]}>
+                <View style={[beside ? s.row : s.group, { backgroundColor: c.panel, borderRadius: s.button.borderRadius },
+                    catalog && { padding: inline ? layout.inset : layout.gap }]}>
                     {!catalog ? <Button title={name + ', ' + choice} active={choice === 'Ask'}
                         style={[s.item, s.fill]} disabled={disabled}
                         press={() => pick(choice === 'Off' ? [...picked, bot.id] : picked.filter(id => id !== bot.id))}>
                         {identity}
                         <T color={choice === 'Off' ? c.sub : c.live}>{choice}</T>
                     </Button> : <>
-                        {identity}
-                        {blocked ? <T kind="sub">{entry ? 'Unavailable' : 'Loading…'}</T> :
+                        <View style={[s.row, beside && s.fill]}>{identity}</View>
+                        {assignment ? <View style={[s.row, { flexWrap: 'wrap', justifyContent: 'space-between' }]}>
+                            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                {connectionOptions(assignment).map(option =>
+                                    <Button key={option.choice} title={name + ', ' + groupLabels[option.choice]}
+                                        label={groupLabels[option.choice]} active={option.active}
+                                        disabled={disabled || option.disabled || option.active}
+                                        press={() => access.change(bot.id, option.changes)} />)}
+                            </View>
                             <Button title={'Advanced for ' + name} label="Advanced" expanded={open}
                                 style={open && { backgroundColor: c.over }}
-                                disabled={disabled} press={() => expand(open ? '' : bot.id)} />}
+                                disabled={disabled} press={() => expand(open ? '' : bot.id)} />
+                        </View> : <T kind="sub">{entry ? 'Unavailable' : 'Loading…'}</T>}
                     </>}
                 </View>
-                {assignment && <View style={[s.row, { flexWrap: 'wrap' }]}>
-                    {connectionOptions(assignment).map(option =>
-                        <Button key={option.choice} title={name + ', ' + groupLabels[option.choice]}
-                            label={groupLabels[option.choice]} active={option.active}
-                            disabled={disabled || option.disabled || option.active}
-                            press={() => access.change(bot.id, option.changes)} />)}
-                    {(choice === 'Custom' || choice === 'Unavailable') && <T kind="sub">{choice}</T>}
-                </View>}
                 {entry && 'error' in entry && <>
                     <Problem text={entry.error} />
                     <Button title="Reload access" disabled={disabled} press={access.retry} />
                 </>}
-                {assignment && open && <View style={s.group}>
+                {assignment && open && <View style={inline ? s.inset : s.group}>
                     <T kind="name">Tools for {bot.name}</T>
                     {tools.map(tool => <View key={tool.toolId} style={s.group}>
                         <T>{tool.title}</T>

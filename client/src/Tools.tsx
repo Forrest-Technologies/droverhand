@@ -163,7 +163,7 @@ export default function Tools({
         setItems((rows) => rows.map((row) => changed.get(row.toolId) ?? row))
     }
     return (
-        <View style={[s.page, s.fill]}>
+        <View style={[s.page, c.settings?.page, s.fill]}>
             <View style={s.row}>
                 <Button
                     title={

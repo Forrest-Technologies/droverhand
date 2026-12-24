@@ -13,7 +13,7 @@ import {
     useColorScheme,
     useWindowDimensions,
 } from 'react-native'
-import { desktopLayout, desktopTheme } from './desktop'
+import { desktopLayout, desktopTheme, settingsLayout } from './desktop'
 import { useWorkspaceZoom } from './deviceSettings'
 import { changes } from './signals'
 import {
@@ -443,7 +443,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     styles: ReturnType<typeof useAppearance>
 }) {
     const c = useTheme(),
-        { width, fontScale } = useWindowDimensions(),
+        { width, height, fontScale } = useWindowDimensions(),
         wide = width >= layout.phone
     const catalyst = Platform.OS === 'ios' && !!Platform.isMacCatalyst
     const zoom = useWorkspaceZoom()
@@ -935,6 +935,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             )}
         </Button>
     ))
+    const configuring = tab === 'Settings' || tab === 'Connections' ||
+        (tab === 'Crew' && crewPanel && crewPanel.view !== 'console')
+    const settingsSize = configuring ? settingsLayout(width, height, catalyst, zoom, fontScale) : undefined
     const title = picker?.name ?? tab
     const head = (
         <View style={[s.bar, { borderColor: c.line }]}>
@@ -1052,8 +1055,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             skills={() => openSkills()}
         />
     ) : tab === 'Settings' ? (
-        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns]}>
-            <View style={s.column}>
+        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={[s.page, s.workspace, s.columns, settingsSize?.columns]}>
+            <View style={[s.column, settingsSize?.column]}>
                 <T kind="title">{person.displayName}</T>
                 <T one kind="mono">
                     {address}
@@ -1091,7 +1094,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     }}
                 />
             </View>
-            <View style={s.column}>
+            <View style={[s.column, settingsSize?.column]}>
                 <T kind="title">Preferences</T>
                 <Preferences
                     crew={bots.length ? () => load('Crew') : undefined}
@@ -1193,7 +1196,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Button title="Dismiss" icon="×" press={() => setWarn(false)} />
                             </View>
                         )}
-                        <ScreenNavigation.Provider value={{ panel, choose: settings, dismiss }}>
+                        <ScreenNavigation navigation={{ panel, choose: settings, dismiss }} settings={settingsSize}>
                             {unavailable ? (
                                 <View style={[s.fill, s.center, s.inset]}>
                                     <Problem text={unavailable} retry={destination && destination.path !== '/not-found'
@@ -1255,7 +1258,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     {detail}
                                 </>
                             )}
-                        </ScreenNavigation.Provider>
+                        </ScreenNavigation>
                     </View>
                     {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
                         <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>

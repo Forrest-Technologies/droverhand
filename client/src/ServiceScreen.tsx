@@ -12,7 +12,7 @@ export type ServiceProps = {
     tabs: React.ReactNode
 }
 
-export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, busy, children }: {
+export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to connections', refresh, busy, columns, children }: {
     space: string
     tabs?: React.ReactNode
     title?: string
@@ -21,6 +21,7 @@ export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to c
     refresh?: () => void
     /** Holds back a reload while a request is under way. */
     busy?: boolean
+    columns?: boolean
     children: React.ReactNode
 }) {
     const c = useTheme()
@@ -29,13 +30,14 @@ export function ServiceScreen({ space, tabs, title, back, backTitle = 'Back to c
             <View style={[s.bar, { borderColor: c.line }]}>
                 {back && <Button title={backTitle} icon="‹" press={back} />}
                 <View style={s.fill}>
-                    <T kind={title ? 'name' : 'title'} one>{title ?? 'Connections'}</T>
+                    <T kind={title ? c.settings ? 'chatName' : 'name' : 'title'} one>{title ?? 'Connections'}</T>
                     <T kind="sub" one>{space}</T>
                 </View>
                 {refresh && <Button title="Reload saved connections" icon="↻" disabled={busy} press={refresh} />}
             </View>
             <SectionPane tabs={tabs}>
-                <ScrollView key={title} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+                <ScrollView key={title} contentContainerStyle={[s.page, c.settings?.page,
+                    columns && c.settings && { maxWidth: c.settings.workspace }]} keyboardShouldPersistTaps="handled">
                     {children}
                 </ScrollView>
             </SectionPane>

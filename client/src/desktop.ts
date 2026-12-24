@@ -39,6 +39,52 @@ export function desktopLayout(width: number, catalyst: boolean, zoom: number, si
 }
 export type Desktop = NonNullable<ReturnType<typeof desktopLayout>>
 
+// Catalyst scales an iPad window down on the Mac. Compensate in logical
+// points, then apply the person's zoom. Keep the system font scale for
+// deciding how much room a column needs. Native text already applies it.
+export function settingsLayout(width: number, height: number, catalyst: boolean, zoom: number, fontScale: number) {
+    if (width < 800 && !catalyst && zoom === 1) return
+    const scale = catalyst ? 1.25 : 1
+    const space = (value: number) => Math.round(value * scale)
+    const size = (value: number) => Math.round(value * scale * zoom)
+    const type = (font: number, line: number) => ({ fontSize: size(font), lineHeight: size(line) })
+    const fit = Math.max(1, scale * zoom * fontScale)
+    const inset = { padding: space(24), gap: space(20) }
+    const target = Math.max(44, size(48))
+    const workspace = space(1240)
+    const inline = Math.round(592 * fit)
+    return {
+        text: {
+            title: type(24, 32), chatName: type(20, 28), name: type(17, 24),
+            body: type(17, 26), sub: type(15, 22), mono: type(15, 23),
+        },
+        target, icon: size(22), button: size(16),
+        input: { minHeight: target, fontSize: size(17), paddingHorizontal: space(16) },
+        writing: { lineHeight: size(27), paddingVertical: space(12), fontWeight: '400' as const },
+        inset, workspace,
+        page: { ...inset, maxWidth: space(960) },
+        columns: { ...inset, maxWidth: workspace, gap: space(40) },
+        column: { flexBasis: Math.round(328 * fit), gap: space(12) },
+        inspector: Math.min(Math.round(width * 0.74), space(752)),
+        menu: Math.round(216 * fit),
+        split: Math.round(736 * fit),
+        navigation: Math.round(336 * fit),
+        railRatio: 0.35,
+        access: { flexDirection: 'row', flexWrap: 'wrap', gap: space(24), alignItems: 'flex-start' } as const,
+        bots: { flexBasis: inline, flexGrow: 2, flexShrink: 1 },
+        server: { flexBasis: Math.round(296 * fit), flexGrow: 1, flexShrink: 1, padding: space(20), gap: space(12) },
+        inline,
+        pairedFields: Math.round(640 * fit),
+        twoColumns: Math.round(888 * fit),
+        instructions: Math.max(space(248), Math.min(space(640), Math.round(height * 0.45))),
+        description: space(168),
+        shortDescription: space(116),
+        stepsBelow: Math.max(space(320), height - space(440)),
+        steps: Math.max(space(320), height - space(252)),
+    }
+}
+export type SettingsLayout = NonNullable<ReturnType<typeof settingsLayout>>
+
 export function desktopTheme(colors: Colors, desktop: Desktop) {
     const type = colors.type
     if (!type) return colors

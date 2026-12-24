@@ -611,19 +611,16 @@ class SandboxRuntime:
                    WHERE s.owner_bot_id=$1 AND s.state IN ('creating','running','paused')""",
                 owner["id"],
             )
-            # The outermost subtree owner is shared by every subtree bot below it.
-            # A handback through any of them invalidates queued input on this screen.
+            # A handback through any bot that shares this sandbox invalidates queued input
+            # on its screen.
             pending = await work.connection.fetch(
                 """SELECT c.id FROM tool_calls c JOIN runs r ON r.id=c.run_id
                    JOIN bots b ON b.id=r.bot_id
                    WHERE c.status='pending_approval' AND c.tool_name=ANY($2::text[])
-                     AND (b.id=$1 OR ($3 AND b.sandbox_policy='subtree' AND EXISTS (
-                        SELECT 1 FROM bot_ancestors path
-                        WHERE path.descendant_bot_id=b.id AND path.ancestor_bot_id=$1)))
+                     AND sandbox_owner(b.id)=$1
                    ORDER BY c.id""",
                 owner["id"],
                 list(HANDOVERS),
-                owner["sandbox_policy"] == "subtree",
             )
             return ControlState(
                 live["id"] if live else None,
@@ -1837,23 +1834,14 @@ async def _release_with(
 
 async def _bot_and_owner(work: TenantWork, bot_id: UUID) -> tuple[asyncpg.Record, asyncpg.Record]:
     bot = await work.connection.fetchrow(
-        """SELECT *,sandbox_settings::text sandbox_settings_text FROM bots
+        """SELECT *,sandbox_settings::text sandbox_settings_text,
+        sandbox_owner(id) AS sandbox_owner_id FROM bots
         WHERE id=$1 AND status<>'removed'""",
         bot_id,
     )
     if bot is None:
         raise SandboxRefusal(404, "This bot is not here.")
-    owner_id = bot_id
-    if bot["sandbox_policy"] == "subtree":
-        found = await work.connection.fetchval(
-            """SELECT ancestor.id FROM bot_ancestors path
-            JOIN bots ancestor ON ancestor.id=path.ancestor_bot_id
-            WHERE path.descendant_bot_id=$1 AND ancestor.sandbox_policy='subtree'
-            ORDER BY path.distance DESC LIMIT 1""",
-            bot_id,
-        )
-        if found:
-            owner_id = found
+    owner_id = bot["sandbox_owner_id"]
     owner = (
         bot
         if owner_id == bot_id
@@ -1880,9 +1868,7 @@ async def _live(work: TenantWork, owner: UUID) -> asyncpg.Record | None:
              FROM runs r JOIN bots b ON b.id=r.bot_id
              WHERE r.status='waiting' AND r.status_reason='awaiting_takeover'
                AND r.cancel_requested_at IS NULL
-               AND (b.id=s.owner_bot_id OR (b.sandbox_policy='subtree' AND EXISTS (
-                  SELECT 1 FROM bot_ancestors path
-                  WHERE path.descendant_bot_id=b.id AND path.ancestor_bot_id=s.owner_bot_id)))
+               AND sandbox_owner(b.id)=s.owner_bot_id
              ORDER BY r.waiting_since NULLS FIRST,r.id LIMIT 1
            ) h ON true
            LEFT JOIN sandbox_screen_controls c

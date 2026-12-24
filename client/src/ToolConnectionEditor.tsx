@@ -134,7 +134,7 @@ export default function ToolConnectionEditor({
                 <Button title="Cancel" disabled={saving} press={cancel} />
             </View>
             {prompt}
-            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+            <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
                 {server ? (
                     <>
                         <T kind="mono" select>{server.url}</T>
@@ -217,7 +217,7 @@ export default function ToolConnectionEditor({
                 {!!error && <Problem text={error} />}
                 {!pinned && controls}
             </ScrollView>
-            {pinned && <View style={[s.page, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
+            {pinned && <View style={[s.page, c.settings && { maxWidth: c.settings.page.maxWidth }, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
                 {controls}
             </View>}
         </View>

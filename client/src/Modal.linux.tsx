@@ -1,6 +1,6 @@
 import React from 'react'
 import { Modal as Base, type ModalProps } from 'react-native'
-import { ScreenNavigation } from './ScreenNavigation'
+import { NavigationContext } from './ScreenNavigation'
 import { Theme } from './theme'
 import { Characters, Pictures } from './ui'
 
@@ -35,16 +35,16 @@ export function Modal({ visible = true, ...props }: ModalProps) {
     const theme = React.useContext(Theme)
     const characters = React.useContext(Characters)
     const pictures = React.useContext(Pictures)
-    const navigation = React.useContext(ScreenNavigation)
+    const navigation = React.useContext(NavigationContext)
     const id = React.useId()
     React.useLayoutEffect(() => {
         put(id, visible && (
             <Theme.Provider value={theme}>
                 <Characters.Provider value={characters}>
                     <Pictures.Provider value={pictures}>
-                        <ScreenNavigation.Provider value={navigation}>
+                        <NavigationContext.Provider value={navigation}>
                             <Base {...props} />
-                        </ScreenNavigation.Provider>
+                        </NavigationContext.Provider>
                     </Pictures.Provider>
                 </Characters.Provider>
             </Theme.Provider>
