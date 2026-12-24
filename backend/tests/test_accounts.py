@@ -7,6 +7,7 @@ import asyncpg
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from test_run_stream import until
 
 from drover.accounts.credentials import Identity, Tickets, hash_password, verify_password
 from drover.app import create_app
@@ -204,6 +205,86 @@ async def test_native_refresh_rotation_and_absolute_expiry(
     )
     assert not await accounts.current(renewed)
     assert await accounts.start_native_session(renewed) is None
+
+
+async def test_a_renewal_is_kept_only_for_a_session_that_is_still_good(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    identity = await accounts.create_first(
+        f"{uuid4()}@example.test", "Sample", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+
+    async def seen(age: str, created: str = "1 hour") -> None:
+        await database.execute(
+            """UPDATE user_sessions SET last_seen_at=now()-$1::text::interval,
+                                        created_at=now()-$2::text::interval""",
+            age,
+            created,
+        )
+
+    async def renewed() -> bool:
+        return bool(
+            await database.fetchval(
+                "SELECT last_seen_at > now()-interval '1 minute' FROM user_sessions"
+            )
+        )
+
+    await seen("1 hour")
+    assert await accounts.check_session(identity, space=space) == (True, "owner")
+    assert not await renewed()
+    assert await accounts.check_session(identity, space=uuid4(), renew=True) == (True, None)
+    assert await renewed()
+
+    # The stamp changed (a new password), so this cookie no longer counts.
+    await seen("1 hour")
+    stale = Identity(identity.user_id, identity.session_id, "0" * 40)
+    assert await accounts.check_session(stale, space=space, renew=True) == (False, None)
+    assert not await renewed()
+
+    # Another session's id, and another person's.
+    for other in (
+        Identity(identity.user_id, uuid4(), identity.stamp),
+        Identity(uuid4(), identity.session_id, identity.stamp),
+    ):
+        assert await accounts.check_session(other, space=space, renew=True) == (False, None)
+        assert not await renewed()
+
+    # A renewal never brings back a session that ran out.
+    for age, created in (("15 days", "1 hour"), ("1 hour", "15 days")):
+        await seen(age, created)
+        assert await accounts.check_session(identity, space=space, renew=True) == (False, None)
+        assert not await renewed()
+
+
+async def test_a_renewal_that_meets_a_sign_out_is_not_signed_in(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    identity = await accounts.create_first(
+        f"{uuid4()}@example.test", "Sample", secrets.token_urlsafe(24)
+    )
+
+    async def held() -> bool:
+        return bool(
+            await database.fetchval(
+                """SELECT count(*) FROM pg_stat_clear_snapshot(),pg_stat_activity
+                   WHERE wait_event_type='Lock' AND query LIKE '%user_sessions%'
+                     AND datname=current_database()"""
+            )
+        )
+
+    async with asyncio.timeout(30):
+        async with database.transaction():
+            await database.execute("DELETE FROM user_sessions")
+            check = asyncio.create_task(accounts.check_session(identity, renew=True))
+            await until(held)
+        assert await check == (False, None)
 
 
 async def test_legacy_refresh_and_second_native_exchange(app_pool: DatabasePool) -> None:

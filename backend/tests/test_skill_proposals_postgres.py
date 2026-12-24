@@ -188,8 +188,14 @@ async def test_generic_decision_cannot_approve_a_proposal(
         user = await database.fetchval("SELECT id FROM users")
         monkeypatch.setattr(Devices, "find", AsyncMock(return_value=True))
         thread = await database.fetchval("SELECT thread_id FROM runs WHERE id=$1", run)
-        told = await Devices(app_pool, user).wake("device", "approval.waiting", thread, user)
+        devices = Devices(app_pool, user)
+        told = await devices.wake("device", "approval.waiting", thread, user)
         assert told["needsApproval"] is True and told["approvalId"] is None
+        space = told["spaceId"]
+        assert isinstance(space, UUID)
+        preview = await devices.wake_text(space, "approval.waiting", thread, True, run)
+        assert preview is not None and preview["needsApproval"] is True
+        assert preview["approvalId"] is None and preview["approvalTool"] is None
 
 
 async def test_cannot_change_a_person_written_or_imported_skill(

@@ -141,7 +141,7 @@ export type SendInput = {
     references?: { kind: 'skill'; id: string; start: number; length: number }[]
 }
 
-export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId'> & {
+export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId' | 'createPreviewKey'> & {
     requestPermission?: () => Promise<void>
     readNativeStatus?: () => Promise<{ available: boolean; permission: string; reason: string }>
     readPendingWake?: () => Promise<unknown>
@@ -847,6 +847,8 @@ export function createDroverClient(options: DroverClientOptions) {
             }
             await runStatus.pushArrived()
             if (!session.spaceId) return { refreshInbox: true }
+            if (!inboxListeners.size && options.push?.createPreviewKey && options.push.readPendingWake)
+                return { refreshInbox: true }
             // The active inbox owns the refresh. Keep the native wake until its read succeeds.
             if (inboxListeners.size) {
                 for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
@@ -921,7 +923,13 @@ export function createDroverClient(options: DroverClientOptions) {
             if (unifiedPush && unifiedWake && (await unifiedPush.authorize(unifiedWake))) {
                 await options.unifiedPush?.clearPendingWake().catch(() => {})
             }
-            if (push?.readWake(wake).refreshInbox) await options.push?.clearPendingWake?.().catch(() => {})
+            if (push?.readWake(wake).refreshInbox) {
+                const target = await expoPush?.previewTarget(wake, session.spaceId).catch(() => undefined)
+                if (generation !== session.generation) throw new Error('The session changed. Try again.')
+                const match = target && threads.find(thread => thread.id === target)
+                if (match) match.notificationTarget = true
+                await options.push?.clearPendingWake?.().catch(() => {})
+            }
             if (generation !== session.generation) throw new Error('The session changed. Try again.')
             return threads
         },

@@ -290,3 +290,64 @@ test('native device transport still ignores browser web push', async () => {
     })
     assert.equal((await request('notifications')).status, 'unconfigured')
 })
+
+test('browser focus follows consent and blur restores delivery on the same tab', async () => {
+    const { createWebPush } = await import('../src/push/web.ts')
+    const host = fakeHost()
+    const calls = []
+    let report
+    host.watchFocus = callback => {
+        report = callback
+        callback(true)
+        return () => { report = undefined }
+    }
+    const session = {
+        origin: 'https://example.test', person: user,
+        async request(method, path, data) {
+            if (path === '/api/push/key') return { value: { publicKey: vapid } }
+            if (path.endsWith('/state')) return { value: { on: true, accountId: user.userId } }
+            if (path.includes('/focus?')) calls.push({ method, query: new URL(path, this.origin).searchParams, data })
+            return { status: 204 }
+        },
+    }
+    const push = createWebPush({ session, host })
+    await push.sync()
+    assert.equal(report, undefined)
+    await push.enable()
+    report(false)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call.query.get('active')), ['true', 'false'])
+    assert.ok(calls[0].query.get('tab'))
+    assert.equal(calls[0].query.get('tab'), calls[1].query.get('tab'))
+    assert.ok(calls.every(call => call.method === 'POST' && call.data.endpoint === endpoint))
+    await push.disable()
+    assert.equal(report, undefined)
+})
+
+test('the browser reports only visible focus and stops reporting after cleanup', async () => {
+    const { createBrowserWebPushHost } = await import('../src/push/webHost.ts')
+    const reports = []
+    let focused = true
+    globalThis.window = new EventTarget()
+    globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused })
+    const stop = createBrowserWebPushHost().watchFocus(active => reports.push(active))
+    try {
+        window.dispatchEvent(new Event('focus'))
+        focused = false
+        window.dispatchEvent(new Event('blur'))
+        document.visibilityState = 'hidden'
+        document.dispatchEvent(new Event('visibilitychange'))
+        focused = true
+        window.dispatchEvent(new Event('focus'))
+        document.visibilityState = 'visible'
+        document.dispatchEvent(new Event('visibilitychange'))
+        stop()
+        focused = false
+        window.dispatchEvent(new Event('blur'))
+        assert.deepEqual(reports, [true, false, true])
+    } finally {
+        stop()
+        delete globalThis.document
+        delete globalThis.window
+    }
+})

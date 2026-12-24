@@ -1,11 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { backgroundPreviews, notificationOffers } from './deviceSettings'
+import { NotificationChoices } from './NotificationChoices'
 import { Modal } from './Modal'
 import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
 import { Pending, movesFocus } from './Feedback'
 import type { Request } from './client'
 import {
     notificationActions,
+    notificationInvitation,
+    notificationOffer,
+    type NotificationPreference,
     notificationFailure,
     notificationHost,
     notificationPreference,
@@ -19,16 +24,55 @@ import { Button, Row, T, s } from './ui'
 type Intent = NotificationAction | 'chooseDistributor' | { distributor: string }
 
 const host = notificationHost(Platform.OS, Platform.OS === 'ios' && !!Platform.isMacCatalyst)
+export const watchInbox = host !== 'web'
 const progress = {
     notifications: 'Checking notifications…',
     enableNotifications: 'Turning notifications on…',
     disableNotifications: 'Turning notifications off…',
 }
 
-export default function Notifications({ request, crew }: { request: Request; crew?: () => void }) {
+const offerKey = 'drover.notificationOffer'
+
+export function NotificationOnboarding({ request, startedRun }: { request: Request; startedRun: boolean }) {
+    const [invitation, setInvitation] = useState<NotificationPreference>()
+    const [saved, setSaved] = useState<unknown>('dismissed')
+    useEffect(() => {
+        if (!notificationOffers) return
+        void notificationOffers.read(offerKey).then(setSaved, () => {
+            // Skip unsolicited offers when the device cannot remember dismissal.
+        })
+    }, [])
+    const offer = notificationOffer(saved, startedRun)
+    useEffect(() => {
+        if (!offer) return
+        let active = true
+        void request<NotificationState>('notifications').then(state => {
+            if (active) setInvitation(notificationInvitation(state, host))
+        }, () => {
+            // A failed background check must not interrupt sign-in. Settings still offers a retry.
+        })
+        return () => { active = false }
+    }, [offer, request])
+    if (!invitation || !offer) return null
+    function finish(later: boolean) {
+        const choice = later && offer === 'welcome' ? 'later' : 'dismissed'
+        setSaved(choice)
+        // Keep the in-memory decision even if persistent storage becomes unavailable.
+        void notificationOffers.save(offerKey, choice).catch(() => {})
+        setInvitation(undefined)
+    }
+    return <Notifications request={request} invitation={invitation} finish={finish} />
+}
+
+export default function Notifications({ request, crew, invitation, finish }: {
+    request: Request
+    crew?: () => void
+    invitation?: NotificationPreference
+    finish?: (later: boolean) => void
+}) {
     const c = useTheme()
-    const [visible, show] = useState(false)
-    const [result, setResult] = useState<DeliveryPreference>()
+    const [visible, show] = useState(!!invitation)
+    const [result, setResult] = useState<DeliveryPreference | undefined>(invitation)
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
     const local = appAlerts()
@@ -68,7 +112,12 @@ export default function Notifications({ request, crew }: { request: Request; cre
         void run('notifications')
     }
 
-    const close = () => show(false)
+    const inviting = !!invitation && result === invitation && !pending
+    const canDefer = inviting && invitation.action === 'enableNotifications'
+    const close = () => {
+        show(false)
+        finish?.(canDefer)
+    }
     const action = result?.action
     const native = host !== 'web'
     const primary = !result?.openSettings && (action === 'enableNotifications' || (native && action === 'notifications'))
@@ -77,11 +126,11 @@ export default function Notifications({ request, crew }: { request: Request; cre
     )
     return (
         <>
-            <Row
+            {!invitation && <Row
                 title="Notifications"
                 detail={native ? 'Alerts for your account on this device' : 'Your account in this browser'}
                 press={open}
-            />
+            />}
             {visible && (
                 <Modal
                     visible
@@ -106,20 +155,20 @@ export default function Notifications({ request, crew }: { request: Request; cre
                             >
                                 <View style={s.row}>
                                     <View style={s.fill}>
-                                        <T kind="title">Notifications</T>
+                                        <T kind="title">{inviting ? invitation.title : 'Notifications'}</T>
                                     </View>
-                                    <Button ref={dismiss} title="Close notifications" icon="×" press={close} />
+                                    {!inviting && <Button ref={dismiss} title="Close notifications" icon="×" press={close} />}
                                 </View>
                                 <View accessibilityLiveRegion="polite" style={s.group}>
                                     {pending ? (
                                         <Pending slow="Still waiting for a response.">{progress[pending]}</Pending>
                                     ) : result && (
                                         <>
-                                            <T kind="name" color={result.error ? c.error : c.ink}>{result.title}</T>
+                                            {!inviting && <T kind="name" color={result.error ? c.error : c.ink}>{result.title}</T>}
                                             {result.delivery && <T lines={2}>{result.delivery}</T>}
                                             <T>{result.detail}</T>
                                             {result.note && <T kind="sub">{result.note}</T>}
-                                            {result.privacy && <T kind="sub">{result.privacy}</T>}
+                                            {result.privacy && host !== 'windows' && host !== 'linux' && action !== 'disableNotifications' && <T kind="sub">{result.privacy}</T>}
                                         </>
                                     )}
                                 </View>
@@ -130,10 +179,13 @@ export default function Notifications({ request, crew }: { request: Request; cre
                                 {!pending && action && !(result.openSettings && action === 'notifications') && (
                                     <Button
                                         primary={primary}
-                                        title={notificationActions[action]}
+                                        title={canDefer ? 'Enable notifications' : notificationActions[action]}
                                         style={!primary && { backgroundColor: c.card }}
                                         press={() => run(result.alternative === 'default' ? 'chooseDistributor' : action)}
                                     />
+                                )}
+                                {inviting && (
+                                    <Button title={canDefer ? 'Maybe later' : 'Not now'} press={close} />
                                 )}
                                 {!pending && result?.distributors && (
                                     <DistributorChoices
@@ -149,6 +201,9 @@ export default function Notifications({ request, crew }: { request: Request; cre
                                     />
                                 )}
                                 {!native && check}
+                                {!pending && !inviting && backgroundPreviews &&
+                                    (action === 'disableNotifications' || host === 'windows' || host === 'linux') &&
+                                    <NotificationChoices />}
                                 {!pending && result?.crewHint && crew && (
                                     <View style={s.group}>
                                         <T kind="sub">{result.crewHint}</T>
