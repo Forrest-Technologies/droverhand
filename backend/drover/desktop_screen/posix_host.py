@@ -12,7 +12,6 @@ app identity, locked, elevated, missing permission or no stop key.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import ctypes
 import logging
 import os
@@ -39,10 +38,11 @@ from drover.desktop_screen.checks import (
 )
 from drover.desktop_screen.driver_screen import (
     MASKS,
-    FieldRow,
     FieldTexts,
     FieldWrite,
+    Gtk4Field,
     ScreenSystem,
+    Written,
 )
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
 
@@ -1523,24 +1523,43 @@ def _process_of(bus: LinuxBus, name: str) -> int | None:
 type _Field = tuple[str, _Accessible]
 
 
-def _held(bus: LinuxBus, program: str, path: str) -> str:
-    body = _body_numbers(0, _FIELD_CHARACTERS)
-    return _Reader(bus.call(program, path, _ATSPI_TEXT, "GetText", "ii", body)).string()
+def _text_of(bus: LinuxBus, field: _Field, start: int, end: int) -> str:
+    program, item = field
+    body = _body_numbers(start, end)
+    return _Reader(bus.call(program, item.path, _ATSPI_TEXT, "GetText", "ii", body)).string()
 
 
-def _held_and_drawn(bus: LinuxBus, program: str, path: str) -> tuple[str, str]:
-    held = _held(bus, program, path)
+def _character(bus: LinuxBus, field: _Field, place: int) -> str:
+    """What the field holds there. GTK 4.20 gives dots for a hidden text, but not for this."""
+    program, item = field
+    body = _body_numbers(place)
+    code = _Reader(bus.call(program, item.path, _ATSPI_TEXT, "GetCharacterAtOffset", "i", body))
+    return chr(min(code.u32(), sys.maxunicode))
+
+
+def _held(bus: LinuxBus, field: _Field) -> tuple[str, bool]:
+    """What a field says that it holds, and whether the screen shows something else."""
+    program, item = field
+    marked = item.role == _ATSPI_PASSWORD_ROLE
+    held = _text_of(bus, field, 0, _FIELD_CHARACTERS)
     if not held:
-        return "", ""
+        return "", marked
     # The text of the layout on the screen: all of a single line, or the first paragraph.
     body = _body_numbers(0, _ATSPI_PARAGRAPH)
-    drawn = _Reader(bus.call(program, path, _ATSPI_TEXT, "GetStringAtOffset", "iu", body)).string()
-    return held, drawn
+    answer = bus.call(program, item.path, _ATSPI_TEXT, "GetStringAtOffset", "iu", body)
+    drawn = _Reader(answer).string()[:_FIELD_CHARACTERS]
+    hides = (
+        marked
+        or drawn not in (held, _PARAGRAPH_END.split(held, maxsplit=1)[0])
+        or MASKS.issuperset(held)
+        or _character(bus, field, 0) != held[0]
+    )
+    return held, hides
 
 
-def _hides(item: _Accessible, held: str, drawn: str) -> bool:
-    first = _PARAGRAPH_END.split(held, maxsplit=1)[0]
-    return item.role == _ATSPI_PASSWORD_ROLE or drawn[:_FIELD_CHARACTERS] not in (held, first)
+def _described(field: _Field, words: str) -> Gtk4Field:
+    program, item = field
+    return Gtk4Field((program, item.path), item.name, item.description, words)
 
 
 def _in_time(ends: float) -> None:
@@ -1571,43 +1590,31 @@ def _fields_of(bus: LinuxBus, pid: int, ends: float) -> list[_Field]:
 def _read_field_texts(bus: LinuxBus, pid: int, ends: float) -> FieldTexts:
     shown: set[str] = set()
     hidden: set[str] = set()
-    hiding = False
-    for program, item in _fields_of(bus, pid, ends):
+    fields: list[Gtk4Field] = []
+    for field in _fields_of(bus, pid, ends):
         _in_time(ends)
-        held, drawn = _held_and_drawn(bus, program, item.path)
-        if _hides(item, held, drawn):
-            hiding = True
+        held, hides = _held(bus, field)
+        fields.append(_described(field, held))
+        if hides:
             hidden.add(held)
         elif sum(character not in MASKS for character in held) > 1:
             # GTK can show the last typed character of a password, and the others can be the
             # character that hides them. So a text with one other character proves nothing.
             shown.add(held)
     _in_time(ends)
-    return FieldTexts(frozenset(shown - hidden), hiding)
+    return FieldTexts(frozenset(shown - hidden), bool(hidden), tuple(fields))
 
 
-def _caret_and_length(bus: LinuxBus, program: str, path: str) -> tuple[int, int]:
+def _caret_and_length(bus: LinuxBus, field: _Field) -> tuple[int, int]:
+    program, item = field
+
     def number(name: str) -> int:
         body = _body_strings(_ATSPI_TEXT, name)
-        return _Reader(bus.call(program, path, _PROPERTIES, "Get", "ss", body)).variant_number()
+        return _Reader(
+            bus.call(program, item.path, _PROPERTIES, "Get", "ss", body)
+        ).variant_number()
 
     return number("CaretOffset"), number("CharacterCount")
-
-
-def _fields_like(bus: LinuxBus, fields: list[_Field], row: FieldRow) -> list[_Field]:
-    """The fields that the driver would give this row."""
-
-    def named(item: _Accessible) -> bool:
-        if row.name is not None:
-            return item.name == row.name
-        # The driver names such a field after what it holds or what describes it.
-        return not item.name.strip() or item.name in (row.words, item.description.strip())
-
-    return [
-        (program, item)
-        for program, item in fields
-        if named(item) and _held(bus, program, item.path) == row.words
-    ]
 
 
 def _ask_accessibility[Answer](
@@ -1655,121 +1662,138 @@ def linux_field_texts(
     )
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class _Typed:
-    """A field after a bot typed in it, and where that text ends."""
+class _Sending:
+    """Whether a thread may still change a field, and whether it did."""
 
-    # The program, the path of the field, what it holds and where its caret is.
-    place: tuple[str, str, str, int]
-    end: int
+    def __init__(self) -> None:
+        self._gate = threading.Lock()
+        self._stopped = False
+        self._sent = False
+
+    def begin(self) -> bool:
+        with self._gate:
+            if not self._stopped:
+                self._sent = True
+            return not self._stopped
+
+    def stop(self) -> bool:
+        """Nothing begins after this. Returns whether something had."""
+        with self._gate:
+            self._stopped = True
+            return self._sent
 
 
-class LinuxFieldWriter:
-    """Types into the fields of GTK 4 programs."""
+async def linux_write_field(
+    pid: int,
+    expected: Gtk4Field | None,
+    text: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    logger: logging.Logger | None = None,
+    open_bus: BusOpener | None = None,
+) -> Written:
+    """Types into this field of a GTK 4 program, or into the one that has the keyboard."""
+    sending = _Sending()
 
-    def __init__(
-        self,
-        *,
-        env: Mapping[str, str] | None = None,
-        logger: logging.Logger | None = None,
-        open_bus: BusOpener | None = None,
-    ) -> None:
-        self._env = env
-        self._logger = logger
-        self._open_bus = open_bus
-        self._last: _Typed | None = None
+    def ask(bus: LinuxBus, ends: float) -> Written:
+        return _write(bus, _aim(bus, pid, expected, ends), expected, text, sending, ends)
 
-    async def write(self, pid: int, row: FieldRow | None, text: str) -> FieldWrite:
-        """Types into the one field that looks like this, or the one that has the keyboard."""
-        stopped = threading.Event()
+    try:
+        async with asyncio.timeout(_FIELDS_LIMIT_SECONDS):
+            written = await asyncio.to_thread(_ask_accessibility, ask, env, logger, open_bus)
+    except TimeoutError:
+        written = None
+    finally:
+        # The thread goes on after a stop. It may not type any more.
+        sent = sending.stop()
+    return written or Written(FieldWrite.UNSURE if sent else FieldWrite.NOT_TYPED)
 
-        def ask(bus: LinuxBus, ends: float) -> FieldWrite:
-            return self._write(bus, self._find(bus, pid, row, ends), text, stopped, ends)
 
-        try:
-            async with asyncio.timeout(_FIELDS_LIMIT_SECONDS):
-                came = await asyncio.to_thread(
-                    _ask_accessibility, ask, self._env, self._logger, self._open_bus
-                )
-        except TimeoutError:
-            came = None
-        finally:
-            # The thread goes on after a stop. It may not type any more.
-            stopped.set()
-        return came or FieldWrite.NOT_TYPED
+def _aim(bus: LinuxBus, pid: int, expected: Gtk4Field | None, ends: float) -> _Field | FieldWrite:
+    fields = _fields_of(bus, pid, ends)
+    if expected is not None:
+        there = [field for field in fields if (field[0], field[1].path) == expected.place]
+        return there[0] if there else FieldWrite.NOT_TYPED
+    # As the driver does. In a window that is not in front no field has the keyboard.
+    found = [field for field in fields if field[1].has(_ATSPI_FOCUSED_STATE)] or fields
+    if len(found) != 1 or not found[0][1].has(_ATSPI_EDITABLE_STATE):
+        return FieldWrite.NO_FIELD
+    return found[0]
 
-    @staticmethod
-    def _find(bus: LinuxBus, pid: int, row: FieldRow | None, ends: float) -> _Field | FieldWrite:
-        fields = _fields_of(bus, pid, ends)
-        if row is not None:
-            like = _fields_like(bus, fields, row)
-            if len(like) > 1:
-                return FieldWrite.SEVERAL
-            return like[0] if like else FieldWrite.NOT_TYPED
-        # As the driver does. In a window that is not in front no field has the keyboard.
-        found = [field for field in fields if field[1].has(_ATSPI_FOCUSED_STATE)] or fields
-        if len(found) != 1 or not found[0][1].has(_ATSPI_EDITABLE_STATE):
-            return FieldWrite.NO_FIELD
-        return found[0]
 
-    def _write(
-        self,
-        bus: LinuxBus,
-        field: _Field | FieldWrite,
-        text: str,
-        stopped: threading.Event,
-        ends: float,
-    ) -> FieldWrite:
-        if isinstance(field, FieldWrite):
-            return field
-        program, item = field
-        path = item.path
-        held, drawn = _held_and_drawn(bus, program, path)
-        if _hides(item, held, drawn):
-            return FieldWrite.HIDDEN
-        start, before = _caret_and_length(bus, program, path)
-        last = self._last
-        if last is not None and last.place == (program, path, held, start):
-            start = last.end
-        _in_time(ends)
-        if stopped.is_set():
-            return FieldWrite.NOT_TYPED
-        if not _read_bool(
-            bus.call(program, path, _ATSPI_EDITABLE, "InsertText", "isi", _body_insert(start, text))
-        ):
-            return FieldWrite.NOT_TYPED
-        try:
-            return self._settle(bus, program, item, start, before)
-        except _DBusError:
-            # A program can take a field away for what was typed in it.
-            return FieldWrite.TYPED
+def _write(
+    bus: LinuxBus,
+    field: _Field | FieldWrite,
+    expected: Gtk4Field | None,
+    text: str,
+    sending: _Sending,
+    ends: float,
+) -> Written:
+    if isinstance(field, FieldWrite):
+        return Written(field)
+    held, hides = _held(bus, field)
+    if hides:
+        return Written(FieldWrite.HIDDEN)
+    if expected is not None and not _described(field, held).is_still(expected):
+        return Written(FieldWrite.NOT_TYPED)
+    caret, length = _caret_and_length(bus, field)
+    _in_time(ends)
+    if not sending.begin():
+        return Written(FieldWrite.NOT_TYPED)
+    program, item = field
+    body = _body_insert(caret, text)
+    if not _read_bool(bus.call(program, item.path, _ATSPI_EDITABLE, "InsertText", "isi", body)):
+        return Written(FieldWrite.NOT_TYPED)
+    return _settle(bus, field, text, caret, length, sending)
 
-    def _settle(
-        self, bus: LinuxBus, program: str, item: _Accessible, start: int, before: int
-    ) -> FieldWrite:
-        path = item.path
-        caret, length = _caret_and_length(bus, program, path)
-        end = start + max(0, length - before)
-        held, drawn = _held_and_drawn(bus, program, path)
-        if _hides(item, held, drawn):
-            # An empty field gives no sign that it will show dots.
-            body = _body_numbers(start, end)
-            with contextlib.suppress(_DBusError):
-                bus.call(program, path, _ATSPI_EDITABLE, "DeleteText", "ii", body)
-            return FieldWrite.HIDDEN
-        if caret != end and self._moved(bus, program, path, end):
-            caret = end
-        self._last = _Typed((program, path, held, caret), end)
-        return FieldWrite.TYPED
 
-    @staticmethod
-    def _moved(bus: LinuxBus, program: str, path: str, caret: int) -> bool:
-        """A line of text leaves the caret in front of what is inserted. Not every one can move it."""
-        try:
-            body = _body_numbers(caret)
-            return _read_bool(bus.call(program, path, _ATSPI_TEXT, "SetCaretOffset", "i", body))
-        except _DBusError:
-            return False
+def _settle(
+    bus: LinuxBus, field: _Field, text: str, start: int, before: int, sending: _Sending
+) -> Written:
+    """Finds out what became of a text that was sent to a field."""
+    caret, length = _caret_and_length(bus, field)
+    end = start + max(0, length - before)
+    took = _text_of(bus, field, start, end) if end > start else ""
+    held, hides = _held(bus, field)
+    # An empty field gives no sign that it will show dots.
+    if hides or any(character in MASKS - set(text) for character in took):
+        return Written(_take_back(bus, field, text, start, end, length))
+    if took != text:
+        return Written(FieldWrite.CHANGED)
+    # A line of text leaves the caret in front of what is inserted, unless the person moved it.
+    if caret == start and not (sending.begin() and _moved(bus, field, end)):
+        return Written(FieldWrite.UNSURE)
+    return Written(FieldWrite.TYPED, _described(field, held))
+
+
+def _take_back(
+    bus: LinuxBus, field: _Field, text: str, start: int, end: int, length: int
+) -> FieldWrite:
+    """Removes what a bot typed into a field that hides it, when that is surely what is there."""
+    if start == end:
+        return FieldWrite.HIDDEN
+    program, item = field
+    try:
+        there = "".join(_character(bus, field, place) for place in range(start, end))
+        if not text.startswith(there):
+            return FieldWrite.LEFT
+        body = _body_numbers(start, end)
+        call = (program, item.path, _ATSPI_EDITABLE, "DeleteText", "ii", body)
+        gone = _read_bool(bus.call(*call))
+        left = _caret_and_length(bus, field)[1]
+    except _DBusError:
+        return FieldWrite.LEFT
+    return FieldWrite.HIDDEN if gone and left == length - (end - start) else FieldWrite.LEFT
+
+
+def _moved(bus: LinuxBus, field: _Field, caret: int) -> bool:
+    program, item = field
+    body = _body_numbers(caret)
+    try:
+        call = (program, item.path, _ATSPI_TEXT, "SetCaretOffset", "i", body)
+        return _read_bool(bus.call(*call))
+    except _DBusError:
+        return False
 
 
 def linux_probes(
@@ -1818,12 +1842,15 @@ def linux_screen_system(
         except TimeoutError:
             return None
 
+    async def write_field(pid: int, field: Gtk4Field | None, text: str) -> Written:
+        return await linux_write_field(pid, field, text, env=env, logger=logger, open_bus=open_bus)
+
     return ScreenSystem(
         app_of=lambda pid: linux_app_of(pid, api=backend),
         locked=locked,
         elevated=lambda pid: linux_is_elevated(pid, api=backend),
         field_texts=field_texts,
-        write_field=LinuxFieldWriter(env=env, logger=logger, open_bus=open_bus).write,
+        write_field=write_field,
     )
 
 

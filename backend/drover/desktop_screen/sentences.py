@@ -55,6 +55,18 @@ SAME_FIELDS_SENTENCE: Final = (
     "Several fields of that program look the same, so this computer cannot tell which one is "
     "meant. Click the field, then type without naming an element."
 )
+LEFT_IN_FIELD_SENTENCE: Final = (
+    "That field hides its text, and a bot never types into such a field. Some of what was typed can "
+    "still be in it. Ask the person to clear that field and to type it on their own screen."
+)
+CHANGED_TEXT_SENTENCE: Final = (
+    "The field did not take that text as it was, so it can hold only a part of it. Look at the "
+    "window to see what the field holds before you type more."
+)
+UNSURE_TYPING_SENTENCE: Final = (
+    "The text was sent, but this computer could not check what became of it. Look at the window "
+    "before you type again, so that nothing is typed twice."
+)
 UNIDENTIFIED_APP_SENTENCE: Final = (
     "This computer could not tell which app that window belongs to, so no bot is let into it."
 )

@@ -478,17 +478,18 @@ async def check_control(app: Program, server: Server) -> None:
         await app.until(lambda state: not state["screen"]["paused"])
 
         # A stop ends the bot's turn, so it has to look for its window again.
-        window, _ = await find_field(server, "Sample")
+        window, field = await find_field(server, "Sample")
         go_to("Person")
         steps = [
             # Longer than what is typed at once. GTK 4 leaves the caret in front of typed text.
-            {"do": "type", "text": " Lovelace wrote the first program, in 1843"},
+            {"do": "type", "element": field, "text": " Lovelace wrote the first program, in 1843"},
+            {"do": "type", "text": ", for a machine that was never built"},
             {"do": "click", "on": "OK", "see": "OK", "waitMs": 2000},
         ]
         queued = await server.ask("screen_queue", window=window, steps=steps)
-        assert queued["ran"] == 2 and queued["stop"] == "done", queued
+        assert queued["ran"] == 3 and queued["stop"] == "done", queued
         printed = await asyncio.wait_for(sample.stdout.read(), 10)
-        assert printed.decode().strip() == "Ada" + steps[0]["text"], printed
+        assert printed.decode().strip() == "Ada" + steps[0]["text"] + steps[1]["text"], printed
         await check_password_field(server)
     finally:
         await end_all(sample, person)

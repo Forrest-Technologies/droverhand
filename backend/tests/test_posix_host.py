@@ -30,7 +30,13 @@ from drover.desktop_screen.checks import (
     ScreenProbes,
     current_version,
 )
-from drover.desktop_screen.driver_screen import FieldRow, FieldTexts, FieldWrite, ScreenSystem
+from drover.desktop_screen.driver_screen import (
+    FieldTexts,
+    FieldWrite,
+    Gtk4Field,
+    ScreenSystem,
+    Written,
+)
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
 
 
@@ -554,50 +560,47 @@ def _field_texts(*replies: bytes | Exception) -> tuple[FieldTexts | None, FakeBu
 
 
 def test_linux_tells_which_field_texts_gtk4_shows(monkeypatch: pytest.MonkeyPatch) -> None:
-    gone = posix_host._DBusError("org.freedesktop.DBus.Error.NameHasNoOwner")
-    found = [_children_body(":1.5"), struct.pack("<I", 20)]
-
-    def fields(*texts: tuple[str, str], role: int = 61) -> tuple[set[str], bool] | None:
-        items = _items_body(
-            ("/label", 29, ()), *((f"/{n}", role, _FIELD) for n in range(len(texts)))
-        )
-        replies = [
-            _dbus_string(word) + b"\0" * 11
-            for held, drawn in texts
-            for word in (held, drawn)[: 1 + bool(held)]
-        ]
-        read, bus = _field_texts(*found, items, *replies)
-        assert not bus.replies
+    def fields(*texts: str | Entry) -> tuple[set[str], bool] | None:
+        entries = [Entry(text) if isinstance(text, str) else text for text in texts]
+        read = posix_host.linux_field_texts(20, open_bus=Gtk4Bus(*entries).open)
         return None if read is None else (set(read.shown), read.hiding)
 
+    found = [_children_body(":1.5"), struct.pack("<I", 20)]
     items = _items_body(("/label", 29, ()), ("/name", 61, _FIELD))
-    _, bus = _field_texts(*found, items, _dbus_string("Ada"), _dbus_string("Ada"))
+    ada = [_dbus_string("Ada"), _dbus_string("Ada"), struct.pack("<I", ord("A"))]
+    read, bus = _field_texts(*found, items, *ada)
+    assert read == FieldTexts(
+        frozenset({"Ada"}), False, (Gtk4Field((":1.5", "/name"), "Sample name", "", "Ada"),)
+    )
     assert [(call[0], call[1], call[3]) for call in bus.calls] == [
         ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", "GetChildren"),
         ("org.freedesktop.DBus", "/org/freedesktop/DBus", "GetConnectionUnixProcessID"),
         (":1.5", "/org/a11y/atspi/cache", "GetItems"),
         (":1.5", "/name", "GetText"),
         (":1.5", "/name", "GetStringAtOffset"),
+        (":1.5", "/name", "GetCharacterAtOffset"),
     ]
-    assert fields(("Ada", "Ada"), ("", "")) == ({"Ada"}, False)
+    assert fields("Ada", "") == ({"Ada"}, False)
     # A text of several paragraphs is drawn one by one, and a long one is not read to its end.
-    assert fields(("one\ntwo", "one"), ("a" * 4096, "a" * 5000)) == (
-        {"one\ntwo", "a" * 4096},
-        False,
-    )
-    # Dots, also where a password starts with one or its last character still shows.
-    assert fields(("Ada", "Ada"), ("secret", "\u2022" * 6)) == ({"Ada"}, True)
-    assert fields(("\u2022secret", "\u2022" * 7)) == (set(), True)
-    assert fields(("secret", "\u2022" * 5 + "t")) == (set(), True)
+    assert fields("one\ntwo", "a" * 5000) == ({"one\ntwo", "a" * 4096}, False)
+    # Dots, also where a password starts with one or its last character still shows. GTK 4.20
+    # gives them for the text too, and an app can choose another character for them.
+    for newer in (False, True):
+        secret = Entry("secret", dots="\u2022", newer=newer)
+        assert fields("Ada", secret) == ({"Ada"}, True)
+        assert fields(replace(secret, text="\u2022secret")) == (set(), True)
+        assert fields(replace(secret, hint=True)) == (set(), True)
+        assert fields(replace(secret, dots="#")) == (set(), True)
+        # The same words in a field that shows them do not make a password known.
+        assert fields("Ada", replace(secret, text="Ada")) == ({"Ada"} if newer else set(), True)
     # These would look the same in a field that hides them.
-    alike = ("s", "\u2022\u2022", "\u2022\u2022x", "x\u25cf\u25cf")
-    assert fields(*((text, text) for text in alike)) == (set(), False)
-    # The same words in a field that shows them do not make a password known.
-    assert fields(("Ada", "Ada"), ("Ada", "\u2022" * 3)) == (set(), True)
+    assert fields("s", "\u2022\u2022x", "x\u25cf\u25cf") == (set(), False)
+    assert fields("\u2022\u2022") == (set(), True)
     # A field that GTK itself calls a password, also when the person made it visible.
-    assert fields(("Ada", "Ada"), role=40) == (set(), True)
+    assert fields(Entry("Ada", role=40)) == (set(), True) == fields(Entry(role=40))
 
     # A program that does not answer, one that is not there, and an answer of another kind.
+    gone = posix_host._DBusError("org.freedesktop.DBus.Error.NameHasNoOwner")
     assert _field_texts(*found, gone)[0] is None
     assert _field_texts(_children_body(":1.5"), struct.pack("<I", 21))[0] is None
     assert _field_texts(_children_body(":1.5"), gone)[0] is None
@@ -606,10 +609,10 @@ def test_linux_tells_which_field_texts_gtk4_shows(monkeypatch: pytest.MonkeyPatc
     assert posix_host.linux_field_texts(20, open_bus=FakeOpener([OSError("no bus")])) is None
     # Too many fields, and too much time.
     monkeypatch.setattr(posix_host, "_MAX_FIELDS", 0)
-    assert _field_texts(*found, items)[0] is None
+    assert fields("Ada") is None
     monkeypatch.undo()
     monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", -1.0)
-    assert _field_texts(*found, items, _dbus_string("Ada"), _dbus_string("Ada"))[0] is None
+    assert fields("Ada") is None
 
 
 def test_a_late_answer_of_the_last_field_does_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -619,13 +622,14 @@ def test_a_late_answer_of_the_last_field_does_not_count(monkeypatch: pytest.Monk
         struct.pack("<I", 20),
         items,
         *[_dbus_string("Ada")] * 2,
+        struct.pack("<I", ord("A")),
     ]
     now = [0.0]
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
 
     class Slow(FakeBus):
         def call(self, *words: Any, **more: Any) -> bytes:
-            now[0] += 3 if words[3] == "GetStringAtOffset" else 0.8
+            now[0] += 3 if words[3] == "GetCharacterAtOffset" else 0.7
             return super().call(*words, **more)
 
     session = FakeBus([_dbus_string("unix:path=/run/sample/at-spi")])
@@ -663,13 +667,29 @@ class Entry:
     caret: int = 0
     role: int = 61
     states: int = 1 << 7
-    dots: bool = False
+    # What is drawn for every character, and whether the last one still shows.
+    dots: str = ""
+    hint: bool = False
+    # GTK 4.20 gives what is drawn when it is asked for the text. A bare line of text gives it
+    # for one character too.
+    newer: bool = False
+    bare: bool = False
     writable: bool = True
-    # A field with several lines moves its caret. A line on its own cannot in GTK 4.18.
+    # A field with several lines moves its caret. A bare line of text in GTK 4.18 cannot.
     lines: bool = False
     fixed: bool = False
+    # A program can shorten or change what is typed, and keep what it is asked to remove.
     most: int = 5000
+    changes: Callable[[str], str] = str
+    keeps: bool = False
     gone: bool = False
+
+    @property
+    def drawn(self) -> str:
+        if not self.dots:
+            return self.text
+        shown = self.text[-1:] if self.hint else ""
+        return self.dots * (len(self.text) - len(shown)) + shown
 
 
 class Gtk4Bus:
@@ -684,6 +704,16 @@ class Gtk4Bus:
         return self if env else FakeBus([_dbus_string("unix:path=/run/sample/at-spi")])
 
     def close(self) -> None: ...
+
+    def field(self, number: int = 0) -> Gtk4Field:
+        """What the program says of its field with that number."""
+        place = f"/{number}"
+        entry = self.fields[place]
+        words = entry.drawn if entry.newer else entry.text
+        return Gtk4Field((":1.5", place), entry.name, "", words)
+
+    async def write(self, field: Gtk4Field | None, text: str) -> Written:
+        return await posix_host.linux_write_field(20, field, text, open_bus=self.open)
 
     def call(
         self,
@@ -717,10 +747,13 @@ class Gtk4Bus:
             caret = words.string() == "CaretOffset"
             return _variant_number(field.caret if caret else len(field.text))
         if member == "GetText":
-            return _dbus_string(field.text)
+            text = field.drawn if field.newer else field.text
+            return _dbus_string(text[words.u32() : words.u32()])
         if member == "GetStringAtOffset":
-            shown = "\u2022" * len(field.text) if field.dots else field.text.split("\n")[0]
-            return _dbus_string(shown) + b"\0" * 11
+            return _dbus_string(field.drawn.split("\n")[0]) + b"\0" * 11
+        if member == "GetCharacterAtOffset":
+            text = field.drawn if field.bare else field.text
+            return struct.pack("<I", ord((text[words.u32() :] or "\0")[0]))
         if member == "SetCaretOffset":
             if field.fixed:
                 raise posix_host._DBusError("org.freedesktop.DBus.Error.NotSupported")
@@ -729,13 +762,14 @@ class Gtk4Bus:
         assert interface == "org.a11y.atspi.EditableText"
         place = words.u32()
         if member == "DeleteText":
-            field.text = field.text[:place] + field.text[words.u32() :]
-            return _bool_body(True)
+            if not field.keeps:
+                field.text = field.text[:place] + field.text[words.u32() :]
+            return _bool_body(not field.keeps)
         assert member == "InsertText"
         typed = words.string()
         assert words.u32() == len(typed.encode())
         if field.writable:
-            typed = typed[: field.most - len(field.text)]
+            typed = field.changes(typed)[: field.most - len(field.text)]
             field.text = field.text[:place] + typed + field.text[place:]
             field.caret += len(typed) if field.lines or place < field.caret else 0
         return _bool_body(field.writable)
@@ -747,10 +781,7 @@ class Gtk4Bus:
         (Entry(), "one, two, three"),
         # Where the caret was, in the middle of what the field held.
         (Entry(text="[]", caret=1), "[one, two, three]"),
-        (Entry(text="[]", caret=1, lines=True), "[one, two, three]"),
-        (Entry(fixed=True), "one, two, three"),
-        (Entry(text="[]", caret=1, fixed=True), "[one, two, three]"),
-        (Entry(most=7), "one, tw"),
+        (Entry(text="[]", caret=1, lines=True, fixed=True), "[one, two, three]"),
         (
             Entry(text="d\u00e9j\u00e0 \U0001f600 ", caret=7),
             "d\u00e9j\u00e0 \U0001f600 one, two, three",
@@ -758,54 +789,86 @@ class Gtk4Bus:
     ],
 )
 @pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("newer", [True, False])
 async def test_a_long_text_lands_in_a_gtk4_field_in_the_right_order(
-    field: Entry, expected: str, named: bool
+    field: Entry, expected: str, named: bool, newer: bool
 ) -> None:
-    field = replace(field, name="Sample" if named else "")
+    field = replace(field, name="Sample" if named else "", newer=newer)
     other = Entry(text="Other", name="Other")
     bus = Gtk4Bus(other, field)
-    writer = posix_host.LinuxFieldWriter(open_bus=bus.open)
+    now: Gtk4Field | None = bus.field(1)
     for part in ("one, ", "two, ", "three"):
-        row = FieldRow("Sample" if named else None, field.text)
-        assert await writer.write(20, row, part) is FieldWrite.TYPED
+        written = await bus.write(now, part)
+        assert written.came is FieldWrite.TYPED
+        now = written.field
     assert field.text == expected and other.text == "Other"
+    assert now == bus.field(1)
 
 
 async def test_a_caret_that_the_person_moves_is_where_a_bot_types() -> None:
-    field = Entry(name="Sample", fixed=True)
+    field = Entry("[]", "Sample", caret=1)
     bus = Gtk4Bus(field)
-    writer = posix_host.LinuxFieldWriter(open_bus=bus.open)
-    assert await writer.write(20, FieldRow("Sample", ""), "abc") is FieldWrite.TYPED
-    field.caret = 1
-    assert await writer.write(20, FieldRow("Sample", "abc"), "-") is FieldWrite.TYPED
-    assert field.text == "a-bc"
+    assert (await bus.write(bus.field(), "abc")).came is FieldWrite.TYPED and field.caret == 4
+    field.caret = 2
+    assert (await bus.write(bus.field(), "-")).came is FieldWrite.TYPED
+    assert field.text == "[a-bc]"
+
+    def move(member: str) -> None:
+        # The person clicks in the field while the text arrives.
+        if member == "GetText" and "InsertText" in bus.calls:
+            field.caret = 0
+
+    bus = Gtk4Bus(field)
+    bus.before = move
+    assert (await bus.write(bus.field(), "+")).came is FieldWrite.TYPED
+    assert field.text == "[a-+bc]" and "SetCaretOffset" in bus.calls
+
+
+async def test_a_text_that_a_field_does_not_take_as_it_is_ends_the_typing() -> None:
+    for field, text in (
+        (Entry("+", most=4, caret=1), "+one"),
+        (Entry("full", most=4), "full"),
+        (Entry(changes=str.upper), "ONE, TWO"),
+        (Entry(changes=lambda typed: typed + " "), "one, two "),
+    ):
+        bus = Gtk4Bus(field)
+        assert await bus.write(bus.field(), "one, two") == Written(FieldWrite.CHANGED)
+        assert field.text == text
+    # The next part would land in front of this one.
+    field = Entry(fixed=True)
+    bus = Gtk4Bus(field)
+    assert await bus.write(bus.field(), "one, two") == Written(FieldWrite.UNSURE)
+    assert field.text == "one, two"
 
 
 async def test_text_goes_only_to_the_one_gtk4_field_that_was_meant() -> None:
-    async def write(row: FieldRow | None, *fields: Entry) -> tuple[FieldWrite, list[str]]:
+    async def write(
+        meant: int | None, *fields: Entry, then: Callable[[Gtk4Bus], None] = lambda bus: None
+    ) -> tuple[FieldWrite, list[str]]:
         bus = Gtk4Bus(*fields)
-        came = await posix_host.LinuxFieldWriter(open_bus=bus.open).write(20, row, "x y")
-        return came, [field.text for field in fields]
+        field = None if meant is None else bus.field(meant)
+        then(bus)
+        came = (await bus.write(field, "x y")).came
+        return came, [field.text for field in bus.fields.values()]
+
+    def swap(bus: Gtk4Bus) -> None:
+        first, second = bus.fields["/0"], bus.fields["/1"]
+        first.text, second.text = second.text, first.text
+
+    def rename(bus: Gtk4Bus) -> None:
+        bus.fields["/0"].name = "City"
+
+    def leave(bus: Gtk4Bus) -> None:
+        del bus.fields["/0"]
 
     focused = 1 << 7 | 1 << 12
-    ada, eve = Entry("Ada", "Name"), Entry("Eve", "Name")
-    assert await write(FieldRow("Name", "Eve"), ada, eve) == (FieldWrite.TYPED, ["Ada", "x yEve"])
-    # Two that look the same, none that does, and one that changed since it was checked.
-    twins = Entry(), Entry()
-    assert await write(FieldRow(None, ""), *twins) == (FieldWrite.SEVERAL, ["", ""])
-    assert await write(FieldRow("City", "Ada"), Entry("Ada", "Name")) == (
-        FieldWrite.NOT_TYPED,
-        ["Ada"],
-    )
-    assert await write(FieldRow("Name", "Ad"), Entry("Ada", "Name")) == (
-        FieldWrite.NOT_TYPED,
-        ["Ada"],
-    )
-    # The driver names a nameless field after its text.
-    assert await write(FieldRow(None, "Ada"), Entry("Ada", "Ada")) == (
-        FieldWrite.TYPED,
-        ["x yAda"],
-    )
+    assert await write(1, Entry(), Entry()) == (FieldWrite.TYPED, ["", "x y"])
+    # A field that holds something else, or got another name, or is no longer there.
+    names = Entry("Ada", "Name"), Entry("Eve", "Name")
+    not_typed = FieldWrite.NOT_TYPED
+    assert await write(1, *names, then=swap) == (not_typed, ["Eve", "Ada"])
+    assert await write(0, Entry("Ada", "Name"), then=rename) == (not_typed, ["Ada"])
+    assert await write(0, Entry(), then=leave) == (not_typed, [])
     # Without a name of its own: the field with the keyboard, or the only one.
     assert await write(None, Entry(), Entry(states=focused)) == (FieldWrite.TYPED, ["", "x y"])
     assert await write(None, Entry()) == (FieldWrite.TYPED, ["x y"])
@@ -814,23 +877,53 @@ async def test_text_goes_only_to_the_one_gtk4_field_that_was_meant() -> None:
     assert await write(None) == (FieldWrite.NO_FIELD, [])
     # The field takes no text. Another one never gets it instead.
     fixed = Entry(name="Name", writable=False)
-    assert await write(FieldRow("Name", ""), fixed, Entry(states=focused)) == (
-        FieldWrite.NOT_TYPED,
-        ["", ""],
-    )
+    assert await write(0, fixed, Entry(states=focused)) == (not_typed, ["", ""])
 
 
-async def test_text_does_not_stay_in_a_gtk4_field_that_hides_it() -> None:
-    empty = Entry(name="Name", dots=True)
-    held = Entry("secret", "Name", dots=True)
-    marked = Entry("Ada", "Name", role=40)
-    for field, sent in ((empty, True), (held, False), (marked, False)):
-        before = field.text
+@pytest.mark.parametrize("newer", [True, False])
+async def test_text_does_not_stay_in_a_gtk4_field_that_hides_it(newer: bool) -> None:
+    async def write(field: Entry, text: str = "by a bot") -> tuple[FieldWrite, bool]:
         bus = Gtk4Bus(field)
-        writer = posix_host.LinuxFieldWriter(open_bus=bus.open)
-        came = await writer.write(20, FieldRow("Name", before), "by a bot")
-        assert came is FieldWrite.HIDDEN and field.text == before
-        assert ("InsertText" in bus.calls) is sent
+        written = await bus.write(bus.field(), text)
+        assert written.field is None
+        return written.came, "InsertText" in bus.calls
+
+    hidden = Entry(name="Name", dots="\u2022", newer=newer)
+    for field, sent in (
+        (hidden, True),
+        (replace(hidden, hint=True), True),
+        # A character that nobody expects, and a field that takes only a part.
+        (replace(hidden, dots="x"), True),
+        (replace(hidden, most=3), True),
+        (replace(hidden, text="secret"), False),
+        (Entry("Ada", "Name", role=40, newer=newer), False),
+    ):
+        before = field.text
+        assert await write(field) == (FieldWrite.HIDDEN, sent)
+        assert field.text == before
+    # The text of a bot can look like dots.
+    assert await write(replace(hidden, dots=""), "**") == (FieldWrite.HIDDEN, True)
+    # The program keeps the text or changes it, so nobody can say what may be removed.
+    assert await write(replace(hidden, keeps=True)) == (FieldWrite.LEFT, True)
+    bare = replace(hidden, bare=True, newer=True)
+    assert await write(bare) == await write(replace(bare, hint=True)) == (FieldWrite.LEFT, True)
+    changed = replace(hidden, changes=str.upper)
+    assert await write(changed) == (FieldWrite.LEFT, True)
+    assert changed.text == "BY A BOT"
+
+
+@pytest.mark.parametrize("newer", [True, False])
+async def test_what_the_person_types_in_a_hidden_field_is_never_removed(newer: bool) -> None:
+    field = Entry(name="Name", dots="\u2022", newer=newer)
+    bus = Gtk4Bus(field)
+
+    def type_too(member: str) -> None:
+        if member == "Get" and "InsertText" in bus.calls and "sample" not in field.text:
+            field.text = "sample" + field.text
+
+    bus.before = type_too
+    assert await bus.write(bus.field(), "by a bot") == Written(FieldWrite.LEFT)
+    assert field.text == "sampleby a bot" and "DeleteText" not in bus.calls
 
 
 async def test_a_gtk4_field_that_goes_away_or_does_not_answer(
@@ -838,28 +931,48 @@ async def test_a_gtk4_field_that_goes_away_or_does_not_answer(
 ) -> None:
     field = Entry(name="Name")
     bus = Gtk4Bus(field)
-    writer = posix_host.LinuxFieldWriter(open_bus=bus.open)
+    before = bus.field()
 
     def leave(member: str) -> None:
-        # A dialog can close because of what was typed in it.
+        # A dialog can close because of what was typed in it. Nobody can say that it did.
         field.gone = bool(field.text)
 
     bus.before = leave
-    assert await writer.write(20, FieldRow("Name", ""), "x") is FieldWrite.TYPED
-    assert await writer.write(20, FieldRow("Name", "x"), "x") is FieldWrite.NOT_TYPED
-    refused = posix_host.LinuxFieldWriter(open_bus=FakeOpener([OSError("no bus")]))
-    assert await refused.write(20, FieldRow("Name", ""), "x") is FieldWrite.NOT_TYPED
+    assert await bus.write(before, "x") == Written(FieldWrite.UNSURE)
+    assert await bus.write(bus.field(), "x") == Written(FieldWrite.NOT_TYPED)
+    no_bus = FakeOpener([OSError("no bus")])
+    refused = await posix_host.linux_write_field(20, before, "x", open_bus=no_bus)
+    assert refused == Written(FieldWrite.NOT_TYPED)
 
     # Too late, also for a call that is still waiting.
     slow = Gtk4Bus(Entry(name="Name"))
     slow.before = lambda member: time.sleep(0.02)
     monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", 0.05)
-    late = posix_host.LinuxFieldWriter(open_bus=slow.open)
-    assert await late.write(20, FieldRow("Name", ""), "x") is FieldWrite.NOT_TYPED
+    assert await slow.write(slow.field(), "x") == Written(FieldWrite.NOT_TYPED)
     system = posix_host.linux_screen_system(api=FakeLinuxApi(), open_bus=slow.open)
     assert system.field_texts is not None and await system.field_texts(20) is None
-    await asyncio.sleep(0.2)
+    await asyncio.sleep(0.3)
     assert "InsertText" not in slow.calls
+
+
+async def test_a_text_that_was_sent_before_the_time_was_up_is_not_called_untyped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    field = Entry(name="Name")
+    bus = Gtk4Bus(field)
+    go_on = threading.Event()
+
+    def hold(member: str) -> None:
+        if member == "Get" and field.text:
+            assert go_on.wait(5)
+
+    bus.before = hold
+    monkeypatch.setattr(posix_host, "_FIELDS_LIMIT_SECONDS", 0.2)
+    assert await bus.write(bus.field(), "one") == Written(FieldWrite.UNSURE)
+    go_on.set()
+    await asyncio.sleep(0.2)
+    # Nobody waits for it any more, so the caret stays with the person.
+    assert field.text == "one" and field.caret == 0 and "SetCaretOffset" not in bus.calls
 
 
 async def test_nothing_is_typed_in_a_gtk4_field_after_a_stop() -> None:
@@ -873,8 +986,7 @@ async def test_nothing_is_typed_in_a_gtk4_field_after_a_stop() -> None:
             assert go_on.wait(5)
 
     bus.before = hold
-    writer = posix_host.LinuxFieldWriter(open_bus=bus.open)
-    typing = asyncio.ensure_future(writer.write(20, FieldRow("Name", ""), "x"))
+    typing = asyncio.ensure_future(bus.write(bus.field(), "x"))
     await asyncio.to_thread(reached.wait, 5)
     typing.cancel()
     with pytest.raises(asyncio.CancelledError):
