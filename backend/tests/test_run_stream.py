@@ -25,7 +25,7 @@ from drover.agents.events import (
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantScopeError, TenantWork
 from drover.worker import stream as stream_module
 from drover.worker.execute import Runner
-from drover.worker.ledger import Claim, LeaseLost, append, claim_next, write_event
+from drover.worker.ledger import Claim, LeaseLost, announce, append, claim_next, write_event
 from drover.worker.options import RunOptions
 from drover.worker.stream import RunStream, utf16_units
 
@@ -651,6 +651,91 @@ async def test_a_chunk_carried_by_a_transaction_that_rolls_back_is_written_by_th
     found = await events(database, claim.run)
     assert [kind for kind, _ in found] == ["message.delta", *["usage.recorded"] * 3]
     assert deltas(found) == ["kept whole"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [asyncpg.ConnectionDoesNotExistError("connection was closed"), asyncio.CancelledError()],
+    ids=lambda answer: type(answer).__name__,
+)
+async def test_what_a_commit_with_no_answer_may_have_kept_is_not_written_again(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: BaseException,
+) -> None:
+    await seed_runs(database)
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    claim = replace(claimed, stream=stream)
+    commit, lost = TenantWork.commit, False
+
+    async def unanswered(work: TenantWork) -> None:
+        nonlocal lost
+        await commit(work)
+        if not lost:
+            lost = True
+            raise answer
+
+    monkeypatch.setattr(TenantWork, "commit", unanswered)
+    claim.calls.announce = ("message.completed", {"message": "said"})
+    claim.calls.asked.append({"toolCallId": "c1"})
+    try:
+        await stream.delta(claim, uuid4(), 0, "text", "said")
+        with pytest.raises(type(answer)):
+            async with claim.begin(app_pool) as work:
+                await announce(work, claim)
+                await append(work, claim, "usage.recorded", {"step": 1})
+                await work.commit()
+        async with claim.begin(app_pool) as work:
+            await announce(work, claim)
+            await append(work, claim, "run.failed", {})
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    assert [kind for kind, _ in await events(database, claim.run)] == [
+        "message.delta",
+        "message.completed",
+        "tool.requested",
+        "usage.recorded",
+        "run.failed",
+    ]
+
+
+async def test_what_a_refused_commit_took_is_written_by_the_next(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+    await database.execute(
+        """CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+           $$BEGIN RAISE EXCEPTION 'refused as it commits'; END$$;
+           CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON run_events
+           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()"""
+    )
+    claimed = await claim_next(app_pool)
+    assert claimed
+    stream = RunStream(app_pool, sleep=Timers().sleep)
+    claim = replace(claimed, stream=stream)
+    claim.calls.announce = ("message.completed", {"message": "said"})
+    try:
+        await stream.delta(claim, uuid4(), 0, "text", "said")
+        with pytest.raises(asyncpg.RaiseError):
+            async with claim.begin(app_pool) as work:
+                await announce(work, claim)
+                await work.commit()
+        await database.execute("DROP TRIGGER refuse ON run_events")
+        async with claim.begin(app_pool) as work:
+            await announce(work, claim)
+            await work.commit()
+    finally:
+        await stream.aclose()
+
+    assert [kind for kind, _ in await events(database, claim.run)] == [
+        "message.delta",
+        "message.completed",
+    ]
 
 
 async def test_runs_of_one_tree_share_one_writer_and_keep_their_text_apart(

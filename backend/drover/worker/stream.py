@@ -334,8 +334,16 @@ class _GatedWork(TenantWork):
         return self
 
     async def commit(self) -> None:
-        await self._inner.commit()
+        # A commit cut off before its answer came, by a cancel or a lost connection, may have been
+        # kept. Only the server's own refusal says that nothing was.
         self._done = True
+        try:
+            await self._inner.commit()
+        except asyncpg.PostgresError as error:
+            self._done = isinstance(
+                error, (asyncpg.PostgresConnectionError, asyncpg.OperatorInterventionError)
+            )
+            raise
 
     async def close(self) -> None:
         try:
