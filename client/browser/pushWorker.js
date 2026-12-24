@@ -63,16 +63,57 @@
 
         var threadId = isId(text.threadId) ? text.threadId : null
         var spaceId = isId(text.spaceId) ? text.spaceId : null
-        var body = typeof text.body === 'string' ? clean(text.body) : generic
-        return self.registration.showNotification('DroverHand', {
+        var level = await previewLevel(wakeUp.user)
+        var preview = content(level, wakeUp.kind, text)
+        return self.registration.showNotification(preview.title, {
             lang: 'en',
-            body: body || generic,
+            body: preview.body,
+            ...(preview.icon ? { icon: preview.icon } : {}),
             tag: threadId || undefined,
             renotify: Boolean(threadId),
             data: threadId && spaceId && wakeUp
                 ? { threadId: threadId, spaceId: spaceId, kind: wakeUp.kind, user: wakeUp.user }
                 : {},
         })
+    }
+
+    async function previewLevel(user) {
+        try {
+            var store = await self.caches.open('drover-notification-settings')
+            var entry = await store.match('/notification-content/' + encodeURIComponent(user))
+            if (!entry) return 'standard'
+            var value = await entry.text()
+            return value === 'standard' || value === 'detailed' ? value : 'private'
+        } catch (error) {
+            return 'private'
+        }
+    }
+
+    function brief(value) {
+        return typeof value === 'string' ? Array.from(clean(value)).slice(0, 140).join('') : ''
+    }
+
+    function content(level, kind, text) {
+        if (level === 'private') return { title: 'DroverHand', body: generic }
+        var name = brief(text.botName)
+        var event = {
+            'run.finished': 'Your reply is ready.',
+            'run.failed': 'The run failed. Open the conversation to see why.',
+            'approval.waiting': 'Review a request for approval.',
+            'secret_input.waiting': 'Open the conversation to enter a required value.',
+            'outreach.message': 'You have a new message.',
+        }[kind]
+        if (!name || !event) return { title: 'DroverHand', body: brief(text.body) || generic }
+        var body = event
+        if (level === 'detailed') {
+            if (kind === 'run.finished') body = brief(text.replyText) || event
+            if (kind === 'approval.waiting' && brief(text.approvalTool)) body = 'Review ' + brief(text.approvalTool)
+            if (kind === 'run.failed' && brief(text.conversationTitle)) body = 'Could not finish ' + brief(text.conversationTitle)
+        }
+        // Only bundled art may be used. Never load an image URL from a push.
+        var icon = isId(text.botId) && typeof notificationHeads !== 'undefined'
+            ? notificationHeads[parseInt(text.botId.slice(0, 6), 16) % notificationHeads.length] : undefined
+        return { title: name, body: body, icon: icon }
     }
 
     async function fetchText(wakeUp) {

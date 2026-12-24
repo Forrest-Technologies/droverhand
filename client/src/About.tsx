@@ -1,4 +1,4 @@
-import { Inspector, WhenDrawn } from './ScreenNavigation'
+import { ScreenModal, WhenDrawn, useSettings } from './ScreenNavigation'
 import React, { useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, SafeAreaView, ScrollView, View } from 'react-native'
 import { movesFocus } from './Feedback'
@@ -9,15 +9,15 @@ import { useTheme } from './theme'
 import { BrandMark, Button, Icon, Problem, Row, T, s } from './ui'
 
 export default function About() {
-    const [open, show] = useState(false)
+    const { panel, choose } = useSettings()
     return (
         <>
             <Row
                 title="About"
                 detail={Platform.OS === 'web' ? 'Install, updates and notices' : 'Version and third-party notices'}
-                press={() => show(true)}
+                press={() => choose('about')}
             />
-            {open && <AboutScreen close={() => show(false)} />}
+            {panel === 'about' && <AboutScreen close={() => choose()} />}
         </>
     )
 }
@@ -50,7 +50,7 @@ function AboutScreen({ close }: { close: () => void }) {
     }
     const title = reading ? 'Third-party notices' : 'About'
     return (
-        <Inspector visible accessibilityLabel={title} onRequestClose={leave}>
+        <ScreenModal visible accessibilityLabel={title} onRequestClose={leave}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 <View style={[s.bar, { borderColor: c.line }]}>
                     <Button title={reading ? 'Back to About' : 'Close About'} icon={reading ? '‹' : '×'} press={leave} />
@@ -94,7 +94,7 @@ function AboutScreen({ close }: { close: () => void }) {
                 )}
                 <WhenDrawn run={restoreFocus} after={[reading]} />
             </SafeAreaView>
-        </Inspector>
+        </ScreenModal>
     )
 }
 

@@ -37,7 +37,14 @@ async function check(page, host, width, scheme) {
     const platform = '.notificationHost)("web", false)'
     assert.ok(bundle.includes(dispatcher) && bundle.includes(platform) && bundle.includes(transport))
     const app = bundle.replace(dispatcher, 'return globalThis.sampleNotifications(action);')
-        .replace(transport, `if (action === 'unifiedPushOptions') return globalThis.sampleNotifications(action); ${transport}`)
+        .replace(transport, `
+            if (action === 'signals') globalThis.sampleSignal = onEvent;
+            if (action === 'inbox' && globalThis.sampleChat) {
+                globalThis.refreshedChat = globalThis.sampleChat.id;
+                return Promise.resolve([globalThis.sampleChat]);
+            }
+            if (action === 'unifiedPushOptions') return globalThis.sampleNotifications(action);
+            ${transport}`)
         .replace(platform, host === 'mac' ? '.notificationHost)("ios", true)' : `.notificationHost)("${host}", false)`)
     const space = { id: randomUUID(), name: 'Sample field team', kind: 'team', role: 'member', slug: 'sample' }
     const session = { userId: randomUUID(), email: 'sample@example.test', displayName: 'Sample', spaces: [space] }
@@ -124,6 +131,28 @@ async function check(page, host, width, scheme) {
     const enable = state => run('Turn on notifications', 'enableNotifications', state)
     const disable = state => run('Turn off notifications', 'disableNotifications', state)
 
+    response = Promise.withResolvers()
+    response.resolve(off)
+    await page.goto('https://sample.example.test/')
+    await capture('welcome', 'Stay updated on your bots')
+    assert.deepEqual(actions.splice(0), ['notifications'])
+    assert.equal(await dialog.getByRole('button').count(), 2)
+    if (width === 360) {
+        await use(button('Maybe later'), keys)
+        await dialog.waitFor({ state: 'hidden' })
+        assert.deepEqual(actions, [])
+        assert.equal(await page.evaluate(() => localStorage.getItem('drover.notificationOffer')), 'later')
+    } else {
+        response = Promise.withResolvers()
+        await use(button('Enable notifications'), keys)
+        await capture('enrolling', 'Turning notifications on…')
+        assert.deepEqual(actions.splice(0), ['enableNotifications'])
+        response.resolve(denied)
+        await capture('recovery', 'Blocked by this device')
+        await button(host === 'android' ? 'Check again' : 'Open notification settings').waitFor()
+        await use(button('Close notifications'), keys)
+        await dialog.waitFor({ state: 'hidden' })
+    }
     await page.goto('https://sample.example.test/')
     await use(button('Settings'), keys)
     await open(on)
@@ -216,5 +245,18 @@ async function check(page, host, width, scheme) {
     await use(button('Close bot notifications'), !keys)
     assert.deepEqual(writes, [{ notifies: false }, { notifies: false }, { notifies: true }])
     assert.deepEqual(actions, [])
+    const thread = { id: randomUUID(), botId: bot.id, attention: { hasNew: true }, lastActivityAt: new Date().toISOString() }
+    const signal = () => page.evaluate(chat => {
+        window.sampleChat = chat
+        window.sampleSignal({ kind: 'run.finished', threadId: chat.id })
+    }, thread)
+    await signal()
+    const alert = button(bot.name + ' finished')
+    await page.waitForFunction(id => window.refreshedChat === id, thread.id)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await alert.count(), 0)
+    assert.equal(await button('Dismiss notification').count(), 0)
+    assert.deepEqual(actions, [])
+    await page.screenshot({ path: join(client, 'dist/native-notification-proof', [host, width, scheme, 'quiet'].join('-') + '.png') })
     assert.deepEqual(errors, [])
 }

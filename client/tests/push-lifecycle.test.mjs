@@ -389,3 +389,31 @@ test('shared logout and account switch revoke the opted-in installation before r
         }
     }
 })
+
+test('an iPhone upgrades consent, resolves only same-space references and forgets proof offline', async () => {
+    const store = memoryStore()
+    const calls = []
+    const session = {
+        origin: 'https://example.org', person: user,
+        async request(method, path, body, headers) {
+            calls.push({ method, path, body, headers })
+            if (method === 'DELETE') throw new Error('offline')
+            return { status: 200, value: { threadId: 'verified', spaceId: 'space-a' } }
+        },
+    }
+    const options = { session, store, configured: true, readToken: async () => tokenOne }
+    await createExpoPush(options).enable()
+    const push = createExpoPush({ ...options, createPreviewKey: async () => crypto.randomUUID() })
+    await push.sync()
+    await push.sync()
+    assert.equal(calls.length, 2)
+    const proof = calls[1].headers['Push-Preview-Key']
+    assert.ok(proof && proof !== calls[1].body.installationId)
+    const wake = { kind: 'wake', reference: crypto.randomUUID(), thread: 'spoofed' }
+    assert.equal(await push.previewTarget(wake, 'space-a'), 'verified')
+    assert.deepEqual(calls.at(-1).headers, { 'Push-Preview-Key': proof, 'Push-Reference': wake.reference })
+    assert.equal(await push.previewTarget(wake, 'space-b'), undefined)
+    await push.leave()
+    assert.equal(await store.get('drover.push.preview'), null)
+    assert.equal(await push.previewTarget(wake, 'space-a'), undefined)
+})

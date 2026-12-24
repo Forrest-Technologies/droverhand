@@ -1,4 +1,4 @@
-import { Inspector } from './ScreenNavigation'
+import { ScreenModal, useSettings } from './ScreenNavigation'
 import React, { useState, useEffect } from 'react'
 import { SafeAreaView, ScrollView, View } from 'react-native'
 import { type Request } from './client'
@@ -57,7 +57,7 @@ export function useChatDisplay(request: Request) {
 
 export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
     ReturnType<typeof useChatDisplay> & { sidebar?: boolean }) {
-    const [visible, open] = useState(false),
+    const { panel, choose } = useSettings(),
         c = useTheme()
     function group<K extends Exclude<keyof ChatPreferences, 'statusBar' | 'contextRing'>>(
         name: string,
@@ -92,19 +92,19 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
             <Row
                 title="Chat on this device"
                 detail="Layout, reading and sending"
-                press={() => open(true)}
+                press={() => choose('device')}
             />
-            {visible && (
-                <Inspector
+            {panel === 'device' && (
+                <ScreenModal
                     visible
                     accessibilityLabel="Chat on this device"
                     supportedOrientations={['portrait', 'landscape']}
                     presentationStyle="pageSheet"
-                    onRequestClose={() => open(false)}
+                    onRequestClose={() => choose()}
                 >
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>
-                            <Button title="Close chat preferences" icon="×" press={() => open(false)} />
+                            <Button title="Close chat preferences" icon="×" press={() => choose()} />
                             <T kind="name">Chat on this device</T>
                         </View>
                         <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
@@ -189,7 +189,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
                             </T>
                         </ScrollView>
                     </SafeAreaView>
-                </Inspector>
+                </ScreenModal>
             )}
         </>
     )

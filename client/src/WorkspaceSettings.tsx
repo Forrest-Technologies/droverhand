@@ -8,14 +8,14 @@ import SystemStatus from './SystemStatusPanel'
 import SpaceFallbacks from './SpaceFallbacks'
 import type { Guard } from './useEditorExit'
 
-export default function WorkspaceSettings({ request, manage, space }: {
+export default function WorkspaceSetting({ panel, request, manage, space }: {
+    panel: 'Status' | 'Fallback models'
     request: Request
     manage: boolean
     space: string
 }) {
     const c = useTheme()
     const { panel: selected, choose: show } = useSettings()
-    const panel = selected === 'Status' || selected === 'Fallback models' ? selected : undefined
     const guard: Guard = useRef(null)
     const close = () => show(undefined)
     function leave() {
@@ -24,11 +24,10 @@ export default function WorkspaceSettings({ request, manage, space }: {
     }
     return (
         <>
-            <Row title="Status" detail={manage ? 'Health checks and server policy' : 'Server policy'}
-                press={() => show('Status')} />
-            <Row title="Fallback models" detail={'Default order for ' + space}
-                press={() => show('Fallback models')} />
-            {panel && (
+            <Row title={panel} press={() => show(panel)} detail={panel === 'Status'
+                ? manage ? 'Health checks and server policy' : 'Server policy'
+                : 'Which models to try next'} />
+            {selected === panel && (
                 <ScreenModal visible accessibilityLabel={panel} onRequestClose={leave}>
                     <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                         <View style={[s.bar, { borderColor: c.line }]}>

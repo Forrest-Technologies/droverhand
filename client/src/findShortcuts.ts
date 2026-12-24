@@ -1,6 +1,6 @@
 // Which find command a key press means, and where it goes. Only these fixed words pass through here,
 // never what a person looks for.
-export type FindCommand = 'find' | 'global' | 'next' | 'previous'
+export type FindCommand = 'jump' | 'find' | 'global' | 'next' | 'previous'
 export type FindPress = {
     key: string
     ctrlKey?: boolean
@@ -23,6 +23,7 @@ export function findCommand(press: FindPress, open: boolean): FindCommand | unde
     if (press.altKey || press.isComposing) return
     const key = press.key.toLowerCase()
     const held = press.ctrlKey || press.metaKey
+    if (held && key === 'k' && !press.shiftKey) return 'jump'
     if (held && key === 'f') return press.shiftKey ? 'global' : 'find'
     if (open && (key === 'f3' && !held || held && key === 'g')) return press.shiftKey ? 'previous' : 'next'
 }
@@ -31,6 +32,7 @@ export type FindShortcuts = ReturnType<typeof createFindShortcuts>
 
 export function createFindShortcuts() {
     let conversation: FindTarget | undefined
+    let jump: (() => void) | undefined
     let search: (() => void) | undefined
     const here = () => conversation?.ready() ? conversation : undefined
     return {
@@ -42,6 +44,12 @@ export function createFindShortcuts() {
                 if (conversation === target) conversation = undefined
             }
         },
+        jump(open: () => void) {
+            jump = open
+            return () => {
+                if (jump === open) jump = undefined
+            }
+        },
         search(open: () => void) {
             search = open
             return () => {
@@ -51,7 +59,8 @@ export function createFindShortcuts() {
         /** False when nothing here takes the command, so the browser keeps its key. */
         run(command: string) {
             const target = here()
-            if (command === 'find' && target) target.find()
+            if (command === 'jump' && jump) jump()
+            else if (command === 'find' && target) target.find()
             else if (command === 'global' || command === 'find' && !conversation) {
                 if (!search) return false
                 search()
