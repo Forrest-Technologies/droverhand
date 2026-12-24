@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { Keyboard } from 'react-native'
+import { Keyboard, Platform } from 'react-native'
 import { guardBrowserExit } from './bridge'
 
 export type Guard = React.RefObject<((leave: () => void) => void) | null>
@@ -23,7 +23,8 @@ export function useEditorExit(
             proceed(next)
             return
         }
-        Keyboard.dismiss()
+        // A field on Windows would not hear that it has the focus again when the person stays.
+        if (Platform.OS !== 'windows') Keyboard.dismiss()
         destination.current = next
         ask()
     }

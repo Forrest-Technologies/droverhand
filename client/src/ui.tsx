@@ -168,6 +168,9 @@ export function Icon({
         />
     )
 }
+/** Left alone, the list around a row on Windows scrolls with these keys. */
+export const listKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].map(code => ({ code }))
+
 export function Button({
     ref,
     title,
