@@ -352,8 +352,9 @@ async def test_a_header_block_past_the_limit_is_refused_before_it_ends(
         reader, writer = await _connect(origin)
         try:
             # No blank line: the block never ends, so a parser with no limit keeps reading it.
+            # One byte past the limit, so the server has read all of it when it closes.
             endless = b"GET /health/live HTTP/1.1\r\nHost: x\r\nX-Endless: "
-            writer.write(endless + b"a" * (2 * DEFAULT_MAX_INCOMPLETE_EVENT_SIZE))
+            writer.write(endless.ljust(DEFAULT_MAX_INCOMPLETE_EVENT_SIZE + 1, b"a"))
             async with asyncio.timeout(30):
                 await writer.drain()
                 answer = await _read_to_close(reader)

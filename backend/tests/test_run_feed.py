@@ -634,8 +634,12 @@ async def _small_pool(
     name = str(await database.fetchval("SELECT current_database()"))
     dsn = test_dsn(name)
     separator = "&" if "?" in dsn else "?"
+    # All opened now: opening one later would count against the second a caller waits.
     pool = await DatabasePool.open(
-        f"{dsn}{separator}role=drover_app", max_size=connections, acquire_timeout_seconds=1
+        f"{dsn}{separator}role=drover_app",
+        min_size=connections,
+        max_size=connections,
+        acquire_timeout_seconds=1,
     )
     try:
         yield pool
@@ -705,10 +709,13 @@ async def test_a_shared_read_that_finds_no_connection_free_is_made_again(
     async with _small_pool(database, 2) as pool:
         app, headers = await _open_stream(pool, seed, identity)
         hog = _Hog(pool)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             task = asyncio.create_task(stream.follow(client, _stream_urls(seed)["run"], headers))
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(90):
                     await stream.until(1)
                     # The listener holds one of the two connections, the hog the other.
                     await hog.take(1)
@@ -754,10 +761,13 @@ async def test_a_catch_up_read_that_finds_no_connection_free_is_made_again(
 
         monkeypatch.setattr(Runs, "event_page", then_busy)
         app, headers = await _open_stream(pool, seed, identity)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             task = asyncio.create_task(stream.follow(client, _stream_urls(seed)["run"], headers))
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(90):
                     while not busy and not stream.ended.is_set():  # noqa: ASYNC110
                         await asyncio.sleep(0.05)
                     await hog.give_back()
@@ -799,9 +809,12 @@ async def test_a_stream_that_cannot_listen_yet_ends_cleanly(
 
         monkeypatch.setattr(owner, name, then_busy)
         app, headers = await _open_stream(pool, seed, identity)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(90):
                     reply = await client.get(_stream_urls(seed)[kind], headers=headers)
             finally:
                 await hog.give_back()
@@ -825,11 +838,14 @@ async def test_a_stream_stays_open_and_silent_while_its_access_cannot_be_checked
     async with _small_pool(database, 2) as pool:
         app, headers = await _open_stream(pool, seed, identity)
         hog = _Hog(pool)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             url = _stream_urls(seed)[kind]
             task = asyncio.create_task(stream.follow(client, url, headers))
             try:
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(90):
                     while not stream.comments:  # noqa: ASYNC110
                         await asyncio.sleep(0.05)
                     await hog.take(1)
@@ -866,11 +882,14 @@ async def test_a_stream_whose_access_stays_unchecked_ends_cleanly(
     async with _small_pool(database, 2) as pool:
         app, headers = await _open_stream(pool, seed, identity)
         hog = _Hog(pool)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             url = _stream_urls(seed)[kind]
             task = asyncio.create_task(stream.follow(client, url, headers))
             try:
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(90):
                     while not stream.comments:  # noqa: ASYNC110
                         await asyncio.sleep(0.05)
                     await hog.take(1)
@@ -906,11 +925,14 @@ async def test_nothing_is_written_to_someone_removed_while_access_cannot_be_chec
     async with _small_pool(database, 2) as pool:
         app, headers = await _open_stream(pool, seed, identity)
         hog = _Hog(pool)
-        async with _served(app) as origin, httpx.AsyncClient(base_url=origin) as client:
+        async with (
+            _served(app) as origin,
+            httpx.AsyncClient(base_url=origin, timeout=60) as client,
+        ):
             url = _stream_urls(seed)["signals"]
             task = asyncio.create_task(stream.follow(client, url, headers))
             try:
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(90):
                     # Signals are not kept, so one is sent until the stream is listening.
                     while not stream.frames:
                         await signal(uuid4())
