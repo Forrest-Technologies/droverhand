@@ -92,7 +92,7 @@ async function inEditor(page, size) {
         await button(/^Model, Sample reader large, USD 2\.50 in/).waitFor()
         assert.ok(await focused(closed(page)))
         await closed(page).press('Space')
-        await search.waitFor()
+        await search.and(page.locator(':focus')).waitFor()
         await page.keyboard.press('Escape')
         await search.waitFor({ state: 'detached' })
         assert.ok(await focused(closed(page)), 'Escape gives the focus back')
