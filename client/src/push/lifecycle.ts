@@ -9,7 +9,7 @@ import {
 } from '../expoNative.ts'
 import { ApiError } from '../http.ts'
 import type { SecretStore } from '../session.ts'
-import { createPushStore, readOwner, type PushOwner } from './store.ts'
+import { consentKey, createPushStore, readOwner, type PushOwner } from './store.ts'
 import { readExpoPushToken } from './token.ts'
 import { readExpoWake, type ExpoWakeDecision } from './wake.ts'
 
@@ -23,7 +23,7 @@ export type ExpoPushState = {
 export type ExpoPushSession = {
     origin: string | null
     person: { userId: string } | null
-    request(method: string, path: string, body?: unknown): Promise<{ status: number; value: unknown }>
+    request(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; value: unknown }>
 }
 
 export type ExpoPushOptions = {
@@ -31,6 +31,7 @@ export type ExpoPushOptions = {
     store: SecretStore
     /** False when this build has no Expo project. Enable, sync, and rotate then fail closed. */
     configured: boolean
+    createPreviewKey?: () => Promise<string>
     createInstallationId?: () => Promise<string>
     /** Host reads the current Expo token. Called only after the person opts in. */
     readToken(): Promise<string | null>
@@ -97,11 +98,22 @@ export function createExpoPush(options: ExpoPushOptions) {
         return { status: 'off', problem }
     }
 
+    const previewAccount = 'drover.push.preview'
+    async function previewKey(owner: PushOwner): Promise<string | undefined> {
+        if (!options.createPreviewKey) return
+        const raw = await options.store.get(previewAccount)
+        if (!raw) return
+        const saved = JSON.parse(raw)
+        if (saved.origin === owner.origin && saved.userId === owner.userId && typeof saved.key === 'string') return saved.key
+    }
+
     async function register(owner: PushOwner, token: string): Promise<void> {
         const installationId = await saved.installation()
+        const key = await options.createPreviewKey?.()
         requireOwner(owner)
         try {
-            await options.session.request('PUT', '/api/push/expo', { token, installationId })
+            await options.session.request('PUT', '/api/push/expo', { token, installationId },
+                key ? { 'Push-Preview-Key': key } : undefined)
         } catch (error) {
             throw failure(error)
         }
@@ -109,6 +121,12 @@ export function createExpoPush(options: ExpoPushOptions) {
         if (!current || current.origin !== owner.origin || current.userId !== owner.userId) {
             await saved.forget(owner).catch(() => {})
             throw new Error('The session changed. Try again.')
+        }
+        if (key) {
+            await options.store.set(previewAccount, JSON.stringify({
+                ...owner, key, consent: consentKey(owner),
+                level: 'drover.notificationContent.' + JSON.stringify([owner.origin, owner.userId]),
+            }))
         }
         await saved.rememberToken(owner, token)
         await saved.rememberConsent(owner)
@@ -129,6 +147,7 @@ export function createExpoPush(options: ExpoPushOptions) {
             if (installationId && ownerNow()?.origin === owner.origin && ownerNow()?.userId === owner.userId) {
                 await forgetServer(installationId)
             }
+            if (options.createPreviewKey) await options.store.remove(previewAccount)
             await saved.forget(owner)
         }
     }
@@ -166,6 +185,7 @@ export function createExpoPush(options: ExpoPushOptions) {
                 try {
                     if (owner && await saved.consented(owner)) await drop(owner)
                 } catch {
+                    if (options.createPreviewKey) await options.store.remove(previewAccount).catch(() => {})
                     if (owner) await saved.forget(owner).catch(() => {})
                 }
             })
@@ -194,10 +214,25 @@ export function createExpoPush(options: ExpoPushOptions) {
                 if (!owner) return stateNow(signedOut)
                 if (!(await saved.consented(owner))) return stateNow()
                 const token = await currentToken()
-                if ((await saved.savedToken(owner)) === token) return stateNow()
+                if ((await saved.savedToken(owner)) === token && (!options.createPreviewKey || await previewKey(owner))) return stateNow()
                 await register(owner, token)
                 return stateNow()
             })
+        },
+        async previewTarget(data: unknown, space: string | null): Promise<string | undefined> {
+            const owner = ownerNow()
+            if (!owner || !space || !options.createPreviewKey || !readExpoWake(data, true).refreshInbox) return
+            const ref = (data as { reference?: unknown }).reference
+            if (typeof ref !== 'string' || !/^[A-Za-z0-9_-]{32,510}={0,2}$/.test(ref)) return
+            if (!await saved.consented(owner)) return
+            const key = await previewKey(owner)
+            if (!key) return
+            requireOwner(owner)
+            const { value } = await options.session.request('GET', '/api/push/preview', undefined,
+                { 'Push-Preview-Key': key, 'Push-Reference': ref })
+            requireOwner(owner)
+            const target = value as { spaceId?: string; threadId?: string }
+            if (target?.spaceId === space && typeof target.threadId === 'string') return target.threadId
         },
         readWake(data: unknown): ExpoWakeDecision {
             return readExpoWake(data, signedIn())

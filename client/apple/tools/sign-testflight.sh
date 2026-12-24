@@ -46,6 +46,11 @@ fi
 # Inside out: prepare has refused any code outside the app, its frameworks, and an optional RunWidget.
 # App Store signing needs no secure timestamp, so signing stays offline.
 sign=(codesign --force --timestamp=none --keychain "$keychain" --sign "$identity")
+notice="$app/PlugIns/NotificationService.appex"
+if [[ -d $notice ]]; then
+  cp "$DROVER_APPLE_NOTIFICATION_PROFILE" "$notice/embedded.mobileprovision"
+  "${sign[@]}" --entitlements "$scratch/notification.plist" "$notice"
+fi
 if [[ -d $widget ]]; then
   "${sign[@]}" --entitlements "$scratch/widget.plist" "$widget"
 fi

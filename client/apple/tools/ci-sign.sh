@@ -46,6 +46,11 @@ trap cleanup EXIT
 
 printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$scratch/certificate.p12"
 printf '%s' "$PROFILE_BASE64" | base64 --decode > "$scratch/profile"
+if [[ $platform == ios && -n ${NOTIFICATION_PROFILE_BASE64:-} ]]; then
+  export DROVER_APPLE_NOTIFICATION_PROFILE="$scratch/notification.mobileprovision"
+  printf '%s' "$NOTIFICATION_PROFILE_BASE64" | base64 --decode > "$DROVER_APPLE_NOTIFICATION_PROFILE"
+  unset NOTIFICATION_PROFILE_BASE64
+fi
 password=$(openssl rand -hex 24)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 7200 "$keychain"

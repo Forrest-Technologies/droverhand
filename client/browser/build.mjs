@@ -1,6 +1,7 @@
 // Reproducible opt-in static web build for the shared App and browser transport.
 // Scratch react-native-web stays outside client/package.json. This is not part of
 // npm test, npm run check, native defaults, or a shipping workflow.
+import portraits from '../assets/characters.json' with { type: 'json' }
 import office from '../assets/front-office.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -206,7 +207,8 @@ async function writeServiceWorker(target) {
     let worker = await fs.readFile(path.join(client, 'browser/service-worker.js'), 'utf8')
     worker = worker.replaceAll('__DROVER_SHELL_VERSION__', version.digest('hex'))
     const push = path.join(client, 'browser/pushWorker.js')
-    worker += `\n${await fs.readFile(push, 'utf8')}`
+    worker += `\nconst notificationHeads = ${JSON.stringify(portraits.map(portrait => portrait.Rest))};\n`
+    worker += await fs.readFile(push, 'utf8')
     assert.equal(worker.includes('__DROVER_SHELL_VERSION__'), false)
     await fs.writeFile(path.join(target, 'service-worker.js'), worker)
 }

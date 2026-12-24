@@ -324,7 +324,7 @@ Check before closing:
 - Receive, open and turn off a notification on a physical phone
 - Sign out and confirm delivery stops
 
-Files: [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/src/pushHandlers.ts](../../client/src/pushHandlers.ts), [client/apple/Push](../../client/apple/Push), [client/android/app/src/main](../../client/android/app/src/main)
+Files: [client/src/Notifications.tsx](../../client/src/Notifications.tsx), [client/src/NotificationChoices.tsx](../../client/src/NotificationChoices.tsx), [client/src/pushHandlers.ts](../../client/src/pushHandlers.ts), [client/apple/Push](../../client/apple/Push), [client/android/app/src/main](../../client/android/app/src/main)
 
 Same files: [sharing](work-packages.md#sharing), [spoken-messages](work-packages.md#spoken-messages), [calls](work-packages.md#calls)
 
