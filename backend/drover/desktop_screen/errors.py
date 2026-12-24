@@ -15,6 +15,14 @@ class TextLeftError(ConnectorRefusedError):
         self.text = text
 
 
+class NotAmongError(ConnectorRefusedError):
+    """What was asked for is not among these names, which are what the app shows."""
+
+    def __init__(self, sentence: str, names: list[str]) -> None:
+        super().__init__(sentence)
+        self.names = names
+
+
 class ScreenStartError(Exception):
     """The screen could not be started for a reason the person can act on."""
 

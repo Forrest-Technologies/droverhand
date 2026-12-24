@@ -21,7 +21,6 @@ type Props = {
     choosing: boolean
     locked: boolean
     broken: boolean
-    protectedLook: boolean
 }
 
 const modes = ['Character', 'Picture', 'Symbol'] as const
@@ -30,7 +29,7 @@ const cell = { flexGrow: 1, flexBasis: e.familyWidth, paddingHorizontal: e.small
 const symbols = ['🌿', '🛠️', '🪐', '🧭', '🦊', '🔭']
 
 export default function LookEditor({
-    bot, draft, originalIndex, preview, change, revert, choose, generate, choosing, locked, broken, protectedLook,
+    bot, draft, originalIndex, preview, change, revert, choose, generate, choosing, locked, broken,
 }: Props) {
     const c = useTheme()
     const [width, measure] = useState(0)
@@ -55,10 +54,10 @@ export default function LookEditor({
         borderWidth: e.line,
         borderColor: selected ? c.intent : 'transparent',
     })
-    if (protectedLook) return (
+    if (bot.sheetFileId) return (
         <>
             <View style={s.center}>{preview(e.preview)}</View>
-            <T>{bot.sheetFileId ? 'This bot uses a saved animation.' : 'This bot has a live avatar. Its still look is protected.'}</T>
+            <T>This bot uses a saved animation.</T>
         </>
     )
     return (

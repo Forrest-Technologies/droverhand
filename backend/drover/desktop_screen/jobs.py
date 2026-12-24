@@ -25,11 +25,13 @@ from drover.connectors.clipboard_text import looks_secret
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen.allowed_apps import AllowedApps
 from drover.desktop_screen.constants import (
+    HELD_KEYS,
     KEY_NAMES,
     MAX_APP_NAME_CHARACTERS,
     MAX_CLIPBOARD_CHARACTERS,
     MAX_KEYS_AT_ONCE,
     MAX_LINK_CHARACTERS,
+    MAX_MENU_NAMES,
     MAX_NAVIGATION_PRESSES,
     MAX_PICTURE_BYTES,
     MAX_PICTURE_SIDE,
@@ -44,12 +46,15 @@ from drover.desktop_screen.constants import (
     MAX_TREE_SEARCH_CHARACTERS,
     MAX_TYPED_CHARACTERS,
     MAX_WATCH_CHARACTERS,
+    MIN_MENU_NAMES,
     MIN_PICTURE_SIDE,
     QUEUE_ACTIONS,
     QUEUE_AMBIGUOUS,
     QUEUE_CLICK,
+    QUEUE_CLICK_HOLDING,
     QUEUE_DONE,
     QUEUE_KEY,
+    QUEUE_MENU,
     QUEUE_REFUSED,
     QUEUE_SCROLL,
     QUEUE_TIMEOUT,
@@ -80,6 +85,8 @@ from drover.desktop_screen.constants import (
 )
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
+    DriverFailedError,
+    NotAmongError,
     TextLeftError,
     _ClosedError,
     _ScreenStopped,
@@ -234,6 +241,7 @@ class _QueueStepSpec:
     twice: bool = False
     text: str | None = None
     keys: list[str] | None = None
+    path: list[str] | None = None
     direction: str | None = None
     amount: int | None = None
     ms: int | None = None
@@ -245,6 +253,8 @@ class _QueueJob(_BaseJob):
     window: str | None = None
     steps: tuple[_QueueStepSpec, ...] = ()
     settle_ms: int | None = None
+    # Reading numbers the elements anew, so a server can ask for the steps alone.
+    read: bool = True
     picture: bool = False
     side: int | None = None
     quality: int | None = None
@@ -281,6 +291,7 @@ class _QueueEnd:
     stop: str
     note: str | None = None
     reason: str | None = None
+    names: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -312,6 +323,10 @@ def _is_id(value: str | None) -> bool:
         and len(value) <= 256
         and not any(_is_control(character) for character in value)
     )
+
+
+def _is_cut(tree: str) -> bool:
+    return len(tree) > MAX_TREE_CHARACTERS or msg.TREE_CUT_LINE in tree
 
 
 def _chunks(text: str) -> list[str]:
@@ -618,6 +633,7 @@ def _parse_step(raw: object) -> _QueueStepSpec:
         twice=_bool(raw, "twice"),
         text=_opt_str(raw, "text"),
         keys=_opt_str_list(raw, "keys"),
+        path=_opt_str_list(raw, "path"),
         direction=_opt_str(raw, "direction"),
         amount=_opt_int(raw, "amount"),
         ms=_opt_int(raw, "ms"),
@@ -641,6 +657,7 @@ def _parse_queue(raw: Mapping[str, object]) -> _QueueJob | None:
         window=_opt_str(raw, "window"),
         steps=steps,
         settle_ms=_opt_int(raw, "settleMs"),
+        read=raw.get("read") is not False,
         picture=_bool(raw, "picture"),
         side=_opt_int(raw, "side"),
         quality=_opt_int(raw, "quality"),
@@ -1007,6 +1024,13 @@ class ScreenJobs:
         with self._lock:
             return self._paused or self._pauses != self._job_pauses
 
+    def _with_names(self, outcome: LocalJobOutcome, names: list[str]) -> LocalJobOutcome:
+        """Names that an app shows go beside the sentence. The server keeps them from a bot that may
+        not read the screen, and a person who paused keeps them too."""
+        if outcome.result.get("reason") is None and not self._interrupted():
+            outcome.result["names"] = names
+        return outcome
+
     def _stop_if_interrupted(self) -> None:
         if self._interrupted():
             raise _ScreenStopped()
@@ -1084,6 +1108,8 @@ class ScreenJobs:
                 return answer(paused, REFUSAL_PAUSED)
             self._stopped_by_the_person()
             return answer(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+        except NotAmongError as refusal:
+            return self._with_names(answer(str(refusal)), refusal.names)
         except ConnectorRefusedError as refusal:
             return answer(str(refusal))
         except asyncio.CancelledError:
@@ -1219,15 +1245,24 @@ class ScreenJobs:
         tree = await self._screen.read_tree(window)
         if tree is None or not tree.strip():
             return _error(msg.NO_TREE_SENTENCE, REFUSAL_NO_TREE)
-        truncated = len(tree) > MAX_TREE_CHARACTERS or msg.TREE_CUT_LINE in tree
-        text = self._cut(tree) or ""
-        if find is not None:
-            text = "\n".join(
-                line
-                for line in text.splitlines()
-                if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
-            )
-        return _ok({"tree": text, "truncated": truncated})
+        found = None if find is None else self._found(tree, find)
+        if find is not None and not found and _is_cut(tree):
+            try:
+                tree = await self._screen.read_whole_tree(window) or tree
+            except (DriverFailedError, TimeoutError):
+                # The first reading still says that nothing was found in a window that was cut.
+                self._logger.info("The whole window could not be read.")
+            found = self._found(tree, find)
+        return _ok(
+            {"tree": self._cut(tree) if found is None else found, "truncated": _is_cut(tree)}
+        )
+
+    def _found(self, tree: str, find: str) -> str:
+        return "\n".join(
+            line
+            for line in (self._cut(tree) or "").split("\n")
+            if find.casefold() in line.casefold() and line != msg.TREE_CUT_LINE
+        )
 
     def _look(self, job: _LookJob) -> _Checked:
         if job.tree_only is not False or job.find is not None:
@@ -1311,6 +1346,52 @@ class ScreenJobs:
 
         return _Checked(work=work, app=listed)
 
+    def _click_holding(self, window: str, step: _QueueStepSpec, element: str | None) -> _Checked:
+        keys = step.keys or []
+        if not keys or len(set(keys)) != len(keys) or not HELD_KEYS.issuperset(keys):
+            return _Checked(refusal=msg.HELD_KEYS_SENTENCE)
+        refusal = self._window_refusal(window) or self._target_refusal(
+            window, element, step.x, step.y, required=True
+        )
+        if refusal is not None:
+            return _Checked(refusal=refusal)
+        target = ScreenTarget(element, step.x, step.y)
+        return _Checked(
+            work=lambda: self._act(
+                window,
+                [lambda foreground: self._screen.click_holding(window, target, keys, foreground)],
+            ),
+            app=self._listed(window),
+        )
+
+    def _menu(self, window: str, path: list[str]) -> _Checked:
+        if not MIN_MENU_NAMES <= len(path) <= MAX_MENU_NAMES or any(
+            not name.strip()
+            or len(name) > MAX_WATCH_CHARACTERS
+            or any(_is_control(character) for character in name)
+            for name in path
+        ):
+            return _Checked(refusal=msg.MENU_PATH_SENTENCE)
+        if self.choices.refuse_keys and self._limits.refuses_menu(path):
+            return _Checked(refusal=msg.REFUSED_MENU_SENTENCE)
+        refusal = self._window_refusal(window)
+        if refusal is not None:
+            return _Checked(refusal=refusal)
+        return _Checked(
+            work=lambda: self._act(
+                window,
+                [lambda foreground: self._screen.choose_menu(window, path, foreground)],
+                lands_where_may_not=lambda: self._secure_refusal(window),
+            ),
+            app=self._listed(window),
+        )
+
+    async def _secure_refusal(self, window: str) -> str | None:
+        """A menu can paste or fill in, so it waits while a password field can have the keyboard."""
+        field = await self._screen.field(window, None)
+        secure = (ScreenField.SECURE, ScreenField.MAY_BE_SECURE)
+        return msg.SECURE_MENU_SENTENCE if field in secure else None
+
     def _type(self, job: _TypeJob) -> _Checked:
         if job.window is None:
             return _Checked(refusal=msg.INCOMPLETE_SENTENCE)
@@ -1327,13 +1408,21 @@ class ScreenJobs:
         text = job.text or ""
         listed = self._listed(window)
         steps: list[Callable[[bool], Awaitable[ScreenAct]]] = [
-            self._type_step(window, element, chunk) for chunk in _chunks(text)
+            self._type_step(window, element, chunk, more=number > 0)
+            for number, chunk in enumerate(_chunks(text))
         ]
 
+        async def choose(_: bool) -> ScreenAct:
+            came = await self._screen.set_value(window, element or "", text)
+            if came is ScreenAct.DONE:
+                self._remember(window, text)
+            return came
+
         async def work() -> LocalJobOutcome:
+            chooses = element is not None and self._screen.takes_value(window, element)
             return await self._act(
                 window,
-                steps,
+                [choose] if chooses else steps,
                 lands_where_may_not=lambda: self._field_refusal(window, element),
                 app=listed,
             )
@@ -1341,11 +1430,11 @@ class ScreenJobs:
         return _Checked(work=work, app=listed)
 
     def _type_step(
-        self, window: str, element: str | None, chunk: str
+        self, window: str, element: str | None, chunk: str, *, more: bool
     ) -> Callable[[bool], Awaitable[ScreenAct]]:
         async def run(foreground: bool) -> ScreenAct:
             try:
-                came = await self._screen.type_text(window, element, chunk, foreground)
+                came = await self._screen.type_text(window, element, chunk, foreground, more=more)
             except TextLeftError as error:
                 self._remember(window, error.text)
                 raise
@@ -1584,7 +1673,8 @@ class ScreenJobs:
                 )
             ended = await self._step(window, step, ran + 1, started)
             if ended is not None:
-                return await self._ended(job, ran, ended)
+                came = await self._ended(job, ran, ended)
+                return came if ended.names is None else self._with_names(came, ended.names)
             ran += 1
         return await self._ended(job, ran, _QueueEnd(QUEUE_DONE))
 
@@ -1607,6 +1697,8 @@ class ScreenJobs:
             return self._failure(await inner.work())
         except _ClosedError:
             raise
+        except NotAmongError as refusal:
+            return _QueueEnd(QUEUE_REFUSED, str(refusal), names=refusal.names)
         except ConnectorRefusedError as refusal:
             return _QueueEnd(QUEUE_REFUSED, str(refusal))
         except asyncio.CancelledError:
@@ -1728,6 +1820,10 @@ class ScreenJobs:
                     y=step.y,
                 )
             )
+        if do == QUEUE_CLICK_HOLDING:
+            return self._click_holding(window, step, element)
+        if do == QUEUE_MENU:
+            return self._menu(window, step.path or [])
         if do == QUEUE_TOUCH:
             return self._touch(window, step.strokes or (), found)
         return self._idle(window, step.ms or 0)
@@ -1791,7 +1887,7 @@ class ScreenJobs:
 
     async def _ended(self, job: _QueueJob, ran: int, end: _QueueEnd) -> LocalJobOutcome:
         window = job.window or ""
-        if end.reason in (REFUSAL_PAUSED, REFUSAL_NEEDS_PERSON):
+        if not job.read or end.reason in (REFUSAL_PAUSED, REFUSAL_NEEDS_PERSON):
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
         if end.reason is None and ran > 0 and await self._locked_safe():
             return _ok(_queue_result(ran, end.stop, end.note, end.reason))
@@ -1848,7 +1944,7 @@ class ScreenJobs:
                     end.note,
                     end.reason,
                     tree=None if tree is None or not tree.strip() else self._cut(tree),
-                    truncated=tree is not None and len(tree) > MAX_TREE_CHARACTERS,
+                    truncated=tree is not None and _is_cut(tree),
                 )
             )
         except _ClosedError:

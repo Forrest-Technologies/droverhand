@@ -213,6 +213,8 @@ API endpoints get this from an endpoint filter that opens the scope before the h
 
 The same results held with Npgsql's `No Reset On Close=true`, which disables the pool's own state reset. Isolation does not rely on the pool cleaning up.
 
+In the Python server a scope sets the identity without a round trip for it: `ScopedConnection` (`backend/drover/data/connections.py`) sends the `set_config` statement in the same message as the scope's `BEGIN`. asyncpg still starts the transaction, so its own state stays right and a transaction inside a scope is a savepoint. A message with several statements cannot carry parameters, so this is the one place where values are written into SQL text. Each is a `UUID` object, or refused, and is written from its 128-bit number, so nothing a caller wrote reaches the text. If the message fails or is cancelled at any point, the scope ends whatever transaction the server still holds before the connection goes back to the pool, and the identity ends with it.
+
 In the Python server a scope still leaves its connection reset, without a round trip for it: `ScopedConnection` (`backend/drover/data/connections.py`) sends the pool's reset in the same message as the scope's `COMMIT` or `ROLLBACK`. The pool resets on release unless that reset was the last thing the session did, so a failed ending, a cancel, or any later statement gets the ordinary reset. Only a `TenantScope` asks for this. A connection taken for session state (an advisory lock, a listener) keeps it across transactions.
 
 Settings that interact, and the decision for each:

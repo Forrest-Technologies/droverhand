@@ -1,3 +1,4 @@
+import { parseOrigin } from './origin'
 import { useEffect, useState } from 'react'
 import { NativeModules, Platform, Settings } from 'react-native'
 import type { SendShortcut } from './typing'
@@ -37,4 +38,29 @@ export function useWorkspaceZoom() {
         return () => Settings.clearWatch(watch)
     }, [])
     return zoom
+}
+
+export const notificationOffers = {
+    async read(key: string): Promise<unknown> {
+        return Platform.OS === 'android' ? host.secureGet(key) : Settings.get(key)
+    },
+    async save(key: string, value: string): Promise<void> {
+        if (Platform.OS === 'android') await host.secureSet(key, value)
+        else Settings.set({ [key]: value })
+    },
+}
+
+function contentKey(address: string, user: string) {
+    return 'drover.notificationContent.' + JSON.stringify([parseOrigin(address), user])
+}
+
+export const backgroundPreviews = !!NativeModules.DroverPush?.previews
+
+export const notificationContent = {
+    async read(address: string, user: string): Promise<unknown> {
+        return host.secureGet(contentKey(address, user))
+    },
+    async save(address: string, user: string, level: string) {
+        await host.secureSet(contentKey(address, user), level)
+    },
 }

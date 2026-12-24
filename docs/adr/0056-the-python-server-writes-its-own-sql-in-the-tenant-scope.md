@@ -11,7 +11,7 @@ The .NET data layer is EF Core in `Drover.Data`, and its migrations made the sch
 
 ## Decision
 
-- The server reaches PostgreSQL through asyncpg, with SQL it writes by hand and parameters it binds. There is no ORM.
+- The server reaches PostgreSQL through asyncpg, with SQL it writes by hand and parameters it binds. There is no ORM. The one value not bound is the tenant identity a scope sets: it travels in the same message as the scope's `BEGIN`, which cannot carry parameters, so each identifier is written into the text from a `UUID` object and anything else is refused.
 - Tenant data is read and written only on the connection of a `TenantScope` (`backend/drover/data/tenancy.py`). Its first statement sets `drover.space_id` and `drover.user_id` with `set_config(..., true)`. Scopes do not nest, and the work rolls back unless it commits. The application role has `NOBYPASSRLS`.
 - Queries live in the package that uses them: route modules, services and worker modules (for example `models/connections.py`, `threads/service.py`, `worker/`). `runs/repository.py` is the one repository module. Nothing checks where a query sits.
 - A new database gets the SQL exported from the `Drover.Data` history (`backend/drover/schema/history.sql`), applied without the CLR, then the Python server's own migrations in `backend/drover/schema/python`. Those are recorded in `sys.python_migrations` and never in `__EFMigrationsHistory`, so the .NET server still reads its history as up to date. Each is additive, and every statement can run again. Readiness checks both histories (`backend/drover/data/migrations.py`).

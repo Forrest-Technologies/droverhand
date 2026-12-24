@@ -15,7 +15,7 @@ from drover.policy import DEFAULT, Policy
 from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import signal_users
+from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
@@ -98,6 +98,51 @@ _SIDE_CHATS = _thread_query(
     limit=31,
 )
 
+
+# What stands beside the messages of a page ($2) of a thread ($1): one row for each parent in $3,
+# or for none when $4, whose message has several versions, or one row with no version. Every row
+# says whether the page has a reaction, a rule suggested to its reader ($5) or outreach to them,
+# which most pages have none of, and whether an earlier message than $6 exists.
+_BESIDE = """
+SELECT beside.*, line.parent_id, line.versions
+FROM (SELECT EXISTS(SELECT 1 FROM message_reactions WHERE message_id=ANY($2::uuid[])) reacted,
+             EXISTS(SELECT 1 FROM rule_suggestions
+                    WHERE message_id=ANY($2::uuid[]) AND user_id=$5) suggested,
+             EXISTS(SELECT 1 FROM initiative_outreach
+                    WHERE message_id=ANY($2::uuid[]) AND audience_user_id=$5) reached_out,
+             EXISTS(SELECT 1 FROM messages
+                    WHERE thread_id=$1 AND position<$6::int AND shelved_at IS NULL) earlier) beside
+LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
+             FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
+              AND (parent_id=ANY($3::uuid[]) OR ($4 AND parent_id IS NULL))
+            GROUP BY parent_id HAVING count(*)>1) line ON true
+"""
+
+# What a post by $5 leaves beside its message ($11) and run ($12), in one statement: the thread's
+# activity and title, the bot's initiative, the key the send can be repeated under, and the signal
+# to the person's clients. The parts may run in any order; the send key reads only the row the
+# thread update returns. Two of their locks can wait for another transaction: the one on a new
+# initiative, and the key share the send key's reference takes on the run, which waits for
+# whoever holds that run for update. Each post locks its own thread and bot before this
+# statement, and a new initiative is the only row two posts compete for, so posts at the same
+# time cannot wait in a circle.
+# A first private turn ($7) enrolls the person once and never resets a pause or an opt-out.
+_POSTED = """
+WITH touched AS (
+    UPDATE threads SET last_activity_at=clock_timestamp(),
+      title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(nullif(title,''),nullif($3,'')) END
+    WHERE id=$1 RETURNING id),
+  enrolled AS (
+    INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
+    SELECT space_id,id,$5,now()+make_interval(mins=>$8) FROM bots
+     WHERE $7 AND id=$6 AND initiative_allowed
+    ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING),
+  keyed AS (
+    INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,payload_hash,
+      message_id,run_id)
+    SELECT $4,$5,id,$9,$10,$11,$12 FROM touched WHERE $9::uuid IS NOT NULL)
+SELECT pg_notify($13,$14)
+"""
 
 # How far back a page looks for the person's message that opens it.
 _WINDOW = 200
@@ -502,6 +547,7 @@ class Threads:
         limit: int | None = None,
     ) -> tuple[list[dict[str, object]], bool]:
         from drover.threads.activity import reactions
+        from drover.threads.outreach import attach
 
         async with self.scope.begin() as work:
             db = work.connection
@@ -561,31 +607,29 @@ class Threads:
             # A message is only ever in a thread its reader can see, so only an empty page asks.
             if not rows and not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
                 raise Problem(404)
-            if not rows or not rows[0]["position"] or not start:
+            if not rows:
+                return [], False
+            if not rows[0]["position"] or not start:
                 earlier = False
-            elif earlier is None:
-                earlier = bool(
-                    await db.fetchval(
-                        "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL LIMIT 1",
-                        thread,
-                        start,
-                    )
-                )
-            counts = await reactions(work, [r["id"] for r in rows], self.user)
-            parents = [r["parent_id"] for r in rows if r["parent_id"]]
-            siblings = await db.fetch(
-                """SELECT parent_id,array_agg(id ORDER BY created_at,id) AS versions
-                FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
-                AND (parent_id=ANY($2::uuid[]) OR ($3 AND parent_id IS NULL))
-                GROUP BY parent_id HAVING count(*)>1""",
+            ids = [r["id"] for r in rows]
+            placed = [r["parent_id"] for r in rows if r["position"] is not None]
+            beside = await db.fetch(
+                _BESIDE,
                 thread,
-                parents,
-                any(not r["parent_id"] for r in rows),
+                ids,
+                [parent for parent in placed if parent],
+                None in placed,
+                self.user,
+                start if earlier is None else None,
             )
-            versions = {s["parent_id"]: s["versions"] for s in siblings}
-            from drover.threads.outreach import attach
-
-            suggestions = await suggestion_briefs(work, [row["id"] for row in rows], self.user)
+            any_of = beside[0]
+            if earlier is None:
+                earlier = any_of["earlier"]
+            versions = {line["parent_id"]: line["versions"] for line in beside if line["versions"]}
+            counts = await reactions(work, ids, self.user) if any_of["reacted"] else {}
+            suggestions = (
+                await suggestion_briefs(work, ids, self.user) if any_of["suggested"] else {}
+            )
             rendered = [
                 message_view(r)
                 | {
@@ -596,7 +640,8 @@ class Threads:
                 }
                 for r in rows
             ]
-            await attach(db, rendered, self.user)
+            if any_of["reached_out"]:
+                await attach(db, rendered, self.user)
             return rendered, earlier
 
     async def seen(self, thread: UUID) -> None:
@@ -782,57 +827,30 @@ class Threads:
                             400, "The bot cannot open this attachment in this conversation."
                         ) from exc
                 run = active["id"] if active else await self.queue(work, row, message)
-                if (
+                await db.execute(
+                    _POSTED,
+                    thread,
+                    bool(active),
+                    text.strip()[:80],
+                    self.space,
+                    self.user,
+                    row["bot_id"],
                     not active
                     and row["audience_user_id"] == self.user
-                    and policy.enabled("AllowInitiative")
-                ):
-                    # A first private turn enrolls this person once. Never reset a pause or opt-out.
-                    await db.execute(
-                        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
-                           SELECT space_id,id,$2,now()+make_interval(mins=>$3)
-                           FROM bots WHERE id=$1 AND initiative_allowed
-                           ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING""",
-                        row["bot_id"],
-                        self.user,
-                        policy.limit("InitiativeCheckMinutes"),
-                    )
-                if request_key is None:
-                    await db.execute(
-                        """UPDATE threads SET last_activity_at=clock_timestamp(),
-                        title=CASE WHEN is_main OR $2 THEN title
-                          ELSE coalesce(nullif(title,''),nullif($3,'')) END WHERE id=$1""",
-                        thread,
-                        bool(active),
-                        text.strip()[:80],
-                    )
-                else:
-                    await db.execute(
-                        """WITH touched AS (
-                               UPDATE threads SET last_activity_at=clock_timestamp(),
-                               title=CASE WHEN is_main OR $2 THEN title
-                                 ELSE coalesce(nullif(title,''),nullif($3,'')) END
-                               WHERE id=$1 RETURNING id)
-                           INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
-                           payload_hash,message_id,run_id)
-                           SELECT $4,$5,$1,$6,$7,$8,$9 FROM touched""",
-                        thread,
-                        bool(active),
-                        text.strip()[:80],
+                    and policy.enabled("AllowInitiative"),
+                    policy.limit("InitiativeCheckMinutes"),
+                    request_key,
+                    payload_hash,
+                    message,
+                    run,
+                    USER_CHANNEL,
+                    user_signal_payload(
                         self.space,
                         self.user,
-                        request_key,
-                        payload_hash,
-                        message,
-                        run,
-                    )
-                view = await Runs.read(work, self.user, run) if summary else None
-                await signal_users(
-                    work,
-                    self.space,
-                    [self.user],
-                    UserSignal(kind="thread.changed", threadId=thread, runId=run),
+                        UserSignal(kind="thread.changed", threadId=thread, runId=run),
+                    ),
                 )
+                view = await Runs.read(work, self.user, run) if summary else None
                 await work.commit()
         if replayed is not None:
             replay_stored, replay_run, replay_steer, replay_can_steer, last_event_seq = replayed

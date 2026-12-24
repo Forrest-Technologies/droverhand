@@ -47,6 +47,10 @@ SECURE_FIELD_SENTENCE: Final = (
     "That is a password field, and a bot never types into one. Ask the person to type it on "
     "their own screen, then continue."
 )
+SECURE_MENU_SENTENCE: Final = (
+    "A password field may have the keyboard in that window, and a menu item can put text in it. "
+    "Click in another field first, or ask the person to finish with the password."
+)
 UNKNOWN_FIELD_SENTENCE: Final = (
     "This computer cannot tell whether that is a password field, so nothing is typed there. "
     "Look at the window again and name an element from its tree, or ask the person to type it."
@@ -100,6 +104,31 @@ CLIPBOARD_DISALLOWED_SENTENCE: Final = (
 NO_CLIPBOARD_SENTENCE: Final = "This computer's screen has no clipboard a bot may use."
 NO_TOUCH_SENTENCE: Final = (
     "This computer's screen takes no touches. Use a click, a key or a scroll."
+)
+ONLY_A_DRAG_SENTENCE: Final = (
+    "This computer has a mouse and no touch screen. It can drag from one place straight to another, "
+    "for at most 2 seconds. Use a scroll to move through a list or a page."
+)
+FILLED_LINE_SENTENCE: Final = (
+    "That line already holds text, and typing there would replace it. Click in the line first, "
+    "then type without naming an element."
+)
+NO_MENU_ITEM_SENTENCE: Final = "No menu item has that name."
+NO_CHOICE_SENTENCE: Final = "That is not one of the choices."
+NO_HELD_KEYS_SENTENCE: Final = "This computer's screen cannot hold keys during a click."
+HELD_KEYS_SENTENCE: Final = "The keys to hold during a click are alt, ctrl, shift and super."
+NO_MENU_SENTENCE: Final = "This computer gives a bot no menu bar. Use a click or a key."
+MENU_PATH_SENTENCE: Final = (
+    "A menu item is 2 to 8 names, from the menu in the bar to the item itself, such as File and "
+    "Save."
+)
+REFUSED_MENU_SENTENCE: Final = (
+    "That menu item is refused on this computer: it is in the Apple menu or the services, or it "
+    "deletes for good."
+)
+NOT_THERE_SENTENCE: Final = (
+    "That is not where the last look found it. It may be scrolled out of view or covered. "
+    "Scroll to it and look again, or give its place in a picture of the window."
 )
 NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE: Final = (
     "Only an Android phone or tablet lets a bot read its notifications. This computer does not."

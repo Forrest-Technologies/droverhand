@@ -23,6 +23,20 @@ _RESET_ATTEMPTS = 5
 _RESET_ITERATIONS = 100_000
 _RESET_DECOY_SALT = bytes(16)
 
+# A session ($1) that is still good, with its person ($2) and their role in a space ($3) or none.
+_SESSION = """SELECT u.security_stamp, m.role, s.refresh_generation, s.refresh_confirmed
+              FROM users u JOIN user_sessions s ON s.user_id=u.id
+              LEFT JOIN memberships m ON m.user_id=u.id AND m.space_id=$3
+              WHERE s.id=$1 AND u.id=$2
+                AND s.last_seen_at > now() - interval '14 days'
+                AND s.created_at > now() - interval '14 days'"""
+# The same, and the session's renewal in the same statement. The stamp is compared after it, so
+# only a commit keeps the renewal. `renewed` is null when the session ended meanwhile.
+_RENEWED_SESSION = f"""WITH good AS ({_SESSION}),
+              renewed AS (UPDATE user_sessions SET last_seen_at=now()
+                          WHERE id=$1 AND EXISTS(SELECT 1 FROM good) RETURNING true AS done)
+              SELECT good.*, (SELECT done FROM renewed) AS renewed FROM good"""  # noqa: S608
+
 
 async def _announce_ended(work: TenantWork, user: UUID) -> None:
     # Delivered only if the transaction commits. A listener still asks the database.
@@ -231,12 +245,7 @@ class Accounts:
         # Only the caller's user scope is active. The requested space is still untrusted.
         async with self._begin(identity.user_id) as work:
             row = await work.connection.fetchrow(
-                """SELECT u.security_stamp, m.role, s.refresh_generation, s.refresh_confirmed
-                   FROM users u JOIN user_sessions s ON s.user_id=u.id
-                   LEFT JOIN memberships m ON m.user_id=u.id AND m.space_id=$3
-                   WHERE s.id=$1 AND u.id=$2
-                     AND s.last_seen_at > now() - interval '14 days'
-                     AND s.created_at > now() - interval '14 days'""",
+                _RENEWED_SESSION if renew else _SESSION,
                 identity.session_id,
                 identity.user_id,
                 space,
@@ -263,11 +272,7 @@ class Accounts:
                     )
                 )
             if renew:
-                touched = await work.connection.fetchval(
-                    "UPDATE user_sessions SET last_seen_at=now() WHERE id=$1 RETURNING true",
-                    identity.session_id,
-                )
-                if not touched:
+                if not row["renewed"]:
                     return False, None
                 changed = True
             if changed:

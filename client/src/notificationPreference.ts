@@ -291,3 +291,25 @@ function registrationRecovery(message: string, host: Host): string | undefined {
             return 'DroverHand couldn’t register this device on your server. Try again.'
     }
 }
+
+export type NotificationOffer = 'welcome' | 'reminder'
+
+export function notificationOffer(saved: unknown, startedRun: boolean): NotificationOffer | undefined {
+    if (saved === 'dismissed') return
+    if (saved === 'later') return startedRun ? 'reminder' : undefined
+    return 'welcome'
+}
+
+export function notificationInvitation(state: NotificationState, host: Host): NotificationPreference | undefined {
+    if (state.status !== 'off' || !state.available || state.problem) return
+    if (host === 'windows' || host === 'device') return
+    if (state.permission === 'denied') return notificationPreference(state, 'notifications', host)
+    // Android versions without a runtime prompt can allow alerts before account opt-in.
+    if (state.permission !== 'undetermined' && !(host === 'android' && state.permission === 'granted')) return
+    return {
+        title: 'Stay updated on your bots',
+        detail: 'Get notified when a bot finishes, fails or needs your approval in any space on this server.',
+        note: 'Alerts leave out message text.',
+        action: 'enableNotifications',
+    }
+}
