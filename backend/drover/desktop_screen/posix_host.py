@@ -173,6 +173,8 @@ class MacApi(Protocol):
 
     def words_at(self, pid: int, x: float, y: float) -> frozenset[str]: ...
 
+    def go_to_end(self, pid: int, x: float, y: float) -> None: ...
+
 
 class _ProcBsdInfo(ctypes.Structure):
     _fields_ = [
@@ -225,6 +227,8 @@ _UID_OFFSET: Final = 24
 # How long a program may take to say what it shows. One that hangs must not hold up a bot's job.
 _AX_WAIT_SECONDS: Final = 2.0
 _AX_WORDS: Final = ("AXValue", "AXTitle", "AXDescription")
+_AX_LINES: Final = frozenset({"AXComboBox", "AXTextField"})
+_AX_RANGE: Final = 4
 
 _LIBRARY_CACHE: dict[tuple[str, ...], Any] = {}
 _LIBRARY_LOCK = threading.Lock()
@@ -375,6 +379,12 @@ class _CtypesMacApi:
             ctypes.POINTER(ctypes.c_void_p),
         ]
         self._ax_at.restype = ctypes.c_int
+        self._ax_set = hiservices.AXUIElementSetAttributeValue
+        self._ax_set.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        self._ax_set.restype = ctypes.c_int
+        self._ax_value = hiservices.AXValueCreate
+        self._ax_value.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        self._ax_value.restype = ctypes.c_void_p
         # Apple does not document this one. Without it nobody knows which window has the keyboard.
         self._ax_window = getattr(hiservices, "_AXUIElementGetWindow", None)
         if self._ax_window is not None:
@@ -615,16 +625,48 @@ class _CtypesMacApi:
                 return None
             return self._words(focused, "AXRole"), self._words(focused, "AXSubrole")
 
-    def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
+    @contextmanager
+    def _at(self, pid: int, x: float, y: float) -> Iterator[int | None]:
+        element = ctypes.c_void_p()
         with self._program(pid) as program:
-            element = ctypes.c_void_p()
-            if self._ax_at(program, x, y, ctypes.byref(element)) or not element.value:
-                return frozenset()
             try:
-                found = (self._words(element.value, name) for name in _AX_WORDS)
-                return frozenset(filter(None, found))
+                failed = self._ax_at(program, x, y, ctypes.byref(element))
+                yield None if failed else element.value
             finally:
-                self._cf_release(element)
+                if element.value:
+                    self._cf_release(element)
+
+    def _change(self, element: int, name: str, value: int) -> bool:
+        key = self._cf_string(name)
+        try:
+            return not self._ax_set(element, key, value)
+        finally:
+            self._cf_release(key)
+
+    def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
+        with self._at(pid, x, y) as element:
+            if element is None:
+                return frozenset()
+            return frozenset(filter(None, (self._words(element, name) for name in _AX_WORDS)))
+
+    def go_to_end(self, pid: int, x: float, y: float) -> None:
+        true = _symbol_pointer(self._cf, "kCFBooleanTrue")
+        with self._at(pid, x, y) as line:
+            if line is None or true is None or self._words(line, "AXRole") not in _AX_LINES:
+                return
+            with self._attribute(line, "AXFocused") as focused:
+                if focused is None or self._read_cf_bool(focused)[1] is not False:
+                    return
+            if not self._change(line, "AXFocused", true):
+                return
+            # macOS counts in UTF-16 units.
+            length = len(self._words(line, "AXValue").encode("utf-16-le")) // 2
+            behind = self._ax_value(_AX_RANGE, (ctypes.c_long * 2)(length, 0))
+            if behind:
+                try:
+                    self._change(line, "AXSelectedTextRange", behind)
+                finally:
+                    self._cf_release(behind)
 
 
 def _default_mac_api() -> MacApi | None:
@@ -718,6 +760,17 @@ def macos_words_at(pid: int, x: float, y: float, *, api: MacApi | None = None) -
         return backend.words_at(pid, x, y)
     except Exception:  # noqa: BLE001 - fail closed: a place that cannot be read shows nothing
         return frozenset()
+
+
+def macos_go_to_end(pid: int, x: float, y: float, *, api: MacApi | None = None) -> None:
+    """Gives the keyboard to the line of text at this place, behind what it holds."""
+    backend = _mac_backend(api)
+    if backend is None or not _valid_pid(pid):
+        return
+    try:
+        backend.go_to_end(pid, x, y)
+    except Exception as error:  # noqa: BLE001 - the text can still be typed without it
+        _LOGGER.debug("The cursor stays where it is (%s).", type(error).__name__)
 
 
 def macos_accessibility_allowed(*, api: MacApi | None = None) -> bool:
@@ -841,6 +894,7 @@ def macos_screen_system(*, api: MacApi | None = None) -> ScreenSystem:
         elevated=lambda pid: macos_is_elevated(pid, api=backend),
         focused_kind=lambda pid, window: macos_focused_kind(pid, window, api=backend),
         words_at=lambda pid, x, y: macos_words_at(pid, x, y, api=backend),
+        go_to_end=lambda pid, x, y: macos_go_to_end(pid, x, y, api=backend),
     )
 
 

@@ -28,6 +28,7 @@ _MENU_NOTE = re.compile(
     r"^(\s*- \[\d+\] AXMenuBar\b.*?) \(menus collapsed: [^\n]*\)$", re.MULTILINE
 )
 _CUT_NOTE = re.compile(r"\n+\S* ?PARTIAL TREE: [^\n]*\s*\Z")
+_LIST = re.compile(r': \[?(?=")')
 _LISTED = re.compile(r'"([^"\n]{1,200})"')
 
 
@@ -154,8 +155,8 @@ def without_notes(tree: str) -> str:
 
 def listed_items(message: str | None) -> list[str]:
     """The names that the driver gives when what was asked for is not among them."""
-    _, listed, items = (message or "").partition(': "')
-    return _LISTED.findall(f'"{items}') if listed else []
+    listed = _LIST.search(message or "")
+    return [] if message is None or listed is None else _LISTED.findall(message, listed.end())
 
 
 def _rows(data: Mapping[str, object], name: str) -> list[object]:

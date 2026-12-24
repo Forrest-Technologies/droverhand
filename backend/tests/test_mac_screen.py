@@ -26,6 +26,7 @@ from drover.desktop_screen.driver_screen import (
     SCROLL_TOOL,
     TEXTS_HEADER,
     TREE_HEADER,
+    TYPE_TOOL,
     VALUE_TOOL,
     WINDOW_STATE_TOOL,
     CuaDriverScreen,
@@ -96,9 +97,10 @@ class Mac:
         self.driver = FakeDriver(tmp_path)
         self.shown = frozenset({"Row 2"})
         self.asked: list[tuple[int, float, float]] = []
+        self.ends: list[tuple[int, float, float]] = []
         self.focused: tuple[str, str] | None = None
         self.shows()
-        for tool in (CLICK_TOOL, DRAG_TOOL, MENU_TOOL, SCROLL_TOOL, VALUE_TOOL):
+        for tool in (CLICK_TOOL, DRAG_TOOL, MENU_TOOL, SCROLL_TOOL, TYPE_TOOL, VALUE_TOOL):
             self.driver.answers(tool, {"effect": "unverifiable"})
         self.front(77)
 
@@ -124,6 +126,7 @@ class Mac:
                 elevated=lambda pid: False,
                 focused_kind=lambda pid, window: self.focused,
                 words_at=self.words_at,
+                go_to_end=lambda *place: self.ends.append(place),
             )
         )
 
@@ -251,7 +254,24 @@ async def test_a_name_that_is_not_there_answers_with_the_names_that_are(
     assert str(items.value) == msg.no_menu_item_sentence(["Save", "Share"])
     # The rest of what the driver says is never passed on.
     assert "Do more" not in str(items.value)
+    options = 'Option "Pink" is not in "Color". Available options: ["Red", "Blue"]'
+    assert listed_items(options) == ["Red", "Blue"]
     assert listed_items(None) == [] and listed_items("No such item.") == []
+
+
+async def test_text_goes_behind_what_a_line_holds(mac: tuple[Mac, CuaDriverScreen]) -> None:
+    made, screen = mac
+    holds = _row("AXTextField", 220, 300, element_index=3, label="Name", value="Ada")
+    empty = _row("AXTextField", 220, 330, element_index=4, label="City", value="")
+    page = _row("AXTextArea", 220, 360, element_index=5, label="Notes", value="one")
+    made.shows(elements=[_window(), BUTTON, POPUP, holds, empty, page])
+    await screen.read_tree(WINDOW)
+    for element in ("3", "4", "5"):
+        assert await screen.field(WINDOW, element) is ScreenField.OPEN
+        assert await screen.type_text(WINDOW, element, "x", False) is ScreenAct.DONE
+    # Only a line loses what it holds when it gets the keyboard.
+    assert made.ends == [(4242, 270.0, 310.0)]
+    assert made.last(TYPE_TOOL)["text"] == "x"
 
 
 async def test_a_pop_up_button_takes_the_name_of_a_choice(

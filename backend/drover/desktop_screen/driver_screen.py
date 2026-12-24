@@ -130,6 +130,7 @@ _DRIVER_MODIFIERS = {
 }
 _MAC_MODIFIERS = {"ctrl": "ctrl", "alt": "option", "shift": "shift", "super": "cmd"}
 _MAC_SECURE_SUBROLE = "AXSecureTextField"
+_MAC_LINES = frozenset({"axcombobox", "axtextfield"})
 # What can have the keyboard without being a password field. In anything else, such as a web page
 # that keeps its fields to itself, the text may land where nobody can tell.
 _MAC_KEYBOARD_ROLES = frozenset(
@@ -294,6 +295,9 @@ class ScreenSystem:
     # of a program, the second is what a program shows at a place on the screen.
     focused_kind: Callable[[int, int], tuple[str, str] | None] | None = None
     words_at: Callable[[int, float, float], frozenset[str]] | None = None
+    # Gives the keyboard to the line of text at a place, behind what it holds. A line that has the
+    # keyboard already stays as it is.
+    go_to_end: Callable[[int, float, float], None] | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -399,6 +403,8 @@ class CuaDriverScreen(ScreenBase):
         # Where text for a window and element goes, as of the last check, when that is a GTK 4
         # field. None is the one that has the keyboard.
         self._aims: dict[tuple[str, str | None], Gtk4Field | None] = {}
+        # Where on the screen a line of text is that already holds some, from its last check.
+        self._filled: dict[tuple[str, str | None], tuple[float, float]] = {}
         self._scales: dict[str, float] = {}
         # The longest side of the last picture of a window, which the driver's points go by.
         self._sides: dict[str, int] = {}
@@ -468,6 +474,7 @@ class CuaDriverScreen(ScreenBase):
         aim = (window, element)
         with self._gate:
             self._aims.pop(aim, None)
+            self._filled.pop(aim, None)
             look = self._looks.get(window)
         target = self._target(window)
         index = None if element is None else element_index(element)
@@ -504,10 +511,18 @@ class CuaDriverScreen(ScreenBase):
         if self._on_linux and any(map(_is_unreadable, aimed)):
             return ScreenField.UNKNOWN
         field = read.of(aimed)
+        if self._on_mac and given and field is ScreenField.OPEN:
+            self._note_filled(aim, aimed[0])
         if field is ScreenField.OPEN and any(map(_is_gtk4_field, aimed)):
             with self._gate:
                 self._aims[aim] = gtk4
         return field
+
+    def _note_filled(self, aim: tuple[str, str | None], row: object) -> None:
+        frame = box(row, "frame")
+        if _role(row) in _MAC_LINES and DriverAnswer.text(row, "value") and frame is not None:
+            with self._gate:
+                self._filled[aim] = frame.middle
 
     async def _read_fields(
         self, target: _WindowTarget, limits: Mapping[str, object] = MappingProxyType({})
@@ -663,6 +678,12 @@ class CuaDriverScreen(ScreenBase):
             arguments["delivery_mode"] = _delivery(True)
         if await self._typed_in_gtk4(window, element, text, foreground):
             return ScreenAct.DONE
+        with self._gate:
+            filled = self._filled.pop((window, element), None)
+        if filled is not None and self._system.go_to_end is not None:
+            # macOS selects what a line holds when it gets the keyboard, and the text would replace
+            # it.
+            await asyncio.to_thread(self._system.go_to_end, self._target(window).pid, *filled)
         return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
     async def _typed_in_gtk4(
@@ -1270,9 +1291,8 @@ def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
 def _refuse_with_items(answer: DriverAnswer, sentence: Callable[[Sequence[str]], str]) -> None:
     """Says what there is to choose, when the driver did not find what was asked for."""
     data = answer.data() or {}
-    items = listed_items(
-        DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
-    )
+    said = DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
+    items = listed_items(said or " ".join(answer.texts))
     if items and (answer.is_error or DriverAnswer.text(data, "effect") == "refused"):
         names = [_bounded(item, MAX_NAME_CHARACTERS) for item in items[:MAX_LISTED_ITEMS]]
         raise ConnectorRefusedError(sentence(names))

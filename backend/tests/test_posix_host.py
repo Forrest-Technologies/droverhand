@@ -88,6 +88,7 @@ class FakeMacApi:
         self.recording_requests = 0
         self.focused: tuple[str, str] | None = ("AXTextField", "")
         self.raise_elements = False
+        self.ends: list[tuple[int, float, float]] = []
 
     def bundle_id(self, pid: int) -> str | None:
         del pid
@@ -124,6 +125,11 @@ class FakeMacApi:
         if self.raise_elements:
             raise OSError("sample unreadable")
         return frozenset({f"{x:g},{y:g}"})
+
+    def go_to_end(self, pid: int, x: float, y: float) -> None:
+        if self.raise_elements:
+            raise OSError("sample unreadable")
+        self.ends.append((pid, x, y))
 
     def accessibility_trusted(self) -> bool | None:
         if self.raise_accessibility:
@@ -434,10 +440,15 @@ def test_macos_element_reads_fail_closed() -> None:
     assert system.focused_kind(12, 7) == ("AXTextField", "")
     assert system.focused_kind(12, 8) is None and system.focused_kind(0, 7) is None
     assert system.words_at(12, 3, 4) == {"3,4"} and system.words_at(0, 3, 4) == frozenset()
+    assert system.go_to_end is not None
+    system.go_to_end(12, 3, 4)
+    system.go_to_end(0, 3, 4)
+    assert api.ends == [(12, 3, 4)]
     api.focused = ("", "AXSecureTextField")
     assert system.focused_kind(12, 7) is None
     api.raise_elements = True
     assert system.focused_kind(12, 7) is None and system.words_at(12, 3, 4) == frozenset()
+    system.go_to_end(12, 3, 4)
 
 
 def test_macos_elevation_compares_users_and_fails_closed() -> None:

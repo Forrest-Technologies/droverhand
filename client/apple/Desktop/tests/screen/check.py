@@ -171,11 +171,22 @@ async def use(check: Check) -> None:
     await check.step(
         "drag in a drawing", "box 220,180", do="touch", strokes=[drag((60, 302), (260, 462))]
     )
+    await check.step(
+        "type behind what a field holds",
+        "Name Ada L.",
+        do="type",
+        element=check.named("(Name)"),
+        text=".",
+    )
     check.jobs.take_over = False
     await use_another_app()
     await check.look()
     await check.step(
-        "type behind another app", "Name Ada L!", do="type", element=check.named("(Name)"), text="!"
+        "type behind another app",
+        "Name Ada L.!",
+        do="type",
+        element=check.named("(Name)"),
+        text="!",
     )
     row = check.named('"Row 15"')
     await check.step("click behind another app", "rows 15", do="click", element=row)
