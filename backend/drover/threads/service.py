@@ -15,7 +15,7 @@ from drover.policy import DEFAULT, Policy
 from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import signal_users
+from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
@@ -116,6 +116,29 @@ LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
              FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
               AND (parent_id=ANY($3::uuid[]) OR ($4 AND parent_id IS NULL))
             GROUP BY parent_id HAVING count(*)>1) line ON true
+"""
+
+# What a post by $5 leaves beside its message ($11) and run ($12), in one statement: the thread's
+# activity and title, the bot's initiative, the key the send can be repeated under, and the signal
+# to the person's clients. The parts may run in any order, and none reads what another writes. Of
+# their locks only the one on a new initiative can wait for another transaction, and the thread
+# and its bot are locked before this statement, so posts at the same time cannot wait in a circle.
+# A first private turn ($7) enrolls the person once and never resets a pause or an opt-out.
+_POSTED = """
+WITH touched AS (
+    UPDATE threads SET last_activity_at=clock_timestamp(),
+      title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(nullif(title,''),nullif($3,'')) END
+    WHERE id=$1 RETURNING id),
+  enrolled AS (
+    INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
+    SELECT space_id,id,$5,now()+make_interval(mins=>$8) FROM bots
+     WHERE $7 AND id=$6 AND initiative_allowed
+    ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING),
+  keyed AS (
+    INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,payload_hash,
+      message_id,run_id)
+    SELECT $4,$5,id,$9,$10,$11,$12 FROM touched WHERE $9::uuid IS NOT NULL)
+SELECT pg_notify($13,$14)
 """
 
 # How far back a page looks for the person's message that opens it.
@@ -801,57 +824,30 @@ class Threads:
                             400, "The bot cannot open this attachment in this conversation."
                         ) from exc
                 run = active["id"] if active else await self.queue(work, row, message)
-                if (
+                await db.execute(
+                    _POSTED,
+                    thread,
+                    bool(active),
+                    text.strip()[:80],
+                    self.space,
+                    self.user,
+                    row["bot_id"],
                     not active
                     and row["audience_user_id"] == self.user
-                    and policy.enabled("AllowInitiative")
-                ):
-                    # A first private turn enrolls this person once. Never reset a pause or opt-out.
-                    await db.execute(
-                        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
-                           SELECT space_id,id,$2,now()+make_interval(mins=>$3)
-                           FROM bots WHERE id=$1 AND initiative_allowed
-                           ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING""",
-                        row["bot_id"],
-                        self.user,
-                        policy.limit("InitiativeCheckMinutes"),
-                    )
-                if request_key is None:
-                    await db.execute(
-                        """UPDATE threads SET last_activity_at=clock_timestamp(),
-                        title=CASE WHEN is_main OR $2 THEN title
-                          ELSE coalesce(nullif(title,''),nullif($3,'')) END WHERE id=$1""",
-                        thread,
-                        bool(active),
-                        text.strip()[:80],
-                    )
-                else:
-                    await db.execute(
-                        """WITH touched AS (
-                               UPDATE threads SET last_activity_at=clock_timestamp(),
-                               title=CASE WHEN is_main OR $2 THEN title
-                                 ELSE coalesce(nullif(title,''),nullif($3,'')) END
-                               WHERE id=$1 RETURNING id)
-                           INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,
-                           payload_hash,message_id,run_id)
-                           SELECT $4,$5,$1,$6,$7,$8,$9 FROM touched""",
-                        thread,
-                        bool(active),
-                        text.strip()[:80],
+                    and policy.enabled("AllowInitiative"),
+                    policy.limit("InitiativeCheckMinutes"),
+                    request_key,
+                    payload_hash,
+                    message,
+                    run,
+                    USER_CHANNEL,
+                    user_signal_payload(
                         self.space,
                         self.user,
-                        request_key,
-                        payload_hash,
-                        message,
-                        run,
-                    )
-                view = await Runs.read(work, self.user, run) if summary else None
-                await signal_users(
-                    work,
-                    self.space,
-                    [self.user],
-                    UserSignal(kind="thread.changed", threadId=thread, runId=run),
+                        UserSignal(kind="thread.changed", threadId=thread, runId=run),
+                    ),
                 )
+                view = await Runs.read(work, self.user, run) if summary else None
                 await work.commit()
         if replayed is not None:
             replay_stored, replay_run, replay_steer, replay_can_steer, last_event_seq = replayed

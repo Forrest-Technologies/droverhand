@@ -147,9 +147,8 @@ async def test_posting_a_message(
             "FROM threads WHERE id=$1 FOR UPDATE",
             "last_event_seq FROM runs WHERE thread_id=$1",  # the active run
             "INSERT INTO messages",
-            "UPDATE threads SET last_activity_at",
+            "UPDATE threads SET last_activity_at",  # with the signal to the person's clients
             "r.error::text AS error_text",  # the run the answer shows
-            "pg_notify",
             "COMMIT;",
         )
 
@@ -165,10 +164,8 @@ async def test_posting_a_message(
             "FROM bots b LEFT JOIN LATERAL",  # the bot can answer, and the last message
             "INSERT INTO messages",
             "INSERT INTO runs",  # with its first event and the worker's wake
-            "INSERT INTO bot_initiative",
-            "UPDATE threads SET last_activity_at",
+            "UPDATE threads SET last_activity_at",  # with the bot's initiative and the signal
             "r.error::text AS error_text",  # the run the answer shows
-            "pg_notify",
             "COMMIT;",
         )
 

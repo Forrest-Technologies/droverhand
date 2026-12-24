@@ -1,13 +1,18 @@
 import asyncio
+import json
 import secrets
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
 import pytest
+from conftest import connect_test_database
 from cryptography.fernet import Fernet
+from test_connectors_postgres import _seed
 from test_message_send_keys import _ready
+from test_run_stream import until
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
@@ -16,6 +21,8 @@ from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.http import Problem
 from drover.rules.suggestions import briefs as suggestion_briefs
+from drover.runs.repository import Runs
+from drover.runs.signals import USER_CHANNEL
 from drover.threads.activity import reactions
 from drover.threads.outreach import attach
 from drover.threads.service import Threads, message_view
@@ -662,6 +669,75 @@ async def test_attention_tracks_open_approvals_and_preserves_seen_failure(
         assert (await threads.list_threads())[0]["lastRunTiming"] is None
 
 
+@pytest.mark.parametrize("keyed", [False, True])
+async def test_a_post_signals_its_author_once_and_only_when_it_is_kept(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keyed: bool,
+) -> None:
+    client, account, space, _bot, path = await _ready(database, app_pool, tmp_path)
+    await client.aclose()
+    thread = UUID(path.split("/")[-2])
+    threads = Threads(app_pool, space, account.user_id)
+    heard: list[tuple[str, object]] = []
+
+    def notified(_connection: object, _process: int, channel: str, payload: object) -> None:
+        heard.append((channel, payload))
+
+    async def post() -> UUID:
+        heard.clear()
+        run, _ = await threads.send(
+            thread,
+            "Hello",
+            False,
+            request_key=uuid4() if keyed else None,
+            payload_hash=bytes(32) if keyed else None,
+        )
+        return run
+
+    async def kept() -> list[int]:
+        return [
+            await database.fetchval(f"SELECT count(*) FROM {table}")  # noqa: S608 - fixed names
+            for table in ("messages", "runs", "bot_initiative", "message_send_keys")
+        ]
+
+    def signal(run: UUID) -> tuple[str, str]:
+        told = {
+            "spaceId": space.hex,
+            "userId": account.user_id.hex,
+            "kind": "thread.changed",
+            "threadId": str(thread),
+            "runId": str(run),
+        }
+        return USER_CHANNEL, json.dumps(told, separators=(",", ":"))
+
+    channels = (USER_CHANNEL, "drover_runs")
+    for channel in channels:
+        await database.add_listener(channel, notified)
+    try:
+        # The run is read last, after everything a post writes and signals.
+        with monkeypatch.context() as patched:
+            patched.setattr(Runs, "read", AsyncMock(side_effect=RuntimeError("no answer")))
+            with pytest.raises(RuntimeError, match="no answer"):
+                await post()
+        assert await kept() == [0, 0, 0, 0]
+        assert heard == []
+
+        started = await post()
+        assert await kept() == [1, 1, 1, int(keyed)]
+        assert heard == [("drover_runs", ""), signal(started)]
+
+        # A message that waits for the run in progress starts nothing, and still signals.
+        assert await post() == started
+        assert await kept() == [2, 1, 1, 2 * int(keyed)]
+        assert heard == [signal(started)]
+    finally:
+        for channel in channels:
+            await database.remove_listener(channel, notified)
+
+
 async def test_first_turn_respects_initiative_policy_bot_and_existing_choice(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
@@ -692,6 +768,49 @@ async def test_first_turn_respects_initiative_policy_bot_and_existing_choice(
     assert await database.fetchval(
         "SELECT level='off' AND next_check_at IS NULL FROM bot_initiative"
     )
+
+
+async def test_first_posts_at_the_same_time_wait_for_one_enrolment_and_are_all_kept(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    service = Threads(app_pool, seed.space, seed.owner)
+    threads = [UUID(str((await service.create(seed.bot, main=False))["id"])) for _ in range(2)]
+    other = await connect_test_database(await database.fetchval("SELECT current_database()"))
+    try:
+        enrolling = other.transaction()
+        await enrolling.start()
+        await other.execute(
+            "INSERT INTO bot_initiative(space_id,bot_id,audience_user_id) VALUES($1,$2,$3)",
+            seed.space,
+            seed.bot,
+            seed.owner,
+        )
+        holder = other.get_server_pid()
+
+        async def both_wait() -> bool:
+            waiting = await database.fetchval(
+                """SELECT count(*) FROM pg_stat_clear_snapshot(),pg_stat_activity
+                   WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%bot_initiative%'""",
+                holder,
+            )
+            return bool(waiting == 2)
+
+        posts = [asyncio.create_task(service.send(thread, "Start", True)) for thread in threads]
+        async with asyncio.timeout(30):
+            await until(both_wait)
+            await enrolling.rollback()
+            answers = await asyncio.gather(*posts)
+    finally:
+        await other.close()
+    assert await database.fetchval("SELECT count(*) FROM bot_initiative") == 1
+    assert {run for run, _ in answers} == {
+        row["id"] for row in await database.fetch("SELECT id FROM runs WHERE status='queued'")
+    }
+    assert [
+        row["title"]
+        for row in await database.fetch("SELECT title FROM threads WHERE id=ANY($1)", threads)
+    ] == ["Start", "Start"]
 
 
 # The thread summary query as it was before it picked its threads first (kept to prove the
