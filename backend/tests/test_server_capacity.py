@@ -32,6 +32,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from drover import __main__ as entry
 from drover.accounts.credentials import Identity, Tickets
+from drover.accounts.routes import Authentication
 from drover.app import create_app
 from drover.claude_runner import RunnerOptions
 from drover.claude_runner import __main__ as runner
@@ -144,12 +145,96 @@ async def test_live_streams_cannot_take_every_connection(
             assert (await client.get("/health/live")).status_code == 200
 
         # The place of a stream that was left is free again.
-        async with asyncio.timeout(5):
-            while True:
-                async with client.stream("GET", signal_stream, headers=headers) as again:
-                    if again.status_code == 200:
-                        break
-                await asyncio.sleep(0.05)
+        await _opens(client, signal_stream, headers)
+
+
+async def _opens(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> None:
+    """A live stream is answered, at once or as soon as a place has been given back."""
+    async with asyncio.timeout(30):
+        while True:
+            async with client.stream("GET", url, headers=headers) as reply:
+                if reply.status_code == 200:
+                    return
+                assert reply.status_code == 503
+            await asyncio.sleep(0.05)
+
+
+async def test_a_stream_refused_for_want_of_a_place_costs_the_database_nothing(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database, status="running")
+    app, bearer = _api(app_pool, max_streams=1)
+    headers = {"Authorization": bearer(await _signed_in(database, seed))}
+    run_stream, signal_stream = _streams(seed)
+    signing_in, signed_in = asyncio.Event(), asyncio.Event()
+    asked: list[str] = []
+    require_member, event_page = Authentication.require_member, Runs.event_page
+
+    async def held(self: Authentication, request: Any, space: UUID) -> Any:
+        asked.append("member")
+        signing_in.set()
+        await signed_in.wait()
+        return await require_member(self, request, space)
+
+    async def counted(self: Runs, *args: Any) -> Any:
+        asked.append("events")
+        return await event_page(self, *args)
+
+    monkeypatch.setattr(Authentication, "require_member", held)
+    monkeypatch.setattr(Runs, "event_page", counted)
+    async with (
+        _served(app) as (origin, _),
+        httpx.AsyncClient(base_url=origin, timeout=30) as client,
+    ):
+        # The one place is taken while the first request is still being signed in.
+        first = asyncio.create_task(_opens(client, signal_stream, headers))
+        try:
+            async with asyncio.timeout(30):
+                await signing_in.wait()
+                for url in (run_stream, signal_stream):
+                    refused = await client.get(url, headers=headers)
+                    assert refused.status_code == 503
+                    assert refused.headers["content-type"] == "application/problem+json"
+            assert asked == ["member"]
+        finally:
+            signed_in.set()
+            await first
+
+
+async def test_a_place_taken_for_a_request_that_opens_no_stream_is_given_back(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database, status="running")
+    app, bearer = _api(app_pool, max_streams=1)
+    headers = {"Authorization": bearer(await _signed_in(database, seed))}
+    run_stream, signal_stream = _streams(seed)
+    elsewhere = f"/api/spaces/{uuid4()}/stream"
+    no_such_run = f"/api/spaces/{seed.space_id}/runs/{uuid4()}/events"
+    async with (
+        _served(app) as (origin, _),
+        httpx.AsyncClient(base_url=origin, timeout=30) as client,
+    ):
+        for url, sent, status in (
+            (signal_stream, {}, 401),
+            (run_stream, {}, 401),
+            (elsewhere, headers, 404),
+            (no_such_run, headers, 404),
+            (f"{run_stream}?after=x", headers, 400),
+            (f"{run_stream}?after=-1", headers, 400),
+        ):
+            assert (await client.get(url, headers=sent)).status_code == status, url
+
+        async def busy(self: Runs, *args: Any) -> Any:
+            raise PoolBusyError("No database connection came free in time.")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Runs, "event_page", busy)
+            assert (await client.get(run_stream, headers=headers)).status_code == 503
+
+        async with client.stream("GET", signal_stream, headers=headers) as open_stream:
+            assert open_stream.status_code == 200
+            assert (await client.get(run_stream, headers=headers)).status_code == 503
+        await _opens(client, run_stream, headers)
 
 
 # endregion

@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from uuid import UUID
 
@@ -17,7 +17,7 @@ from starlette.types import Receive, Scope, Send
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.data.pool import PoolBusyError
-from drover.http import Problem, Stopping, problem_reply
+from drover.http import Problem, Stopping
 from drover.runs import feed
 from drover.runs.contracts import RunEvent, RunPage, RunSummary, UserSignal, WaitingPage
 from drover.runs.feed import Guard, RunFeeds, frame
@@ -37,8 +37,33 @@ _LOG = logging.getLogger(__name__)
 
 
 class _Places:
+    """The process's places for live streams."""
+
     def __init__(self, free: int) -> None:
         self.free = free
+
+    async def answer(
+        self, opening: Callable[[], Awaitable[AsyncGenerator[bytes] | Response]]
+    ) -> Response:
+        """``opening``'s live stream, or its refusal, with a place held for it from the start.
+
+        With none free the answer is a 503, which the client tries again, and nothing is looked
+        up. The place goes back here unless a stream is answered, which then gives it back.
+        """
+        if not self.free:
+            raise Problem(503, "The server has as many live streams open as it takes. Try again.")
+        self.free -= 1
+        streaming = False
+        try:
+            opened = await opening()
+            if isinstance(opened, Response):
+                return opened
+            stream = _EventStream(opened, self)
+            streaming = True
+            return stream
+        finally:
+            if not streaming:
+                self.free += 1
 
 
 async def _ending_when_busy(content: AsyncGenerator[bytes]) -> AsyncIterator[bytes]:
@@ -53,8 +78,7 @@ async def _ending_when_busy(content: AsyncGenerator[bytes]) -> AsyncIterator[byt
 
 
 class _EventStream(StreamingResponse):
-    """A live stream. It holds one of the process's places while it is answered, and is refused
-    with a 503, which the client tries again, when none is free."""
+    """A live stream. It keeps the place taken for it for as long as it is answered."""
 
     def __init__(self, content: AsyncGenerator[bytes], places: _Places) -> None:
         super().__init__(
@@ -65,11 +89,6 @@ class _EventStream(StreamingResponse):
         self._places = places
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if not self._places.free:
-            full = Problem(503, "The server has as many live streams open as it takes. Try again.")
-            await problem_reply(Request(scope), full)(scope, receive, send)
-            return
-        self._places.free -= 1
         try:
             await super().__call__(scope, receive, send)
         finally:
@@ -204,6 +223,11 @@ def run_routes(
         run_id: UUID,
         after: str | None = Query(default=None),
     ) -> Response:
+        return await places.answer(lambda: run_stream(request, space_id, run_id, after))
+
+    async def run_stream(
+        request: Request, space_id: UUID, run_id: UUID, after: str | None
+    ) -> AsyncGenerator[bytes] | Response:
         user_id, _ = await access(request, space_id)
         cursor = _after(request, after)
         if cursor is None:
@@ -280,10 +304,13 @@ def run_routes(
                                 return
                             yield _KEEP_ALIVE
 
-        return _EventStream(stream(), places)
+        return stream()
 
     @router.get("/stream")
-    async def watch_signals(request: Request, space_id: UUID) -> StreamingResponse:
+    async def watch_signals(request: Request, space_id: UUID) -> Response:
+        return await places.answer(lambda: signal_stream(request, space_id))
+
+    async def signal_stream(request: Request, space_id: UUID) -> AsyncGenerator[bytes]:
         identity, _ = await auth.require_member(request, space_id)
 
         guard = Guard(
@@ -345,6 +372,6 @@ def run_routes(
                     if getting is not None:
                         getting.cancel()
 
-        return _EventStream(stream(), places)
+        return stream()
 
     return router
