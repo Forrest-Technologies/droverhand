@@ -74,7 +74,8 @@ class Check:
         request = {**ROOT, "window": self.window, "steps": [step], "settleMs": 250}
         answer = await self.jobs.do("screen_queue", request, CALLER)
         took = time.monotonic() - began
-        self.tree = str(answer.result.get("tree"))
+        # A step that needs the person comes back without the window.
+        self.tree = str(answer.result.get("tree") or self.tree)
         logged = self.log.read_text().splitlines()
         note = str(answer.result.get("note") or answer.result.get("error") or "")
         passed = wanted in logged or bool(note and wanted in note)
