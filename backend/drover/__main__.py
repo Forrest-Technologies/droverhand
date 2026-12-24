@@ -26,7 +26,12 @@ from drover.data import (
     read_migration_state,
     require_safe_runtime_role,
 )
-from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
+from drover.data.pool import (
+    API_ACQUIRE_SECONDS,
+    API_POOL_SIZE,
+    pool_size,
+    worker_pool_size,
+)
 from drover.models.embeddings import EmbeddingOptions
 from drover.policy import PolicyError
 from drover.proxies import ProxySettingError, TrustedProxies
@@ -106,7 +111,12 @@ async def run() -> int:
     except ValueError as error:
         sys.stderr.write(f"{error}\n")
         return 1
-    pool = await DatabasePool.open(config.dsn(), max_size=size)
+    pool = await DatabasePool.open(
+        config.dsn(),
+        max_size=size,
+        # A worker's runs wait their turn: nobody is left holding a request open for them.
+        acquire_timeout_seconds=None if args.worker else API_ACQUIRE_SECONDS,
+    )
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))

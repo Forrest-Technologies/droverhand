@@ -134,8 +134,8 @@ services:
     tmpfs:
       - /var/run/postgresql
       - /tmp
-    # Every process holds its own pool, and up to 24 more sessions for sandbox command locks. The API takes 10 + 24,
-    # each worker 2 x Runs__Workers + 8 + 24 (48 at the default of 8), and PostgreSQL keeps 3 for itself: 85 for one
+    # Every process holds its own pool, and up to 24 more sessions for sandbox command locks. The API takes 20 + 24,
+    # each worker 2 x Runs__Workers + 8 + 24 (48 at the default of 8), and PostgreSQL keeps 3 for itself: 95 for one
     # API and one worker. 200 leaves room for a second worker or a larger Runs__Workers. Raise it when you add either;
     # docs/python-backend/self-hosting.md#database-connections has the sum.
     command: ["postgres", "-c", "max_connections=${DROVER_POSTGRES_MAX_CONNECTIONS:-200}"]

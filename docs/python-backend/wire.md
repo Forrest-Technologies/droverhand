@@ -108,7 +108,7 @@ One worker process runs up to `Runs__Workers` root runs at once (default 8). It 
 
 Streamed text is stored in chunks: a `message.delta` event is written once 512 UTF-16 units are buffered or 100 ms after the chunk began, and always before any other event of the same run tree. A chunk that is still open when the process dies, the lease is lost or the worker stops is not stored. The run starts that step again, so no committed message loses text.
 
-The worker pool defaults to two connections per run plus eight (24 for 8 runs). The API pool defaults to 10. `Database__MaxPoolSize` overrides either. Pools handed out by `DatabasePool.side_pool` are extra. PostgreSQL `max_connections` must cover all of them across every process.
+The worker pool defaults to two connections per run plus eight (24 for 8 runs). The API pool defaults to 20. `Database__MaxPoolSize` overrides either. Pools handed out by `DatabasePool.side_pool` are extra. PostgreSQL `max_connections` must cover all of them across every process.
 
 For connector screenshots and cellular calls, run the API and worker under the same service UID. Mount a shared private runtime directory owned by that UID with mode `0700`. Set both processes to the same absolute paths, for example `DROVER_PICTURE_SOCKET=/run/drover/pictures.sock` and `DROVER_CELLULAR_SOCKET=/run/drover/cellular.sock`. Use distinct paths under 100 bytes. The API owns the listeners with mode `0600`. Allow one API listener per path. A different API replica cannot serve frames held in another process.
 

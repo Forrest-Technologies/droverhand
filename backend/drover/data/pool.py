@@ -2,15 +2,61 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 import asyncpg
 
 from drover.data.connections import ScopedConnection
 from drover.data.wakes import JobWakes
 
-API_POOL_SIZE = 10
+API_POOL_SIZE = 20
+"""The API's listeners can hold four (run and person signals, connector jobs, the scheduler's
+passes, tool connection changes). The rest run requests' short transactions, and with a worker and
+every command lock this still fits PostgreSQL's default of 100 sessions."""
+API_ACQUIRE_SECONDS = 10.0
+"""How long the API makes anything wait for a connection before it gives up."""
+# The server has over a thousand distinct statements, and asyncpg keeps 100 for each connection.
+_STATEMENT_CACHE_SIZE = 512
+
+if TYPE_CHECKING:
+    _AsyncpgPool = asyncpg.Pool[asyncpg.Record]
+else:
+    # asyncpg's classes are generic in its type stubs only.
+    _AsyncpgPool = asyncpg.Pool
+
+
+class PoolBusyError(TimeoutError):
+    """No connection came free within the time the pool lets a caller wait for one."""
+
+
+class _Pool(_AsyncpgPool):
+    """A pool that can give up on a connection instead of waiting for one without limit.
+
+    ``_acquire`` is the one path ``await acquire()`` and ``async with acquire()`` both take, and
+    bounding it there covers every transaction, a TenantScope's too. The wait is not asyncpg's
+    ``acquire(timeout=...)``, which also becomes the time limit of the release.
+    """
+
+    wait_seconds: float | None = None
+
+    async def _acquire(
+        self,
+        timeout: float | None,  # noqa: ASYNC109 - asyncpg's own signature.
+    ) -> asyncpg.pool.PoolConnectionProxy[asyncpg.Record]:
+        try:
+            async with asyncio.timeout(self.wait_seconds) as wait:
+                # Not in asyncpg's type stubs.
+                connection: asyncpg.pool.PoolConnectionProxy[
+                    asyncpg.Record
+                ] = await super()._acquire(timeout)  # type: ignore[misc]
+                return connection
+        except TimeoutError as error:
+            if not wait.expired():
+                raise  # Something else timed out, such as opening a connection.
+            raise PoolBusyError("No database connection came free in time.") from error
 
 
 def worker_pool_size(workers: int) -> int:
@@ -58,19 +104,30 @@ class DatabasePool:
         min_size: int = 1,
         max_size: int = API_POOL_SIZE,
         command_timeout_seconds: float = 30.0,
+        acquire_timeout_seconds: float | None = None,
     ) -> DatabasePool:
         if min_size < 0 or max_size < 1 or min_size > max_size:
             raise ValueError("The database pool sizes are invalid.")
         if command_timeout_seconds <= 0:
             raise ValueError("The database command timeout must be positive.")
+        if acquire_timeout_seconds is not None and acquire_timeout_seconds <= 0:
+            raise ValueError("The database acquire timeout must be positive.")
 
-        pool = await asyncpg.create_pool(
-            dsn=dsn,
+        # asyncpg.create_pool builds only its own class, so its two defaults are repeated here.
+        pool = _Pool(
+            dsn,
             min_size=min_size,
             max_size=max_size,
-            command_timeout=command_timeout_seconds,
+            max_queries=50_000,
+            max_inactive_connection_lifetime=300.0,
+            loop=None,
             connection_class=ScopedConnection,
+            record_class=asyncpg.Record,
+            command_timeout=command_timeout_seconds,
+            statement_cache_size=_STATEMENT_CACHE_SIZE,
         )
+        pool.wait_seconds = acquire_timeout_seconds
+        await pool
         return cls(pool, dsn=dsn)
 
     async def side_pool(self, max_size: int) -> asyncpg.Pool[asyncpg.Record]:

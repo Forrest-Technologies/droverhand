@@ -33,6 +33,7 @@ from drover.data import (
     read_migration_state,
     require_safe_runtime_role,
 )
+from drover.data.pool import PoolBusyError
 from drover.decisions.routes import decision_routes
 from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
@@ -206,6 +207,15 @@ def create_app(
         return (
             first if isinstance(first, Response) else problem_reply(request, first or Problem(400))
         )
+
+    @app.exception_handler(PoolBusyError)
+    async def busy(request: Request, error: PoolBusyError) -> Response:
+        _LOG.warning(
+            "%s %s waited too long for a database connection",
+            request.method,
+            getattr(request.scope.get("route"), "path", ""),
+        )
+        return problem_reply(request, Problem(503, "The server is busy. Try again in a moment."))
 
     @app.exception_handler(asyncpg.CharacterNotInRepertoireError)
     @app.exception_handler(asyncpg.UntranslatableCharacterError)

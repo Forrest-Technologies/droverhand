@@ -46,11 +46,13 @@ Each process has its own pool. Sandbox command locks use a separate pool of up t
 
 | Process | Pool | Command locks | Total |
 | --- | --- | --- | --- |
-| API | 10 | 24 | 34 |
+| API | 20 | 24 | 44 |
 | Worker | 2 × `Runs__Workers` + 8 (24 at the default of 8) | 24 | 48 |
 | PostgreSQL reserve (`superuser_reserved_connections`) | | | 3 |
 
-`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 85. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 95. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+
+A request to the API that waits 10 seconds for a connection from its pool is answered 503.
 
 ## Git for bots
 
