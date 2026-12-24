@@ -40,6 +40,7 @@ from drover.voice.providers import (
     TalkingAvatarHttpProvider,
     VoiceProviders,
 )
+from drover.voice.realtime import _history
 from drover.voice.routes import voice_routes
 
 
@@ -547,6 +548,41 @@ async def _message(
 
 def _text(text: str) -> dict[str, object]:
     return {"type": "text", "text": text}
+
+
+@pytest.mark.parametrize(
+    ("said", "heard"),
+    [
+        # The oldest message is the one left out, and what is kept reads in the order it was said.
+        (("a" * 3_000, "b" * 3_000, "c" * 3_000, "d"), ("b" * 3_000, "c" * 3_000, "d")),
+        # Only whole messages, and none older than one that does not fit.
+        (("a", "b" * 7_999, "c" * 2), ("c" * 2,)),
+        (("a" * 4_000, "b" * 4_000), ("a" * 4_000, "b" * 4_000)),
+        # The newest message is cut when it alone is too long.
+        (("a", "b" * 8_001), ("b" * 8_000,)),
+        (tuple(str(number) for number in range(25)), tuple(str(n) for n in range(5, 25))),
+    ],
+    ids=["newest", "whole", "exact", "cut", "twenty"],
+)
+async def test_a_call_is_given_the_newest_messages_that_fit(
+    said: tuple[str, ...],
+    heard: tuple[str, ...],
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+) -> None:
+    owner, _, space, connection, _ = await _seed(database, app_pool)
+    bot = await _bot(database, space, owner.user_id, connection)
+    thread = await _thread(database, space, owner.user_id, bot)
+    for number, text in enumerate(said):
+        await _message(
+            database, space, owner.user_id, thread, bot if number % 2 else None, _text(text)
+        )
+
+    history = await _history(database, thread)
+
+    assert tuple(text for _, text in history) == heard
+    roles = ["assistant" if number % 2 else "user" for number in range(len(said))]
+    assert [role for role, _ in history] == roles[-len(heard) :]
 
 
 async def _bot_speaks_as(

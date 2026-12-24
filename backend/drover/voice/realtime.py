@@ -2184,9 +2184,9 @@ async def _history(connection: QueryConnection, thread: UUID) -> tuple[tuple[str
             ORDER BY created_at DESC,id DESC LIMIT 20""",
         thread,
     )
-    result: list[tuple[str, str]] = []
-    characters = 0
-    for row in reversed(rows):
+    kept: list[tuple[str, str]] = []
+    available = 8_000
+    for row in rows:
         parts = json.loads(row["parts"] or "[]")
         text = "\n".join(
             part.get("text", "")
@@ -2197,13 +2197,11 @@ async def _history(connection: QueryConnection, thread: UUID) -> tuple[tuple[str
         ).strip()
         if not text:
             continue
-        available = 8_000 - characters
-        if available <= 0:
+        if len(text) > available and kept:
             break
-        text = text[:available]
-        result.append((row["role"], text))
-        characters += len(text)
-    return tuple(result)
+        kept.append((row["role"], text[:available]))
+        available -= len(text)
+    return tuple(reversed(kept))
 
 
 def _choice(raw: str | None, *path: str) -> Mapping[str, object] | None:
