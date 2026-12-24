@@ -18,6 +18,8 @@ type Props = {
     configure?: () => void
     create: () => void
     bot: Bot
+    /** The signed-in person's name. */
+    person: string
     scope: string
     request: Request
     show: (t: Thread, focus?: string) => void
@@ -30,6 +32,7 @@ export default function SideChats({
     configure,
     create,
     bot,
+    person,
     scope,
     request,
     show,
@@ -146,6 +149,7 @@ export default function SideChats({
                     mode={tab}
                     request={request}
                     bot={bot}
+                    person={person}
                     show={show}
                 />
             ) : (

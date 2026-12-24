@@ -91,6 +91,10 @@ function isMemoryEdit(edit: MemoryEdit | DefinitionEdits): edit is MemoryEdit {
         'keepRecentMessages' in edit ||
         'maxNoteCharacters' in edit ||
         'maxNotesCharacters' in edit ||
+        'maxSearchResults' in edit ||
+        'maxSearchCharacters' in edit ||
+        'skillReviewMinutes' in edit ||
+        'skillReviewTurns' in edit ||
         'useDefaultStart' in edit ||
         'useDefaultKeepRecent' in edit ||
         'useDefaultNoteLimits' in edit

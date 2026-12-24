@@ -48,6 +48,7 @@ const server = createServer((req, res) => {
     ] })
     if (path.endsWith('/models')) return reply({ botModel: bot.model, botModelName: 'Sample model', models: [] })
     if (path.endsWith('/seen')) return reply(null, 204)
+    if (path.endsWith('/skill-proposals')) return reply({ proposals: [] })
     return reply([])
 })
 const { chromium } = await loadPlaywright()

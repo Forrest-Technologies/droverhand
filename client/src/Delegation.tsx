@@ -7,16 +7,21 @@ import type { ActivityToolView } from './runDetail'
 import { workLabel, type OpenWork } from './delegatedProgress'
 import { delegatedWatchFailed, delegatedWatchUnavailable, watchDelegatedWork } from './delegatedWatch'
 import { focusControl, Pending } from './Feedback'
+import { FoundWords, useCurrentMatch } from './findMarks'
+import { inWork, workPart } from './findText'
 import { isRetryable } from './http'
 import { isNearEnd } from './reading'
 import { cardLayout, useTheme } from './theme'
 import { Button, Face, Icon, s, T } from './ui'
 import AgentCardView from './AgentCard'
+import { AnsweredSkill } from './SkillProposal'
 
 export type WorkSelection = OpenWork & { trigger: React.RefObject<React.ComponentRef<typeof View> | null> }
 
-export function Delegation({ item, bots, request, thread, open }: {
+export function Delegation({ item, index, bots, request, thread, open }: {
     item: Handoff
+    /** Its place in the message, for find. Live work is not searched yet. */
+    index?: number
     bots: Bot[]
     request: Request
     thread: string
@@ -51,27 +56,36 @@ export function Delegation({ item, bots, request, thread, open }: {
             check(false)
         }
     }
+    function showDetails() {
+        void findWork()
+        expand(true)
+    }
+    const match = useCurrentMatch()
+    const showMatch = React.useEffectEvent(() => {
+        if (match && index !== undefined && inWork(match.part, index) && !expanded) showDetails()
+    })
+    useEffect(() => showMatch(), [match?.landing])
+    const part = (field: 'task' | 'answer') => index === undefined ? undefined : workPart(index, field)
     return (
         <View style={[s.panel, { backgroundColor: c.panel }]}>
             <Button expanded={expanded} title={(expanded ? 'Hide details for ' : 'Show details for ') + title}
-                style={{ alignItems: 'stretch', paddingHorizontal: 0 }} press={() => {
-                    if (!expanded) void findWork()
-                    expand(!expanded)
-                }}>
+                style={{ alignItems: 'stretch', paddingHorizontal: 0 }}
+                press={() => expanded ? expand(false) : showDetails()}>
                 <View style={s.row}>
                     <View style={s.fill}><T kind="name">{title}</T></View>
                     <T kind="sub" color={workColor(c, item.outcome)}>{workLabel(item.outcome)}</T>
                     <Icon name={expanded ? 'Shrink' : 'Expand'} color={c.sub} />
                 </View>
-                {!expanded && <T lines={2}>{item.answer || item.task}</T>}
+                {!expanded && <FoundWords lines={2} part={part(item.answer ? 'answer' : 'task')}
+                    text={item.answer || item.task} />}
             </Button>
             {expanded && (
                 <>
                     <T kind="sub">Task</T>
-                    <T select>{item.task}</T>
+                    <FoundWords select part={part('task')} text={item.task} />
                     {!!item.answer && <>
                         <T kind="sub">{failed ? 'What went wrong' : 'Answer'}</T>
-                        <T select>{item.answer}</T>
+                        <FoundWords select part={part('answer')} text={item.answer} />
                     </>}
                     {item.cut && <T kind="sub">Open the delegated work to read the full answer.</T>}
                     {checking && <T kind="sub">Checking delegated work…</T>}
@@ -186,7 +200,7 @@ export function DelegatedWork({ request, target, close, bot, outcome, reconnecti
         scroll.current?.scrollToEnd({ animated: false })
     }
     const messages = history?.messages.filter(m => !m.withheld &&
-        (m.text || m.tools.length || m.files.length || m.cards?.length || m.handoffs?.length))
+        (m.text || m.tools.length || m.files.length || m.cards?.length || m.handoffs?.length || m.skillAnswers?.length))
     const reconnect = outcome === 'running' && reconnecting
     const live = watching && active && !!history && !loading && !error && !reconnect
     return (
@@ -231,6 +245,7 @@ export function DelegatedWork({ request, target, close, bot, outcome, reconnecti
                             {message.files.map(file => <T key={file.id} select>{file.name}</T>)}
                             {message.tools.map((tool, i) => <T key={i} kind="mono" one select>{tool}</T>)}
                             {message.cards?.map(card => <AgentCardView key={card.toolCallId} card={card} />)}
+                            {message.skillAnswers?.map(answer => <AnsweredSkill key={answer.toolCallId} answer={answer} />)}
                             {message.handoffs?.map((work, i) => (
                                 <View key={i} style={s.group}>
                                     <T kind="sub">Delegated task</T>

@@ -5,6 +5,8 @@ export type ModelInfo = {
     lastSeenAt: string
     privacyMode?: string
     operatorSet?: string[]
+    /** What a row says about the model, in order. */
+    facts?: string[]
     capabilities: { contextSize?: number; maxOutputSize?: number; reasoningEfforts: string[] } & Partial<
         Record<Capability, boolean>
     >
@@ -45,12 +47,4 @@ export function supported(model: ModelInfo) {
     return (Object.keys(features) as Capability[])
         .filter((k) => model.capabilities[k] === true)
         .map((k) => features[k])
-}
-export function filterCatalog(items: ModelInfo[], query: string) {
-    const term = query.trim().toLowerCase()
-    return !term
-        ? items
-        : items.filter((m) =>
-              [m.model, m.displayName, ...supported(m)].some((v) => v?.toLowerCase().includes(term)),
-          )
 }

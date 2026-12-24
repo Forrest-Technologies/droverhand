@@ -1,10 +1,10 @@
 # 17. Extensions and bot files
 
-An extension is one file of data that adds things a space can pick up: a tool server to connect, themes to choose, rules to give a bot, and the extension's own settings. A person reads what the file holds before anything is added, and the file applies nothing ([ADR 0023](../adr/0023-extensions-add-what-a-space-can-pick-up.md)). A bot is shared as a file of its own, from the bot's menu; that is the last section here.
+An extension is one file of data that adds things a space can pick up: a tool server to connect, themes to choose, rules to give a bot, skills to review, and the extension's own settings. A person reads what the file holds before anything is added, and the file applies nothing ([ADR 0023](../adr/0023-extensions-add-what-a-space-can-pick-up.md)). A bot is shared as a file of its own, from the bot's menu; that is the last section here.
 
-Built and tested: version 2 of the file format and its strict reader; the preview; the import; the list of what is installed with what each holds; removing an extension; a tool server connected from the extension's row with the extension's settings filled in; themes offered to the space's members on the Appearance choices, checked on the server and again on the device; rules offered as starters where a bot's rules are edited; a bot written down as a bot file and imported on the Bots screen.
+Built and tested: version 2 of the file format and its strict reader; the preview; the import; the list of what is installed with what each holds; removing an extension; a tool server connected from the extension's row with the extension's settings filled in; themes offered to the space's members on the Appearance choices, checked on the server and again on the device; rules offered as starters where a bot's rules are edited; skills that an owner or admin reviews and imports into the space's library (the server's part, [issue 1298](https://github.com/Forrest-Technologies/droverhand/issues/1298)); a bot written down as a bot file and imported on the Bots screen.
 
-Not built yet: skills as a kind of part (a skill from outside the space needs the review step of [issue 1298](https://github.com/Forrest-Technologies/droverhand/issues/1298), which adds the part); turning an extension off without removing it; updating one in place; pinning a sign-in service and its scopes for a server that is signed in to; a space default theme ([issue 782](https://github.com/Forrest-Technologies/droverhand/issues/782)).
+Not built yet: turning an extension off without removing it; updating one in place; pinning a sign-in service and its scopes for a server that is signed in to; a space default theme ([issue 782](https://github.com/Forrest-Technologies/droverhand/issues/782)).
 
 ## The one rule
 
@@ -15,6 +15,7 @@ Not built yet: skills as a kind of part (a skill from outside the space needs th
 | A tool server | An owner or admin connects it from the extension's row. A tool is given to a bot in the bot's settings, through the bot's ordinary grant route. |
 | A theme | Each member chooses it for themselves under Appearance. |
 | A rule | An owner or admin adds it to a bot under the bot's Rules, through the bot's ordinary rule route. |
+| A skill | An owner or admin reviews its whole text and imports it into the space's library, then switches it on for a bot. |
 | A setting | An owner or admin fills it in when connecting the tool server. |
 
 Nothing in a file runs inside DroverHand. The one thing an extension leads to that executes is its tool server, outside DroverHand, behind the tool gate and the grants every tool connection is behind ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)).
@@ -65,7 +66,7 @@ The theme above is cut short to fit: a real one is a whole theme file.
 | `id` | Names the extension wherever it is installed: 3 to 100 lower-case letters, digits, dots, and hyphens. A space holds an id at most once. |
 | `name`, `description` | What a person sees. Plain text. |
 | `settings` | The options a person fills in, at most 20. See "Settings". |
-| `contents` | What the extension adds. Each part has a `kind`: `mcp_connection` (at most one), `theme` (at most 8), `rule` (at most 20). |
+| `contents` | What the extension adds. Each part has a `kind`: `mcp_connection` (at most one), `theme` (at most 8), `rule` (at most 20), `skill` (at most 20). |
 
 The types are `ExtensionPackage`, `ExtensionSetting`, `ConnectionRecipe`, `ThemePart`, and `RuleTemplate` in `Drover.Contracts.Extensions`.
 
@@ -80,6 +81,7 @@ Each kind is also held to the checker its own feature has, so a file cannot brin
 - A **tool server** to `ToolConnectionService.FindAddressProblem`: http or https, no user name or password, nothing after the path. Its fields are `name`, `url`, `auth` (`none`, `header`, or `oauth`), `headerName` exactly when `auth` is `header`, `headerTemplate`, and `suggestedTools`. There is no field for a client secret, a grant, or how far the server's results are trusted.
 - A **theme** to `ThemeGates.CheckFile`, the checker every theme passes ([09-design-direction.md](09-design-direction.md#themes)): the closed theme format, which has no place for an address or a font file, and every contrast and size bound. It is at most 32 KB, and its id may not be one of DroverHand's own (`ThemeIds.Reserved`). The checker lives in `Drover.Contracts.Themes`, so the server and the device run the same one.
 - A **rule** to `RuleValidator`, through `RuleService.FindProblem`: the words of a bot's rule and its limits. A rule has `name`, `checkpoint`, `effect`, and `conditions`, and no field for a bot, for being on, or for a place among other rules.
+- A **skill** to the reader of a `SKILL.md` ([02-data-model.md](02-data-model.md#skills)). The part's one field is `document`, the whole file. Two skills of one file may not share a name.
 
 A new kind is added the same way: a reader that refuses what it does not know, and the checker of the feature it belongs to.
 
@@ -142,6 +144,10 @@ No theme can change an invariant of the design, because the theme format has no 
 
 The rules of the space's installed extensions come with `GET /api/spaces/{spaceId}/extensions`, each as the body a bot's rule is added with. The bot editor lists them among the starters under Rules, named for the extension (`RuleStarters.From`), after the starters DroverHand has. Adding one sends it to `POST .../bots/{botId}/rules`, the route a rule written by hand takes, so `RuleService.Create` applies every limit, including whether this server takes a written pattern (`AllowWrittenRulePatterns`). The rule is then the bot's own: it can be changed, switched off, or removed there, and it stays when the extension is removed.
 
+## Skills
+
+The preview and the installed list show each skill's name and description. Installing the extension puts none in the library. An owner or admin reviews one with `POST /api/spaces/{spaceId}/skills/import/review`, naming the extension and the skill's place among its skills, and confirms it as any import is confirmed. It is then an untrusted skill of the space with the extension's name as its origin, on for no bot, and it stays when the extension is removed.
+
 ## What is kept
 
 One row in `extension_installs` ([02-data-model.md](02-data-model.md)): the extension's id, its name and description, the SHA-256 of the submitted UTF-8 text, the package as `jsonb`, the tool connection made from it once there is one, the values of its settings that are not secret, who imported it, and when. The server reads what the extension offers from the stored JSON. PostgreSQL can change whitespace and key order, so verifying the original hash requires the submitted text. Import, connect, and remove are written to the audit log as `extension.imported`, `extension.connected`, and `extension.removed`.
@@ -150,7 +156,7 @@ A row imported under version 1 of the format, when a file could hold a bot, is r
 
 ## Deployment policy
 
-Nothing about importing an extension differs between a self-hosted server and the hosted preset, so there is no rule for it. The size limits are the same constants everywhere. A tool server in a file follows `AllowToolConnections`, a rule added to a bot follows `AllowWrittenRulePatterns`, and a theme is data held to the bounds every theme is held to.
+Nothing about importing an extension differs between a self-hosted server and the hosted preset, so there is no rule for it. The size limits are the same constants everywhere. A tool server in a file follows `AllowToolConnections`, a rule added to a bot follows `AllowWrittenRulePatterns`, a skill follows the limits on skills and their imports when it is imported, and a theme is data held to the bounds every theme is held to.
 
 ## Bot files
 

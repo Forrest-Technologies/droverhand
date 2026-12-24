@@ -1,7 +1,10 @@
 import { Pending } from './Feedback'
 import SandboxConsole from './SandboxConsole'
 import Initiative, { InitiativePanel } from './Initiative'
-import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
+import { BuildLimits, Compaction, NoteLimits, RunLimits, SearchLimits } from './MemoryLimits'
+import SkillReviewSettings from './SkillReviewSettings'
+import MemorySearch from './MemorySearch'
+import MemoryServiceSwitch from './MemoryServiceSwitch'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
 import BotSkills from './BotSkills'
@@ -11,7 +14,7 @@ import { policies, sandboxDraft, type SandboxFields } from './sandboxDraft'
 import { type StagedGrants, SandboxGrantError } from './botSandbox'
 import { useOptions } from './EditorChoices'
 import ModelEditor, { type Tuning } from './ModelEditor'
-import { knownEntry, type ModelContext } from './botModel'
+import type { ModelContext } from './botModel'
 import { type BotVoice, type DefinitionEdits, previewDefinition } from './botDefinition'
 import FallbackEditor from './FallbackEditor'
 import { applyBotFallbackEdit, fallbackSource, listProblem, projectBotFallbacks } from './botModelFallbacks'
@@ -30,6 +33,8 @@ import { useBackAction } from './bridge'
 import { characterIndex } from './poses'
 import { editor, layout, useTheme } from './theme'
 import { type Bot, type Request, type Connection, failure } from './client'
+import type { ModelInfo } from './catalog'
+import { modelChoices } from './modelChoice'
 import ModelPicker from './ModelPicker'
 import {
     type LimitEdit,
@@ -70,6 +75,8 @@ type Props = {
     git: () => void
     connections: () => void
     skills: () => void
+    /** Opens the pages that a bot keeps. */
+    knowledge: (bot: string) => void
 }
 export type CrewPanel = Panel | { view: 'initiative'; bot: Bot }
 type Panel =
@@ -93,6 +100,7 @@ export default function Crew({
     git,
     connections,
     skills,
+    knowledge,
 }: Props) {
     const c = useTheme(),
         { width } = useWindowDimensions()
@@ -119,6 +127,7 @@ export default function Crew({
                 key={panel.view === 'create' ? 'new' : panel.bot.id}
                 {...{ beforeLeave, panel, request, bots, back, connections, space, role, origin }}
                 manageSkills={skills}
+                knowledge={knowledge}
                 saved={(copy) => {
                     if (copy) setPanel({ view: 'edit', bot: copy, copied: true })
                     else back()
@@ -360,6 +369,7 @@ function Profile({
     saved,
     connections,
     manageSkills,
+    knowledge,
 }: {
     beforeLeave: Guard
     space: string
@@ -372,6 +382,7 @@ function Profile({
     saved: (copy?: Bot) => void
     connections: () => void
     manageSkills: () => void
+    knowledge: (bot: string) => void
 }) {
     const c = useTheme()
     const characters = React.useContext(Characters)
@@ -441,7 +452,6 @@ function Profile({
     const [face, setFace] = useState<FaceDraft>({ provider: 'none', id: '' })
     const [tuning, tune] = useState<Tuning>({})
     const [voice, showVoice] = useState(false)
-    const [catalog, pickCatalog] = useState(false)
     const [chooseParent, showParent] = useState(false),
         [pickModel, showModels] = useState(false)
     const options = managers(bots, bot?.id)
@@ -563,6 +573,11 @@ function Profile({
             : null,
     )
     const context = { ...modelOptions.data, locks }
+    // An existing bot's settings already come with the models of its connection.
+    const newBotModels = useOptions<ModelInfo[]>(request, 'catalog', !bot && connection ? { connection } : null)
+    const offered = bot ? modelOptions : newBotModels
+    const offeredModels = bot ? modelOptions.data?.catalog : newBotModels.data
+    const modelRows = useMemo(() => modelChoices(offeredModels ?? []), [offeredModels])
     const hasDesktop = sandbox?.policy !== 'none' && sandbox?.desktop
     const tuned = baseline && tuneModel(baseline, connection, model, tuning, context, hasDesktop)
     const maximum = tuned?.projection.capabilities?.maxOutputSize
@@ -735,8 +750,6 @@ function Profile({
                 setError('')
                 decide(undefined)
             }
-        } else if (catalog) {
-            pickCatalog(false)
         } else if (chooseParent || pickModel) {
             showParent(false)
             showModels(false)
@@ -854,17 +867,6 @@ function Profile({
             </ScrollView>
         )
     }
-    if (catalog)
-        return (
-            <ModelPicker
-                {...{ connection, model, request }}
-                close={() => pickCatalog(false)}
-                choose={(v) => {
-                    setModel(v)
-                    pickCatalog(false)
-                }}
-            />
-        )
     if (chooseParent || pickModel) {
         const rows = chooseParent ? [{ id: '', name: 'Top level' }, ...options] : providers
         return (
@@ -949,7 +951,6 @@ function Profile({
             editable={!saving}
         />
     )
-    const displayName = knownEntry(context.catalog, model)?.displayName
     const models = (
         <>
             {providers.length ? (
@@ -960,28 +961,18 @@ function Profile({
                         press={saving ? undefined : () => showModels(true)}
                     />
                     {!!connection && (
-                        <>
-                            <View style={[s.row, { justifyContent: 'space-between' }]}>
-                                <View style={s.fill}>
-                                    <T kind="name" one>
-                                        {displayName || 'Model'}
-                                    </T>
-                                </View>
-                                <Button
-                                    title="Choose model"
-                                    disabled={saving}
-                                    press={() => pickCatalog(true)}
-                                />
-                            </View>
-                            <Input
-                                label="Model identifier"
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                value={model}
-                                onChangeText={setModel}
-                                editable={!saving}
-                            />
-                        </>
+                        <ModelPicker
+                            key={connection}
+                            label="Model"
+                            typed
+                            rows={modelRows}
+                            value={model || undefined}
+                            loading={offered.loading}
+                            notice={offered.notice}
+                            disabled={saving}
+                            choose={setModel}
+                            {...{ request, connection }}
+                        />
                     )}
                 </>
             ) : (
@@ -1210,6 +1201,7 @@ function Profile({
                             {tuned?.reset && <T kind="sub">Saving clears settings this model can’t use.</T>}
                             {tuned && modelOptions.data && !!model.trim() && (
                                 <ModelEditor
+                                    request={request}
                                     projection={tuned.projection}
                                     context={context}
                                     disabled={saving}
@@ -1222,7 +1214,7 @@ function Profile({
                                 />
                             )}
                             {!!connection && !model.trim() && (
-                                <Problem text="Choose a model or enter its identifier." />
+                                <Problem text="Choose a model or enter its ID." />
                             )}
                         </>
                     )
@@ -1314,8 +1306,21 @@ function Profile({
                             {controls && (current.memoryEnabled || settings?.problems.behavior) && (
                                 <NoteLimits {...controls} />
                             )}
+                            {controls && baseline && (
+                                <MemoryServiceSwitch {...controls} bot={baseline} memoryOn={current.memoryEnabled} />
+                            )}
+                            <MemorySearch request={request} models={connections} />
+                            {controls && <SearchLimits {...controls} />}
+                            {baseline && (
+                                <Row title="Knowledge" detail="The pages this bot keeps" face={<Icon name="File" color={c.sub} />}
+                                    press={() => knowledge(baseline.id)} />
+                            )}
+                            {settings?.problems.behavior && <Problem text={settings.problems.behavior} />}
                             {changeSwitch('acceptsBotRequests', 'Accept requests from other bots')}
                             {changeSwitch('initiativeAllowed', 'Allow initiative')}
+                            {controls && current.initiativeAllowed && (
+                                <SkillReviewSettings {...controls} request={request} manageSkills={manageSkills} />
+                            )}
                             {changeSwitch('suggestRules', 'Suggest rules')}
                         </>
                     )

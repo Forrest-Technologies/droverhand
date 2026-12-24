@@ -182,6 +182,10 @@ test('project edits preserve omitted fields and distinguish clearing from omissi
     )
     assert.deepEqual(projectChanges(before, { ...before, instructions: '' }), { instructions: '' })
     assert.deepEqual(projectChanges(before, { ...before, botIds: [] }), { botIds: [] })
+    assert.deepEqual(projectChanges(before, { ...before, knowledgeBaseId: null }), {})
+    assert.deepEqual(projectChanges(before, { ...before, knowledgeBaseId: 'office' }), { knowledgeBaseId: 'office' })
+    assert.deepEqual(projectChanges({ ...before, knowledgeBaseId: 'office' }, { ...before, knowledgeBaseId: null }),
+        { knowledgeBaseId: null })
     assert.equal(bytes(1), '1 byte')
     assert.equal(bytes(2048), '2.0 KB')
 })
@@ -197,7 +201,8 @@ test('inbox times refer to the device calendar day and handle absent metadata', 
     assert.match(activityTime(new Date(2025, 0, 1).toISOString(), now), /2025/)
 })
 
-import { filterCatalog, supported } from '../src/catalog.ts'
+import { supported } from '../src/catalog.ts'
+import { findModels, modelChoices } from '../src/modelChoice.ts'
 test('catalog uses server capabilities and finds display names, identifiers and voice support', () => {
     const model = {
         displayName: 'Desk',
@@ -205,9 +210,10 @@ test('catalog uses server capabilities and finds display names, identifiers and 
         capabilities: { vision: false, realtimeVoice: true },
     }
     assert.deepEqual(supported(model), ['Live voice'])
+    const found = query => findModels(modelChoices([model]), query).map(row => row.model)
     for (const query of ['desk', 'a/one', '  VOICE  '])
-        assert.deepEqual(filterCatalog([model], query), [model])
-    assert.deepEqual(filterCatalog([model], 'Images'), [])
+        assert.deepEqual(found(query), [model.model])
+    assert.deepEqual(found('Images'), [])
 })
 
 import { botModelChange } from '../src/crewTree.ts'
@@ -402,7 +408,6 @@ test('waiting, failed and unread chats precede the crew without duplicating the 
             '',
         ),
         tree,
-        false,
     )
     assert.deepEqual(
         rows.map((r) => r.id),
@@ -414,17 +419,12 @@ test('waiting, failed and unread chats precede the crew without duplicating the 
     assert.equal(rows[5].statusText, 'Paused')
     assert.equal(rows[5].depth, 1)
     assert.equal(rows.at(-1).heading, 'Side chats')
-    const match = chatSections(
-        inbox(
-            tree.map((item) => item.bot),
-            threads,
-            'tasks',
-        ),
-        tree,
-        true,
+    const match = inbox(
+        tree.map((item) => item.bot),
+        threads,
+        'tasks',
     )
-    assert.equal(match[0].detailText, 'Plan tasks')
-    assert.equal(match[0].depth, 0)
+    assert.equal(match[0].detail, 'Plan tasks')
 })
 test('crew portraits distribute collisions and stay assigned across sorting or filtering the display', () => {
     const crew = ['02', '03', '01'].map((n) => ({ id: '001abc-0000-' + n }))

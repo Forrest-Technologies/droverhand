@@ -49,6 +49,8 @@ export function useDraftExit({ guard, busy, cancel }: Pick<EditorProps, 'guard' 
 }
 
 type ConfirmationProps = Omit<Review, 'save'> & {
+    /** The words of the button that changes nothing. */
+    keep?: string
     children?: React.ReactNode
     confirm: () => void
     cancel: () => void
@@ -77,6 +79,7 @@ export function ConfirmationBody({
     title,
     summary,
     action,
+    keep = action === 'Discard draft' ? 'Keep editing' : 'Cancel',
     danger,
     confirm,
     cancel,
@@ -92,7 +95,7 @@ export function ConfirmationBody({
             {!!error && <Problem text={error} />}
             {busy && <Pending focus slow="Wait for confirmation before trying again.">Waiting for the server…</Pending>}
             <View style={actions}>
-                <Button title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'} disabled={busy} press={cancel} />
+                <Button title={keep} disabled={busy} press={cancel} />
                 <Button title={action} primary destructive={danger} disabled={busy} press={confirm}
                     mark={danger && action.startsWith('Remove ') ? 'Trash' : undefined} />
             </View>

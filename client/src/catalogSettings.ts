@@ -20,6 +20,7 @@ export const modelAbilityOverrideFields = [
     'reasoningEfforts',
     'structuredOutput',
     'imageGeneration',
+    'embeddings',
 ] as const
 export type ModelAbilityOverrideField = (typeof modelAbilityOverrideFields)[number]
 
@@ -49,6 +50,7 @@ export type ModelCatalogCapabilities = {
     structuredOutput: boolean
     webSearch: boolean
     imageGeneration: boolean
+    embeddings: boolean
     speechToText: boolean
     textToSpeech: boolean
     realtimeVoice: boolean
@@ -108,6 +110,7 @@ export type ModelAbilitiesOverrides = {
     reasoningEfforts: ReasoningEffortLevel[] | null
     structuredOutput: boolean | null
     imageGeneration: boolean | null
+    embeddings: boolean | null
 }
 
 export type ModelPricingOverrides = {
@@ -131,6 +134,7 @@ export type ModelAbilitiesEdit = {
     reasoningEfforts?: string[] | null
     structuredOutput?: boolean | null
     imageGeneration?: boolean | null
+    embeddings?: boolean | null
 }
 
 export type ModelPricingEdit = {
@@ -261,6 +265,7 @@ const booleanAbilityFields = [
     'reasoning',
     'structuredOutput',
     'imageGeneration',
+    'embeddings',
 ] as const
 const sizeAbilityFields = ['contextSize', 'maxOutputSize'] as const
 
@@ -428,6 +433,7 @@ export function operatorOverridesOf(entry: ModelCatalogEntry | null): ModelSetti
             reasoningEfforts: null,
             structuredOutput: null,
             imageGeneration: null,
+            embeddings: null,
         },
         pricing: {
             inputPerMillion: null,
@@ -448,6 +454,7 @@ export function operatorOverridesOf(entry: ModelCatalogEntry | null): ModelSetti
         reasoningEfforts: set.has('reasoningEfforts') ? normalizeStoredEfforts(cap.reasoningEfforts) : null,
         structuredOutput: set.has('structuredOutput') ? cap.structuredOutput : null,
         imageGeneration: set.has('imageGeneration') ? cap.imageGeneration : null,
+        embeddings: set.has('embeddings') ? cap.embeddings : null,
     }
     const inputPerMillion = set.has('inputPerMillion') ? entry.price.inputPerMillion : null
     const outputPerMillion = set.has('outputPerMillion') ? entry.price.outputPerMillion : null
@@ -486,6 +493,7 @@ export function mergeModelSettings(
                   reasoningEfforts: null,
                   structuredOutput: null,
                   imageGeneration: null,
+                  embeddings: null,
               }
             : edits.capabilities === undefined
               ? { ...current.capabilities, reasoningEfforts: copyEfforts(current.capabilities.reasoningEfforts) }
@@ -898,6 +906,7 @@ function readCapabilities(value: unknown): ModelCatalogCapabilities {
         structuredOutput: requiredFlag(record, 'structuredOutput'),
         webSearch: requiredFlag(record, 'webSearch'),
         imageGeneration: optionalFlag(record, 'imageGeneration'),
+        embeddings: optionalFlag(record, 'embeddings'),
         speechToText: optionalFlag(record, 'speechToText'),
         textToSpeech: optionalFlag(record, 'textToSpeech'),
         realtimeVoice: optionalFlag(record, 'realtimeVoice'),

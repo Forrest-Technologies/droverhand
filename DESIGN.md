@@ -92,7 +92,7 @@ Use a frame where it separates content or clarifies an interactive boundary. A p
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
 - Use the shared scale for controls (8 px), cards (12), message bubbles (17), sheets (20) and composer (22).
 - A surface is told apart by its fill first. A resting button, card, note, or chip sits on a lighter fill with the decorative line (`line`). The brighter boundary (`edge`, derived by the theme at 3:1 against the app background and the panel) is for a control a person types in or picks from: fields, text areas, selects, segmented controls, an off switch, an open disclosure. Caption gray (`text-3`) is a text color and never a border.
-- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. Only a persistent failure can ring a card. Place the live edge beside the work.
+- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. Only a persistent failure can ring a card. Place the live edge beside the work. The neutral ring around the message that holds the current find match marks a place, like keyboard focus, and not a state.
 - A badge is a small filled chip: caption size, label weight, on the hover surface, its words in the state color, no outline, no oval.
 - No frame inside a frame inside a frame. Two boxes deep at most; a third level is spacing, a rule, or a heading.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.

@@ -433,6 +433,15 @@ test('spaceStatus supports hidden server rows (serverRowsShown: false) with spac
     })
 })
 
+test('Search by meaning names its guide only when the server does, and no other address is taken', async () => {
+    const summary = 'Search by meaning is off: this database does not have the vector extension.'
+    const row = { area: 'server', name: 'Search by meaning', state: 'off', summary, checkedAt: null }
+    const read = guide => readStatusReport({ serverRowsShown: true, rows: [{ ...row, ...guide }] }).rows[0]
+    assert.deepEqual(read({ guide: 'search-by-meaning' }), { ...row, guide: 'search-by-meaning' })
+    assert.deepEqual(read({}), row)
+    assert.deepEqual(read({ guide: 'https://example.com' }), row)
+})
+
 test('concurrent policyStatus and spaceStatus right after sign-in succeed in either order', async () => {
     for (const order of ['policy-first', 'space-first']) {
         const { request, calls } = await signedInTransport(async ({ path }) => {

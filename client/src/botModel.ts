@@ -3,6 +3,7 @@
 // goes through the definition draft so fallbacks and unedited nested fields stay stored.
 
 import type { Connection } from './client.ts'
+import { modelFacts } from './modelChoice.ts'
 import {
     type BotDefinition,
     type DefinitionEdits,
@@ -49,6 +50,7 @@ export type CatalogModel = {
     state: string
     lastSeenAt: string
     traits: string[]
+    facts?: string[]
     capabilities: ModelCapabilities
 }
 
@@ -81,6 +83,7 @@ export type ScreenReaderChoice = {
     model: string
     displayName: string
     value: string
+    facts?: string[]
 }
 
 export type ModelField<T> = {
@@ -273,6 +276,7 @@ export function readerChoices(
                 model: entry.model,
                 displayName: entry.displayName,
                 value: readerValue(connection.id, entry.model),
+                ...(entry.facts && { facts: entry.facts }),
             })
         }
     }
@@ -490,6 +494,7 @@ function readCatalogModel(value: unknown): CatalogModel {
         state: text(record, 'state'),
         lastSeenAt: typeof record.lastSeenAt === 'string' ? record.lastSeenAt : '',
         traits: Array.isArray(record.traits) ? record.traits.filter((item): item is string => typeof item === 'string') : [],
+        facts: modelFacts(record),
         capabilities: {
             reasoningEfforts: efforts,
             webSearch: capabilities.webSearch === true,

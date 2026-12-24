@@ -3,7 +3,7 @@ import { ScreenModal } from './ScreenNavigation'
 import Copy from './Copy'
 import { acceptsBot } from './project'
 import { Pending } from './Feedback'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
     FlatList,
     ScrollView,
@@ -13,8 +13,13 @@ import {
 } from 'react-native'
 import { failure, type Thread, type Project, type Request } from './client'
 import { Button, Input, Row, T, Problem, s } from './ui'
+import { Disclosure } from './Feedback'
+import type { ModelInfo } from './catalog'
+import { ApiError } from './http'
+import { conversationChoices, conversationKey, loadingModels } from './modelChoice'
+import ModelList from './ModelList'
 import { Summary } from './Summary'
-import { useTheme } from './theme'
+import { layout, useTheme } from './theme'
 
 type Model = {
     name: string
@@ -36,20 +41,32 @@ type Choice = {
     models: Model[]
     unavailable: { name: string; problem: string; connectionId: string }[]
 }
+/** What each connection's catalog says about its models. The list is whole without it, so a failure leaves only names. */
+async function factsOf(request: Request, choice: Choice) {
+    const connections = new Set([choice.botModelConnectionId, ...choice.models.map(item => item.connectionId)])
+    const facts = new Map<string, string[]>()
+    await Promise.allSettled([...connections].map(async connection => {
+        if (!connection) return
+        for (const { model, facts: known } of await request<ModelInfo[]>('catalog', { connection }))
+            if (known) facts.set(conversationKey(model, connection), known)
+    }))
+    return facts
+}
 type Option = { key: string; name: string; info?: string; chosen: boolean; apply?: () => void }
 type Props = {
     locked: boolean
+    bot: string
     thread: Thread
     request: Request
     close: () => void
     updated: (t: Thread) => void
     changed: (name: string) => void
 }
-export default function Options({ locked, thread, request, close, updated, changed }: Props) {
+export default function Options({ locked, bot, thread, request, close, updated, changed }: Props) {
     const c = useTheme()
     const [tab, setTab] = useState<'Model' | 'Project' | 'Context' | 'Export'>('Model')
     const [receipt, setReceipt] = useState<string | null>(null)
-    const [data, setData] = useState<Choice>()
+    const [data, setData] = useState<Choice & { facts: ReadonlyMap<string, string[]> }>()
     const [projects, setProjects] = useState<Project[]>()
     const [busy, setBusy] = useState(false),
         [error, setError] = useState('')
@@ -70,8 +87,9 @@ export default function Options({ locked, thread, request, close, updated, chang
         if (tab === 'Context' || tab === 'Export') return
         const task =
             tab === 'Model'
-                ? request<Choice>('models', { thread: thread.id }).then((v) => {
-                      if (mounted) setData(v)
+                ? request<Choice>('models', { thread: thread.id }).then(async (v) => {
+                      const facts = await factsOf(request, v)
+                      if (mounted) setData({ ...v, facts })
                   })
                 : request<Project[]>('projects').then((v) => {
                       if (mounted) setProjects(v)
@@ -137,6 +155,10 @@ export default function Options({ locked, thread, request, close, updated, chang
                 connection: selected?.connectionId,
                 effort,
                 search,
+            }).catch(error => {
+                // A choice the server refuses goes back to the model that is still in use.
+                if (error instanceof ApiError && error.status >= 400 && error.status < 500) setSelected(undefined)
+                throw error
             })
             changed(
                 result.models.find(
@@ -157,27 +179,9 @@ export default function Options({ locked, thread, request, close, updated, chang
                     chosen: p.id === thread.projectId,
                     apply: () => move(p.id),
                 })
-    } else if (tab === 'Model' && data) {
-        options.push({
-            key: 'auto',
-            name: 'Follow the bot',
-            info: data.botModelName,
-            chosen: !data.chosen,
-            apply: () => select(null, !data.chosen),
-        })
-        for (const m of data.models) {
-            const chosen = m.model === data.chosen && m.connectionId === data.chosenConnectionId
-            options.push({
-                key: (m.connectionId || '') + '/' + m.model,
-                name: m.name,
-                info: m.provider || m.kindName || m.model,
-                chosen,
-                apply: () => select(m, chosen),
-            })
-        }
-        for (const item of data.unavailable)
-            options.push({ key: item.connectionId, name: item.name, info: item.problem, chosen: false })
     }
+    const models = useMemo(() => data ? conversationChoices(data, bot, data.facts) : [], [data, bot])
+    const chosen = data && conversationKey(data.chosen, data.chosenConnectionId)
     const actual =
         selected ??
         data?.models.find(
@@ -261,7 +265,9 @@ export default function Options({ locked, thread, request, close, updated, chang
                                 </ScrollView>
                             ) : tab === 'Context' ? (
                                 <ScrollView contentContainerStyle={s.group}>
-                                    {thread.isMain && <Summary request={request} thread={thread.id} />}
+                                    {thread.isMain && <Disclosure title="Conversation summary">
+                                        <Summary request={request} thread={thread.id} />
+                                    </Disclosure>}
                                     <T kind="name">
                                         {cleared ? 'Earlier context is off' : 'Start fresh in this chat'}
                                     </T>
@@ -282,17 +288,35 @@ export default function Options({ locked, thread, request, close, updated, chang
                                         press={changeContext}
                                     />
                                 </ScrollView>
+                            ) : tab === 'Model' ? (
+                                <ModelList
+                                    picking
+                                    rows={models}
+                                    value={chosen}
+                                    query={query}
+                                    search={setQuery}
+                                    refreshing={busy}
+                                    choose={({ key }) => select(data?.models.find(item =>
+                                        conversationKey(item.model, item.connectionId) === key) ?? null, key === chosen)}
+                                    empty={error ? <></> : <Pending>{loadingModels}</Pending>}
+                                    footer={data?.unavailable.map(({ connectionId, name, problem }) => (
+                                        <View key={connectionId} style={{ paddingVertical: layout.gap }}>
+                                            <T>{name}</T>
+                                            <T kind="sub">{problem}</T>
+                                        </View>
+                                    ))}
+                                />
                             ) : (
                                 <>
                                     {options.length > 6 && (
                                         <Input
-                                            label={tab === 'Model' ? 'Find a model' : 'Find a project'}
+                                            label="Find a project"
                                             value={query}
                                             onChangeText={setQuery}
                                             clearButtonMode="while-editing"
                                         />
                                     )}
-                                    {!error && !options.length && <Pending>{tab === 'Model' ? 'Loading models…' : 'Loading projects…'}</Pending>}
+                                    {!error && !options.length && <Pending>Loading projects…</Pending>}
                                     <FlatList
                                         data={rows}
                                         keyboardShouldPersistTaps="handled"
@@ -324,7 +348,7 @@ export default function Options({ locked, thread, request, close, updated, chang
                                             disabled={busy}
                                         />
                                         <View style={s.fill}>
-                                            <T kind="name">{selected?.name || 'Follow the bot'}</T>
+                                            <T kind="name">{selected?.name || models[0]?.name}</T>
                                             <T kind="sub">Applies from the next run</T>
                                         </View>
                                     </View>

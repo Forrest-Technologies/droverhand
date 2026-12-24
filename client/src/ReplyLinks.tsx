@@ -2,13 +2,19 @@ import React, { useState } from 'react'
 import { FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { openExternal } from './bridge'
 import Copy from './Copy'
+import { FoundWords, Marked, useCurrentMatch } from './findMarks'
+import { isLink, linkPart } from './findText'
 import { Button, T, s } from './ui'
 import { useTheme } from './theme'
 
 export type ReplyLink = { title: string; site: string; address: string }
 
-export default function ReplyLinks({ links }: { links: ReplyLink[] }) {
+/** `searched` for the links of a message, which find reads. They are listed here while one holds the current match. */
+export default function ReplyLinks({ links, searched = false }: { links: ReplyLink[]; searched?: boolean }) {
     const c = useTheme()
+    const match = useCurrentMatch()
+    const words = (link: ReplyLink) => searched
+        ? <Marked part={linkPart(links.indexOf(link))} text={link.title} /> : link.title
     const [visible, show] = useState(false),
         [entry, select] = useState<ReplyLink>()
     const [opening, setOpening] = useState(false),
@@ -53,6 +59,9 @@ export default function ReplyLinks({ links }: { links: ReplyLink[] }) {
                     {title}
                 </T>
             </Button>
+            {searched && match && isLink(match.part) && links.map((link, index) => (
+                <FoundWords key={index} part={linkPart(index)} text={link.title} />
+            ))}
             {visible && (
                 <Modal
                     visible
@@ -75,7 +84,7 @@ export default function ReplyLinks({ links }: { links: ReplyLink[] }) {
                                 keyboardShouldPersistTaps="handled"
                             >
                                 <T kind="name" select>
-                                    {entry.title}
+                                    {words(entry)}
                                 </T>
                                 <T kind="sub">Opening this link takes you outside the conversation.</T>
                                 <T kind="name" one>
@@ -112,7 +121,7 @@ export default function ReplyLinks({ links }: { links: ReplyLink[] }) {
                                         press={() => select(item)}
                                     >
                                         <T kind="name" one>
-                                            {item.title}
+                                            {words(item)}
                                         </T>
                                         <T kind="mono" color={c.sub} one>
                                             {item.site}

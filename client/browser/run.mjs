@@ -37,6 +37,11 @@ import { checkAboutPreferences } from './aboutPreferences.mjs'
 import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 import { checkSkills } from './skills.mjs'
+import { checkFind } from './find.mjs'
+import { checkSearch } from './search.mjs'
+import { checkKnowledge } from './knowledge.mjs'
+import { checkMemory } from './memory.mjs'
+import { checkDreams } from './dreams.mjs'
 
 const frontOffice = process.argv.includes('--front-office')
 const speechProof = process.argv.includes('--speech')
@@ -177,6 +182,11 @@ async function main() {
     await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
     await checkWaitingRuns(page)
     await checkSkills(owned.browser, built.out)
+    await checkFind(owned.browser, built.out)
+    await checkSearch(owned.browser, built.out)
+    await checkKnowledge(owned.browser, built.out)
+    await checkMemory(owned.browser, built.out)
+    await checkDreams(owned.browser, built.out)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)

@@ -14,6 +14,11 @@ export type Fields = {
     keepRecentMessages?: string
     maxNoteCharacters?: string
     maxNotesCharacters?: string
+    maxSearchResults?: string
+    maxSearchCharacters?: string
+    useMemoryService?: boolean
+    skillReviewMinutes?: string
+    skillReviewTurns?: string
     maxChildren?: string
     maxDepthBelow?: string
     maxSteps?: string
@@ -44,10 +49,17 @@ export function memoryLimitsDraft(
     const threshold = start === 'tokens'
         ? fields.compactAtTokens ?? baseline.compactAtTokens.text
         : fields.compactAtPercent ?? baseline.compactAtPercent.text
-    const { compaction, keepRecentMessages, maxNoteCharacters, maxNotesCharacters, ...limits } = fields
+    const {
+        compaction, keepRecentMessages, maxNoteCharacters, maxNotesCharacters, maxSearchResults, maxSearchCharacters,
+        skillReviewMinutes, skillReviewTurns, useMemoryService, ...limits
+    } = fields
     const notes = memoryEditsFrom({
         ...(maxNoteCharacters !== undefined && { maxNoteCharacters }),
         ...(maxNotesCharacters !== undefined && { maxNotesCharacters }),
+        ...(maxSearchResults !== undefined && { maxSearchResults }),
+        ...(maxSearchCharacters !== undefined && { maxSearchCharacters }),
+        ...(skillReviewMinutes !== undefined && { skillReviewMinutes }),
+        ...(skillReviewTurns !== undefined && { skillReviewTurns }),
     })
     const historyFields: MemoryEdit = { compaction }
     if (keepRecentMessages !== undefined) historyFields.keepRecentMessages = keepRecentMessages
@@ -76,6 +88,8 @@ export function memoryLimitsDraft(
         behavior: notes.memorySettings && (
             [maxNoteCharacters, maxNotesCharacters].some(text => text && (Number(text) < 1 || Number(text) > noLimit))
                 ? 'Enter a positive character count or clear the field.'
+                : [maxSearchResults, maxSearchCharacters].some(text => text && (Number(text) < 1 || Number(text) > noLimit))
+                ? 'Enter a search limit of 1 or more, or clear the field.'
                 : validateDefinition(saved, notes)
         ),
         compaction: start !== 'default' && !threshold
@@ -93,6 +107,7 @@ export function memoryLimitsDraft(
     const edits: DefinitionEdits = {}
     if (!problems.compaction && history.memorySettings) edits.memorySettings = history.memorySettings
     if (!problems.behavior && notes.memorySettings) edits.memorySettings = { ...edits.memorySettings, ...notes.memorySettings }
+    if (useMemoryService !== undefined) edits.memorySettings = { ...edits.memorySettings, useMemoryService }
     if (!problems.runs && runLimits) edits.runLimits = runLimits
     if (!problems.team && buildLimits) edits.buildLimits = buildLimits
     const body = updateRequest(saved, edits)

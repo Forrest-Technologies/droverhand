@@ -25,6 +25,8 @@ import { isSandboxHandover } from './screenAccess'
 import { Confirmation } from './AutomationControls'
 import ScreenRequest from './ScreenRequest'
 import SecretRequest from './SecretRequest'
+import SkillProposal from './SkillProposal'
+import { proposesSkill } from './skillProposals'
 import type { WaitingCallView as Call } from './runDetail'
 import { useTheme } from './theme'
 
@@ -128,7 +130,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
     function back() {
         if (call) {
             answer(undefined)
-            if (call.kind !== 'approval') reload()
+            if (call.kind !== 'approval' || proposesSkill(call.toolName)) reload()
         } else if (selected) inspect(undefined)
         else close()
     }
@@ -657,7 +659,9 @@ function Decision({
             <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
                 {!!call.since && <TimestampLabel prefix="Waiting since " at={call.since} />}
-                {call.kind === 'approval' ? (
+                {proposesSkill(call.toolName) ? (
+                    <SkillProposal call={call.id} bot={call.botName} waiting request={request} />
+                ) : call.kind === 'approval' ? (
                     <ApprovalDetails key={call.id} tool={call.toolName} raw={call.arguments} />
                 ) : (
                     <T kind="mono" one>{call.toolName}</T>
@@ -671,7 +675,7 @@ function Decision({
                     <T>
                         This request is not a sandbox screen handover. Answer it where the bot asked.
                     </T>
-                ) : call.kind === 'approval' ? (
+                ) : proposesSkill(call.toolName) ? null : call.kind === 'approval' ? (
                     <View style={controls}>
                         <Button title="Deny" disabled={busy} press={() => decide(false)} />
                         <Button

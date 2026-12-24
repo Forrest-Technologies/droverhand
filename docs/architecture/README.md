@@ -119,7 +119,7 @@ Subscription sign-in by provider, as verified:
 | Licenses that changed | Out: FluentAssertions 8+, MediatR, AutoMapper, MassTransit 9, TickerQ (commercial since 2026-10-25), Verify binaries 33+ (maintenance fee), SonarAnalyzer.CSharp (source-available), Hangfire (LGPL), Blazorise, QuestPDF, EPPlus, Duende IdentityServer. |
 | Scanner incidents | Trivy's GitHub actions and one binary release were compromised in March 2026; KICS twice after. Neither is in the recommended set. |
 
-Not verified, and treated as assumptions: Rider's current `.slnx` support, `Pgvector.EntityFrameworkCore` against EF Core 10 (Phase 1, test first), and E2B's in-sandbox daemon accepting gRPC-Web (the adapter uses the Connect JSON protocol instead).
+Not verified, and treated as assumptions: Rider's current `.slnx` support, how long pgvector 0.8.2 takes to compare the vectors of a large space ([02-data-model.md](02-data-model.md#search-by-meaning) says what was measured without it), and E2B's in-sandbox daemon accepting gRPC-Web (the adapter uses the Connect JSON protocol instead).
 
 ## Conventions used in this document
 

@@ -1,4 +1,5 @@
 import { readCharacter, type Character } from './character.ts'
+import { readMemoryService, type MemoryService } from './memoryService.ts'
 // Contract v1 bot definition: read BotDetail, edit a draft, and build UpdateBotRequest / CreateBotRequest.
 // A null request field keeps the stored value. A nested object replaces that object, so it is sent only when
 // this draft changed it, and then it carries the loaded fallbacks, note limits, sandbox size, and judged-check limit.
@@ -64,6 +65,14 @@ export type MemorySettings = {
     keepRecentMessages: number | null
     maxNoteCharacters: number | null
     maxNotesCharacters: number | null
+    /** Left out when the server does not have search by meaning. */
+    maxSearchResults?: number | null
+    maxSearchCharacters?: number | null
+    /** Left out when the server does not say. A save without it keeps what is stored. */
+    useMemoryService?: boolean
+    /** Left out when the server does not have skill reviews. */
+    skillReviewMinutes?: number | null
+    skillReviewTurns?: number | null
 }
 
 export type ScreenReader = { modelConnectionId: string; model: string }
@@ -141,6 +150,8 @@ export type BotDefinition = {
     approvalLevel: string
     simliFaceId: string | null
     talkingAvatarId: string | null
+    /** The service this server sends conversations to, for showing only. */
+    memoryService?: MemoryService | null
 }
 
 export type DefinitionLocks = {
@@ -175,6 +186,11 @@ export type MemorySettingsEdit = Partial<{
     keepRecentMessages: number | string | null
     maxNoteCharacters: number | string | null
     maxNotesCharacters: number | string | null
+    maxSearchResults: number | string | null
+    maxSearchCharacters: number | string | null
+    useMemoryService: boolean
+    skillReviewMinutes: number | string | null
+    skillReviewTurns: number | string | null
 }>
 export type BuildLimitsEdit = Partial<{
     maxChildren: number | string | null
@@ -631,6 +647,7 @@ export function readBotDetail(value: unknown): BotDefinition {
         approvalLevel: typeof record.approvalLevel === 'string' ? record.approvalLevel : 'space',
         simliFaceId: optionalText(record, 'simliFaceId'),
         talkingAvatarId: optionalText(record, 'talkingAvatarId'),
+        ...('memoryService' in record && { memoryService: readMemoryService(record.memoryService) }),
     }
 }
 
@@ -804,6 +821,11 @@ function memoryEdit(args: Record<string, unknown>): MemorySettingsEdit | undefin
     if ('keepRecentMessages' in args) memory.keepRecentMessages = wholeEdit(args.keepRecentMessages)
     if ('maxNoteCharacters' in args) memory.maxNoteCharacters = wholeEdit(args.maxNoteCharacters)
     if ('maxNotesCharacters' in args) memory.maxNotesCharacters = wholeEdit(args.maxNotesCharacters)
+    if ('maxSearchResults' in args) memory.maxSearchResults = wholeEdit(args.maxSearchResults)
+    if ('maxSearchCharacters' in args) memory.maxSearchCharacters = wholeEdit(args.maxSearchCharacters)
+    if ('skillReviewMinutes' in args) memory.skillReviewMinutes = wholeEdit(args.skillReviewMinutes)
+    if ('skillReviewTurns' in args) memory.skillReviewTurns = wholeEdit(args.skillReviewTurns)
+    if (typeof args.useMemoryService === 'boolean') memory.useMemoryService = args.useMemoryService
     if (isRecord(args.memorySettings)) Object.assign(memory, args.memorySettings)
     return Object.keys(memory).length > 0 ? memory : undefined
 }
@@ -883,10 +905,38 @@ function mergeMemory(saved: MemorySettings, edit: MemorySettingsEdit): MemorySet
             'maxNotesCharacters' in edit
                 ? editedOptionalWhole(edit.maxNotesCharacters, 'A note limit is a whole number of characters.')
                 : saved.maxNotesCharacters,
+        ...mergeSearchLimits(saved, edit),
+        ...mergeMemoryService(saved, edit),
+        ...mergeSkillReview(saved, edit),
     }
     if (tokensEdited && compactAtTokens != null && !percentEdited) next.compactAtPercent = null
     if (percentEdited && compactAtPercent != null && !tokensEdited) next.compactAtTokens = null
     if (tokensEdited && percentEdited && compactAtTokens != null) next.compactAtPercent = null
+    return next
+}
+
+function mergeSearchLimits(saved: MemorySettings, edit: MemorySettingsEdit): Partial<MemorySettings> {
+    const next: Partial<MemorySettings> = {}
+    for (const field of ['maxSearchResults', 'maxSearchCharacters'] as const) {
+        if (field in edit) {
+            next[field] = editedOptionalWhole(edit[field], 'A search limit is a whole number of 1 or more.')
+        } else if (field in saved) next[field] = saved[field]
+    }
+    return next
+}
+
+const skillReview = {
+    skillReviewMinutes: { most: 1440, problem: 'Choose from 1 minute to 1,440 minutes of quiet before a skill review.' },
+    skillReviewTurns: { most: 200, problem: 'Choose from 1 to 200 messages before a skill review.' },
+}
+const skillReviewFields = Object.keys(skillReview) as (keyof typeof skillReview)[]
+
+function mergeSkillReview(saved: MemorySettings, edit: MemorySettingsEdit): Partial<MemorySettings> {
+    const next: Partial<MemorySettings> = {}
+    for (const field of skillReviewFields) {
+        if (field in edit) next[field] = editedOptionalWhole(edit[field], skillReview[field].problem)
+        else if (field in saved) next[field] = saved[field]
+    }
     return next
 }
 
@@ -924,6 +974,11 @@ function mergeRuns(saved: RunLimits, edit: RunLimitsEdit): RunLimits {
     }
 }
 
+function mergeMemoryService(saved: MemorySettings, edit: MemorySettingsEdit): Partial<MemorySettings> {
+    const useMemoryService = edit.useMemoryService ?? saved.useMemoryService
+    return useMemoryService === undefined ? {} : { useMemoryService }
+}
+
 function memoryProblemOf(memory: MemorySettings): string | null {
     if (!compactionChoices.includes(memory.compaction as (typeof compactionChoices)[number])) {
         return 'Choose how long threads are kept short: summarization or sliding_window.'
@@ -942,6 +997,13 @@ function memoryProblemOf(memory: MemorySettings): string | null {
     }
     if (memory.maxNotesCharacters !== null && memory.maxNotesCharacters <= 0) {
         return "A bot's notes about one person may hold more than none."
+    }
+    if ([memory.maxSearchResults, memory.maxSearchCharacters].some((limit) => limit != null && limit <= 0)) {
+        return 'A search limit is a whole number of 1 or more.'
+    }
+    for (const field of skillReviewFields) {
+        const value = memory[field]
+        if (value != null && (value < 1 || value > skillReview[field].most)) return skillReview[field].problem
     }
     return null
 }
@@ -1185,6 +1247,11 @@ function readMemory(value: unknown): MemorySettings {
         keepRecentMessages: optionalWhole(record, 'keepRecentMessages'),
         maxNoteCharacters: optionalWhole(record, 'maxNoteCharacters'),
         maxNotesCharacters: optionalWhole(record, 'maxNotesCharacters'),
+        ...('maxSearchResults' in record && { maxSearchResults: optionalWhole(record, 'maxSearchResults') }),
+        ...('maxSearchCharacters' in record && { maxSearchCharacters: optionalWhole(record, 'maxSearchCharacters') }),
+        ...(typeof record.useMemoryService === 'boolean' && { useMemoryService: record.useMemoryService }),
+        ...('skillReviewMinutes' in record && { skillReviewMinutes: optionalWhole(record, 'skillReviewMinutes') }),
+        ...('skillReviewTurns' in record && { skillReviewTurns: optionalWhole(record, 'skillReviewTurns') }),
     }
 }
 

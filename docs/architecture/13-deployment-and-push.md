@@ -9,7 +9,7 @@ Goal: clone, `docker compose up`, open the browser, chat. No file to edit.
 | Service | Image | Role |
 | --- | --- | --- |
 | `init` | The same pinned PostgreSQL image as `db` | Runs once. Generates secrets onto the `drover-secrets` volume if absent, then exits. It uses the database image because that image is already pulled and has the shell tools needed; the `drover` image is built in the same `up` and cannot be ordered before it. |
-| `db` | The official PostgreSQL image with the `pgvector` extension, pinned by digest | Database. Reads its password from the secrets volume. |
+| `db` | The official PostgreSQL image with the `pgvector` extension, pinned by digest | Database. Reads its password from the secrets volume. `database-init` creates the extension, which search by meaning needs; on another PostgreSQL without it everything else works ([02-data-model.md](02-data-model.md#search-by-meaning)). |
 | `database-init` | Built from source | Runs `--initialize-database` once as root with bootstrap and owner secrets, then exits. |
 | `drover` | Built from source | Serves API and web UI on localhost port 8080 as non-root, using only the application role. |
 

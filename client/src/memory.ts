@@ -53,11 +53,13 @@ export function readMemory(value: unknown): Memory {
     if (typeof record.enabled !== 'boolean') throw unreadable('enabled')
     if (typeof record.nearlyFull !== 'boolean') throw unreadable('nearlyFull')
     if (!Array.isArray(record.notes)) throw unreadable('notes')
-    return {
+    const memory: Memory = {
         enabled: record.enabled,
         nearlyFull: record.nearlyFull,
         notes: record.notes.map(readNote),
     }
+    if (typeof record.allowanceCharacters === 'number') memory.allowance = record.allowanceCharacters
+    return memory
 }
 
 export function readNote(value: unknown): Note {
@@ -76,6 +78,7 @@ export function readNote(value: unknown): Note {
     }
     const origin = readOrigin(record.origin)
     if (origin) note.origin = origin
+    if (typeof record.given === 'boolean') note.given = record.given
     return note
 }
 
@@ -101,11 +104,11 @@ function readOrigin(value: unknown): Origin | undefined {
     return { threadId: record.threadId, messageId: record.messageId }
 }
 
-function objectOf(value: unknown, name: string): Record<string, unknown> {
+export function objectOf(value: unknown, name: string): Record<string, unknown> {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw unreadable(name)
     return value as Record<string, unknown>
 }
 
-function unreadable(field: string): MemoryProblem {
+export function unreadable(field: string): MemoryProblem {
     return new MemoryProblem(`The server’s ${field} could not be read.`)
 }

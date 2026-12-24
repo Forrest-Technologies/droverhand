@@ -316,6 +316,8 @@ Group adjacent tool-only history from the same run and local day. Opening a grou
 
 On wider panes, Projects, bot records and Connections share section navigation beside their content. Narrow layouts wrap the same choices above it. Settings and Computers use the available width for parallel columns. Focused decisions use a full pane or a 560 px inspector. Native modal handling retains the owning view's close and discard checks.
 
+The Memory list has two groups: the notes a person writes once for every bot of theirs, and the notes of this bot. A ring beside the model shows how full the bot's context was on the last run, without a number, and opens what filled it. The summary sits closed in the conversation's settings, because the server writes it only where somebody reads it. [What a person's bots remember](../ux/memory.md) and [the model picker](../ux/model-picker.md) have the states and words.
+
 #### Earlier design notes and proposed capabilities
 
 The remaining notes in this section describe earlier designs and proposals, including [rooms](../adr/0019-rooms-are-the-leads-conversation.md). The shared workspace above governs current layout and navigation.

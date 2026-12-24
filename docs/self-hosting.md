@@ -259,6 +259,25 @@ The engine's conversation deletion and member removal hooks ask Honcho to forget
 
 The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply. After Honcho times out or cannot be reached, bots answer without it for 30 seconds before it is asked again, so an outage does not slow every message.
 
+## Search by meaning
+
+A bot can find what it was told in other words: "the invoice layout we agreed on" finds a message that says "put the logo at the top". It searches its past conversations with the person who asks, its notes about them, and the pages of its knowledge bases. It is off until you choose a model for it.
+
+1. The database needs the `vector` extension of [pgvector](https://github.com/pgvector/pgvector). The PostgreSQL image in `compose.yaml` has it, and database setup turns it on. On a PostgreSQL of your own, install pgvector and run `CREATE EXTENSION vector SCHEMA public;` in the DroverHand database as a superuser. Without the extension everything else works, and **Status** says that search by meaning is off.
+2. Open a model connection of the kind **Another compatible server** (or a named provider that speaks the same way), choose a model that makes embeddings, and say so in its model settings. The first model marked is the one the space uses. A model on your own computer works too ([local model servers](#local-model-servers)).
+3. **Status** says how many messages still wait. A new index is filled in the background, newest first.
+
+**What leaves your server.** The text of the messages, notes and knowledge pages in the space, private conversations included, is sent to the connection you chose, once for each text, and so is every question a bot searches with. Files, tool results and removed messages are not sent. Take the mark off the model to stop: the numbers are deleted, and the messages stay.
+
+**What it costs.** The provider bills for every text. The spend is in **Usage**, under the bot whose text was read. Another model means that everything is read again.
+
+| Server environment variable | Default | What it does |
+| --- | --- | --- |
+| `Drover__Models__Embeddings__BatchSize` | 96 | How many texts one request holds. Lower it when your model server refuses a request as too large. |
+| `Drover__Models__Embeddings__MaxTextCharacters` | 8000 | The most characters of one text. |
+| `Drover__Policy__Rules__AllowMemorySearch` | `true` | `false` turns the search off for every space. |
+| `Drover__Policy__Rules__MaxIndexedMessagesPerSpace` | no limit | The newest messages of a space that are kept searchable. A search compares every vector it may read, so this also bounds how long one takes. |
+
 ## Backup
 
 Back up four volumes together. Compose prefixes volume names with the project name, so list them first:

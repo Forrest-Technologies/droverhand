@@ -5,12 +5,14 @@ import { extensionFields } from './extensionForm'
 import type { ExtensionPreview, ExtensionSummary } from './extensions'
 import { sentence } from './ruleDraft'
 import { RemoveService, ServiceScreen, type ServiceProps, useServiceAction } from './ServiceScreen'
+import SkillImport from './SkillImport'
 import { useTheme } from './theme'
 import { Button, Input, Row, SettingSwitch, T, s } from './ui'
 
 type DetailProps = Omit<ServiceProps, 'tabs'> & { back: () => void }
+type SkillLinks = { openSkill?: (id: string) => void }
 
-export default function Extensions({ request, space, manage, tabs }: ServiceProps) {
+export default function Extensions({ request, space, manage, tabs, openSkill }: ServiceProps & SkillLinks) {
     const list = useOptions<ExtensionSummary[]>(request, 'extensions', {})
     const [item, select] = useState<ExtensionSummary>()
     const [adding, add] = useState(false)
@@ -19,7 +21,7 @@ export default function Extensions({ request, space, manage, tabs }: ServiceProp
         add(false)
         list.refresh()
     }
-    if (item) return <Installed {...{ item, request, space, manage, back }} />
+    if (item) return <Installed {...{ item, request, space, manage, back, openSkill }} />
     if (adding && manage) return <Preview {...{ request, space, manage, back }} imported={value => {
         add(false)
         select(value)
@@ -29,7 +31,7 @@ export default function Extensions({ request, space, manage, tabs }: ServiceProp
             <T kind="chatName">Installed extensions</T>
             {list.loading ? <T>Loading extensions…</T> : list.notice}
             {list.data && <>
-                {!list.data.length && <T>{manage ? 'Preview a file to see the tools, themes and rules it offers.'
+                {!list.data.length && <T>{manage ? 'Preview a file to see the tools, themes, rules and skills it offers.'
                     : 'Ask an owner or admin to import an extension.'}</T>}
                 {manage && <Button title="Add extension" primary mark="Plus" style={s.listAction} press={() => add(true)} />}
                 {list.data.map(entry => <Row key={entry.id} title={entry.name} detail={entry.packageId}
@@ -84,7 +86,11 @@ function Preview({ request, space, back, imported }: DetailProps & { imported: (
     )
 }
 
-function Contents({ item, connecting }: { item: ExtensionPreview | ExtensionSummary; connecting?: boolean }) {
+function Contents({ item, connecting, addSkill }: {
+    item: ExtensionPreview | ExtensionSummary
+    connecting?: boolean
+    addSkill?: (part: number) => void
+}) {
     const c = useTheme()
     const { parts, connection } = item
     const tools = connection && ('tools' in connection ? connection.tools : connection.suggestedTools)
@@ -134,26 +140,38 @@ function Contents({ item, connecting }: { item: ExtensionPreview | ExtensionSumm
                 <T>{rule.name}</T>
                 <T kind="sub">{sentence(rule)}</T>
             </View>)}
+            {!!parts.skills.length && <T kind="name">Skills</T>}
+            {parts.skills.map((skill, part) => <View key={part} style={s.group}>
+                <View>
+                    <T>{skill.name}</T>
+                    <T kind="sub">{skill.description}</T>
+                </View>
+                {addSkill && <Button title={'Add ' + skill.name + ' to Skills'} label="Add to Skills" mark="Plus"
+                    style={s.listAction} press={() => addSkill(part)} />}
+            </View>)}
         </>}
     </>
 }
 
-function Installed({ item, request, space, manage, back }: DetailProps & { item: ExtensionSummary }) {
+function Installed({ item, request, space, manage, back, openSkill }: DetailProps & SkillLinks & { item: ExtensionSummary }) {
     const [entry, set] = useState(item)
     const [editing, edit] = useState(false)
+    const [adding, add] = useState<number>()
     const { busy, feedback, run } = useServiceAction()
     const server = entry.connection
     if (editing && manage) return <Connect {...{ request, space, manage }} item={entry} back={() => edit(false)}
         connected={value => { set(value); edit(false) }} />
+    if (adding !== undefined && manage) return <SkillImport {...{ request, space, openSkill }}
+        source={{ extension: entry.id, part: adding }} back={() => add(undefined)} backTitle="Back to the extension" />
     return (
         <ServiceScreen space={space} title="Extension details" back={busy ? undefined : back}>
-            <Contents item={entry} />
+            <Contents item={entry} addSkill={manage && !busy ? add : undefined} />
             {feedback}
             {manage && <>
                 {server?.available && !server.connectionId && <Button title="Set up tool server" primary
                     disabled={busy} press={() => edit(true)} />}
                 <RemoveService title="Remove extension" disabled={busy}
-                    warning={'Remove ' + entry.name + '? Its tool connection, credentials, tools and grants will be deleted. Its themes and rule templates will no longer be offered. Rules already on bots stay.'}
+                    warning={'Remove ' + entry.name + '? Its tool connection, credentials, tools and grants will be deleted. Its themes, rule templates and skills will no longer be offered. Rules already on bots and skills already added stay.'}
                     remove={() => run('Removing extension…', () => request('removeExtension', { extension: entry.id }),
                         back, 'Couldn’t remove the extension. Reload and try again.')} />
             </>}

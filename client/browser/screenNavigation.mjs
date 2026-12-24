@@ -120,6 +120,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         }
         if (endpoint === '/projects') return reply(empty ? [] : [project])
         if (endpoint === '/projects/' + project.id) return reply(project)
+        if (endpoint.endsWith('/skill-proposals')) return reply({ proposals: [] })
         if (endpoint === '/stream') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': sample\n\n' })
         if (endpoint === '/voice/options') return reply({ listen: { sources: [] }, speak: { sources: [] }, live: { sources: [] }, limits: {} })
         return reply([])

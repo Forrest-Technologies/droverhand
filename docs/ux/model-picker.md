@@ -1,8 +1,43 @@
 # Model picker
 
-Issues: #1277 (the data, the stored options and the view model), #1278 (the views that draw it).
+Issues: #581 (the picker of the shared client), #1277 and #1278 (the picker of the retired .NET client).
 
 Wording follows the [copy guide](copy-guide.md).
+
+## The picker today (#581)
+
+**Its job:** choose a model knowing what it costs, how much it holds and what it can do.
+
+One list of rows (`client/src/ModelList.tsx`) serves every place. The rows, their order and the search are in `client/src/modelChoice.ts`. Prices and sizes are the catalog's, and nothing is worked out from them.
+
+| Place | Rows |
+| --- | --- |
+| Bot editor, `Model`, and the first bot in setup | The models of the chosen connection. Any other ID can be typed |
+| Bot editor, `Screen reader` | `Use this bot’s model`, then the space's models that read images |
+| A conversation's settings, `Model` | `{bot}’s own model`, then what the server lets this conversation use |
+| Connections, a connection | The same rows to read. A press opens the model |
+
+**Closed**, it is a button under its label with the model's name and the first two facts. **Open**, it is a sheet with the search on top and the rows below. In a conversation and on Connections the list is already open.
+
+A row has the name, the facts and the model's ID. Each fact shows only when it is known, in this order: the price (`USD 2.50 in, USD 10.00 out per million tokens`, or `Price not known`), `Holds 200k tokens`, `Reads images`, `Calls tools`, `Reasons`, `Searches the web`, `Makes images`, `Cannot call tools`, the provider's word for its privacy mode, and `Provider default`. The facts wrap. The chosen row says `Chosen` and is heavier.
+
+The person's favorites come first, then the provider's default, then the rest by name. A model that is no longer offered is last, says `No longer offered`, and can be kept but not newly chosen. Every word of a search must be in the name, the ID or a fact.
+
+| State | Shows |
+| --- | --- |
+| Loading | `Asking the provider which models it has.` |
+| The connection lists nothing | `This connection does not list its models. Type the name it expects.` with the field |
+| No match | `No model matches “{words}”.` with `Clear the search` |
+| A saved model that is not listed | It is the first row, with `Not in the list of this connection` |
+| The server refuses a conversation's choice | Its sentence, and the list again with the model still in use chosen |
+
+`Enter a model ID` stays below the list. It opens a field with `Enter the model ID your provider expects.`
+
+Enter or Space opens the picker, and the search has the focus. Down and Up move through the rows, and Up from the first goes back to the search. Letters typed on a row go on in the search. Enter chooses. Escape closes, and the focus goes back to the button.
+
+## The picker of the retired .NET client
+
+What follows is the earlier design. Its sections, rail, options panel and page of rows are not in the shared client.
 
 **The screen's job:** choose the model and the reasoning effort a bot answers with.
 

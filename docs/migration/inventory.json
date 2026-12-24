@@ -566,9 +566,9 @@
     },
     "react-skills": {
       "level": "sample",
-      "shows": "Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, and the @ list in the composer at 360 and 1280 px in light and dark. No running server or physical device.",
+      "shows": "Chromium sample covers the skills library, its editor and removal, the bot editor section with its limit, the @ list in the composer, a bot's proposal with its answers, a review's fix with Undo, the review settings, and importing from a link, a file and an extension, at 360 and 1280 px in light and dark. No running server or physical device.",
       "source": "client/browser/skills.mjs",
-      "date": "2026-12-22"
+      "date": "2026-12-23"
     }
   },
   "decisions": {
@@ -3170,7 +3170,17 @@
         "DownloadSkill",
         "ListBotSkills",
         "EnableBotSkill",
-        "DisableBotSkill"
+        "DisableBotSkill",
+        "LetBotsProposeSkills",
+        "GetSkillProposal",
+        "DecideSkillProposal",
+        "ReviewSkillImport",
+        "ReviewSkillFile",
+        "ImportSkills",
+        "ImportSkillFile",
+        "ListSkillReviewProposals",
+        "DecideSkillReviewProposal",
+        "UndoSkillReviewProposal"
       ],
       "actions": [
         "skills",
@@ -3180,16 +3190,34 @@
         "updateSkill",
         "removeSkill",
         "switchSkill",
-        "downloadSkill"
+        "downloadSkill",
+        "letBotsPropose",
+        "skillProposal",
+        "answerSkillProposal",
+        "skillFixes",
+        "answerSkillFix",
+        "undoSkillFix",
+        "chooseSkillFile",
+        "reviewSkillImport",
+        "importSkills"
       ],
       "sources": [
         "client/src/SkillScreens.tsx",
+        "client/src/SkillImport.tsx",
+        "client/src/SkillReview.tsx",
+        "client/src/SkillProposal.tsx",
+        "client/src/SkillFixLine.tsx",
+        "client/src/SkillReviewSettings.tsx",
         "client/src/BotSkills.tsx",
         "client/src/ComposerSkills.tsx",
-        "client/src/skillHandlers.ts"
+        "client/src/skillHandlers.ts",
+        "client/src/skillImportFile.ts"
       ],
       "tests": [
         "client/tests/skills.test.mjs",
+        "client/tests/skill-proposal.test.mjs",
+        "client/tests/skill-import.test.mjs",
+        "client/tests/skill-review.test.mjs",
         "client/tests/bot-skills.test.mjs",
         "client/tests/composer-references.test.mjs",
         "backend/tests/test_skills_postgres.py",
@@ -3205,7 +3233,7 @@
           "role": "tracks"
         }
       ],
-      "gap": "Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.",
+      "gap": "Added after the audited baseline. Choosing a skill in the composer, the proposal cards and the import are unchecked on iOS and Android devices.",
       "package": "bot-extras"
     },
     {
@@ -3547,7 +3575,10 @@
         "GetBotPlan",
         "AddBotPlanEntry",
         "RemoveBotPlanEntry",
-        "ChangeBotPlanEntry"
+        "ChangeBotPlanEntry",
+        "ListDreams",
+        "DecideDream",
+        "UndoDream"
       ],
       "legacyRoutes": [
         "/bots/{BotId}/initiative"
@@ -3562,17 +3593,25 @@
         "botPlan",
         "addBotPlanEntry",
         "changeBotPlanEntry",
-        "removeBotPlanEntry"
+        "removeBotPlanEntry",
+        "dreams",
+        "answerDream",
+        "undoDream"
       ],
       "sources": [
         "client/src/Crew.tsx",
         "client/src/Initiative.tsx",
         "client/src/InitiativeFields.tsx",
         "client/src/botInitiative.ts",
-        "client/src/botInitiativeHandlers.ts"
+        "client/src/botInitiativeHandlers.ts",
+        "client/src/DreamLine.tsx",
+        "client/src/dreamHandlers.ts"
       ],
       "tests": [
         "client/browser/initiativeRoutines.mjs",
+        "client/browser/dreams.mjs",
+        "client/tests/dreams.test.mjs",
+        "backend/tests/test_dreams_postgres.py",
         "client/tests/initiative-routines.test.mjs",
         "backend/tests/test_initiative_gate.py",
         "backend/tests/test_initiative_outreach.py",

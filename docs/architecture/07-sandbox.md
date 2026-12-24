@@ -419,6 +419,12 @@ All built-in (`SandboxTools`), all granted per bot like any tool, and none on th
 | `sandbox.share_file` | write, idempotent | `path`, `caption?`, `environment?` | `path`, `shared` (the name it is shown under), `content_type`, `size` |
 | `sandbox.enter` (use another bot's environment as its ancestor) | critical | Not built yet | |
 
+### A script of a skill
+
+`skill.run_script` runs one script of an imported skill ([03-run-lifecycle.md](03-run-lifecycle.md#skills)) in the bot's own sandbox, through the same broker and limits as `sandbox.run`. The skill's whole folder is written as one archive, unpacked afresh under `/tmp/drover-skills`, and the script starts in the folder commands start in. The name, the path and each argument are passed as arguments of their own, so none is read as shell text. A `.py` file runs with `python3`, a `.sh` file with `bash` and a `.js` file with `node`; any other file runs as a program. The script is outside code, so it is not given the bot's git access, and its output taints the run.
+
+The call is refused before anyone is asked when the bot has no sandbox, may not use `sandbox.run`, or is in a private conversation while its sandbox is shared with the space. It asks a person whenever `sandbox.run` would. Proof: `test_imported_skill_runs_postgres.py`, with a scripted sandbox and not a real one.
+
 ### Git in the sandbox
 
 A command runs with the git access a person gave the bot whose command it is: a short-lived token per connected account, in that command's environment through git's credential helper settings, scrubbed from its output. See [20-git-hosts.md](20-git-hosts.md#in-the-sandbox).

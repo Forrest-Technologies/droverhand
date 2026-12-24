@@ -73,10 +73,10 @@ safer choice.
 Use the image `compose.yaml` pins, with the `pgvector` extension, rather than the platform's stock PostgreSQL. Give it
 a persistent volume for `/var/lib/postgresql/data` and a superuser password (`POSTGRES_PASSWORD`).
 
-Today no migration uses the extension, so a stock PostgreSQL works until long-term memory arrives. The migration that
-adds it will create the `vector` extension; on an image without it, that one-off initialization run stops with
-PostgreSQL's error that the extension is not available, and the status page then says the database is behind the
-build. Moving a database to another image later means a dump and restore, so start on the right one.
+The extension is for one feature, [search by meaning](self-hosting.md#search-by-meaning). A stock PostgreSQL migrates and
+runs without it, with that search off and a line on the status page that says so. Whoever has the superuser password
+creates the extension at setup; the later migrations need no right to it. Moving a database to another image later means
+a dump and restore, so start on the right one.
 
 ### Encryption to the database
 

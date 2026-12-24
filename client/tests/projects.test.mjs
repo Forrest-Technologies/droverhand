@@ -176,6 +176,14 @@ test('project projections keep ProjectView shapes and assigned bots', () => {
         instructions: 'Check drafts',
     })
     assert.equal('createdAt' in listed[0], false)
+    // Null takes the knowledge base away, and leaving it out keeps the one that is there.
+    assert.equal(editBodyOf({ project: ids.project, knowledgeBaseId: null }).knowledgeBaseId, null)
+    assert.equal(editBodyOf({ project: ids.project, knowledgeBaseId: ids.file }).knowledgeBaseId, ids.file)
+    assert.equal('knowledgeBaseId' in editBodyOf({ project: ids.project, name: 'Desk' }), false)
+    assert.throws(() => editBodyOf({ project: ids.project, knowledgeBaseId: '../bots' }), { message: 'Choose a knowledge base that is still in this space.' })
+    assert.equal(readProject(project({ knowledgeBaseId: ids.file })).knowledgeBaseId, ids.file)
+    assert.equal(readProject(project({ knowledgeBaseId: null })).knowledgeBaseId, null)
+    assert.equal('knowledgeBaseId' in readProject(project()), false)
     const assigned = readProject(project())
     assert.deepEqual(assigned.botIds, [ids.bot, ids.otherBot])
     const threads = readProjectThreads([thread({ projectId: undefined })], ids.project)

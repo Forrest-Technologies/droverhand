@@ -50,6 +50,7 @@ export function editBodyOf(args: Record<string, unknown>): {
     description: string | null
     instructions: string | null
     botIds: string[] | null
+    knowledgeBaseId?: string | null
 } {
     return {
         name: args.name === undefined ? null : (nameOf(args.name, true) as string),
@@ -57,7 +58,15 @@ export function editBodyOf(args: Record<string, unknown>): {
         instructions:
             args.instructions === undefined ? null : textOf(args.instructions, maxInstructions, 'Keep the instructions under 32000 characters.'),
         botIds: args.botIds === undefined ? null : botIdsOf(args.botIds),
+        // Left out keeps the base, and null takes it away.
+        ...(args.knowledgeBaseId !== undefined && { knowledgeBaseId: knowledgeBaseOf(args.knowledgeBaseId) }),
     }
+}
+
+function knowledgeBaseOf(value: unknown): string | null {
+    if (value === null) return null
+    if (typeof value === 'string' && isUuid(value) && value !== emptyId) return value
+    throw new ProjectProblem('Choose a knowledge base that is still in this space.')
 }
 
 export function readProjects(value: unknown): Project[] {
@@ -75,6 +84,8 @@ export function readProject(value: unknown): Project {
     }
     const botIds = readBotIds(record.botIds)
     if (botIds) project.botIds = botIds
+    if (record.knowledgeBaseId !== undefined)
+        project.knowledgeBaseId = record.knowledgeBaseId === null ? null : uuidOf(record.knowledgeBaseId, 'knowledgeBaseId')
     return project
 }
 
