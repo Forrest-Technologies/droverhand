@@ -315,7 +315,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
             <View style={s.fill}>
                 {header}
                 {discardPrompt}
-                <ScrollView contentContainerStyle={s.page}>
+                <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                     {busy ? <Pending>{busy}</Pending> : confirm && confirm !== 'review' ? (
                         <>
                             <FocusTarget label={prompts[confirm]}><T kind="mono" select>{tool?.name || server.url}</T></FocusTarget>
@@ -371,7 +371,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                         <T kind="sub" one>{tool.title || tool.name}</T>
                     </View>
                 </View>
-                <FlatList data={bots} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
+                <FlatList data={bots} contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled"
                     keyExtractor={b => b.id}
                     ListHeaderComponent={<View style={s.group}>
                         <T>Review one bot’s access. Nothing changes until you save.</T>
@@ -387,7 +387,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return (
             <View style={s.fill}>
                 {header}
-                <ScrollView contentContainerStyle={s.page}>
+                <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                     <T kind="mono" select>{tool.name}</T>
                     <T color={tool.needsReview ? c.error : c.live}>{toolStatus(tool)}</T>
                     <T kind="sub">Sensitivity: {tool.sensitivity}</T>
@@ -422,6 +422,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         )
     }
 
+    const columns = showAccess && c.settings
     const saveAccess = showAccess && locked && <View style={s.group}>
         <AccessSummary access={access} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -435,9 +436,9 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
             {header}
             {discardPrompt}
             <FlatList data={matches} keyExtractor={(item) => item.id} keyboardShouldPersistTaps="handled"
-                contentContainerStyle={s.page}
+                contentContainerStyle={[s.page, c.settings?.page, columns && { maxWidth: columns.workspace }]}
                 ListHeaderComponent={
-                    <View style={s.group}>
+                    <View style={c.settings ? { gap: c.settings.inset.gap } : s.group}>
                         {(!!problem || !!message) && feedback}
                         {manage && tools.some(item => item.needsReview && item.state === 'available') &&
                             <ConnectionReview connection={server.id} name={server.name} request={request}
@@ -446,61 +447,63 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                     setTools(undefined)
                                     catalog.refresh()
                                 }} />}
-                        {showAccess && <>
-                            <ConnectionAccess access={access} catalog={all} disabled={discovering || access.saving} />
-                            {!pinned && saveAccess}
-                        </>}
-                        {!ready && !!access.picked.length && <T>Connection saved. Bot access is pending until tools are discovered and you save access.</T>}
-                        <View style={[s.panel, { backgroundColor: c.panel }]}>
-                            <T kind="name" color={server.status === 'failed' ? c.error : c.live}>{state}</T>
-                            <T kind="mono" one select>{server.url}</T>
-                            <T kind="sub">{server.authKind === 'header' ? 'Shared header' : !server.signIn
-                                ? 'No authentication' : server.signIn === 'signed_in'
-                                ? shared ? 'Signed in for everyone' : 'Signed in with your account'
-                                : shared ? 'Shared sign-in' : 'Personal sign-in'}</T>
-                            <T kind="sub">{protocols.find((p) => p.value === server.protocolMode)?.label} protocol, {server.trust}</T>
-                            {!!server.lastListedAt && <T kind="sub">Last discovery {new Date(server.lastListedAt).toLocaleString()}</T>}
-                            {needsSignIn && !disabled && <T>{!canSign ? 'Ask a space admin to sign in for everyone.'
-                                : shared ? 'Bots will use this account for everyone in the space.'
-                                : 'Sign in to use these tools with your own account.'}</T>}
-                            {!needsSignIn && server.status === 'failed' && !problem && (
-                                <T>{!manage ? 'Ask a space admin to refresh tools.'
-                                    : server.authKind === 'header' ? 'Check the server address and replace the header if it expired.'
-                                    : 'Check the server address and access, then try again.'}</T>
-                            )}
-                            {disabled && <T>Ask the server operator to enable this connection.</T>}
-                            {canSign && needsSignIn && !disabled && (
-                                <Button title={shared ? 'Sign in for everyone' : 'Sign in'} primary press={() =>
-                                    run('Starting sign-in…', async () => {
-                                        const result = await request<SignInStart>('beginToolSignIn', {
-                                            connection, native: Platform.OS !== 'web',
-                                        })
-                                        if (result.step === 'connected') await reloadSignIn(true)
-                                        else setRedirect(result)
-                                    })} />
-                            )}
-                            {manage && !needsSignIn && !disabled && (
-                                <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary={!ready}
-                                    disabled={discovering || locked} press={() => run(discoveryLabel, async () =>
-                                        showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
-                            )}
-                            {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
-                                <View style={[s.row, { flexWrap: 'wrap' }]}>
-                                    {manage && server.authKind === 'header' && (
-                                        <Button title="Replace header" disabled={discovering || locked} press={() => leave(() => { clear(); edit('header') })} />
-                                    )}
-                                    {canSign && server.signIn !== 'needs_sign_in' && (
-                                        <Button title="Remove sign-in" disabled={discovering || locked} press={() => leave(() => ask('signOut'))}>
-                                            <T color={c.error}>Sign out</T>
-                                        </Button>
-                                    )}
-                                    {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering || locked} press={() => leave(() => ask('remove'))} />}
-                                </View>
-                            )}
+                        <View style={columns ? columns.access : s.group}>
+                            {showAccess && <View style={[s.group, columns && columns.bots]}>
+                                <ConnectionAccess access={access} catalog={all} disabled={discovering || access.saving} />
+                                {!pinned && saveAccess}
+                            </View>}
+                            {!ready && !!access.picked.length && <T>Connection saved. Bot access is pending until tools are discovered and you save access.</T>}
+                            <View style={[s.panel, { backgroundColor: c.panel }, columns && columns.server]}>
+                                <T kind="name" color={server.status === 'failed' ? c.error : c.live}>{state}</T>
+                                <T kind="mono" lines={columns ? 2 : 1} select>{server.url}</T>
+                                <T kind="sub">{server.authKind === 'header' ? 'Shared header' : !server.signIn
+                                    ? 'No authentication' : server.signIn === 'signed_in'
+                                    ? shared ? 'Signed in for everyone' : 'Signed in with your account'
+                                    : shared ? 'Shared sign-in' : 'Personal sign-in'}</T>
+                                <T kind="sub">{protocols.find((p) => p.value === server.protocolMode)?.label} protocol, {server.trust}</T>
+                                {!!server.lastListedAt && <T kind="sub">Last discovery {new Date(server.lastListedAt).toLocaleString()}</T>}
+                                {needsSignIn && !disabled && <T>{!canSign ? 'Ask a space admin to sign in for everyone.'
+                                    : shared ? 'Bots will use this account for everyone in the space.'
+                                    : 'Sign in to use these tools with your own account.'}</T>}
+                                {!needsSignIn && server.status === 'failed' && !problem && (
+                                    <T>{!manage ? 'Ask a space admin to refresh tools.'
+                                        : server.authKind === 'header' ? 'Check the server address and replace the header if it expired.'
+                                        : 'Check the server address and access, then try again.'}</T>
+                                )}
+                                {disabled && <T>Ask the server operator to enable this connection.</T>}
+                                {canSign && needsSignIn && !disabled && (
+                                    <Button title={shared ? 'Sign in for everyone' : 'Sign in'} primary press={() =>
+                                        run('Starting sign-in…', async () => {
+                                            const result = await request<SignInStart>('beginToolSignIn', {
+                                                connection, native: Platform.OS !== 'web',
+                                            })
+                                            if (result.step === 'connected') await reloadSignIn(true)
+                                            else setRedirect(result)
+                                        })} />
+                                )}
+                                {manage && !needsSignIn && !disabled && (
+                                    <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary={!ready}
+                                        disabled={discovering || locked} press={() => run(discoveryLabel, async () =>
+                                            showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
+                                )}
+                                {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
+                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                        {manage && server.authKind === 'header' && (
+                                            <Button title="Replace header" disabled={discovering || locked} press={() => leave(() => { clear(); edit('header') })} />
+                                        )}
+                                        {canSign && server.signIn !== 'needs_sign_in' && (
+                                            <Button title="Remove sign-in" disabled={discovering || locked} press={() => leave(() => ask('signOut'))}>
+                                                <T color={c.error}>Sign out</T>
+                                            </Button>
+                                        )}
+                                        {manage && <Button title="Remove connection" label="Remove server" destructive mark="Trash" disabled={discovering || locked} press={() => leave(() => ask('remove'))} />}
+                                    </View>
+                                )}
+                            </View>
                         </View>
                         {discovering && <Pending focus slow={tools.length > 1 ? 'You can still search the saved tools below.' :
                             'Still waiting for the tool server.'}>{busy}</Pending>}
-                        {!!tools.length && <T kind="name">Saved tools</T>}
+                        {!!tools.length && <T kind={c.settings ? 'chatName' : 'name'}>Saved tools</T>}
                         {(tools.length > 1 || !!query) && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
                     </View>
                 }
@@ -515,7 +518,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                             : manage ? 'Discover tools to see what this server offers.' : 'Ask a space admin to discover tools.'}</T>
                 )}
             />
-            {pinned && saveAccess && <View style={[s.page, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
+            {pinned && saveAccess && <View style={[s.page, columns && { maxWidth: columns.workspace }, { borderTopWidth: s.bar.borderBottomWidth, borderColor: c.line }]}>
                 {saveAccess}
             </View>}
         </View>

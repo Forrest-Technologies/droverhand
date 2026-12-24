@@ -1,3 +1,4 @@
+import { useTheme } from './theme'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView } from 'react-native'
 import { openExternal } from './bridge'
@@ -14,6 +15,7 @@ type Props = {
 }
 
 export default function ModelSignIn({ request, kind, name, saved, cancel }: Props) {
+    const c = useTheme()
     const [attempt, show] = useState<SignInStart>()
     const [answer, enter] = useState('')
     const [problem, report] = useState('')
@@ -103,7 +105,7 @@ export default function ModelSignIn({ request, kind, name, saved, cancel }: Prop
 
     const label = attempt?.wait === 'paste' ? 'Sign-in code' : 'Return address'
     return (
-        <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.page, c.settings?.page]} keyboardShouldPersistTaps="handled">
             <T kind="title">Sign in to {name}</T>
             <T>Your sign-in is personal. Other people in this space use their own accounts.</T>
             {!attempt ? (

@@ -234,6 +234,10 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Status')
         await at('/settings/status')
         await button('Close status').waitFor()
+        if (width === 1280) {
+            const close = await button('Close status').boundingBox()
+            assert.ok(close.x > 0 && close.x < width - 700, 'Settings keeps a wide inspector beside the workspace')
+        }
         await capture('status')
         await page.goBack()
         await button('Close status').waitFor({ state: 'hidden' })

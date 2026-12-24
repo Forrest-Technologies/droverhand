@@ -258,7 +258,7 @@ function Panel({ space, request, close }: Props & { close: () => void }) {
                         </View>
                         <ScrollView
                             key={draft ? 'edit' : adding ? 'add' : 'list'}
-                            contentContainerStyle={s.page}
+                            contentContainerStyle={[s.page, c.settings?.page]}
                             automaticallyAdjustKeyboardInsets
                             keyboardShouldPersistTaps="handled"
                         >

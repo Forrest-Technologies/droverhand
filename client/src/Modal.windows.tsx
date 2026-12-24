@@ -53,7 +53,7 @@ export function Modal({ children, visible = true, presentationStyle, accessibili
         }
     }, [visible])
     if (!visible) return null
-    const wide = presentationStyle === 'fullScreen' ? width * share : layout.inspector
+    const wide = presentationStyle === 'fullScreen' ? width * share : c.settings?.inspector ?? layout.inspector
     return (
         <View collapsable={false} style={corner}>
             <Host

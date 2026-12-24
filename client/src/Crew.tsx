@@ -763,7 +763,7 @@ function Profile({
             }
         }
         return (
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                 <T kind="title">Bot saved</T>
                 <T>Pending grants — {Object.keys(pending).length}</T>
                 {!!error && <Problem text={error} />}
@@ -811,7 +811,7 @@ function Profile({
             copy = decision === 'duplicate',
             stop = decision === 'pause'
         return (
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={[s.page, c.settings?.page]}>
                 <T kind="title">
                     {discard
                         ? 'Discard changes?'
@@ -944,8 +944,15 @@ function Profile({
         <Input
             label="What should this bot do?"
             multiline
-            style={{ minHeight: 125, maxHeight: 270, textAlignVertical: 'top' }}
+            style={[{ textAlignVertical: 'top' }, c.settings
+                ? { height: c.settings.instructions }
+                : { minHeight: 125, maxHeight: 270 }]}
             value={instructions}
+            // The default detail has no selection until it is used. Native
+            // text fields can take focus without a parent capture event.
+            onFocus={() => {
+                if (panel.view === 'edit' && !section) navigateSection('instructions')
+            }}
             onChangeText={setInstructions}
             editable={!saving}
         />
@@ -1117,8 +1124,10 @@ function Profile({
                 case 'instructions':
                     return (
                         <>
-                            <T kind="name">What should this bot do?</T>
-                            {writing}
+                            <View style={s.group}>
+                                <T kind="name">What should this bot do?</T>
+                                {writing}
+                            </View>
                             {changeSwitch(
                                 'ignoresSpaceInstructions',
                                 'Ignore shared space instructions',
@@ -1575,7 +1584,7 @@ function Profile({
         )
     }
     return (
-        <View style={[s.fill, { maxWidth: layout.page, width: '100%', alignSelf: 'center' }]}>
+        <View style={[s.fill, { maxWidth: c.settings?.page.maxWidth ?? layout.page, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button title="Back to crew" icon="‹" disabled={saving || choosing} press={() => leave()} />
                 <View style={s.fill}>
@@ -1595,7 +1604,7 @@ function Profile({
                 <ScrollView
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="interactive"
-                    contentContainerStyle={s.inset}
+                    contentContainerStyle={[s.inset, c.settings?.inset]}
                 >
                     {move ? (
                         <View style={s.row}>

@@ -160,7 +160,7 @@ A new selection uses `front-office` in system mode. The device override takes pr
 | Group | Front Office |
 | --- | --- |
 | Color | Neutral fills from `#0D0D0E` to `#262628` in dark and `#FFFFFF` to `#E8E8EB` in light. Blue intent, cyan activity and violet delegation. |
-| Type | Scale 12, 13, 16, 17, 20, 24. Message text starts at 16/26 and desktop at 17/27. |
+| Type | Scale 12, 13, 15, 16, 17, 20, 24. Message text starts at 16/26 and desktop at 17/27. |
 | Density | Default touch targets of at least 44. Preserve reading size, zoom and width choices. |
 | Shape | 8 px controls, 12 px cards, 17 px bubbles, 20 px sheets and 22 px composer. Use 1 px dividers. |
 | Surfaces | Two levels. Unframed direct replies, neutral own messages and a monochrome send button. |
@@ -314,7 +314,9 @@ Use the header for bot identity and All chats for side chats, files and memory. 
 
 Group adjacent tool-only history from the same run and local day. Opening a group restores each message in order. Keep live work, mixed content, search and quote destinations separate. Keep the transcript mounted during message inspection.
 
-On wider panes, Projects, bot records and Connections share section navigation beside their content. Narrow layouts wrap the same choices above it. Settings and Computers use the available width for parallel columns. Focused decisions use a full pane or a 560 px inspector. Native modal handling retains the owning view's close and discard checks.
+On wider panes, Projects, bot records and Connections share section navigation beside their content. Narrow layouts wrap the same choices above it. Settings and Computers use the available width for parallel columns. Focused decisions use a full pane or a 560 px inspector by default. Native modal handling retains the owning view's close and discard checks.
+
+Settings, Connections and Crew editors use the shared [desktop settings layout](../../client/src/desktop.ts). At standard scale a form can use 960 px, paired panes 1240 px and an inspector up to 752 px. Catalyst compensates for window scaling before applying desktop zoom. System text scale informs column breaks and the native controls apply it to text. Measure the remaining width after navigation for skill steps, bot instructions and access choices. Resizing keeps the fields mounted and their draft, selection and focus intact.
 
 #### Earlier design notes and proposed capabilities
 
