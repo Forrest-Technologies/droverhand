@@ -16,6 +16,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -843,6 +844,12 @@ class ScreenJobs:
             self._cancel_task(idle)
         if acting is not None:
             self._signal_event(acting.stop, acting.loop)
+
+    async def ended(self) -> None:
+        """Waits after dispose until the running job has let go of the screen, but not for long."""
+        with suppress(TimeoutError):
+            async with asyncio.timeout(RELEASE_LIMIT_SECONDS), self._turn:
+                return
 
     async def do(
         self,
@@ -2024,7 +2031,14 @@ class ScreenJobs:
                     refused = await may_not()
                     if refused is not None:
                         return refused
-                    came = await self._await_stop(partial(step, True), stop)
+                    try:
+                        came = await self._await_stop(partial(step, True), stop)
+                    except (ConnectorRefusedError, DriverFailedError, TimeoutError):
+                        # The window can be in front now, and the person did not do that.
+                        if await self._await_stop(self._screen.focused, stop) == window:
+                            with self._lock:
+                                self._brought_forward = window
+                        raise
                     foreground = came is ScreenAct.DONE
                     if foreground:
                         with self._lock:

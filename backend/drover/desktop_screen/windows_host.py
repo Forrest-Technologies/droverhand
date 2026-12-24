@@ -454,7 +454,7 @@ def in_menu(window: int, *, api: Win32Api) -> bool:
         # Thread 0 would mean the window in front, whichever that is.
         flags = api.thread_flags(thread) if thread else None
     except Exception:  # noqa: BLE001 - Win32 boundary fails closed
-        # Fail closed: without an answer no key is sent to close a menu of Windows.
+        # Without an answer the menus count as drawn by the program itself.
         return False
     return flags is not None and bool(flags & GUI_IN_MENU)
 

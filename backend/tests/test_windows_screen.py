@@ -233,6 +233,21 @@ async def test_nothing_is_dropped_in_a_field_that_became_one_for_a_password(
     assert str(refused.value) == msg.SECURE_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
 
 
+async def test_a_place_in_a_window_that_was_cut_is_read_as_a_whole(
+    windows: tuple[Windows, CuaDriverScreen],
+) -> None:
+    made, screen = windows
+    ends = _drag(ScreenTarget(None, 10, 20), ScreenTarget(None, 250, 60))
+    await screen.capture(WINDOW)
+    cut = {"snapshot_id": "s0000000a", "elements": [FILE], "truncated": True}
+    made.driver.answers(WINDOW_STATE_TOOL, cut, png_header(800, 600))
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await screen.touch(WINDOW, ends, True)
+    assert str(refused.value) == msg.UNKNOWN_FIELD_SENTENCE and not made.sent(DRAG_TOOL)
+    asked = made.sent(WINDOW_STATE_TOOL)[-1]
+    assert {name: asked[name] for name in WHOLE_READ} == WHOLE_READ
+
+
 ROWS = ["select", "invoke"]
 
 
@@ -327,13 +342,32 @@ async def test_a_row_whose_middle_is_not_its_own_is_not_clicked(
     # The list ends above the middle of the row.
     short = _element(9, "List", "Files", 0, 0)
     short["screenshot_frame"]["h"] = 105
-    for shown in ([row, button], [{**row, "parent_index": 9}, short]):
+    box = {**button, "role": "CheckBox", "actions": ["toggle"]}
+    for shown in ([row, button], [row, box], [{**row, "parent_index": 9}, short]):
         made.shows(shown)
         await screen.capture(WINDOW)
         with pytest.raises(ConnectorRefusedError) as refused:
             await screen.click(WINDOW, ScreenTarget("1"), ScreenButton.LEFT, False, False)
         assert str(refused.value) == msg.NOT_THERE_SENTENCE
     assert not made.sent(DRAG_TOOL) and not made.sent(CLICK_TOOL)
+
+
+@pytest.mark.parametrize("target", [ScreenTarget("1"), ScreenTarget(None, 70, 110)])
+async def test_a_row_with_cells_or_in_an_open_list_is_clicked(
+    windows: tuple[Windows, CuaDriverScreen], target: ScreenTarget
+) -> None:
+    made, screen = windows
+    row = {**FILE, "actions": ROWS, "parent_index": 9}
+    cell = _element(4, "Custom", "a", 50, 100, parent_index=1, actions=["invoke"])
+    cell["screenshot_frame"]["w"] = 40
+    # An open list hangs below the field that it belongs to.
+    listed = _element(9, "List", "Files", 0, 90, parent_index=10)
+    listed["screenshot_frame"].update(w=300, h=300)
+    made.shows([row, cell, listed, _element(10, "ComboBox", "Files", 0, 60)])
+    await screen.capture(WINDOW)
+    came = await screen.click(WINDOW, target, ScreenButton.LEFT, False, False)
+    assert came is ScreenAct.DONE
+    assert len(made.sent(DRAG_TOOL)) == 1 and not made.sent(CLICK_TOOL)
 
 
 async def test_a_row_of_a_tree_is_not_inside_the_row_it_belongs_to(
@@ -377,6 +411,9 @@ class Menus:
         self.fails_at_read = 0
         self.waits_at_read = 0
         self.waiting = asyncio.Event()
+        # Presses of this item wait, and then happen all the same.
+        self.slow = ""
+        self.go_on = asyncio.Event()
         # Windows' own menu bar keeps the keyboard until one more Escape.
         self.bar_is_active = False
         screen._system = replace(screen._system, in_menu=lambda window: self.bar_is_active)
@@ -421,6 +458,9 @@ class Menus:
             snapshot, _, number = str(arguments["element_token"]).partition(":")
             assert tool == CLICK_TOOL and snapshot == f"s{self.reads}"
             name = self.shown()[int(number)]["label"]
+            if name == self.slow:
+                self.waiting.set()
+                await self.go_on.wait()
             self.did.append((str(arguments["delivery_mode"]), name))
             if arguments.get("action") == "expand":
                 self.open.append(name)
@@ -541,6 +581,58 @@ async def test_a_stop_or_a_failure_leaves_no_menu_open(
         await choosing
     assert not menus.open and not menus.bar_is_active
     assert ("background", "Copy Link") not in menus.did
+
+
+@pytest.mark.parametrize("by_windows", [True, False])
+@pytest.mark.parametrize("slow", ["File", "Share"])
+async def test_a_stop_while_a_menu_opens_waits_for_it_and_closes_it(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus, slow: str, by_windows: bool
+) -> None:
+    menus.draws_with_windows, menus.slow = by_windows, slow
+    path = ["File", "Share", "Copy Link"]
+    choosing = asyncio.create_task(windows[1].choose_menu(WINDOW, path, False))
+    async with asyncio.timeout(5):
+        await menus.waiting.wait()
+    choosing.cancel()
+    asyncio.get_running_loop().call_soon(menus.go_on.set)
+    with pytest.raises(asyncio.CancelledError):
+        await choosing
+    assert ("background", slow) in menus.did
+    assert not menus.open and not menus.bar_is_active
+
+
+async def test_a_stop_during_the_last_press_sends_no_escape_to_the_program(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.draws_with_windows, menus.slow = False, "Save Copy"
+    choosing = asyncio.create_task(windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False))
+    async with asyncio.timeout(5):
+        await menus.waiting.wait()
+    choosing.cancel()
+    asyncio.get_running_loop().call_soon(menus.go_on.set)
+    with pytest.raises(asyncio.CancelledError):
+        await choosing
+    # The item may have opened a dialog, where Escape would mean Cancel.
+    assert menus.did == [("background", "File"), ("background", "Save Copy")]
+
+
+async def test_a_menu_that_the_person_has_open_stays_open(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.bar_is_active = True
+    with pytest.raises(NotAmongError):
+        await windows[1].choose_menu(WINDOW, ["View", "Zoom"], False)
+    assert menus.bar_is_active and not menus.did
+
+
+async def test_a_password_field_that_comes_with_a_menu_stops_it(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.below["File"].append({**SIZE_FIELD, "is_password": True})
+    with pytest.raises(ConnectorRefusedError) as refused:
+        await windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False)
+    assert str(refused.value) == msg.WINDOWS_SECURE_MENU_SENTENCE and not menus.open
+    assert ("background", "Save Copy") not in menus.did
 
 
 @pytest.mark.parametrize(
