@@ -483,7 +483,22 @@ class Runner:
                 refused = Refused(*_INTERNAL)
             if claim.stream is not None:
                 claim.stream.forget(claim.run)
-            await self._refuse(claim, step, refused)
+            try:
+                await self._refuse(claim, step, refused)
+            except LeaseLost:
+                raise
+            except Exception as again:
+                if _stopping() or database_was_away(again):
+                    raise
+                # What was rolled back is owed again, and may be the very thing refused.
+                _LOG.error(
+                    "The failure of run %s could not be written with what it owed; "
+                    "it is written without\n%s",
+                    claim.run,
+                    _stack(again),
+                )
+                _forgive(claim, step)
+                await self._refuse(claim, step, refused)
 
     async def _execute(self, claim: Claim, step: Step) -> None:
         async with claim.begin(self.pool) as work:
@@ -679,10 +694,14 @@ class Runner:
                 raise LeaseLost()
             selected = Selection.create(row["model_connection_id"], row["model"], {})
         cost = selected.cost(event)
+        # A connection deleted while the model answered leaves its usage without one, as deleting
+        # it does to the usage recorded before.
         await db.execute(
             """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
                   model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
+            VALUES($1,$2,$3,$4,$5,
+              (SELECT id FROM model_connections WHERE id=$6 FOR KEY SHARE),
+              $7,$8,$9,$10,$11,$12,$13)""",
             uuid4(),
             claim.space,
             claim.run,
@@ -1044,6 +1063,15 @@ def _storable(reply: list[dict[str, object]]) -> list[dict[str, object]]:
     encoded = json.dumps(reply)
     kept = storable(encoded)
     return reply if kept == encoded else cast("list[dict[str, object]]", json.loads(kept))
+
+
+def _forgive(claim: Claim, step: Step) -> None:
+    """Let go of everything the run still had to write, so that its end can be written."""
+    if claim.stream is not None:
+        # A root's end first writes the text of any run of its tree.
+        claim.stream.forget(None if claim.root is None else claim.run)
+    claim.calls.asked, claim.calls.announce, claim.calls.rerun = [], None, []
+    step.usage = step.context = None
 
 
 def _stopping() -> bool:

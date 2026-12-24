@@ -17,14 +17,20 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import httpx
 import pytest
 from conftest import connect_test_database
+from cryptography.fernet import Fernet
 from stored_replies import stores_replies
-from test_run_stream import Timers, deltas, events, queue_run, seed_runs, until
+from test_run_stream import Seed, Timers, deltas, events, queue_run, seed_runs, until
 
+from drover.accounts.credentials import Tickets
+from drover.accounts.service import Accounts
 from drover.agents.events import AgentEvent, RunFinished, TextDelta, UsageRecorded
+from drover.app import create_app
 from drover.data import DatabasePool, TenantWork
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
+from drover.limits import Selection
 from drover.providers.failures import ProviderError
 from drover.worker import dispatch
 from drover.worker import execute as execute_module
@@ -33,6 +39,7 @@ from drover.worker.dispatch import Dispatcher, RunSignal
 from drover.worker.execute import LeaseWatch, Runner
 from drover.worker.host import periodic, supervised
 from drover.worker.ledger import Claim, Claimed, LeaseState, claim_next, claim_runs, notify
+from drover.worker.meter import MeteredUsage
 from drover.worker.options import RunOptions
 
 DEADLINE = 30
@@ -822,6 +829,158 @@ async def test_what_an_ending_that_failed_had_written_is_written_by_the_next_one
     ]
     assert found[5][1] == {"toolCallId": call}
     assert await database.fetchval("SELECT sum(input_tokens) FROM usage_records") == 7
+
+
+async def test_a_reply_paid_for_through_a_connection_deleted_meanwhile_is_kept(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    tickets = Tickets([Fernet.generate_key()])
+    owner = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    called = 0
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", owner)},
+    ) as client:
+        connections = f"/api/spaces/{space}/model-connections"
+        old, new = [
+            (
+                await client.post(
+                    connections,
+                    json={
+                        "kind": "openai_compatible",
+                        "name": name,
+                        "baseUrl": "https://models.example/v1",
+                        "defaultModel": "scripted",
+                    },
+                )
+            ).json()["id"]
+            for name in ("Old", "New")
+        ]
+        created = await client.post(
+            f"/api/spaces/{space}/bots",
+            json={"name": "Worker", "instructions": "Help.", "modelConnectionId": old},
+        )
+        assert created.status_code == 201, created.text
+        bot = created.json()["id"]
+        run = await queue_run(database, Seed(space, owner.user_id, UUID(bot), ()))
+
+        async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+            nonlocal called
+            del claim
+            called += 1
+            yield TextDelta("Paid for.", None)
+            moved = await client.put(
+                f"/api/spaces/{space}/bots/{bot}/definition", json={"modelConnectionId": new}
+            )
+            assert moved.status_code == 200, moved.text
+            deleted = await client.delete(f"{connections}/{old}")
+            assert deleted.status_code == 204, deleted.text
+            yield MeteredUsage(7, 3, 0, 0, Selection.create(UUID(old), "scripted", {}))
+            yield RunFinished("completed")
+
+        assert await Runner(app_pool, stores_replies(execute), sleep=Timers().sleep).run_one()
+
+    row = await database.fetchrow("SELECT status,error FROM runs WHERE id=$1", run)
+    assert row and (row["status"], row["error"]) == ("completed", None)
+    assert called == 1
+    used = await database.fetch("SELECT model_connection_id,model,input_tokens FROM usage_records")
+    assert [tuple(record) for record in used] == [(None, "scripted", 7)]
+
+
+@pytest.mark.parametrize("count", [2**63, 10**30], ids=["int64", "huge"])
+async def test_a_token_count_no_column_holds_is_recorded_as_the_most_one_can_be(
+    database: asyncpg.Connection, app_pool: DatabasePool, count: int
+) -> None:
+    seed = await seed_runs(database)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Counted.", None)
+        for _ in range(2):
+            yield UsageRecorded(count, count, count, count)
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, stores_replies(execute), sleep=Timers().sleep).run_one()
+
+    row = await database.fetchrow("SELECT status,usage FROM runs WHERE id=$1", seed.runs[0])
+    assert row and row["status"] == "completed"
+    most = 2**53 - 1
+    used = await database.fetch(
+        "SELECT input_tokens,output_tokens,cached_tokens FROM usage_records"
+    )
+    assert [tuple(record) for record in used] == [(most, most, most)] * 2
+    assert json.loads(row["usage"])["input_tokens"] == 2 * most
+
+
+@pytest.mark.parametrize("owed", ["usage", "call", "announcement"])
+async def test_a_failure_that_cannot_be_written_with_what_is_owed_is_written_without_it(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    caplog: pytest.LogCaptureFixture,
+    owed: str,
+) -> None:
+    seed = await seed_runs(database)
+    model = await database.fetchval("SELECT model_connection_id FROM bots")
+    called = 0
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        nonlocal called
+        called += 1
+        yield TextDelta("Paid for.", None)
+        match owed:
+            case "usage":
+                # The column takes 200 characters.
+                yield MeteredUsage(7, 3, 0, 0, Selection.create(model, "m" * 201, {}))
+            case "call":
+                claim.calls.asked.append({"toolCallId": str(uuid4()), "arguments": float("nan")})
+            case _:
+                claim.calls.announce = ("message.completed", {"message": float("nan")})
+        yield RunFinished("completed")
+
+    assert await Runner(app_pool, execute, sleep=Timers().sleep).run_one()
+
+    row = await database.fetchrow(
+        "SELECT status,error,lease_owner FROM runs WHERE id=$1", seed.runs[0]
+    )
+    assert row and (row["status"], row["lease_owner"]) == ("failed", None)
+    assert json.loads(row["error"])["code"] == "internal"
+    assert called == 1
+    assert [kind for kind, _ in await events(database, seed.runs[0])] == [
+        "run.started",
+        "step.started",
+        "step.discarded",
+        "run.failed",
+    ]
+    assert await database.fetchval("SELECT count(*) FROM usage_records") == 0
+    assert "could not be written with what it owed" in caplog.text
+
+
+async def test_a_database_that_goes_away_as_a_failure_is_written_leaves_the_run_to_its_lease(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed_runs(database)
+    failures: list[Exception] = [
+        KeyError("a bug as the run ends"),
+        asyncpg.ConnectionDoesNotExistError("connection was closed"),
+    ]
+
+    async def failing(work: TenantWork, claim: Claim, kind: str) -> None:
+        raise failures.pop(0)
+
+    monkeypatch.setattr(execute_module, "notify", failing)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield RunFinished("completed")
+
+    with pytest.raises(asyncpg.ConnectionDoesNotExistError):
+        await Runner(app_pool, stores_replies(execute)).run_one()
+    assert not failures
+    assert await statuses(database) == ["running"]
 
 
 async def test_a_statement_the_database_refuses_fails_the_run_at_once(
