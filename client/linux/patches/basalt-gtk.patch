@@ -1,0 +1,45 @@
+A field that is removed while it has the focus crashed the app: GTK reports the
+loss of the focus after Basalt has freed the record that its handlers point at.
+Remove this file when a release of basalt-gtk has a fix.
+
+--- a/native/gtk/GtkTextInput.cpp
++++ b/native/gtk/GtkTextInput.cpp
+@@ -432,13 +432,36 @@
+   gtk_widget_grab_focus(widget);
+ }
+ 
++namespace {
++
++// GTK keeps a removed field alive while it still has the focus, and reports
++// the loss of that focus after the next paint. No handler may outlive the
++// Entry that it points at.
++void disconnectAll(GtkWidget *editable, gpointer entry) {
++  if (editable == nullptr) {
++    return;
++  }
++  g_signal_handlers_disconnect_by_data(rn_peer_signal_source(editable), entry);
++  g_signal_handlers_disconnect_by_data(editable, entry);
++  GListModel *controllers = gtk_widget_observe_controllers(editable);
++  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
++    gpointer controller = g_list_model_get_item(controllers, i);
++    g_signal_handlers_disconnect_by_data(controller, entry);
++    g_object_unref(controller);
++  }
++  g_object_unref(controllers);
++}
++
++} // namespace
++
+ void GtkTextInputManager::remove(Tag tag) {
+   const auto it = entries_.find(tag);
+   if (it == entries_.end()) {
+     return;
+   }
+-  // The signal handlers hold a pointer to the Entry. Dropping the editable
+-  // first takes them with it.
++  // The signal handlers hold a pointer to the Entry, and the editable can
++  // outlive both this and the view.
++  disconnectAll(it->second.editable, &it->second);
+   // Null rather than RN_IS_VIEW, for the reason core/MountingWalk.h gives: the
+   // view is alive by the time this runs, and a type check could not tell if it
+   // were not.

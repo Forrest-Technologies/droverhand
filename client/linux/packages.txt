@@ -1,5 +1,5 @@
 # What building and testing the Linux app needs on Ubuntu 24.04. README.md shows the command.
-build-essential ccache clang cmake ninja-build pkg-config
+build-essential ccache clang cmake ninja-build patch pkg-config
 libboost-dev libboost-regex-dev libcurl4-openssl-dev libdouble-conversion-dev libfmt-dev libgflags-dev
 libglib2.0-dev libgoogle-glog-dev libgtk-4-dev libicu-dev libpango1.0-dev libsecret-1-dev libsoup-3.0-dev libssl-dev
 # Packing
