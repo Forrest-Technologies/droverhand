@@ -77,8 +77,10 @@ class Check:
         # A step that needs the person comes back without the window.
         self.tree = str(answer.result.get("tree") or self.tree)
         logged = self.log.read_text().splitlines()
-        note = str(answer.result.get("note") or answer.result.get("error") or "")
-        passed = wanted in logged or bool(note and wanted in note)
+        names = answer.result.get("names") or []
+        note = " ".join([str(answer.result.get("note") or ""), *map(str, names)]).strip()
+        # The last thing the window noticed is what was asked for, or nothing reached it at all.
+        passed = wanted in note and not logged if note else logged[-1:] == [wanted]
         self.failed += not passed
         print(f"{'ok' if passed else 'FAILED':6} {took:5.2f}s {name}", flush=True)
         if not passed:
@@ -109,6 +111,14 @@ async def use(check: Check) -> None:
         text="one\ntwo",
     )
     secret = check.named("(Secret)")
+    long = "".join(f" {number}" for number in range(150))
+    await check.step(
+        "type a long text",
+        f"Notes one/two{long}",
+        do="type",
+        element=check.named("(Notes)"),
+        text=long,
+    )
     await check.step(
         "leave a password field", msg.SECURE_FIELD_SENTENCE, do="type", element=secret, text="x"
     )
@@ -120,7 +130,7 @@ async def use(check: Check) -> None:
         text="Blue",
     )
     await check.step(
-        "name the choices", '"Green"', do="type", element=check.named("(Color)"), text="Pink"
+        "name the choices", "Green", do="type", element=check.named("(Color)"), text="Pink"
     )
     await check.step(
         "set a slider", "Level 70", do="type", element=check.named("(Level)"), text="70"
@@ -132,12 +142,19 @@ async def use(check: Check) -> None:
     await check.step(
         "use a menu in a menu", "menu Copy Link", do="menu", path=["File", "Share", "Copy Link"]
     )
-    await check.step("name the menu items", '"Save Copy"', do="menu", path=["File", "Nothing"])
+    await check.step("name the menu items", "Save Copy", do="menu", path=["File", "Nothing"])
     await check.step(
         "leave the Apple menu", msg.REFUSED_MENU_SENTENCE, do="menu", path=["Apple", "Lock Screen"]
     )
     await check.step(
         "leave the trash", msg.REFUSED_MENU_SENTENCE, do="menu", path=["File", "Empty Trash…"]
+    )
+    await check.step(
+        "hold a key on a button",
+        "Press me 1",
+        do="click_holding",
+        element=check.named('"Press me"'),
+        keys=["shift"],
     )
     await check.step("click a row", "rows 3", do="click", element=check.named('"Row 3"'))
     await check.step(

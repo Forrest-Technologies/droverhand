@@ -6,7 +6,6 @@ ScreenPlatform.cs, ScreenNotifications.cs and ClipboardText.cs in dotnet-final.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Final
 
 NO_SCREEN_SENTENCE: Final = (
@@ -104,8 +103,14 @@ NO_TOUCH_SENTENCE: Final = (
 )
 ONLY_A_DRAG_SENTENCE: Final = (
     "This computer has a mouse and no touch screen. It can drag from one place straight to another, "
-    "or hold one place, for at most 10 seconds. Use a scroll to move through a list or a page."
+    "for at most 2 seconds. Use a scroll to move through a list or a page."
 )
+FILLED_LINE_SENTENCE: Final = (
+    "That line already holds text, and typing there would replace it. Click in the line first, "
+    "then type without naming an element."
+)
+NO_MENU_ITEM_SENTENCE: Final = "No menu item has that name."
+NO_CHOICE_SENTENCE: Final = "That is not one of the choices."
 NO_HELD_KEYS_SENTENCE: Final = "This computer's screen cannot hold keys during a click."
 HELD_KEYS_SENTENCE: Final = "The keys to hold during a click are alt, ctrl, shift and super."
 NO_MENU_SENTENCE: Final = "This computer gives a bot no menu bar. Use a click or a key."
@@ -117,9 +122,9 @@ REFUSED_MENU_SENTENCE: Final = (
     "That menu item is refused on this computer: it is in the Apple menu or the services, or it "
     "deletes for good."
 )
-TEXT_NOT_THERE_SENTENCE: Final = (
-    "That text is not where the last look found it. It may be scrolled out of view or covered. "
-    "Scroll to it and look again, or click its place in a picture of the window."
+NOT_THERE_SENTENCE: Final = (
+    "That is not where the last look found it. It may be scrolled out of view or covered. "
+    "Scroll to it and look again, or give its place in a picture of the window."
 )
 NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE: Final = (
     "Only an Android phone or tablet lets a bot read its notifications. This computer does not."
@@ -220,15 +225,3 @@ def phone_blocked_window_sentence(app: str) -> str:
         "then local_windows.\n"
         "Read the launcher's dock with local_look, or use local_open by app name if available."
     )
-
-
-def no_menu_item_sentence(items: Sequence[str]) -> str:
-    return f"No menu item has that name. The names there are: {_listed(items)}."
-
-
-def no_choice_sentence(items: Sequence[str]) -> str:
-    return f"That is not one of the choices. The choices are: {_listed(items)}."
-
-
-def _listed(items: Sequence[str]) -> str:
-    return ", ".join(f'"{item}"' for item in items)

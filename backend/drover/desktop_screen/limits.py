@@ -253,8 +253,18 @@ _SYSTEM_COMBINATIONS: Final[dict[str, tuple[frozenset[str], ...]]] = {
 }
 
 # What the refused combinations of macOS do. The names are the English ones.
-_REFUSED_MENU_ITEMS: Final[frozenset[str]] = frozenset(
-    {"empty trash", "delete immediately", "erase disk"}
+_REFUSED_MENU_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "clear browsing data",
+        "clear history",
+        "delete browsing data",
+        "delete immediately",
+        "empty trash",
+        "erase deleted items",
+        "erase disk",
+        "erase junk mail",
+        "services",
+    }
 )
 
 _SAME_KEY: Final[dict[str, str]] = {
@@ -435,7 +445,7 @@ class ScreenLimits:
     def refuses_menu(self, path: Sequence[str]) -> bool:
         """The Apple menu ends the session, and services start other programs, such as a terminal."""
         names = [" ".join(_plain(name).split()).rstrip(".\u2026 ") for name in path]
-        return names[0] == "apple" or "services" in names or names[-1] in _REFUSED_MENU_ITEMS
+        return names[0] == "apple" or not _REFUSED_MENU_NAMES.isdisjoint(names)
 
     @staticmethod
     def would_type(keys: list[str]) -> bool:

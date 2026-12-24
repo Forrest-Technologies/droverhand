@@ -35,10 +35,13 @@ from drover.desktop_screen.driver_process import DriverAnswer, DriverProcess
 from drover.desktop_screen.errors import (
     ConnectorRefusedError,
     DriverFailedError,
+    NotAmongError,
     TextLeftError,
 )
 from drover.desktop_screen.mac_window import (
     PLACE,
+    Box,
+    FilledLine,
     MacWindow,
     Place,
     box,
@@ -102,7 +105,7 @@ LOOK_LIMIT_SECONDS = 60.0
 # The macOS driver stops a read at 250 parts of a window or after a second, unless it is told more.
 MAC_READ: dict[str, object] = {"max_elements": 800, "timeout_ms": 2_000}
 MAC_WHOLE_READ: dict[str, object] = {"max_elements": 5_000, "timeout_ms": 10_000}
-MAX_DRAG_MS = 10_000
+MAX_DRAG_MS = 2_000
 MAX_LISTED_ITEMS = 40
 
 _DRIVER_KEYS = {
@@ -130,6 +133,8 @@ _DRIVER_MODIFIERS = {
 }
 _MAC_MODIFIERS = {"ctrl": "ctrl", "alt": "option", "shift": "shift", "super": "cmd"}
 _MAC_SECURE_SUBROLE = "AXSecureTextField"
+# The driver chooses in a page of these in whichever window is in front, not in the one it is given.
+_FRONT_PAGE_APPS = frozenset({"com.apple.safari", "com.apple.safaritechnologypreview"})
 _MAC_LINES = frozenset({"axcombobox", "axtextfield"})
 # What can have the keyboard without being a password field. In anything else, such as a web page
 # that keeps its fields to itself, the text may land where nobody can tell.
@@ -295,9 +300,11 @@ class ScreenSystem:
     # of a program, the second is what a program shows at a place on the screen.
     focused_kind: Callable[[int, int], tuple[str, str] | None] | None = None
     words_at: Callable[[int, float, float], frozenset[str]] | None = None
-    # Gives the keyboard to the line of text at a place, behind what it holds. A line that has the
-    # keyboard already stays as it is.
-    go_to_end: Callable[[int, float, float], None] | None = None
+    # Whether a program has an element of this role at the middle of this part of the screen.
+    is_at: Callable[[int, str, Box], bool] | None = None
+    # Gives the keyboard to a line of text of a window, behind what it holds, and says whether text
+    # typed there now is added. A line that has the keyboard already stays as it is.
+    go_to_end: Callable[[int, int, FilledLine, Callable[[], bool]], bool] | None = None
 
 
 def default_screen_system() -> ScreenSystem:
@@ -353,6 +360,8 @@ class _Look:
     # What the driver was asked to read, so that a second read numbers the elements the same way.
     limits: dict[str, object]
     mac: MacWindow
+    # The elements that the driver's own limits do not reach.
+    far: set[int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,7 +413,7 @@ class CuaDriverScreen(ScreenBase):
         # field. None is the one that has the keyboard.
         self._aims: dict[tuple[str, str | None], Gtk4Field | None] = {}
         # Where on the screen a line of text is that already holds some, from its last check.
-        self._filled: dict[tuple[str, str | None], tuple[float, float]] = {}
+        self._filled: dict[tuple[str, str | None], FilledLine] = {}
         self._scales: dict[str, float] = {}
         # The longest side of the last picture of a window, which the driver's points go by.
         self._sides: dict[str, int] = {}
@@ -478,6 +487,8 @@ class CuaDriverScreen(ScreenBase):
             look = self._looks.get(window)
         target = self._target(window)
         index = None if element is None else element_index(element)
+        if element is not None and index is None:
+            return ScreenField.UNKNOWN
         # What is typed goes to the element of that look, also when the window has changed.
         seen = None if look is None or index is None else look.elements.get(index)
         if seen is not None and seen.field is not ScreenField.OPEN:
@@ -494,7 +505,13 @@ class CuaDriverScreen(ScreenBase):
                 return ScreenField.SECURE
             if kind is not None and kind[0] in _MAC_KEYBOARD_ROLES:
                 return ScreenField.OPEN
-        read = await self._read_fields(target, {} if look is None else look.limits)
+        limits = {} if look is None else look.limits
+        # Before each piece of a long text only its element counts, and most are near the start.
+        near = index is not None and look is not None and self._on_mac and index not in look.far
+        read = await self._read_fields(target, {} if near else limits)
+        if near and look is not None and index is not None and not _has(read, index):
+            look.far.add(index)
+            read = await self._read_fields(target, limits)
         if read is None:
             return ScreenField.UNKNOWN
         aimed, gtk4 = read.rows, None
@@ -519,10 +536,10 @@ class CuaDriverScreen(ScreenBase):
         return field
 
     def _note_filled(self, aim: tuple[str, str | None], row: object) -> None:
-        frame = box(row, "frame")
-        if _role(row) in _MAC_LINES and DriverAnswer.text(row, "value") and frame is not None:
+        frame, holds = box(row, "frame"), DriverAnswer.text(row, "value")
+        if _role(row) in _MAC_LINES and holds and frame is not None:
             with self._gate:
-                self._filled[aim] = frame.middle
+                self._filled[aim] = FilledLine(*frame.middle, holds)
 
     async def _read_fields(
         self, target: _WindowTarget, limits: Mapping[str, object] = MappingProxyType({})
@@ -627,8 +644,10 @@ class CuaDriverScreen(ScreenBase):
         points = strokes[0].points
         if (
             len(strokes) != 1
-            or len(points) > 2
+            or len(points) != 2
             or strokes[0].ms > MAX_DRAG_MS
+            or strokes[0].start_ms
+            or strokes[0].hold_ms
             or any(point.dx or point.dy for point in points)
         ):
             raise ConnectorRefusedError(msg.ONLY_A_DRAG_SENTENCE)
@@ -649,7 +668,7 @@ class CuaDriverScreen(ScreenBase):
         arguments["path"] = list(path)
         arguments["delivery_mode"] = _delivery(foreground)
         answer = await self._call(MENU_TOOL, arguments, CALL_LIMIT_SECONDS)
-        _refuse_with_items(answer, msg.no_menu_item_sentence)
+        _refuse_with_items(answer, msg.NO_MENU_ITEM_SENTENCE)
         return _came(answer, foreground)
 
     def takes_value(self, window: str, element: str) -> bool:
@@ -662,7 +681,7 @@ class CuaDriverScreen(ScreenBase):
         arguments["element_token"] = self._token(window, element)
         arguments["value"] = value
         answer = await self._call(VALUE_TOOL, arguments, CALL_LIMIT_SECONDS)
-        _refuse_with_items(answer, msg.no_choice_sentence)
+        _refuse_with_items(answer, msg.NO_CHOICE_SENTENCE)
         return _came(answer, True)
 
     async def type_text(
@@ -683,7 +702,16 @@ class CuaDriverScreen(ScreenBase):
         if filled is not None and self._system.go_to_end is not None:
             # macOS selects what a line holds when it gets the keyboard, and the text would replace
             # it.
-            await asyncio.to_thread(self._system.go_to_end, self._target(window).pid, *filled)
+            target, stopped = self._target(window), threading.Event()
+            try:
+                added = await asyncio.to_thread(
+                    self._system.go_to_end, target.pid, target.window_id, filled, stopped.is_set
+                )
+            finally:
+                # A person can take the screen back while the thread still waits for the program.
+                stopped.set()
+            if not added:
+                raise ConnectorRefusedError(msg.FILLED_LINE_SENTENCE)
         return _came(await self._call(TYPE_TOOL, arguments, CALL_LIMIT_SECONDS), foreground)
 
     async def _typed_in_gtk4(
@@ -926,6 +954,8 @@ class CuaDriverScreen(ScreenBase):
         mac = MacWindow()
         if data is not None and self._on_mac:
             mac, tree = read_window(data, tree)
+            if (self._system.app_of(target.pid) or "").casefold() in _FRONT_PAGE_APPS:
+                mac = replace(mac, values=frozenset())
         cut = DriverAnswer.flag(data, "truncated") is True
         tree = None if tree is None else without_notes(tree)
         seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
@@ -933,7 +963,7 @@ class CuaDriverScreen(ScreenBase):
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, seen, limits, mac)
+                self._looks[window] = _Look(snapshot, seen, limits, mac, set())
             else:
                 self._looks.pop(window, None)
             if side is not None:
@@ -1072,11 +1102,15 @@ class CuaDriverScreen(ScreenBase):
         # The program and the system may round the size of a window differently.
         if abs(now.width - seen.width) > 1 or abs(now.height - seen.height) > 1:
             raise ConnectorRefusedError(STALE_ELEMENT_SENTENCE)
-        words_at = self._system.words_at
-        if is_text and words_at is not None:
-            shown = await asyncio.to_thread(words_at, target.pid, now.x + place.x, now.y + place.y)
-            if place.words not in shown:
-                raise ConnectorRefusedError(msg.TEXT_NOT_THERE_SENTENCE)
+        x, y = now.x + place.x, now.y + place.y
+        there = True
+        if is_text and self._system.words_at is not None:
+            there = place.words in await asyncio.to_thread(self._system.words_at, target.pid, x, y)
+        elif self._system.is_at is not None:
+            part = Box(x - place.width / 2, y - place.height / 2, place.width, place.height)
+            there = await asyncio.to_thread(self._system.is_at, target.pid, place.kind, part)
+        if not there:
+            raise ConnectorRefusedError(msg.NOT_THERE_SENTENCE)
         width, height = png_size(answer.picture)
         return round(place.x * width / now.width), round(place.y * height / now.height)
 
@@ -1102,6 +1136,12 @@ def element_index(element: str) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _has(read: _Fields | None, index: int) -> bool:
+    return read is not None and any(
+        DriverAnswer.number(row, "element_index") == index for row in read.rows
+    )
 
 
 def _place_name(element: str) -> str:
@@ -1288,14 +1328,14 @@ def _came(answer: DriverAnswer, foreground: bool) -> ScreenAct:
     raise ConnectorRefusedError(NOT_DONE_SENTENCE)
 
 
-def _refuse_with_items(answer: DriverAnswer, sentence: Callable[[Sequence[str]], str]) -> None:
+def _refuse_with_items(answer: DriverAnswer, sentence: str) -> None:
     """Says what there is to choose, when the driver did not find what was asked for."""
     data = answer.data() or {}
     said = DriverAnswer.text(data.get("refusal"), "message") or DriverAnswer.text(data, "message")
     items = listed_items(said or " ".join(answer.texts))
     if items and (answer.is_error or DriverAnswer.text(data, "effect") == "refused"):
         names = [_bounded(item, MAX_NAME_CHARACTERS) for item in items[:MAX_LISTED_ITEMS]]
-        raise ConnectorRefusedError(sentence(names))
+        raise NotAmongError(sentence, names)
 
 
 def _bounded(text: str | None, most: int) -> str:

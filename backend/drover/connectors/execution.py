@@ -90,6 +90,8 @@ NO_QUEUE = (
     "This phone does not support job kind 'screen_queue'.",
     "This connector does not do screen_queue jobs. Update the connector on this computer.",
 )
+# What a computer answers that knows queues and not this step.
+_UNKNOWN_STEP = "The job came without what it needs."
 _OLD_COMPUTER = (
     "Update DroverHand on this computer to drag, hold keys during a click or use a menu."
 )
@@ -167,8 +169,12 @@ class ConnectorExecution:
             return self._error(computer)
         request = self._request(call, computer)
         step: dict[str, object] | None = None
-        more = call.tool_name == "local.click" and not _MORE_THAN_A_CLICK.isdisjoint(call.arguments)
+        more = call.tool_name == "local.click" and any(
+            call.arguments.get(name) is not None for name in _MORE_THAN_A_CLICK
+        )
         if more:
+            if not isinstance(call.arguments.get("window"), str):
+                return self._error("Name the window, from local_windows.", computer.name)
             asked = _more_than_a_click(call.arguments, computer.platform)
             if isinstance(asked, str):
                 return self._error(asked, computer.name)
@@ -179,6 +185,8 @@ class ConnectorExecution:
             # A bot without leave to read gets the action done, and nothing is pictured for it.
             seen = call if call.shows_screen else replace(call, shows_picture=False)
             shown = await self._act(seen, computer, step)
+            if more and shown is not None and _UNKNOWN_STEP in _said(shown):
+                return self._error(_OLD_COMPUTER, computer.name)
             if shown is not None:
                 return shown if call.shows_screen else without_screen(shown)
             if more:
@@ -237,6 +245,8 @@ class ConnectorExecution:
             and not outcome.is_error
         ):
             return await self._opened(call, computer, outcome)
+        if call.tool_name == "local.type" and not call.shows_screen:
+            return without_screen(outcome)
         return outcome
 
     async def _ask(
@@ -360,6 +370,8 @@ class ConnectorExecution:
         for key in ("note", "reason"):
             if isinstance(value.get(key), str):
                 output[key] = value[key]
+        if isinstance(value.get("names"), list):
+            output["names"] = value["names"]
         output.update(_shown(window, value, result.truncated))
         seen = await _picture_of(result) if picture else None
         if stop == "done" and "screen" not in output and not picture and call.shows_picture:
@@ -626,11 +638,16 @@ def without_screen(outcome: ToolOutcome) -> ToolOutcome:
     value = outcome.result
     if not isinstance(value, dict):
         return replace(outcome, picture=None)
-    kept = {key: item for key, item in value.items() if key not in ("screen", "window")}
+    kept = {key: item for key, item in value.items() if key not in ("screen", "window", "names")}
     tab = kept.get("result")
     if isinstance(tab, dict):
         kept["result"] = {key: item for key, item in tab.items() if key != "page"}
     return replace(outcome, result=kept, picture=None)
+
+
+def _said(outcome: ToolOutcome) -> tuple[object, ...]:
+    value = outcome.result if isinstance(outcome.result, dict) else {}
+    return value.get("note"), value.get("error")
 
 
 def _more_than_a_click(given: Mapping[str, object], platform: str) -> dict[str, object] | str:
@@ -648,6 +665,8 @@ def _more_than_a_click(given: Mapping[str, object], platform: str) -> dict[str, 
     if menu is not None:
         if places or not plain:
             return "A menu item needs no place, button or double click."
+        if platform == "android":
+            return "A phone has no menu bar."
         return {"do": "menu", "path": menu}
     if holding is not None:
         if not plain:

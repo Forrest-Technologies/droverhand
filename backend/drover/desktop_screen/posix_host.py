@@ -47,6 +47,7 @@ from drover.desktop_screen.driver_screen import (
     Written,
 )
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
+from drover.desktop_screen.mac_window import Box, FilledLine
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,7 +174,11 @@ class MacApi(Protocol):
 
     def words_at(self, pid: int, x: float, y: float) -> frozenset[str]: ...
 
-    def go_to_end(self, pid: int, x: float, y: float) -> None: ...
+    def is_at(self, pid: int, role: str, part: Box) -> bool: ...
+
+    def go_to_end(
+        self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
+    ) -> bool: ...
 
 
 class _ProcBsdInfo(ctypes.Structure):
@@ -227,8 +232,13 @@ _UID_OFFSET: Final = 24
 # How long a program may take to say what it shows. One that hangs must not hold up a bot's job.
 _AX_WAIT_SECONDS: Final = 2.0
 _AX_WORDS: Final = ("AXValue", "AXTitle", "AXDescription")
+_AX_SECURE: Final = "AXSecureTextField"
 _AX_LINES: Final = frozenset({"AXComboBox", "AXTextField"})
+_AX_POINT: Final = 1
+_AX_SIZE: Final = 2
 _AX_RANGE: Final = 4
+# How far up from what is at a place its element is looked for.
+_AX_LEVELS: Final = 24
 
 _LIBRARY_CACHE: dict[tuple[str, ...], Any] = {}
 _LIBRARY_LOCK = threading.Lock()
@@ -385,6 +395,9 @@ class _CtypesMacApi:
         self._ax_value = hiservices.AXValueCreate
         self._ax_value.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
         self._ax_value.restype = ctypes.c_void_p
+        self._ax_value_read = hiservices.AXValueGetValue
+        self._ax_value_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+        self._ax_value_read.restype = ctypes.c_ubyte
         # Apple does not document this one. Without it nobody knows which window has the keyboard.
         self._ax_window = getattr(hiservices, "_AXUIElementGetWindow", None)
         if self._ax_window is not None:
@@ -616,14 +629,13 @@ class _CtypesMacApi:
             self._program(pid) as program,
             self._attribute(program, "AXFocusedUIElement") as focused,
         ):
-            found = ctypes.c_uint32()
-            if (
-                focused is None
-                or self._ax_window(focused, ctypes.byref(found))
-                or found.value != window_id
-            ):
+            if focused is None:
                 return None
-            return self._words(focused, "AXRole"), self._words(focused, "AXSubrole")
+            kind = self._words(focused, "AXRole"), self._words(focused, "AXSubrole")
+            # Typed text can follow the keyboard into another window of the program.
+            if kind[1] == _AX_SECURE or self._window_of(focused) == window_id:
+                return kind
+            return None
 
     @contextmanager
     def _at(self, pid: int, x: float, y: float) -> Iterator[int | None]:
@@ -643,30 +655,76 @@ class _CtypesMacApi:
         finally:
             self._cf_release(key)
 
+    def _window_of(self, element: int) -> int | None:
+        found = ctypes.c_uint32()
+        if self._ax_window is None or self._ax_window(element, ctypes.byref(found)):
+            return None
+        return found.value
+
+    def _pair(self, element: int, name: str, kind: int) -> tuple[float, float] | None:
+        pair = (ctypes.c_double * 2)()
+        with self._attribute(element, name) as value:
+            if value is None or not self._ax_value_read(value, kind, pair):
+                return None
+        return pair[0], pair[1]
+
+    def _is_part(self, element: int, role: str, part: Box, levels: int) -> bool:
+        """Whether this is the element that fills that part of the screen, or something in it."""
+        if self._words(element, "AXRole") == role:
+            corner = self._pair(element, "AXPosition", _AX_POINT)
+            size = self._pair(element, "AXSize", _AX_SIZE)
+            if corner is not None and size is not None:
+                sides = zip(
+                    (*corner, *size), (part.x, part.y, part.width, part.height), strict=True
+                )
+                if all(abs(found - wanted) <= 1 for found, wanted in sides):
+                    return True
+        if not levels:
+            return False
+        with self._attribute(element, "AXParent") as parent:
+            return parent is not None and self._is_part(parent, role, part, levels - 1)
+
+    def is_at(self, pid: int, role: str, part: Box) -> bool:
+        with self._at(pid, *part.middle) as element:
+            return element is not None and self._is_part(element, role, part, _AX_LEVELS)
+
     def words_at(self, pid: int, x: float, y: float) -> frozenset[str]:
         with self._at(pid, x, y) as element:
             if element is None:
                 return frozenset()
             return frozenset(filter(None, (self._words(element, name) for name in _AX_WORDS)))
 
-    def go_to_end(self, pid: int, x: float, y: float) -> None:
+    def go_to_end(
+        self, pid: int, window_id: int, line: FilledLine, stopped: Callable[[], bool]
+    ) -> bool:
         true = _symbol_pointer(self._cf, "kCFBooleanTrue")
-        with self._at(pid, x, y) as line:
-            if line is None or true is None or self._words(line, "AXRole") not in _AX_LINES:
-                return
-            with self._attribute(line, "AXFocused") as focused:
-                if focused is None or self._read_cf_bool(focused)[1] is not False:
-                    return
-            if not self._change(line, "AXFocused", true):
-                return
+        with self._at(pid, line.x, line.y) as found:
+            if (
+                found is None
+                or true is None
+                or self._window_of(found) != window_id
+                or self._words(found, "AXRole") not in _AX_LINES
+                or self._words(found, "AXSubrole") == _AX_SECURE
+                or self._words(found, "AXValue") != line.holds
+            ):
+                return False
+            with self._attribute(found, "AXFocused") as focused:
+                has = None if focused is None else self._read_cf_bool(focused)[1]
+            if has is not False:
+                return has is True
             # macOS counts in UTF-16 units.
-            length = len(self._words(line, "AXValue").encode("utf-16-le")) // 2
+            length = len(line.holds.encode("utf-16-le")) // 2
             behind = self._ax_value(_AX_RANGE, (ctypes.c_long * 2)(length, 0))
-            if behind:
-                try:
-                    self._change(line, "AXSelectedTextRange", behind)
-                finally:
-                    self._cf_release(behind)
+            if not behind:
+                return False
+            try:
+                return (
+                    not stopped()
+                    and self._change(found, "AXFocused", true)
+                    and self._change(found, "AXSelectedTextRange", behind)
+                )
+            finally:
+                self._cf_release(behind)
 
 
 def _default_mac_api() -> MacApi | None:
@@ -762,15 +820,33 @@ def macos_words_at(pid: int, x: float, y: float, *, api: MacApi | None = None) -
         return frozenset()
 
 
-def macos_go_to_end(pid: int, x: float, y: float, *, api: MacApi | None = None) -> None:
-    """Gives the keyboard to the line of text at this place, behind what it holds."""
+def macos_is_at(pid: int, role: str, part: Box, *, api: MacApi | None = None) -> bool:
+    """Whether this program has an element of this role in this part of the screen, uncovered."""
     backend = _mac_backend(api)
     if backend is None or not _valid_pid(pid):
-        return
+        return False
     try:
-        backend.go_to_end(pid, x, y)
-    except Exception as error:  # noqa: BLE001 - the text can still be typed without it
-        _LOGGER.debug("The cursor stays where it is (%s).", type(error).__name__)
+        return backend.is_at(pid, role, part)
+    except Exception:  # noqa: BLE001 - fail closed: what cannot be read is not there
+        return False
+
+
+def macos_go_to_end(
+    pid: int,
+    window_id: int,
+    line: FilledLine,
+    stopped: Callable[[], bool],
+    *,
+    api: MacApi | None = None,
+) -> bool:
+    """Gives the keyboard to this line, behind what it holds. False when text would replace that."""
+    backend = _mac_backend(api)
+    if backend is None or not _valid_pid(pid):
+        return False
+    try:
+        return backend.go_to_end(pid, window_id, line, stopped)
+    except Exception:  # noqa: BLE001 - fail closed: nothing is typed over what a person wrote
+        return False
 
 
 def macos_accessibility_allowed(*, api: MacApi | None = None) -> bool:
@@ -894,7 +970,10 @@ def macos_screen_system(*, api: MacApi | None = None) -> ScreenSystem:
         elevated=lambda pid: macos_is_elevated(pid, api=backend),
         focused_kind=lambda pid, window: macos_focused_kind(pid, window, api=backend),
         words_at=lambda pid, x, y: macos_words_at(pid, x, y, api=backend),
-        go_to_end=lambda pid, x, y: macos_go_to_end(pid, x, y, api=backend),
+        is_at=lambda pid, role, part: macos_is_at(pid, role, part, api=backend),
+        go_to_end=lambda pid, window, line, stopped: macos_go_to_end(
+            pid, window, line, stopped, api=backend
+        ),
     )
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from drover.desktop_screen.driver_process import DriverAnswer
@@ -22,11 +22,16 @@ _TEXT_ROLES = frozenset({"AXStaticText", "AXHeading"})
 _NAMED_BY_THEIR_TEXT = frozenset(
     {"AXButton", "AXCheckBox", "AXLink", "AXMenuButton", "AXPopUpButton", "AXRadioButton"}
 )
+# A row holds cells, and a cell can hold another list.
+_MOST_LEVELS = 4
+_HOLDERS = frozenset({"AXCell", "AXRow"})
 _VALUE_ROLES = frozenset({"AXPopUpButton", "AXSlider"})
 _TEXT_LINE = re.compile(r'^(\s*- )((AX\w+) (?:= )?"(.*)"(?: [\[(].*)?)$')
 _MENU_NOTE = re.compile(
     r"^(\s*- \[\d+\] AXMenuBar\b.*?) \(menus collapsed: [^\n]*\)$", re.MULTILINE
 )
+# The driver never names a text itself, so an app wrote this.
+_FORGED = re.compile(r"^(\s*- )\[(t\d+)\]", re.MULTILINE)
 _CUT_NOTE = re.compile(r"\n+\S* ?PARTIAL TREE: [^\n]*\s*\Z")
 _LIST = re.compile(r': \[?(?=")')
 _LISTED = re.compile(r'"([^"\n]{1,200})"')
@@ -52,12 +57,24 @@ class Box:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Place:
-    # From the corner of the window, so that a window may move between the look and the click.
+    # The middle, from the corner of the window, so that a window may move between the look and the
+    # click.
     x: float
     y: float
+    width: float
+    height: float
     kind: str
-    # What a text says, or the label of an element with a number.
+    # What a text says, or what an element with a number says and holds. A row says what is in it.
     words: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FilledLine:
+    """A line of text on the screen that already holds some."""
+
+    x: float
+    y: float
+    holds: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -88,6 +105,8 @@ def box(holder: object, name: str) -> Box | None:
 
 def read_window(data: Mapping[str, object], tree: str | None) -> tuple[MacWindow, str | None]:
     """The places of a window that one read tells about, and its tree with the names of its texts."""
+    if tree is not None:
+        tree = _FORGED.sub(r"\1(\2)", tree)
     # The driver tells the bounds of the window itself only together with a picture.
     rows = (*_rows(data, "elements"), *_rows(data, "observations"))
     window = next(
@@ -100,29 +119,28 @@ def read_window(data: Mapping[str, object], tree: str | None) -> tuple[MacWindow
         for row in _rows(data, "elements")
         if (index := DriverAnswer.number(row, "element_index")) is not None
     }
+    said = _said(elements, _rows(data, "observations"))
     places = {
-        str(index): Place(
-            *middle, DriverAnswer.text(row, "role") or "", DriverAnswer.text(row, "label") or ""
-        )
+        str(index): place
         for index, row in elements.items()
-        if (middle := _middle(row, window)) is not None
+        if (place := _place(row, window, "\n".join(said[index]))) is not None
     }
     names: dict[tuple[str, str], list[str | None]] = {}
     texts = 0
     for row in _rows(data, "observations"):
         role, words = DriverAnswer.text(row, "role") or "", _words(row)
         parent = elements.get(DriverAnswer.number(row, "parent_index") or 0)
-        middle = _middle(row, window)
+        place = _place(row, window, words)
         name = None
         if (
-            middle is not None
+            place is not None
             and words
             and role in _TEXT_ROLES
             and DriverAnswer.text(parent, "role") not in _NAMED_BY_THEIR_TEXT
         ):
             texts += 1
             name = f"{PLACE}{texts}"
-            places[name] = Place(*middle, role, words)
+            places[name] = place
         names.setdefault((role, words), []).append(name)
     values = frozenset(
         index for index, row in elements.items() if DriverAnswer.text(row, "role") in _VALUE_ROLES
@@ -168,10 +186,30 @@ def _words(row: object) -> str:
     return DriverAnswer.text(row, "value") or DriverAnswer.text(row, "label") or ""
 
 
-def _middle(row: object, window: Box) -> tuple[float, float] | None:
-    """The middle of an element from the corner of its window. None when it is not in the window."""
+def _said(
+    elements: Mapping[int, object], observations: Sequence[object]
+) -> Mapping[int, list[str]]:
+    """What each numbered element says and holds, with what the parts of a row or a cell say."""
+    said: dict[int, list[str]] = {}
+    for index, row in elements.items():
+        own = (DriverAnswer.text(row, name) or "" for name in ("label", "value"))
+        said[index] = list(own)
+    for row in (*elements.values(), *observations):
+        words, holder, levels = _words(row), DriverAnswer.number(row, "parent_index"), 0
+        while words and holder is not None and levels < _MOST_LEVELS:
+            above = elements.get(holder)
+            if DriverAnswer.text(above, "role") not in _HOLDERS:
+                break
+            said[holder].append(words)
+            holder, levels = DriverAnswer.number(above, "parent_index"), levels + 1
+    return said
+
+
+def _place(row: object, window: Box, words: str) -> Place | None:
+    """Where an element is from the corner of its window. None when it is not in the window."""
     frame = box(row, "frame")
     if frame is None or not window.holds(frame.middle):
         return None
     x, y = frame.middle
-    return x - window.x, y - window.y
+    role = DriverAnswer.text(row, "role") or ""
+    return Place(x - window.x, y - window.y, frame.width, frame.height, role, words)
