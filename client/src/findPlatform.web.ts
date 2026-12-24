@@ -45,6 +45,10 @@ function listen(capture: boolean, run: (key: Key) => void) {
     page.addEventListener('keydown', heard, capture)
     return () => page.removeEventListener('keydown', heard, capture)
 }
+/** Only Windows takes Escape before the view with the focus hears of it. */
+export function keepEscape() {
+    return () => {}
+}
 /** Returns how to put the focus back. It answers false when there is nowhere to go. */
 export function holdFocus() {
     const { activeElement: held, body } = page.document

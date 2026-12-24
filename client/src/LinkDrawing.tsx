@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { PanResponder, Platform, Pressable, View } from 'react-native'
+import { PanResponder, Platform, View } from 'react-native'
 import { watchDrawing } from './drawingInput'
 import { counted, type KnowledgeGraph } from './knowledge'
 import { dotName, drawingOf, fit, places, roomForTitles, zoomed, type Dot, type Drawing, type Place, type View as Shown } from './knowledgeGraph'
 import { Heading } from './KnowledgePieces'
+import { Pressable } from './Pressable'
 import { knowledgeLayout as k, layout, useTheme } from './theme'
 import { Button, T, s } from './ui'
 
@@ -30,8 +31,10 @@ export default function LinkDrawing({ graph, selected, openPage, create }: Props
     const set = (next: Shown) => move({ drawing, view: next })
     const zoom = (factor: number, at: Place = middle) => set(zoomed(view, factor, at, k.smallest, k.largest))
 
-    const wheel = React.useEffectEvent((up: boolean, at: Place) => zoom(up ? k.zoom : 1 / k.zoom, at))
-    useEffect(() => box.current ? watchDrawing(box.current, { wheel: (up, at) => wheel(up, at) }) : undefined, [])
+    const wheel = React.useEffectEvent((notches: number, at: Place) => zoom(k.zoom ** notches, at))
+    // A view with a size is one that Windows has made.
+    const laid = size.width > 0
+    useEffect(() => laid && box.current ? watchDrawing(box.current, { wheel: (notches, at) => wheel(notches, at) }) : undefined, [laid])
 
     const held = useRef<{ view: Shown; x: number; y: number; apart: number }>(undefined)
     function drag(fingers: readonly { pageX: number; pageY: number }[]) {
@@ -70,6 +73,10 @@ export default function LinkDrawing({ graph, selected, openPage, create }: Props
         else create(dot.path)
     }
     const shown = drawing.dots.find(dot => dot.key === chosen)
+    const left = Math.round(view.x), top = Math.round(view.y)
+    // React Native for Windows leaves transforms out when it looks for what is under the mouse, and when it tells
+    // a screen reader where things are.
+    const moves = Platform.OS === 'windows' ? { left, top } : { transform: [{ translateX: left }, { translateY: top }] }
     const actions = useRef({ press, bring, light })
     actions.current = { press, bring, light }
     return (
@@ -82,7 +89,7 @@ export default function LinkDrawing({ graph, selected, openPage, create }: Props
             <View ref={box} role="group" accessibilityLabel="Links between pages" testID="link-drawing"
                 onLayout={({ nativeEvent: { layout: { width, height } } }) => measure({ width, height })}
                 {...pan.panHandlers} style={[s.fill, { overflow: 'hidden' }, Platform.OS === 'web' && { userSelect: 'none' } as object]}>
-                {!!size.width && <View style={{ position: 'absolute', transform: [{ translateX: Math.round(view.x) }, { translateY: Math.round(view.y) }] }}>
+                {!!size.width && <View style={{ position: 'absolute', ...moves }}>
                     <Layer {...{ drawing, spots, selected, actions }} scale={view.scale} lit={lit ?? chosen} />
                 </View>}
             </View>

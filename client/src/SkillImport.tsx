@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Platform, Pressable, View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { Field } from './AutomationControls'
 import { failure, type Request } from './client'
 import { FocusTarget } from './Feedback'
@@ -12,6 +12,7 @@ import {
 } from './importReview'
 import type { ChosenSkillFile } from './skillImportFile'
 import type { SkillDetail } from './skills'
+import { Pressable } from './Pressable'
 import { cardLayout, layout, useTheme } from './theme'
 import { Button, Icon, Input, Problem, T, s } from './ui'
 

@@ -1,4 +1,4 @@
-type Input = { wheel: (up: boolean, at: { x: number; y: number }) => void }
+type Input = { wheel: (notches: number, at: { x: number; y: number }) => void }
 type Wheel = { deltaY: number; clientX: number; clientY: number; preventDefault: () => void }
 type Box = {
     scrollLeft: number
@@ -13,7 +13,7 @@ export function watchDrawing(node: unknown, input: Input) {
     function wheel(event: Wheel) {
         event.preventDefault()
         const { left, top } = box.getBoundingClientRect()
-        if (event.deltaY) input.wheel(event.deltaY < 0, { x: event.clientX - left, y: event.clientY - top })
+        if (event.deltaY) input.wheel(event.deltaY < 0 ? 1 : -1, { x: event.clientX - left, y: event.clientY - top })
     }
     // The browser scrolls a focused dot into view inside the box. The drawing moves there itself.
     function hold() {

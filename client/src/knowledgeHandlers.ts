@@ -107,8 +107,8 @@ export function exportKnowledge(gateway: AttachmentGateway, files: HostFileOpera
     })
 }
 
-/** The Markdown files of a folder a person chose, and how many other files are beside them. */
-export type ChosenFolder = { files: { path: string; text: string }[]; others: number }
+/** The Markdown files of a folder a person chose, how many other files are beside them, and how many folders stayed closed. */
+export type ChosenFolder = { files: { path: string; text: string }[]; others: number; closed?: number }
 type Staged = { scope: AttachmentScope; base: string; body: Uint8Array | string; others: number; reviewed: string }
 
 /** Holds the bytes between the review and the import, because the server must read the same ones twice. */

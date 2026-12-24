@@ -1266,7 +1266,10 @@ export default function Chat({
     useEffect(() => shortcuts.conversation({
         ready: () => findReady(), open: () => find.view.open, find: () => findHere(), next: find.next, previous: find.previous,
     }), [shortcuts, find])
-    useEffect(() => finding.open ? watchEscape(find.close) : undefined, [finding.open, find])
+    const inFind = useRef(false)
+    const escapeFind = React.useEffectEvent(() => inFind.current ? closeFind() : find.close())
+    const findShown = finding.open && !expandedCall
+    useEffect(() => findShown ? watchEscape(() => escapeFind()) : undefined, [findShown])
     const content = (m: Message, index: number) => {
         const marks = find.marksFor(m.id)
         return <FoundIn marks={marks} place={matchPlace}>{message(m, index, !!marks?.current)}</FoundIn>
@@ -1783,8 +1786,8 @@ export default function Chat({
                 />
             )}
             <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
-            {finding.open && !expandedCall && (
-                <FindBar {...{ store, asked, loading }} bot={name} close={closeFind} choose={chooseMatch}
+            {findShown && (
+                <FindBar {...{ store, asked, loading }} within={inFind} bot={name} close={closeFind} choose={chooseMatch}
                     earlier={earlier ? searchEarlier : undefined} />
             )}
             <View

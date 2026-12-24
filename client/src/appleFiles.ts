@@ -85,7 +85,7 @@ export function encodeBase64(bytes: Uint8Array): string {
     return out
 }
 
-function decodeBase64(value: string): Uint8Array {
+export function decodeBase64(value: string): Uint8Array {
     if (value.length === 0) return new Uint8Array()
     if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
         throw new Error('The file could not be read.')
