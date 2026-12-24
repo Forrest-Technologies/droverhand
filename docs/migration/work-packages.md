@@ -14,7 +14,7 @@ Each package can go to one person. To take one, assign yourself on its issue. Wh
 | [Computers and takeover](#computers-page) | Nothing | 2 | 2 of 2 |
 | [Conversation cards](#chat-cards) | Nothing | 5 | 5 of 5 |
 | [Space rules, routines, defaults and initiative](#space-automation) | Nothing | 6 | 6 of 6 |
-| [Remaining bot editor jobs](#bot-extras) | Nothing | 4 | None |
+| [Remaining bot editor jobs](#bot-extras) | Nothing | 6 | 2 of 6 |
 | [File previews, saving and project cleanup](#files-projects) | Nothing | 2 | 2 of 2 |
 | [Paste, drop and share](#sharing) | Nothing | 3 | 3 of 3 |
 | [Notifications](#push) | Nothing | 5 | 3 of 5 |
@@ -218,10 +218,12 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
+- [Find in a conversation](capabilities.md#chatfind): missing. Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
 - [Import a bot from a file and export one](capabilities.md#botsimport-export): implemented. Verify native file selection and saving with the Crew controls.
 - [Generate a bot picture](capabilities.md#botspicture-generation): implemented. Verify portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
-- [Write skills and give them to bots](capabilities.md#botsskills): missing. Added after the audited baseline. Choosing a skill in the composer is unchecked on iOS and Android devices.
+- [Write skills and give them to bots](capabilities.md#botsskills): missing. Added after the audited baseline. Choosing a skill in the composer, the proposal cards and the import are unchecked on iOS and Android devices.
+- [Knowledge bases of linked pages](capabilities.md#botsknowledge): missing. Added after the audited baseline. Unchecked on iOS, Android and Windows devices.
 
 Check before closing:
 
@@ -230,7 +232,7 @@ Check before closing:
 
 Files: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/BotProfile.tsx](../../client/src/BotProfile.tsx), [client/src/actions.ts](../../client/src/actions.ts)
 
-Tracking: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845). Related: [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831).
+Tracking: [#359](https://github.com/Forrest-Technologies/droverhand/issues/359), [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845). Related: [#153](https://github.com/Forrest-Technologies/droverhand/issues/153), [#1299](https://github.com/Forrest-Technologies/droverhand/issues/1299), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831).
 
 ## files-projects
 

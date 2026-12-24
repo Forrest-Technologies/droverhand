@@ -39,8 +39,8 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Edit, regenerate, remove, restore and compare message versions](../capabilities.md#chatmessage-actions) | 7 | Implemented |
 | [React to a message](../capabilities.md#chatreactions) | 3 | Implemented |
 | [Side chats: create, fork, move and delete](../capabilities.md#chatside-chats) | 3 | Implemented |
-| [Inbox and message search](../capabilities.md#chatinbox-search) | 1 | Implemented |
-| [Summary, clear context and restore it](../capabilities.md#chatcontext-summary) | 3 | Implemented |
+| [Inbox and message search](../capabilities.md#chatinbox-search) | 5 | Implemented |
+| [Summary, clear context and restore it](../capabilities.md#chatcontext-summary) | 5 | Implemented |
 | [Export a conversation as Markdown or JSON](../capabilities.md#chatexport) | 1 | Implemented |
 | [Use another model in one conversation](../capabilities.md#chatmodel-override) | 2 | Implemented |
 | [Follow tools, runs and their detail](../capabilities.md#chatactivity) | 3 | Implemented |
@@ -69,13 +69,15 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | 2 | Implemented |
 | [Grant tools, set approvals and review changed tools](../capabilities.md#botstools) | 5 | Implemented |
 | [Write, test and switch rules for a bot](../capabilities.md#botsrules) | 8 | Implemented |
-| [Write skills and give them to bots](../capabilities.md#botsskills) | 9 | Missing |
-| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 6 | Implemented |
+| [Write skills and give them to bots](../capabilities.md#botsskills) | 19 | Missing |
+| [Knowledge bases of linked pages](../capabilities.md#botsknowledge) | 19 | Missing |
+| [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | 1 | Implemented |
+| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 12 | Implemented |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | 11 | Implemented |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | 1 | Implemented |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 7 | Implemented |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | 10 | Implemented |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | 2 | Implemented |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | 13 | Partial |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | 10 | Missing |
