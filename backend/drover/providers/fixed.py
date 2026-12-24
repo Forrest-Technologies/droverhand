@@ -57,6 +57,7 @@ from drover.providers.openai_compatible import (
     ModelInfo,
     OpenAICompatibleChatClient,
     ProviderError,
+    answer_lines,
     function_parameters,
 )
 from drover.providers.resilience import CircuitBreaker, breaker_for
@@ -105,9 +106,9 @@ class FixedProviderClient(
     def _rule(self) -> Rule:
         raise NotImplementedError
 
-    def _send(self, method: str, path: str, body: object | None) -> Any:
+    def _send(self, method: str, path: str, body: object | None, *, stream: bool = False) -> Any:
         return respond(
-            self.transport,
+            self.transport.for_model_stream() if stream else self.transport,
             method,
             path,
             headers=self._headers(),
@@ -351,7 +352,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         completed = False
         starting = True
         try:
-            async with self._send("POST", self._responses_path, body) as response:
+            async with self._send("POST", self._responses_path, body, stream=True) as response:
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
@@ -503,7 +504,10 @@ class AnthropicClient(FixedProviderClient):
         completed = False
         try:
             async with self._send(
-                "POST", "/v1/messages", _anthropic_body(self.model, messages, options, stream=True)
+                "POST",
+                "/v1/messages",
+                _anthropic_body(self.model, messages, options, stream=True),
+                stream=True,
             ) as response:
                 async for data in _sse(response):
                     event = _object(json.loads(data))
@@ -640,7 +644,7 @@ class GeminiClient(FixedProviderClient):
         completed = False
         try:
             async with self._send(
-                "POST", self._path(True), _gemini_body(messages, options)
+                "POST", self._path(True), _gemini_body(messages, options), stream=True
             ) as response:
                 async for data in _sse(response):
                     event = _object(json.loads(data))
@@ -685,11 +689,7 @@ class GeminiClient(FixedProviderClient):
 
 
 async def _sse(response: aiohttp.ClientResponse) -> AsyncIterator[str]:
-    total = 0
-    async for line in response.content:
-        total += len(line)
-        if len(line) > 1024 * 1024 or total > 16 * 1024 * 1024:
-            raise from_limit("answer")
+    async for line in answer_lines(response):
         text = line.decode("utf-8").strip()
         if text.startswith("data:"):
             data = text[5:].strip()
