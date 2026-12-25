@@ -143,6 +143,31 @@ async function exercise(page, width, theme, out, policy, fresh) {
             path: path.join(process.env.DROVER_NAV_SHOTS, (fresh ? 'office-' : '') + width + '-' + theme + '-' + state + '.png'),
         })
     }
+    async function checkSettings() {
+        const groups = {
+            You: ['Change password', 'My reply style', 'About you', 'Notifications', 'Chat on this device', 'About', 'Sign out'],
+            'This space': ['Bot defaults', 'Shared instructions', 'Approvals', 'Voice', 'Fallback models', 'Usage', 'Routines'],
+            'This server': ['Status'],
+        }
+        if (space.role === 'owner') groups['This space'].push('Rules for all bots')
+        else assert.equal(await button('Rules for all bots').count(), 0)
+        if (width === 360) groups['This space'].push('Knowledge')
+        for (const [name, items] of Object.entries(groups)) {
+            const heading = page.getByRole('heading', { name, exact: true })
+            const group = heading.locator('..')
+            await heading.waitFor()
+            for (const item of items) {
+                assert.equal(await button(item).count(), 1, item)
+                assert.equal(await group.getByRole('button', { name: item, exact: true }).count(), 1, name + ' / ' + item)
+            }
+            if (name === 'You') await group.getByTestId('appearance').waitFor()
+            if (name === 'This space') {
+                const role = group.getByText(space.role, { exact: true })
+                assert.ok(await role.evaluate(node => node.scrollWidth <= node.clientWidth))
+            }
+            if (name === 'This server') await group.getByText(origin, { exact: true }).waitFor()
+        }
+    }
     const chat = '/chats/' + side.id
     const detail = '/projects/' + project.id
     try {
@@ -231,7 +256,12 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await act('Settings')
         await at('/settings')
         await button('Chat on this device').waitFor()
+        await checkSettings()
         await capture('settings')
+        await button('Bot defaults').scrollIntoViewIfNeeded()
+        await capture('space-settings')
+        await button('Status').scrollIntoViewIfNeeded()
+        await capture('server-settings')
         await key('Status')
         await at('/settings/status')
         await button('Close status').waitFor()
@@ -317,6 +347,19 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await button('Open crew').waitFor()
         assert.ok(!reads.includes('/bots/' + bot.id + '/definition'))
         await key('Open crew')
+        user.displayName = 'Sample member ' + 'with a long name '.repeat(8).trim()
+        space.name = 'Sample team ' + 'with a long name '.repeat(8).trim()
+        await page.goto(origin + '/settings/rules')
+        await button('Open settings').waitFor()
+        assert.equal(await button('Rules for all bots').count(), 0)
+        await key('Open settings')
+        await at('/settings')
+        await checkSettings()
+        await capture('member-settings')
+        await act('Status')
+        await page.getByText('Only space owners and admins can see health checks.').waitFor()
+        await key('Close status')
+        await at('/settings')
         empty = true
         await act('Projects')
         await page.getByText('Create a project to group related chats.').waitFor()
