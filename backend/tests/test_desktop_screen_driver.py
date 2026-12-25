@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from test_desktop_screen_fakes import FakeStopKey, png_header
@@ -391,7 +392,8 @@ def test_the_pin_in_this_build_is_whole() -> None:
         "linux-arm64",
     }
     assert all(artifact.is_whole for artifact in pin.artifacts.values())
-    assert all("files.pythonhosted.org" in artifact.url for artifact in pin.artifacts.values())
+    for artifact in pin.artifacts.values():
+        assert urlsplit(artifact.url).netloc == "files.pythonhosted.org"
     assert len({artifact.sha256 for artifact in pin.artifacts.values()}) == 5
     windows = pin.artifacts["windows-x64"]
     assert {file.name for file in windows.files} == {
