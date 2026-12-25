@@ -13,6 +13,7 @@ import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -724,6 +725,9 @@ class Retries:
 
 
 NO_RETRIES = Retries(attempts=0)
+# Some calls are optional and must stop at the first refusal. Scope this to
+# the calling task so concurrent replies keep their normal recovery behavior.
+single_attempt = ContextVar("single_attempt", default=False)
 
 type Describe = Callable[[int, object, Mapping[str, str]], ProviderFailure]
 
@@ -809,7 +813,7 @@ async def respond(
                 return
             breaker.record(_transient(status) and status not in spared)
             wait = rule(method, status, response.headers)
-        if wait is False or attempt >= retries.attempts:
+        if wait is False or single_attempt.get() or attempt >= retries.attempts:
             if failure is None:
                 try:
                     raw = await read_error_body(response)

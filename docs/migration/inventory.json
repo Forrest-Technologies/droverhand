@@ -1405,6 +1405,8 @@
         "GetThread",
         "ListThreads",
         "ListOwnedThreads",
+        "ListYourChats",
+        "StartChat",
         "CreateThread",
         "ListMessages",
         "ListMessagePage",
@@ -1427,6 +1429,8 @@
         "seen",
         "thread",
         "create",
+        "yourChats",
+        "startChat",
         "steerQueued"
       ],
       "legacyRoutes": [
@@ -3589,6 +3593,8 @@
         "ChangeSharedNote",
         "RemoveSharedNote",
         "ProposeImportedNotes",
+        "SetChatNotePreference",
+        "UndoChatNote",
         "SaveImportedNotes",
         "KeepBotPrivate"
       ],
@@ -3606,6 +3612,7 @@
       "sources": [
         "client/src/BotRecords.tsx",
         "client/src/AboutYou.tsx",
+        "client/src/ChatNoteLine.tsx",
         "client/src/ImportNotes.tsx",
         "client/src/MemoryPanel.tsx",
         "client/src/KeepPrivate.tsx",

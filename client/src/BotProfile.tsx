@@ -36,6 +36,7 @@ type Props = {
     selected?: Section
     select: (section?: Section) => void
     back: () => void
+    backButton: React.RefObject<React.ComponentRef<typeof View> | null>
     backTitle: string
     save: React.ReactNode
     notice: React.ReactNode
@@ -53,6 +54,7 @@ export default function BotProfile({
     selected,
     select,
     back,
+    backButton,
     backTitle,
     save,
     notice,
@@ -87,6 +89,7 @@ export default function BotProfile({
         >
             <View style={[s.bar, { borderColor: c.line }]}>
                 <Button
+                    ref={backButton}
                     title={detail ? 'Back to profile' : backTitle}
                     icon="‹"
                     disabled={locked}

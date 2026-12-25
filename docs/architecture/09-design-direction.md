@@ -304,9 +304,17 @@ picture or seeded character. The call state and captions remain available with e
 
 ## Key screens
 
+New chat opens an empty composer headed Start a chat. Chats needing a response come first in the list, followed by bots with their side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
+
 ### 1. Conversations
 
-Use the first column for Chats, search, Runs and the inbox, with Projects, Knowledge, Crew, Skills, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
+Type `@` to bring a bot into the current conversation. Start with the active bots other than the one already here. Show their portraits, names and descriptions. In a bot conversation the same list includes its skills under a second heading. Filter by name or handle and show names that start with the typed words first within each group. The field keeps focus while the arrows move the selection. Enter or Tab picks it and Escape closes the list without changing the text. A sent name opens the bot's main conversation while the bot exists. Its answer card shows the portrait and any approval it needs appears in the calling conversation.
+
+Start the first column with Jump and New chat, with search and Runs beside New chat. Scroll the bots and Your chats together above More. Keep Settings and the space name at the foot. More starts closed and reveals Projects, Files, Pages, Knowledge, Crew, Skills, Connections and Computers in place. Remember the choice with the device’s sidebar width. While one of these places is current, show it selected and keep More open without writing that temporary state. The collapsed rail uses the same destinations in a menu and marks More when one is current.
+
+Below 800 px use one pane and four named dock buttons, Chats, Jump, More and Settings. The phone menu offers Projects, Files, Pages, Crew, Connections and Computers. Keep Knowledge in Settings and Skills in Crew and bot conversations. Escape closes either menu and returns focus to More. All routes still use the workspace guard for unsaved changes.
+
+The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.
 
 Center the conversation and composer. At desktop width the standard Front Office column includes 720 px of text and two 28 px gutters. Daybreak retains its 960–1100 px column. Keep Wide and Full available. At 1000 px on browsers and Catalyst the sidebar can collapse to icons. Chat on this device stores its expanded width. Catalyst keeps its local zoom shortcuts.
 

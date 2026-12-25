@@ -19,7 +19,8 @@ from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.schedules.initiative import first_brief
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
-from drover.threads.parts import Quote, Reference, assemble
+from drover.threads.host import CHAT_TOOLS, chat_host
+from drover.threads.parts import Quote, Reference, assemble, direct_text
 from drover.timestamps import format_offset
 
 HANDOFF_READ_ONLY = (
@@ -56,7 +57,7 @@ def _thread_query(*, recent: bool, where: str = "", limit: int = 200) -> str:
     )
     # Every part is a constant of this module; values only ever go in as $n parameters.
     return f"""
-SELECT t.id, t.bot_id, t.audience_user_id, t.title, t.last_activity_at, t.is_main, t.project_id,
+SELECT t.id, t.bot_id, t.bot_id=t.space_id AS is_yours, t.audience_user_id, t.title, t.last_activity_at, t.is_main, t.project_id,
        t.context_from_position, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
        mine.id mine_id, mine.error mine_error, seen.seen_at,
@@ -220,6 +221,7 @@ def summary(
         "lastActivityAt": format_offset(row["last_activity_at"]),
         "activeRunId": row["active_id"],
         "isMain": row["is_main"],
+        **({"isYours": True} if row.get("is_yours") else {}),
         "projectId": row["project_id"],
         "contextFromPosition": row["context_from_position"],
         "lastRunTiming": timing,
@@ -236,6 +238,7 @@ def summary(
 
 def message_view(row: asyncpg.Record) -> dict[str, object]:
     parts = []
+    receipts = json.loads(row.get("pending_receipts") or "{}")
     for item in json.loads(row["parts"]):
         kind = item["type"]
         if kind not in {
@@ -359,6 +362,16 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
         elif kind in {"text", "reasoning", "source"}:
             part.update(text=item.get("text", item.get("title")), url=item.get("url"))
         else:
+            # A failed reply can leave a committed note without a tool message.
+            if kind == "tool_call" and item.get("tool_call_id") in receipts:
+                item["result"] = {"aboutYou": receipts[item["tool_call_id"]]}
+            # Reflect a later Undo without rewriting the stored conversation or model input.
+            if kind == "tool_result" and item.get("tool_call_id") in (
+                row.get("undone_notes") or ()
+            ):
+                about = item["result"].get("aboutYou")
+                if isinstance(about, dict):
+                    about["undone"] = True
             part.update(
                 toolCallId=item.get("tool_call_id"),
                 toolName=item.get("tool_name"),
@@ -402,11 +415,15 @@ class Threads:
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
 
     async def side_chats(
-        self, bot: UUID, before: datetime | None, cursor: UUID | None
+        self, bot: UUID | None, before: datetime | None, cursor: UUID | None
     ) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot):
+            if bot is None:
+                bot = self.space
+            elif not await db.fetchval(
+                "SELECT true FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+            ):
                 raise Problem(404)
             rows = await db.fetch(_SIDE_CHATS, None, bot, None, before, cursor)
             return {
@@ -469,7 +486,9 @@ class Threads:
     async def assign(self, thread: UUID, project: UUID | None) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            row = await db.fetchrow("SELECT bot_id,owner_user_id FROM threads WHERE id=$1", thread)
+            row = await db.fetchrow(
+                "SELECT bot_id,owner_user_id FROM threads WHERE id=$1 AND bot_id<>space_id", thread
+            )
             if not row:
                 raise Problem(404)
             if row["owner_user_id"] != self.user:
@@ -514,11 +533,19 @@ class Threads:
         return summary(row, detail=True)
 
     async def create(
-        self, bot: UUID, *, main: bool, title: str | None = None, project: UUID | None = None
+        self, bot: UUID | None, *, main: bool, title: str | None = None, project: UUID | None = None
     ) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            state = await db.fetchval("SELECT status FROM bots WHERE id=$1", bot)
+            if bot is None:
+                if main or project:
+                    raise Problem(400)
+                bot = await chat_host(work, self.space)
+                state = "active"
+            else:
+                state = await db.fetchval(
+                    "SELECT status FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+                )
             if not state:
                 raise Problem(404)
             if project and not await db.fetchval(
@@ -620,6 +647,21 @@ class Threads:
                     earlier = bool(earlier)
             rows = await db.fetch(
                 """SELECT m.*,r.principal_user_id,
+                  CASE WHEN r.bot_id=r.space_id AND m.role='tool' THEN
+                    ARRAY(SELECT c.id::text FROM tool_calls c
+                          WHERE c.space_id=r.space_id AND c.run_id=r.id AND c.chat_note->>'undone'='true')
+                  END AS undone_notes,
+                  CASE WHEN r.bot_id=r.space_id AND m.role='assistant' AND NOT m.withheld
+                    AND r.status IN ('failed','cancelled','completed') THEN
+                    (SELECT jsonb_object_agg(c.id::text,(c.result->'aboutYou') ||
+                             jsonb_build_object('undone',coalesce(c.chat_note->>'undone'='true',false)))
+                       FROM tool_calls c WHERE c.space_id=r.space_id AND c.run_id=r.id
+                        AND c.status='completed' AND c.chat_note IS NOT NULL AND c.result ? 'aboutYou'
+                        AND m.parts @> jsonb_build_array(jsonb_build_object('type','tool_call','tool_call_id',c.id::text))
+                        AND NOT EXISTS(SELECT FROM messages t WHERE t.thread_id=m.thread_id AND t.run_id=r.id
+                            AND t.role='tool' AND t.parts @> jsonb_build_array(
+                                  jsonb_build_object('type','tool_result','tool_call_id',c.id::text))))
+                  END AS pending_receipts,
                   CASE WHEN m.author_user_id=sys.current_user_id() AND m.role='user'
                     AND m.position IS NULL AND m.run_id IS NULL AND m.schedule_id IS NULL
                     AND m.mark IS NULL AND NOT m.withheld AND m.deleted_at IS NULL AND NOT m.steers
@@ -699,10 +741,19 @@ class Threads:
         """Store the run and its first event and wake the worker on commit, in one statement."""
         run = uuid7()
         await work.connection.execute(
-            """WITH queued AS (
+            # A chat may predate a new fixed grant. Fill missing rows before the
+            # worker reads effective grants, including on the first turn after an upgrade.
+            """WITH missing AS (
+                 INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+                 SELECT $2,$4,t.id,'allow','current' FROM tools t
+                 WHERE $2::uuid=$4::uuid AND t.space_id=$2 AND t.source_kind='builtin'
+                   AND t.state='available' AND t.name=ANY($9::text[])
+                   AND NOT EXISTS (SELECT FROM tool_grants g WHERE g.bot_id=$4 AND g.tool_id=t.id)
+                 ORDER BY t.id ON CONFLICT DO NOTHING),
+               queued AS (
                  INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
                  trigger_message_id,root_run_id,depth,status,tainted,attempt,last_event_seq)
-                 VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',false,0,1)),
+                 VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',$10,0,1)),
                logged AS (
                  INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,
                  type,data) VALUES ($2,$1,1,$1,$3,$7,'run.queued',$8))
@@ -717,6 +768,8 @@ class Threads:
             json.dumps(
                 {"status": "queued", "reason": None, "error": None, "attempt": 0, "usage": None}
             ),
+            sorted(CHAT_TOOLS) if thread["bot_id"] == self.space else [],
+            thread["inherited_chat_taint"],
         )
         return run
 
@@ -860,15 +913,18 @@ class Threads:
                             400, "The bot cannot open this attachment in this conversation."
                         ) from exc
                 run = active["id"] if active else await self.queue(work, row, message)
+                # Naming a personal chat later compares the resolved names in the message.
+                title = direct_text(parts) if refs and row["bot_id"] == self.space else text.strip()
                 await db.execute(
                     _POSTED,
                     thread,
                     bool(active),
-                    text.strip()[:80],
+                    title[:80],
                     self.space,
                     self.user,
                     row["bot_id"],
                     not active
+                    and row["bot_id"] != self.space
                     and row["audience_user_id"] == self.user
                     and policy.enabled("AllowInitiative"),
                     policy.limit("InitiativeCheckMinutes"),

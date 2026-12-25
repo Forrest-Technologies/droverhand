@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 from agent_framework import ChatResponse, ChatResponseUpdate, Message, ResponseStream
 
-from drover.providers.failures import ProviderError, ProviderFailure
+from drover.providers.failures import ProviderError, ProviderFailure, single_attempt
 from drover.providers.fixed import OpenAIResponsesClient
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
 
@@ -57,7 +57,7 @@ async def _complete(token: SignedInToken, use: Callable[[str], None], call: _Com
     try:
         return await call()
     except ProviderError as failure:
-        if not authentication_rejection(failure):
+        if single_attempt.get() or not authentication_rejection(failure):
             raise
         renewed = await token.recover(value)
         if renewed is None:

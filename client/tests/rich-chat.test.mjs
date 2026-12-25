@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { answerBody, prepareAnswer, readCard } from '../src/agentCards.ts'
-import { answerState, checkWork, liveCards, showLiveCards } from '../src/richHistory.ts'
+import { mentionedBot } from '../src/composerReferences.ts'
+import { answerState, checkWork, liveCards, outgoing, showLiveCards } from '../src/richHistory.ts'
 import { readActivity } from '../src/runDetail.ts'
 import { activityOf, applyRunEvent, liveRun, projectHistory } from '../src/view.ts'
 
@@ -234,4 +235,55 @@ test('live deltas across distinct assistant message steps keep a paragraph break
     applyRunEvent(live, { seq: 1, runId, type: 'message.delta', data: JSON.stringify({ kind: 'text', messageId: firstId, text: 'Checking now.' }) }, runId)
     applyRunEvent(live, { seq: 2, runId, type: 'message.delta', data: JSON.stringify({ kind: 'text', messageId: secondId, text: 'Here are the results.' }) }, runId)
     assert.equal(activityOf(live).text, 'Checking now.\n\nHere are the results.')
+})
+
+test('a stored mention opens its bot by id and stays readable without a link after removal', () => {
+    const bot = { id: randomUUID(), name: 'Scout 🌱', status: 'active' }
+    const botMention = { botId: bot.id, botName: bot.name }
+    const [m] = history([message('user', [{ kind: 'text', text: '🌻 Ask ' }, { kind: 'bot_mention', botMention }])])
+    assert.equal(m.text, '🌻 Ask @Scout 🌱')
+    const [mark] = m.skills
+    assert.equal(mark.start, '🌻 Ask '.length)
+    assert.equal(mentionedBot(mark, [bot]), bot)
+    assert.equal(mentionedBot(mark, [{ ...bot, status: 'removed' }]), undefined)
+    assert.equal(mentionedBot(mark, [{ ...bot, id: randomUUID() }]), undefined)
+    const args = { task: m.text, bot_id: bot.id, message_id: m.id }
+    const [row] = history([
+        message('assistant', [{ kind: 'tool_call', toolName: 'message_bot', toolCallId: call, arguments: JSON.stringify(args) }]),
+        message('tool', [{ kind: 'tool_result', toolCallId: call, result: JSON.stringify('Outcome: "done"\nAnswer: "Open."') }]),
+    ])
+    assert.equal(row.handoffs[0].answer, 'Open.')
+    assert.equal(row.handoffs[0].bot, bot.id)
+})
+
+test('only a known helper’s approval enters the calling chat and leaves it on decision', () => {
+    const live = liveRun()
+    const child = randomUUID(), bot = randomUUID(), tool = randomUUID()
+    let seq = 0
+    const send = (run, type, data) => applyRunEvent(live, { seq: ++seq, runId: run, type, data: JSON.stringify(data) }, runId)
+    send(runId, 'tool.requested', { toolCallId: call, toolName: 'message_bot', arguments: JSON.stringify({ task: 'Read', bot_id: bot }) })
+    send(runId, 'delegation.started', { toolCallId: call, childRunId: child, childBotId: bot, childThreadId: randomUUID() })
+    send(child, 'tool.requested', { toolCallId: tool, title: 'Read time', toolName: 'time_now' })
+    assert.equal(send(child, 'message.delta', { kind: 'text', text: 'Private' }), 'cursor')
+    assert.equal(send(randomUUID(), 'tool.approval_requested', { toolCallId: tool }), 'cursor')
+    assert.equal(activityOf(live).tools.length, 1)
+    assert.equal(send(child, 'tool.approval_requested', { toolCallId: tool }), 'view')
+    assert.equal(activityOf(live).tools[1].helperId, bot)
+    assert.equal(activityOf(live).tools[1].state, 'awaiting_approval')
+    assert.equal(send(child, 'tool.approved', { toolCallId: tool }), 'view')
+    assert.equal(activityOf(live).tools.length, 1)
+    assert.equal(activityOf(live).text, '')
+})
+
+test('mention results show only answers and refusal reasons, never quoted model instructions', () => {
+    const args = JSON.stringify({ task: 'Check', bot_id: randomUUID(), message_id: randomUUID() })
+    for (const heading of ['[Request from a personal chat]', '[Handoff from another bot]']) {
+        const reply = heading + '\nTask: "Check"\nOutcome: "failed"'
+        assert.equal(outgoing(args, JSON.stringify(reply), 'failed').answer, undefined)
+        const cut = outgoing(args, JSON.stringify(reply + '\nAnswer: "Partial" (cut at the stored limit)'), 'failed')
+        assert.equal(cut.answer, 'Partial')
+        assert.equal(cut.cut, true)
+    }
+    const refusal = '[Bot mention did not run]\nReason: "The bot is paused."'
+    assert.equal(outgoing(args, JSON.stringify(refusal), 'failed').answer, 'The bot is paused.')
 })

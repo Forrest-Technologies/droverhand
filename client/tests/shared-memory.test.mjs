@@ -200,3 +200,23 @@ test('The browser sends the text as text, and a full list keeps the server’s s
     await assert.rejects(request('addAboutYou', { ...scope, space: other, text: 'More' }), /belongs to another space/)
     assert.equal(seen.length, 3)
 })
+
+test('About you shows the chat source and controls only this membership’s permission', async () => {
+    const origin = { threadId: other, messageId: id }
+    const http = client(() => ({ savesChatNotesWithoutAsking: false, used: 10, limit: 8000,
+        notes: [saved('I like tea.', { writtenBy: 'bot', origin, tainted: true })] }))
+    const about = await act(http, 'aboutYou')
+    assert.equal(about.savesChatNotesWithoutAsking, false)
+    assert.deepEqual(about.notes[0].origin, origin)
+    assert.equal(about.notes[0].tainted, true)
+    for (const always of [true, false]) {
+        await act(http, 'setChatNotes', { always })
+        assert.deepEqual(http.calls.at(-1), { method: 'PUT', path: base + '/chat-notes',
+            body: { savesChatNotesWithoutAsking: always } })
+    }
+    await assert.rejects(act(http, 'setChatNotes', { always: 'true' }))
+    await act(http, 'undoChatNote', { call: id })
+    assert.deepEqual(http.calls.at(-1), { method: 'POST', path: base + '/chat-notes/' + id + '/undo', body: undefined })
+    const stale = client(() => { throw new ApiError(409, 'This note has changed since.') })
+    await assert.rejects(act(stale, 'undoChatNote', { call: id }), { message: 'This note has changed since.' })
+})

@@ -341,6 +341,8 @@ They run in pull request CI on hosted runners. The data test fixture appends its
 
 ## Layer 2: bot permissions
 
+Personal chats use the same audience isolation as private side chats. A space owner sees aggregate usage under Your chats. No bot URL can address the reserved host ID, and lists, management tools, limits and pickers exclude it. Only the fixed set of built-ins for time, conversation, web and images can be offered, subject to effective grants and deployment policy. The host has no connected tools, initiative, sandbox, skills or voice. Personal chats receive no part of the lead's plan. Their messages, failures and pending approvals stay out of the lead's activity and evidence. Notes saved to About you are still shared.
+
 ### Effective grants
 
 Effects are ordered: `deny` < `ask` < `allow`. "No grant" is below all of them and means the tool is invisible.
@@ -363,6 +365,8 @@ Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQ
 `skill_load` passes the gate the same way ([03-run-lifecycle.md](03-run-lifecycle.md#skills)). It reads only the skills a person switched on for the run's own bot, checked against `bot_skills` at each call inside a `TenantScope`, and it calls nothing. Switching the skill on is the permission, for words that a person here wrote or approved. An imported skill is refused here and is read only through the granted tools `skill.load_imported`, `skill.read_file` and `skill.run_script`. `tools_find`, `tools_use`, `tool_result_read` and `skill_load` are recognized by identity, not by name, so a tool server's tool called `skill_load` still needs its grant.
 
 ### Approval levels
+
+In a person's own chats, the four note tools act only on that person's About you notes in the current space. The grant query checks this thread's run history for outside text and the membership's `saves_chat_notes_without_asking` choice. The tool gate checks again at call time. A personal fork carries forward the taint of outside-derived answers it copies, even though their original runs stay in the source chat. Once any run has read outside text, writes wait even under Never ask. Only the principal may choose Always allow with approval of a pending note write. That also approves other waiting note writes in the run unless a rule requires a decision. Space rules apply independently. Leaving the space removes the preference.
 
 A grant of `ask` means a call needs a person. The space's approval level says which of those calls still do, once for every bot, so a person does not have to change grant after grant. It never grants a tool, never shows one, and never changes a grant, a rule, or what `allow` and `deny` mean. The levels, strictest first:
 

@@ -17,6 +17,7 @@ import {
 import {
     holdWords,
     isSandboxHandover,
+    needsSandboxInput,
     screenLive,
     screenRefreshDelay,
 } from '../src/screenAccess.ts'
@@ -267,4 +268,10 @@ test('sandbox live view and hold helpers stay separate from personal computer co
     assert.equal(screenLive(true, true, { ...running, state: 'paused' }), false)
     assert.equal(screenLive(true, true, { ...running, desktop: false }), false)
     assert.equal(screenLive(true, true, undefined), false)
+})
+
+test('sandbox input opens waiting requests instead of posting an ordinary approval', () => {
+    for (const kind of ['handover', 'ask_secret'])
+        for (const separator of ['.', '_']) assert.equal(needsSandboxInput('computer' + separator + kind), true)
+    for (const name of ['time_now', 'computer_click', 'computer_type']) assert.equal(needsSandboxInput(name), false)
 })

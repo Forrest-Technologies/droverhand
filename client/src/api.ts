@@ -144,7 +144,7 @@ export type SendInput = {
     whenBusy?: string
     fileIds?: string[]
     quoteId?: string
-    references?: { kind: 'skill'; id: string; start: number; length: number }[]
+    references?: { kind: 'skill' | 'bot'; id: string; start: number; length: number }[]
 }
 
 export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken' | 'createInstallationId' | 'createPreviewKey'> & {
@@ -231,6 +231,7 @@ export function createDroverClient(options: DroverClientOptions) {
             }
         },
         async notifies(botId: string) {
+            if (botId === session.spaceId) return true
             const setting = await handleBotNotify(scopedHttp(), 'botNotify', { bot: botId })
             return setting.notifies
         },
@@ -1003,13 +1004,25 @@ export function createDroverClient(options: DroverClientOptions) {
             }
         },
         async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
-            const bound = bindAttachment(args)
+            let bound = bindAttachment(args)
+            const check = typeof args.start === 'function' ? holdSession() : undefined
             if (action === 'attach') {
                 const picked = await resolveAttachmentHandle(options.files, args)
                 if (picked == null) return null
                 if (isPickProblem(picked)) return picked
                 bound?.check()
                 const next: Params = { ...args, handle: picked }
+                if (typeof args.start === 'function') {
+                    try {
+                        check?.()
+                        next.thread = await args.start()
+                        check?.()
+                        bound = bindAttachment(next)
+                    } catch (error) {
+                        await picked.release()
+                        throw error
+                    }
+                }
                 delete next.ticket
                 const uploaded = await attachments.handle('attach', next, onEvent)
                 bound?.check()
@@ -1321,10 +1334,10 @@ export function createDroverClient(options: DroverClientOptions) {
         const text = typeof input.text === 'string' ? input.text : ''
         const fileIds = input.fileIds ?? []
         if (!answer) {
-            const recovered = await recoverSend(bound, text, fileIds, input.quoteId)
+            const recovered = await recoverSend(bound, text, fileIds, input.quoteId, input.references)
             bound.check()
             if (recovered) {
-                await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp).catch(() => {})
+                await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp, input.references).catch(() => {})
                 bound.check()
                 return recovered
             }
@@ -1333,7 +1346,7 @@ export function createDroverClient(options: DroverClientOptions) {
                 .writeSend(
                     bound.scope,
                     {
-                        digest: sendDigest(text, fileIds, input.quoteId),
+                        digest: sendDigest(text, fileIds, input.quoteId, input.references),
                         startedAt: Date.now(),
                         fileIds,
                         quoteId: input.quoteId,
@@ -1356,7 +1369,7 @@ export function createDroverClient(options: DroverClientOptions) {
             (sent.run.threadId != null && sent.run.threadId !== threadId)))
             throw new Error('Reload the conversation to check the answer.')
         if (!answer) {
-            await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp).catch(() => {})
+            await drafts.clearAccepted(bound.scope, text, fileIds, input.quoteId, bound.stamp, input.references).catch(() => {})
             bound.check()
         }
         bound.check()
@@ -1368,6 +1381,7 @@ export function createDroverClient(options: DroverClientOptions) {
         text: string,
         fileIds: string[],
         quoteId?: string,
+        refs?: SendInput['references'],
     ): Promise<{ message: Message; run: string } | undefined> {
         bound.check()
         let mark
@@ -1378,7 +1392,7 @@ export function createDroverClient(options: DroverClientOptions) {
             throw new Error(uncertain)
         }
         bound.check()
-        if (!mark || mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
+        if (!mark || mark.digest !== sendDigest(text, fileIds, quoteId, refs)) return undefined
         let page: History
         try {
             page = await readLatest(bound)
@@ -1387,9 +1401,9 @@ export function createDroverClient(options: DroverClientOptions) {
             throw new Error(uncertain)
         }
         bound.check()
-        const match = matchingSend(page.messages, mark, text, fileIds, quoteId)
+        const match = matchingSend(page.messages, mark, text, fileIds, quoteId, refs)
         if (match?.runId) return { message: match, run: match.runId }
-        if (match || uncertainSend(page.messages, mark, text, fileIds, quoteId)) throw new Error(uncertain)
+        if (match || uncertainSend(page.messages, mark, text, fileIds, quoteId, refs)) throw new Error(uncertain)
         return undefined
     }
 

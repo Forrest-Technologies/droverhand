@@ -16,7 +16,7 @@ import {
 import { decodeUtf8 } from './speech.ts'
 
 export const sharedMemoryReads = ['aboutYou', 'proposeNotes', 'chooseNotesFile', 'saveNotesFile'] as const
-export const sharedMemoryWrites = ['addAboutYou', 'changeAboutYou', 'removeAboutYou', 'keepNotes'] as const
+export const sharedMemoryWrites = ['setChatNotes', 'undoChatNote', 'addAboutYou', 'changeAboutYou', 'removeAboutYou', 'keepNotes'] as const
 export const sharedMemoryActions = [...sharedMemoryReads, ...sharedMemoryWrites] as const
 
 // The server holds a text to its own limit, which an operator may raise. This only bounds what the device reads.
@@ -30,6 +30,16 @@ export async function handleSharedMemory(
 ) {
     const notes = '/api/spaces/' + encodeURIComponent(http.spaceId) + '/me/memory'
     if (action === 'aboutYou') return readSharedMemory(await call(http, 'GET', notes))
+    if (action === 'setChatNotes') {
+        if (typeof args.always !== 'boolean') throw new MemoryProblem('Choose whether to allow notes.')
+        await call(http, 'PUT', notes + '/chat-notes', { savesChatNotesWithoutAsking: args.always })
+        return
+    }
+    if (action === 'undoChatNote') {
+        const id = noteIdOf({ note: args.call })
+        await call(http, 'POST', notes + '/chat-notes/' + encodeURIComponent(id) + '/undo')
+        return
+    }
     if (action === 'addAboutYou') return readNote(await call(http, 'POST', notes + '/notes', { text: noteTextOf(args) }))
     if (action === 'changeAboutYou') {
         // Sent back as it came: a Date would drop the microseconds the server compares.

@@ -178,7 +178,7 @@ class Runs:
         # Every interpolated fragment is selected above from fixed column names and operators. Values stay bound.
         sql = f"""
             SELECT r.*, r.error::text AS error_text, r.usage::text AS usage_text,
-                   b.name AS bot_name, m.parts::text AS message_parts, m.schedule_id,
+                   CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS bot_name, m.parts::text AS message_parts, m.schedule_id,
                    waiting.root_run_id IS NOT NULL AS waiting_for_caller
               FROM runs r
               JOIN threads t ON t.id = r.thread_id
@@ -326,7 +326,7 @@ class Runs:
             records = await work.connection.fetch(
                 f"""
                 SELECT call.id, child.id AS run_id, root.id AS root_run_id, call.thread_id,
-                       child.bot_id, bot.name AS bot_name, call.tool_name, tool.title,
+                       child.bot_id, CASE WHEN bot.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE bot.name END AS bot_name, call.tool_name, tool.title,
                        call.arguments::text AS arguments,
                        COALESCE(root.waiting_since, call.started_at) AS since,
                        COALESCE(root.waiting_since, call.started_at, TIMESTAMPTZ '0001-01-01 00:00:00+00') AS waiting_at

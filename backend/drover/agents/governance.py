@@ -60,6 +60,7 @@ class ToolCallDecision:
     arguments: Mapping[str, JsonValue] | None = None
     reuse_consent: bool = False
     rule: ApprovalRule | None = None
+    after_batch: Callable[[], Awaitable[bool | None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

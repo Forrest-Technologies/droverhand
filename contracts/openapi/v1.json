@@ -1922,6 +1922,9 @@
               }
             ]
           },
+          "descriptionForBots": {
+            "type": "string"
+          },
           "handle": {
             "type": "string"
           },
@@ -1967,7 +1970,8 @@
           "instructions",
           "modelConnectionId",
           "model",
-          "status"
+          "status",
+          "descriptionForBots"
         ],
         "type": "object"
       },
@@ -2267,6 +2271,15 @@
       "ChangeMessageRequest": {
         "description": "Rewrites the words of a reply in place, with no new version and no new run. string? ChangeMessageRequest.Was is the text the\ncaller saw; when it is no longer the text, nothing changes (409), so two screens cannot overwrite each other.",
         "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/MessageReferenceRequest"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "text": {
             "type": [
               "null",
@@ -2450,6 +2463,17 @@
         "required": [
           "page",
           "changeId"
+        ],
+        "type": "object"
+      },
+      "ChatNotePreference": {
+        "properties": {
+          "savesChatNotesWithoutAsking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "savesChatNotesWithoutAsking"
         ],
         "type": "object"
       },
@@ -4197,6 +4221,15 @@
       "EditMessageRequest": {
         "description": "A new version of a person's message: string? EditMessageRequest.Text replaces its words, and any files sent with it go with it.\nThe message and everything after it are kept as the earlier version, and a new run answers the edit.",
         "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/MessageReferenceRequest"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "text": {
             "type": [
               "null",
@@ -11967,9 +12000,12 @@
           },
           "notes": {
             "items": {
-              "$ref": "#/components/schemas/MemoryNoteResponse"
+              "$ref": "#/components/schemas/SharedNote"
             },
             "type": "array"
+          },
+          "savesChatNotesWithoutAsking": {
+            "type": "boolean"
           },
           "used": {
             "format": "int32",
@@ -11979,7 +12015,49 @@
         "required": [
           "notes",
           "used",
-          "limit"
+          "limit",
+          "savesChatNotesWithoutAsking"
+        ],
+        "type": "object"
+      },
+      "SharedNote": {
+        "description": "One note. string MemoryNoteResponse.WrittenBy is \"bot\" or \"person\". DateTimeOffset MemoryNoteResponse.ChangedAt is when it was written or last\nchanged. MemoryNoteOrigin? MemoryNoteResponse.Origin is the message a bot wrote it from, when the person can still open that conversation.",
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryNoteOrigin"
+              }
+            ]
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "writtenBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "writtenBy",
+          "changedAt",
+          "origin",
+          "tainted"
         ],
         "type": "object"
       },
@@ -13368,6 +13446,9 @@
           "isShared": {
             "type": "boolean"
           },
+          "isYours": {
+            "type": "boolean"
+          },
           "lastActivityAt": {
             "format": "date-time",
             "type": "string"
@@ -13583,6 +13664,10 @@
       "ToolDecisionRequest": {
         "description": "A person's answer to a tool call that waits for approval. The reason is told to the bot when it is denied.",
         "properties": {
+          "always": {
+            "description": "Allow future note writes in your own chats in this space. Requires approval of a pending personal note.",
+            "type": "boolean"
+          },
           "approveFor15Minutes": {
             "description": "For eligible private screen requests only. Reuse this action on this computer within the same run for up to 15 minutes.",
             "type": "boolean"
@@ -20014,6 +20099,92 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/chats": {
+      "get": {
+        "operationId": "ListYourChats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeActivityAt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SideChatPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Page the caller's own chats.",
+        "tags": [
+          "ThreadEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "StartChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Connect a model first."
+          }
+        },
+        "tags": [
+          "ThreadEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/connectors": {
       "get": {
         "operationId": "ListConnectors",
@@ -22133,6 +22304,79 @@
           },
           "404": {
             "description": "Not Found"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/chat-notes": {
+      "put": {
+        "operationId": "SetChatNotePreference",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatNotePreference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/memory/chat-notes/{callId}/undo": {
+      "post": {
+        "operationId": "UndoChatNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "callId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "The note has changed since."
           }
         },
         "tags": [
@@ -25436,6 +25680,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Discard a personal chat only if it still has no files or messages.",
+            "in": "query",
+            "name": "onlyIfEmpty",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -25444,6 +25697,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "409": {
+            "description": "The conversation cannot be deleted."
           }
         },
         "summary": "Permanently deletes a private side chat owned by the caller when no run is active.",

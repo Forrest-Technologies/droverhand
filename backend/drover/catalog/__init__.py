@@ -128,7 +128,7 @@ WITH b(name,title,description,input_schema,hash,sensitivity,backfill,backfill_as
        INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
        SELECT $1,o.id,saved.id,CASE WHEN b.backfill THEN 'allow' ELSE 'ask' END,'current'
          FROM saved JOIN b ON b.name=saved.name AND (b.backfill OR b.backfill_ask) CROSS JOIN bots o
-        WHERE saved.added AND o.space_id=$1
+        WHERE saved.added AND o.space_id=$1 AND NOT o.is_chat_host
        ON CONFLICT DO NOTHING RETURNING 1)
 SELECT count(*) FROM saved
 """

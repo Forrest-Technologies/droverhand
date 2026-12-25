@@ -117,3 +117,26 @@ test('edits made during an in-flight write coalesce into one follow-up save, and
     await new Promise((resolve) => setTimeout(resolve, 0))
     assert.deepEqual(results, [true])
 })
+
+test('leaving queues the final text and removal of a bot mark behind outstanding saves', async () => {
+    const saved = []
+    const gate = Promise.withResolvers()
+    let tail = gate.promise
+    const write = value => tail = tail.then(() => { saved.push(value) })
+    const saver = createDraftSaver({
+        after: () => assert.fail('unexpected timer'),
+        saveText: write,
+        saveParts: write,
+        onTextResult: () => assert.fail('unmounted'),
+        onPartsResult: () => assert.fail('unmounted'),
+        textDelayMs: 0,
+    })
+    saver.scheduleText('@Scout')
+    saver.scheduleParts('marked')
+    saver.scheduleText('@Scout as plain text')
+    saver.scheduleParts('')
+    saver.dispose()
+    const reopened = tail.then(() => saved.slice())
+    gate.resolve()
+    assert.deepEqual(await reopened, ['@Scout', 'marked', '@Scout as plain text', ''])
+})

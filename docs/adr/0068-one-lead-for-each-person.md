@@ -1,4 +1,4 @@
-# 0067. One bot leads for each person, and their bots share what they know
+# 0068. One bot leads for each person, and their bots share what they know
 
 - Status: Accepted
 - Date: 2026-12-25

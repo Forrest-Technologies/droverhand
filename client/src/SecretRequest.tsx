@@ -68,7 +68,8 @@ export default function SecretRequest({
         change('checking')
         try {
             const tools = await request<ActivityToolView[]>('activity', {
-                run: call.rootRunId,
+                // The helper's thread returns its own subtree, without the parent run.
+                run: call.runId,
                 thread: call.threadId,
             })
             change(typingResult(tools, call))

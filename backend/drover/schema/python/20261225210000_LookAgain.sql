@@ -20,6 +20,7 @@ BEGIN
   INSERT INTO tool_grants (space_id, bot_id, tool_id, effect, review_state)
   SELECT bots.space_id, bots.id, added.id, 'allow', 'current'
   FROM bots JOIN added ON added.space_id = bots.space_id
+  WHERE bots.id <> bots.space_id
   ON CONFLICT DO NOTHING;
 
   ALTER TABLE tool_grants FORCE ROW LEVEL SECURITY;

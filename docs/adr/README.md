@@ -80,4 +80,5 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0063](0063-windows-gets-a-native-app-with-desktop-control.md) | Windows gets a native app with desktop control inside it | Accepted; amends 0058, extends 0038, 0042 and 0053 |
 | [0064](0064-the-mac-app-controls-the-computer-itself.md) | The Mac app controls the computer itself | Accepted; amends 0042, extends 0063 |
 | [0065](0065-linux-gets-a-native-app-with-desktop-control.md) | Linux gets a native app with desktop control inside it | Accepted; amends 0058, extends 0053, 0063 and 0064 |
-| [0067](0067-one-lead-for-each-person.md) | One bot leads for each person, and their bots share what they know | Accepted in the Wave 67 plan |
+| [0067](0067-your-chats-run-on-a-hidden-bot.md) | A person's own chats run on one hidden bot per space | Accepted; amends 0061 |
+| [0068](0068-one-lead-for-each-person.md) | One bot leads for each person, and their bots share what they know | Accepted in the Wave 67 plan |

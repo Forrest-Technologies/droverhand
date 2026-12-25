@@ -46,8 +46,8 @@ export function destinations(bots: Bot[] | undefined, threads: Thread[], manage:
     }
     for (const thread of threads) {
         const bot = crew.get(thread.botId)
-        if (!bot || thread.isMain) continue
-        rows.push({ key: 'chat:' + thread.id, title: thread.title || 'Side chat', detail: bot.name,
+        if ((!thread.isYours && !bot) || thread.isMain) continue
+        rows.push({ key: 'chat:' + thread.id, title: thread.title || (thread.isYours ? 'New chat' : 'Side chat'), detail: bot?.name,
             place: { kind: 'chat', thread } })
     }
     for (const panel of Object.keys(settings) as Setting[]) {

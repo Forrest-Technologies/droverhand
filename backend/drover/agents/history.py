@@ -283,7 +283,16 @@ class PostgresCanonicalHistory:
         held = any(
             run == own
             and (row := rows.get(call)) is not None
-            and row["status"] in _OPEN - {"running"}
+            and (
+                row["status"] in _OPEN - {"running"}
+                # A personal chat can have a note deferred behind an outside
+                # read. Even a declined read must release that pending decision.
+                or (
+                    self._key.bot_id == self._key.space_id
+                    and row["status"] == "denied"
+                    and not row["ended"]
+                )
+            )
             for call, (run, _) in unanswered.items()
         )
         results: dict[tuple[str, str], ToolResultPart] = {}

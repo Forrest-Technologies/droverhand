@@ -3,22 +3,30 @@ import { ActivityIndicator, AppState, FlatList, Keyboard, Platform, View } from 
 import { composerReturn, composerTransfers, revealComposerCaret } from './bridge'
 import { createDraftSaver } from './chatDraft'
 import { isTouchKeyboardPlatform, shouldDismissOnSend } from './chatScroll'
-import { failure, type Request, type StoredFile, type Thread } from './client'
+import { failure, type Bot, type Request, type StoredFile, type Thread } from './client'
+import { composerListKeys } from './deviceSettings'
 import { composerKeys } from './composerKeys'
 import {
+    choiceLabel,
     choices,
     choose,
     closeList,
     emptyDraft,
     moveCaret,
+    sameMarks,
+    selected,
+    type Selection,
     putBack,
     replaceText,
     standing,
     typeText,
+    type Choice,
     type Draft,
 } from './composerReferences'
+import { useReferenceInput } from './useReferenceInput'
 import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
 import ContextMeter, { type useContextMeter } from './ContextMeter'
+import { placeCaret } from './placeCaret'
 import { linux } from './hostPlatform'
 import { ordered, recover } from './outbox'
 import { canSend, decode, empty, encode, previewOf, type Attachment, type Parts } from './parts'
@@ -35,6 +43,8 @@ export type UnconfirmedSend = {
     previous: Set<string>
     match?: boolean
 }
+
+export type AttachedDraft = { draft: Draft; parts: Parts }
 
 export type ComposerHandle = {
     focus: () => void
@@ -57,6 +67,12 @@ function startLine() {
 type Props = {
     ref?: React.Ref<ComposerHandle>
     thread: Thread
+    bots: Bot[]
+    setBots: (bots: Bot[]) => void
+    startChat: () => Promise<Thread>
+    discardEmpty: () => Promise<void>
+    started: (thread: Thread, attachment: AttachedDraft) => void
+    attachment?: AttachedDraft
     storageKey: string
     name: string
     width: number
@@ -108,6 +124,12 @@ type Props = {
 export default React.memo(function ChatComposer({
     ref,
     thread,
+    bots,
+    setBots,
+    startChat,
+    discardEmpty,
+    started,
+    attachment,
     storageKey,
     name,
     width,
@@ -164,7 +186,10 @@ export default React.memo(function ChatComposer({
     const [draftReady, setDraftReady] = useState(false)
     const draftReadyRef = useRef(false)
     const [skills, setSkills] = useState<BotSkill[]>([])
+    const [botsFailed, setBotsFailed] = useState(false)
     const [skillsFailed, setSkillsFailed] = useState(false)
+    const [looking, setLooking] = useState(false)
+    const lookup = useRef(0)
     const [pointed, point] = useState(0)
     const [fileBusy, setFileBusy] = useState(false)
     const [fileError, fileProblem] = useState('')
@@ -174,6 +199,7 @@ export default React.memo(function ChatComposer({
     const [outgoing, setOutgoing] = useState<string>()
 
     const live = useRef(true)
+    const selectionRef = useRef<Selection | undefined>(undefined)
     const input = useRef<Draft>(emptyDraft)
     const partsRef = useRef<Parts>(empty)
     const caret = useRef<number | undefined>(undefined)
@@ -191,7 +217,7 @@ export default React.memo(function ChatComposer({
     }
 
     const saver = useRef<ReturnType<typeof createDraftSaver> | undefined>(undefined)
-    if (!saver.current) {
+    if (!saver.current && id) {
         saver.current = createDraftSaver({
             after: (ms, fn) => {
                 const timer = setTimeout(fn, ms)
@@ -239,7 +265,21 @@ export default React.memo(function ChatComposer({
     // Load local draft & parts in parallel with Chat's network history fetch.
     useEffect(() => {
         live.current = true
-        ordered(storageKey, () =>
+        if (!id) {
+            setDraftReady(true)
+            onDraftReady()
+            return () => { live.current = false }
+        }
+        if (attachment) {
+            // The file already belongs to the new thread. The local draft is
+            // a backup, so a write failure must not strand the file.
+            show(attachment.draft)
+            saveParts(attachment.parts)
+            saver.current?.scheduleText(attachment.draft.text)
+            saver.current?.flush()
+            setDraftReady(true)
+            onDraftReady()
+        } else ordered(storageKey, () =>
             Promise.allSettled([
                 request<string | null>('draft', { thread: id }),
                 request<string | null>('parts', { thread: id }),
@@ -291,12 +331,9 @@ export default React.memo(function ChatComposer({
         const at = caret.current
         if (at === undefined) return
         caret.current = undefined
-        const field = composer.current as unknown as {
-            setSelection?: (start: number, end: number) => void
-            setSelectionRange?: (start: number, end: number) => void
-        } | null
-        if (field?.setSelectionRange) field.setSelectionRange(at, at)
-        else field?.setSelection?.(at, at)
+        // iOS does not report a selection event when the app sets the caret.
+        selectionRef.current = { start: at, end: at }
+        placeCaret(composer.current, written.text, at)
     }, [written])
 
     useImperativeHandle(ref, () => ({
@@ -322,27 +359,34 @@ export default React.memo(function ChatComposer({
         flushDraft: () => saver.current?.flush(),
     }))
 
-    function loadSkills() {
-        setSkillsFailed(false)
-        request<BotSkills>('botSkills', { bot: thread.botId }).then(
-            (result) => {
-                if (live.current) setSkills(result.skills)
-            },
-            () => {
-                if (live.current) setSkillsFailed(true)
-            },
-        )
+    // A bot can be paused or removed while this chat stays open. Show one consistent list per @.
+    async function loadChoices() {
+        const current = ++lookup.current
+        setLooking(true)
+        const [crew, library] = await Promise.allSettled([
+            request<Bot[]>('bots'),
+            thread.isYours ? undefined : request<BotSkills>('botSkills', { bot: thread.botId }),
+        ])
+        if (!live.current || current !== lookup.current) return
+        if (crew.status === 'fulfilled') setBots(crew.value)
+        setBotsFailed(crew.status === 'rejected')
+        if (library.status === 'fulfilled') setSkills(library.value?.skills ?? [])
+        setSkillsFailed(library.status === 'rejected')
+        setLooking(false)
     }
 
+    const watchInput = useReferenceInput(composer, selectionRef, written, text => typed(text, false))
+
     function typed(text: string, composing: boolean) {
-        const next = typeText(input.current, text, skills, composing)
-        if (next.word && next.word.at !== input.current.word?.at) loadSkills()
+        const next = typeText(input.current, text, skills, composing, looking ? null : bots, selectionRef.current)
+        selectionRef.current = undefined
+        if (next.word && next.word.at !== input.current.word?.at) void loadChoices()
         caret.current = next.caret
         point(0)
         edit(next)
     }
 
-    function pick(skill: BotSkill) {
+    function pick(skill: Choice) {
         const next = choose(input.current, skill)
         caret.current = next.caret
         edit(next)
@@ -365,6 +409,7 @@ export default React.memo(function ChatComposer({
         }
         if (touchMobile) Keyboard.dismiss()
         saver.current?.flush()
+        let created: Thread | undefined
         attaching.current = true
         setFileBusy(true)
         onFileBusyChange(true)
@@ -378,19 +423,34 @@ export default React.memo(function ChatComposer({
                     files: partsRef.current.files.filter((f) => f.id !== remove.id),
                 })
             } else {
+                const start = id ? undefined : async () => {
+                    created = await startChat()
+                    return created.id
+                }
                 const file = await request<(Attachment & { problem?: string }) | null>(
                     'attach',
-                    { thread: id, count: partsRef.current.files.length, ticket },
+                    { thread: id, count: partsRef.current.files.length, ticket, start },
                     (event) => {
                         if ('kind' in event && event.kind === 'upload' && event.total && event.sent)
                             progress(Math.floor((100 * event.sent) / event.total))
                     },
                 )
-                if (file?.problem) fileProblem(file.problem)
-                else if (file) saveParts({ ...partsRef.current, files: [...partsRef.current.files, file] })
+                if (file?.problem) throw new Error(file.problem)
+                if (file) {
+                    const next = { ...partsRef.current, files: [...partsRef.current.files, file] }
+                    if (created && live.current) started(created, { draft: input.current, parts: next })
+                    else saveParts(next)
+                }
             }
         } catch (e) {
             fileProblem(failure(e))
+            if (created) {
+                try {
+                    await discardEmpty()
+                } catch {
+                    fileProblem(failure(e) + ' Check your chats before trying again.')
+                }
+            }
         } finally {
             attaching.current = false
             setFileBusy(false)
@@ -508,10 +568,12 @@ export default React.memo(function ChatComposer({
         }
     }
 
-    const offered = choices(written, skills)
+    const pending = !!written.word && looking
+    const offered = pending ? [] : choices(written, skills, botsFailed ? [] : bots)
     const highlighted = Math.min(pointed, offered.length - 1)
 
     function steer(key: string) {
+        if (pending && key !== 'Escape') return key === 'Enter' || key === 'Tab'
         const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
         if (step) point((highlighted + step + offered.length) % offered.length)
         else if (key === 'Enter' || key === 'Tab') pick(offered[highlighted])
@@ -520,9 +582,17 @@ export default React.memo(function ChatComposer({
         return true
     }
 
+    const picking = editing && (pending || !!offered.length) && !modalOpen
+    const listKey = useRef(steer)
+    listKey.current = steer
+    useEffect(() => {
+        if (picking) return composerListKeys(key => {
+            if (composer.current?.isFocused()) listKey.current(key)
+        })
+    }, [picking])
+
     const hardwareReturnRef = useRef<(text: string) => void>(() => {})
     hardwareReturnRef.current = (text: string) => {
-        if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
         if (
             composer.current?.isFocused() &&
             prefs.shortcut !== 'Button' &&
@@ -554,13 +624,14 @@ export default React.memo(function ChatComposer({
                                 if (!touchMobile) composer.current?.focus()
                             }}
                         />
-                        {draft === unconfirmed.text && parts === unconfirmed.parts && (
+                        {draft === unconfirmed.text && encode({ ...parts, skills: written.marks }) === encode(unconfirmed.parts) && (
                             <Button
                                 title="Clear draft"
                                 destructive
                                 disabled={fileBusy}
                                 press={() => {
-                                    if (input.current.text !== unconfirmed.text || attaching.current) return
+                                    if (input.current.text !== unconfirmed.text || attaching.current ||
+                                        !sameMarks(input.current.marks, unconfirmed.parts.skills)) return
                                     onDismissUnconfirmed(true)
                                     edit(emptyDraft)
                                     saveParts(empty)
@@ -678,8 +749,24 @@ export default React.memo(function ChatComposer({
                         }}
                     />
                 )}
-                {!!offered.length && <ComposerSkills skills={offered} active={highlighted} choose={pick} />}
-                {skillsFailed && written.word && !skills.length && (
+                {/* GTK speaks changes to a mounted live region. Its announcement method does nothing. */}
+                {linux && <View accessibilityLiveRegion="polite"
+                    accessibilityLabel={offered[highlighted] ? choiceLabel(offered, highlighted) : ''}
+                    style={{ position: 'absolute', width: layout.line, height: layout.line }} />}
+                {/* Filtering changes row offsets. Measure a fresh list starting at the top. */}
+                {!!offered.length && (
+                    <ComposerSkills
+                        key={offered.map(skillOptionId).join(',')}
+                        choices={offered}
+                        active={highlighted}
+                        choose={pick}
+                    />
+                )}
+                {pending && <T kind="sub">Loading choices…</T>}
+                {!pending && botsFailed && written.word && (
+                    <T kind="sub">Couldn’t load bots. Type @ to try again.</T>
+                )}
+                {!pending && skillsFailed && written.word && !skills.length && (
                     <T kind="sub">Couldn’t load this bot’s skills. Type @ to try again.</T>
                 )}
                 <View style={inline ? { flexDirection: 'row', alignItems: 'center', gap: 3 } : { gap: 3 }}>
@@ -690,12 +777,15 @@ export default React.memo(function ChatComposer({
                             if (editing) revealComposerCaret()
                         }}
                         {...(Platform.OS === 'web' && { numberOfLines: 1 })}
-                        onFocus={() => editFocus(true)}
+                        onFocus={() => { watchInput(); editFocus(true) }}
                         onBlur={() => {
                             editFocus(false)
                             saver.current?.flush()
                         }}
-                        label={'Message ' + name}
+                        label={thread.isYours ? 'Message' : 'Message ' + name}
+                        {...(thread.isYours && { placeholder: width < layout.phone
+                            ? 'Message, or @ a bot' : 'Message, or type @ to bring in a bot' })}
+                        autoFocus={!id}
                         multiline
                         {...composerKeys(
                             prefs.shortcut,
@@ -706,9 +796,11 @@ export default React.memo(function ChatComposer({
                                 if (partsRef.current.quote && !sending && !fileBusy)
                                     saveParts({ ...partsRef.current, quote: undefined })
                             },
-                            offered.length ? steer : undefined,
+                            pending || offered.length ? steer : undefined,
                         )}
                         onKeyPress={(event) => {
+                            if (selectionRef.current)
+                                selectionRef.current = { ...selectionRef.current, backspace: event.nativeEvent.key === 'Backspace' }
                             if (Platform.OS !== 'web') return
                             const press = event.nativeEvent as {
                                 key: string
@@ -721,7 +813,7 @@ export default React.memo(function ChatComposer({
                                 repeat?: boolean
                             }
                             if (
-                                offered.length &&
+                                (pending || offered.length) &&
                                 !press.isComposing &&
                                 press.keyCode !== 229 &&
                                 !press.metaKey &&
@@ -772,7 +864,7 @@ export default React.memo(function ChatComposer({
                             short && { paddingVertical: 5 },
                             inline && { flex: 1 },
                         ]}
-                        editable={draftReady}
+                        editable={draftReady && (!!id || !(sending || fileBusy))}
                         value={draft}
                         onChange={({ nativeEvent }) =>
                             typed(
@@ -781,6 +873,7 @@ export default React.memo(function ChatComposer({
                             )
                         }
                         onSelectionChange={({ nativeEvent: { selection } }) => {
+                            selectionRef.current = selected(selectionRef.current, selection)
                             const next = moveCaret(input.current, selection.start, selection.end)
                             if (next !== input.current) show(next)
                         }}
@@ -834,7 +927,7 @@ export default React.memo(function ChatComposer({
                                         <Icon name="Plus" color={c.sub} />
                                     )}
                                 </Button>
-                                {showModel ? (
+                                {!id ? null : showModel ? (
                                     <Button
                                         title={'Chat settings, model ' + model}
                                         press={() => {
@@ -863,7 +956,7 @@ export default React.memo(function ChatComposer({
                                         <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                                     </Button>
                                 )}
-                                {width < layout.phone && !inline && (
+                                {!thread.isYours && width < layout.phone && !inline && (
                                     <Button
                                         title="Skills"
                                         press={() => {

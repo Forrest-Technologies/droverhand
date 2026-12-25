@@ -1,9 +1,21 @@
 import { parseOrigin } from './origin'
 import { useEffect, useState } from 'react'
-import { NativeModules, Platform, Settings } from 'react-native'
+import { DeviceEventEmitter, NativeModules, Platform, Settings } from 'react-native'
 import type { SendShortcut } from './typing'
 
 const host = NativeModules.Drover
+
+/** The native field keeps focus while its list owns unmodified hardware keys. */
+export function composerListKeys(steer: (key: string) => void) {
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') return
+    const listener = DeviceEventEmitter.addListener('composerChoice', steer)
+    host?.setComposerList?.(true)
+    return () => {
+        host?.setComposerList?.(false)
+        listener.remove()
+    }
+}
+
 const desktop = Platform.OS === 'ios' && Platform.isMacCatalyst
 export const platformName = desktop ? 'Mac Catalyst' : Platform.OS === 'ios' ? 'iOS' : 'Android'
 

@@ -3,7 +3,7 @@
 
 import type { WheelTurn } from './wheel.ts'
 import { readSandboxStatus } from './botSandbox.ts'
-import { idOf } from './waitingResponses.ts'
+import { idOf, isSecretRequest } from './waitingResponses.ts'
 
 /** The server's sandbox screen. Every point is on this grid, whatever size it is drawn at. */
 export const screenWidth = 1024
@@ -217,6 +217,11 @@ export function canUseScreen(role: string): boolean {
 /** A sandbox handover uses the bot's sandbox screen. Personal computer tools stay on their peer. */
 export function isSandboxHandover(toolName: string): boolean {
     return toolName === 'computer.handover' || toolName === 'computer_handover'
+}
+
+/** These calls need the dedicated screen or masked field in Waiting for me. */
+export function needsSandboxInput(toolName: string) {
+    return isSandboxHandover(toolName) || isSecretRequest(toolName)
 }
 
 export function holdWords(hold: ScreenHold): string {

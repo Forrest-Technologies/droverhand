@@ -102,6 +102,7 @@ export default function NoteRow({ note, notes, names, by, given, locked, readOnl
                     </Button>
                 </>}
             </View>
+            {names === aboutNoteNames && note.tainted && <T kind="sub">Saved from a chat that read outside text</T>}
             {editing ? <NoteEditor {...{ notes, names }} /> : <T select>{note.text}</T>}
             {!editing && locate && <Button title="Show in chat" disabled={disabled} press={locate}
                 style={{ alignSelf: 'flex-start' }} />}

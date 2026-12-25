@@ -18,7 +18,7 @@ import {
     writeKeys,
 } from '../integration/python-server.mjs'
 import { buildStaticWeb, repository } from './build.mjs'
-import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
+import { chromiumPath, contentSecurityPolicy, loadPlaywright, openMore } from './playwright.mjs'
 
 const sampleEmail = 'sample.browser@example.test'
 const sampleName = 'Sample Browser'
@@ -545,13 +545,14 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     // 6. Project creation, real Chromium filechooser upload over HTTP/1.1, and reload persistence.
     const sampleUploadPath = path.join(workDir, sampleUploadName)
     await fs.writeFile(sampleUploadPath, sampleUploadBody, 'utf8')
+    await openMore(page)
     await page.getByRole('button', { name: 'Projects', exact: true }).click()
     await page.getByRole('button', { name: 'New', exact: true }).click()
     await page.getByLabel('Project name').fill(sampleProject)
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     await page.getByText(sampleProject, { exact: true }).first().waitFor({ timeout: 15_000 })
     await page.getByText(sampleProject, { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Files', exact: true }).click()
+    await page.getByRole('button', { name: 'Files', exact: true }).last().click()
     await page.getByRole('button', { name: 'Upload file', exact: true }).waitFor({ timeout: 15_000 })
     await page.getByText('No shared files.').waitFor({ timeout: 15_000 })
 
@@ -592,10 +593,11 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     }, () => {
         reloading = false
     })
+    await openMore(page)
     await page.getByRole('button', { name: 'Projects', exact: true }).click()
     await page.getByText(sampleProject, { exact: true }).first().waitFor({ timeout: 15_000 })
     await page.getByText(sampleProject, { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Files', exact: true }).click()
+    await page.getByRole('button', { name: 'Files', exact: true }).last().click()
     await page.getByText(sampleUploadName, { exact: true }).first().waitFor({ timeout: 15_000 })
     evidence.push(
         `created ${sampleProject}, uploaded ${sampleUploadName} via Chromium filechooser over HTTP/1.1, verified stored bytes, and confirmed persistence across reload`,

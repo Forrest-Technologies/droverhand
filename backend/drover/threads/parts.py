@@ -13,9 +13,6 @@ from drover.accounts.preferences import units
 from drover.data import TenantWork
 from drover.http import Problem
 
-_SKILL_NAMED = regex.compile(r"(?<![\w-])@([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
-
-
 # Each is looked up while the conversation is locked. Well past the 20 skills a hosted bot may have.
 MAX_REFERENCES = 50
 
@@ -64,37 +61,71 @@ def direct_text(parts: list[dict[str, Any]]) -> str:
     return "".join(said).strip()
 
 
+def _name(part: dict[str, Any]) -> str:
+    return str(part["bot_name"] if part["type"] == "bot_mention" else part["name"])
+
+
 def written_text(parts: list[dict[str, Any]]) -> str:
-    """The words a person edits: the text parts, with each skill as the @name they chose."""
+    """The words a person edits, including their chosen @ names."""
     return "".join(
-        f"@{p['name']}" if p["type"] == "skill_reference" else p["text"]
+        p["text"] if p["type"] == "text" else "@" + _name(p)
         for p in parts
-        if p["type"] in {"text", "skill_reference"}
+        if p["type"] in {"text", "skill_reference", "bot_mention"}
     )
 
 
-def rewritten(parts: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
-    """The parts of a message with new words. A skill the message already names stays named where
-    its @name still stands, and is let go where it does not. No other name is looked for."""
-    skills: dict[str, list[dict[str, Any]]] = {}
+_SKILL_NAMED = regex.compile(r"(?<![\w-])@([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])")
+
+
+def rewritten(
+    parts: list[dict[str, Any]], text: str, refs: list[Reference] | None = None
+) -> list[dict[str, Any]]:
+    """A marked edit can retain a reference but never introduce one. Older clients only edited skills."""
+    names: dict[tuple[str, str], list[dict[str, Any]]] = {}
     kept: list[dict[str, Any]] = []
     index = None
     for part in parts:
-        if part["type"] in {"text", "skill_reference"}:
+        if part["type"] in {"text", "skill_reference", "bot_mention"}:
             index = len(kept) if index is None else index
             if part["type"] == "skill_reference":
-                skills.setdefault(part["name"], []).append(part)
+                names.setdefault(
+                    ("skill", part["name"] if refs is None else part["skill_id"]), []
+                ).append(part)
+            elif part["type"] == "bot_mention":
+                names.setdefault(("bot", part["bot_id"]), []).append(part)
         else:
             kept.append(part)
     said: list[dict[str, Any]] = []
     cursor = 0
-    for match in _SKILL_NAMED.finditer(text) if skills else ():
-        if not skills.get(match[1]):
-            continue
-        if match.start() > cursor:
-            said.append({"type": "text", "text": text[cursor : match.start()]})
-        said.append(skills[match[1]].pop(0))
-        cursor = match.end()
+    if refs is None:
+        for match in _SKILL_NAMED.finditer(text) if names else ():
+            skill = names.get(("skill", match[1]))
+            if not skill:
+                continue
+            if match.start() > cursor:
+                said.append({"type": "text", "text": text[cursor : match.start()]})
+            said.append(skill.pop(0))
+            cursor = match.end()
+    elif refs:
+        encoded = text.encode("utf-16-le")
+        for ref in sorted(refs, key=lambda r: r.start):
+            originals = names.get((ref.kind, str(ref.id)))
+            start = ref.start * 2
+            stop = start + ref.length * 2
+            if (
+                not originals
+                or start < cursor
+                or stop > len(encoded)
+                or ref.length <= 0
+                or encoded[start:stop] != ("@" + _name(originals[0])).encode("utf-16-le")
+            ):
+                raise Problem(400, "A reference does not match the message text.")
+            if start > cursor:
+                said.append({"type": "text", "text": encoded[cursor:start].decode("utf-16-le")})
+            said.append(originals.pop(0))
+            cursor = stop
+        text = encoded[cursor:].decode("utf-16-le")
+        cursor = 0
     if text[cursor:].strip() or (text[cursor:] and said):
         said.append({"type": "text", "text": text[cursor:]})
     index = index or 0
@@ -165,7 +196,9 @@ async def _reference(work: TenantWork, bot: UUID, ref: Reference) -> dict[str, o
     if ref.kind == "skill":
         return await _skill(work, bot, ref.id)
     if ref.kind == "bot":
-        name = await db.fetchval("SELECT name FROM bots WHERE id=$1 AND status='active'", ref.id)
+        name = await db.fetchval(
+            "SELECT name FROM bots WHERE NOT is_chat_host AND id=$1 AND status='active'", ref.id
+        )
         if not name:
             raise Problem(400, "You cannot mention a bot you cannot message.")
         return {"type": "bot_mention", "bot_id": str(ref.id), "bot_name": name}
@@ -197,7 +230,7 @@ async def _reference(work: TenantWork, bot: UUID, ref: Reference) -> dict[str, o
 
 async def _quote(work: TenantWork, thread: asyncpg.Record, quote: Quote) -> dict[str, object]:
     row = await work.connection.fetchrow(
-        """SELECT m.*,b.name,p.display_name FROM messages m
+        """SELECT m.*,CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS name,p.display_name FROM messages m JOIN threads t ON t.id=m.thread_id
         LEFT JOIN bots b ON b.id=coalesce(m.author_bot_id,$4) LEFT JOIN user_profiles p ON p.user_id=m.author_user_id
         WHERE m.id=$1 AND m.thread_id=$2 AND m.audience_user_id=$3 AND m.role IN ('user','assistant')
         AND NOT m.withheld AND m.position IS NOT NULL AND m.shelved_at IS NULL AND m.deleted_at IS NULL""",

@@ -18,7 +18,10 @@ import { Marked, useCurrentMatch, useMatchPlace } from './findMarks'
 import { bringMark } from './findPlatform'
 import { PageLinks, linkProps } from './pageLinks'
 import { s, T, Button, Icon } from './ui'
-import type { SkillMark } from './composerReferences'
+import type { Bot } from './client'
+import { linux } from './hostPlatform'
+import { Pressable } from './Pressable'
+import { mentionedBot, type ReferenceMark } from './composerReferences'
 
 export type Span = {
     text: string
@@ -296,26 +299,22 @@ function Block({ block, copy, index }: { block: ReplyBlock; copy: boolean; index
         </View>
     )
 }
-// The names a person chose with @, each a link to its skill.
-function named(text: string, skills: SkillMark[], open: (id: string) => void) {
+// The names a person chose with @, kept as plain text when the bot has gone.
+type Words = { offset: number; text: string }
+type Named = Words | (Words & { label: string; visit: () => void })
+
+function named(text: string, skills: ReferenceMark[], open: (id: string) => void, bots?: Bot[], openBot?: (bot: Bot) => void): Named[] {
     let from = 0
-    const words = skills.flatMap(skill => {
-        const before = <Marked key={from} part={textPart} text={text.slice(from, skill.start)} offset={from} />
+    const links = skills.flatMap<Named>(skill => {
+        const bot = bots && mentionedBot(skill, bots)
+        if (skill.kind === 'bot' && (!bot || !openBot)) return []
+        const visit = () => bot ? openBot?.(bot) : open(skill.id)
+        const label = bot ? 'Open chat with ' + bot.name : 'Open the skill ' + skill.name
+        const before = { offset: from, text: text.slice(from, skill.start) }
         from = skill.start + skill.name.length + 1
-        return [before, (
-            <Text key={'skill' + skill.start} role="link" accessibilityLabel={'Open the skill ' + skill.name}
-                style={{ textDecorationLine: 'underline' }} onPress={() => open(skill.id)}
-                {...(Platform.OS === 'web' ? {
-                    tabIndex: 0 as const,
-                    onKeyDown: (event: { nativeEvent: { key: string } }) => {
-                        if (event.nativeEvent.key === 'Enter') open(skill.id)
-                    },
-                } : {})}>
-                <Marked part={textPart} text={text.slice(skill.start, from)} offset={skill.start} />
-            </Text>
-        )]
+        return [before, { offset: skill.start, text: text.slice(skill.start, from), visit, label }]
     })
-    return [...words, <Marked key={from} part={textPart} text={text.slice(from)} offset={from} />]
+    return [...links, { offset: from, text: text.slice(from) }].filter(part => part.text)
 }
 
 export default React.memo(function Reply({
@@ -325,9 +324,13 @@ export default React.memo(function Reply({
     format = true,
     streaming = false,
     skills,
+    bots,
+    openBot,
     openSkill,
 }: {
-    skills?: SkillMark[]
+    skills?: ReferenceMark[]
+    bots?: Bot[]
+    openBot?: (bot: Bot) => void
     openSkill?: (id: string) => void
     format?: boolean
     streaming?: boolean
@@ -339,10 +342,38 @@ export default React.memo(function Reply({
     const c = useTheme()
     const match = useCurrentMatch()
     const streamCache = React.useRef<StreamBlockCache>({ prefix: '', prefixBlocks: [] })
-    const plain = <Text ref={useMatchPlace(textPart, text.length)} selectable
-        style={[s.body, face(c.type?.reading), { color: c.ink }]}>
-        {skills && openSkill ? named(text, skills, openSkill) : <Marked part={textPart} text={text} />}
-    </Text>
+    const place = useMatchPlace(textPart, text.length)
+    const body = [s.body, face(c.type?.reading), { color: c.ink }]
+    const parts = skills?.length && openSkill ? named(text, skills, openSkill, bots, openBot) : []
+    // Desktop native hosts give only the paragraph a keyboard target. Give each link its own.
+    const separate = (linux || Platform.OS === 'windows') && parts.some(part => 'visit' in part)
+    const words = parts.map(part => {
+        const marked = <Marked key={part.offset} part={textPart} text={part.text} offset={part.offset} />
+        if (!('visit' in part)) return separate
+            ? <Text key={part.offset} selectable style={body}>{marked}</Text> : marked
+        const { visit, label } = part
+        const underline = { textDecorationLine: 'underline' as const }
+        if (separate) return (
+            <Pressable key={part.offset} accessibilityRole="link" accessibilityLabel={label} onPress={visit}
+                style={{ flexShrink: 1 }}>
+                <Text style={[body, underline]}>{marked}</Text>
+            </Pressable>
+        )
+        return (
+            <Text key={part.offset} role="link" accessibilityLabel={label} style={underline} onPress={visit}
+                {...(Platform.OS === 'web' ? {
+                    tabIndex: 0 as const,
+                    onKeyDown: (event: { nativeEvent: { key: string } }) => {
+                        if (event.nativeEvent.key === 'Enter') visit()
+                    },
+                } : {})}>{marked}</Text>
+        )
+    })
+    const plain = separate ? (
+        <View ref={place} style={{ flexDirection: 'row', flexWrap: 'wrap' }}>{words}</View>
+    ) : (
+        <Text ref={place} selectable style={body}>{words.length ? words : <Marked part={textPart} text={text} />}</Text>
+    )
     const blocks = React.useMemo(
         () =>
             streaming && !supplied?.length && format

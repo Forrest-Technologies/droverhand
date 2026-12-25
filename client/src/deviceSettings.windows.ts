@@ -20,6 +20,9 @@ export function keyboardShortcuts() {
 /** The composer passes the chosen shortcut to its own text field. */
 export function syncShortcut(_shortcut: SendShortcut) {}
 
+// The field handles these keys directly.
+export function composerListKeys(_steer: (key: string) => void) {}
+
 export function buildInfo() {
     return native.appBuild()
 }

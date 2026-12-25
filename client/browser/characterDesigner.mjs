@@ -1,5 +1,5 @@
 // Browser proof for the shared app. The API round trip against PostgreSQL lives in test_bots_postgres.py.
-import { reloadScreen } from './playwright.mjs'
+import { reloadScreen, openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -100,6 +100,7 @@ async function exercise(page, origin, width, scheme, frontOffice) {
     })
 
     await page.goto(origin)
+    await openMore(page)
     await act('Crew')
     await act('Edit ' + bot.name)
     await page.getByText(/Loading/).first().waitFor()
@@ -186,6 +187,7 @@ async function exercise(page, origin, width, scheme, frontOffice) {
     }
     await capture('chat')
     if (phone) await act('Back to chats')
+    await openMore(page)
     await act('Crew')
     await act('Edit ' + bot.name)
     await act(/^Look, Jade Fox/)

@@ -1,5 +1,5 @@
 // Run with the browser proof's signed-in sample context before it closes.
-import { reloadScreen } from './playwright.mjs'
+import { reloadScreen, openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -91,6 +91,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         }
         return reply(state.connection)
     })
+    await openMore(page)
     await button('Connections').click()
     await button('Decision model').press('Enter')
     await text('Loading decision model…').waitFor()
@@ -182,6 +183,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         await route.fulfill({ json: session })
     })
     await reloadScreen(page, origin, '/connections/decision-model')
+    await openMore(page, true)
     await button('Connections').press('Enter')
     await button('Decision model').click()
     await text('Ready').waitFor()
@@ -224,6 +226,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
     await button('Settings').click()
     await button('Other sample space').press('Enter')
     await text('No bots in this space.').waitFor()
+    await openMore(page)
     await button('Connections').click()
     await button('Decision model').click()
     await text('No decision model is connected to this space.').waitFor()

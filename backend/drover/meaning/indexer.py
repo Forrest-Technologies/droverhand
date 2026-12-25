@@ -383,7 +383,7 @@ async def _record(
         """INSERT INTO usage_records(id,space_id,bot_id,model_connection_id,model,input_tokens,
                output_tokens,cached_tokens,cost,currency,principal_user_id)
            SELECT $1,$2,b.id,(SELECT id FROM model_connections WHERE id=$4),$5,$6,0,0,$7,$8,$9
-             FROM bots b WHERE b.space_id=$2 AND ($3::uuid IS NULL OR b.id=$3)
+             FROM bots b WHERE b.space_id=$2 AND (($3::uuid IS NULL AND NOT b.is_chat_host) OR b.id=$3)
             ORDER BY b.status<>'active',b.depth,b.id LIMIT 1""",
         uuid4(),
         index.space,

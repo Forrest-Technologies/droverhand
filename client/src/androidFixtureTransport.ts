@@ -705,20 +705,24 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 return { ...thread } as T
             }
 
+            case 'yourChats':
             case 'sideChats': {
                 const { store } = requireSpace(args)
                 const botId = String(args.bot ?? '')
-                const chats = store.threads.filter((t) => t.botId === botId && !t.isMain)
+                const chats = store.threads.filter((t) => action === 'yourChats' ? t.isYours : t.botId === botId && !t.isMain)
                 return { chats } as T
             }
 
+            case 'startChat':
             case 'create': {
-                const { store } = requireSpace(args)
-                const botId = String(args.bot ?? '')
+                const { store, spaceId } = requireSpace(args)
+                const own = action === 'startChat'
+                const botId = own ? spaceId : String(args.bot ?? '')
                 const title = String(args.name ?? 'Sample side chat').trim()
                 const thread: Thread = {
                     id: nextId('sample-thread'),
-                    title,
+                    title: own ? '' : title,
+                    isYours: own,
                     botId,
                     isMain: false,
                     isShared: false,
@@ -796,6 +800,7 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 })
                 if (!picked) return null as T
                 if (picked.problem) return { problem: picked.problem } as T
+                if (typeof args.start === 'function') args.thread = await args.start()
                 onEvent?.({ kind: 'upload', sent: picked.size || 1, total: picked.size || 1 })
                 const previewValue: StoredPreview =
                     picked.previewDataUri ??

@@ -34,8 +34,13 @@ async def fork(b: Branch) -> dict[str, object]:
     space = b.service.space
     await db.execute(
         """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,
-            origin,last_activity_at,is_main,model,model_connection_id,reasoning_effort)
-            VALUES($1,$2,$3,$4,$4,'chat',$5,false,$6,$7,$8)""",
+            origin,last_activity_at,is_main,model,model_connection_id,reasoning_effort,inherited_chat_taint)
+            VALUES($1,$2,$3,$4,$4,'chat',$5,false,$6,$7,$8,
+                CASE WHEN $2::uuid=$3::uuid THEN EXISTS (
+                    SELECT FROM runs r JOIN messages m ON m.run_id=r.id
+                    WHERE r.thread_id=$9 AND r.tainted AND m.shelved_at IS NULL
+                      AND m.role='assistant' AND m.position<=$10
+                ) OR $11::boolean ELSE false END)""",
         target,
         space,
         source["bot_id"],
@@ -44,6 +49,9 @@ async def fork(b: Branch) -> dict[str, object]:
         source["model"],
         source["model_connection_id"],
         source["reasoning_effort"],
+        b.id,
+        at["position"],
+        source["inherited_chat_taint"],
     )
     title = source["title"]
     previous: dict[str, Any] | None = None

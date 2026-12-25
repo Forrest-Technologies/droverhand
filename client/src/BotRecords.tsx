@@ -16,7 +16,7 @@ type Props = {
     bot: Bot
     person: string
     request: Request
-    show: (t: Thread, focus: string) => void
+    show: (t: Thread, focus?: string) => void
 }
 export default function BotRecords({ configure, mode, bot, person, request, show }: Props) {
     const c = useTheme()
@@ -58,8 +58,9 @@ export default function BotRecords({ configure, mode, bot, person, request, show
     function locate({ threadId, messageId }: Origin) {
         work(async () => {
             const source = await request<Thread>('thread', { thread: threadId })
-            if (source.botId !== id) throw new Error('This chat is no longer available.')
-            show(source, messageId)
+            if (source.botId !== id && !source.isYours) throw new Error('This chat is no longer available.')
+            // A personal note outlives the reply and its version.
+            show(source, source.isYours ? undefined : messageId)
         })
     }
     function loadMore() {

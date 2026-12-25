@@ -70,7 +70,7 @@ export function conversationChoices(
     return [{
         key: '',
         model: choice.botModel,
-        name: `${bot}’s own model`,
+        name: bot ? `${bot}’s own model` : 'Default model',
         facts: [choice.botModelName, ...factsOf(choice.botModel, choice.botModelConnectionId)],
         unavailable: false,
     }, ...inOrder(choice.models.map(({ model, name, connectionId, provider, kindName }) => ({

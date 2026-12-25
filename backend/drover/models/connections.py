@@ -15,6 +15,7 @@ from drover.http import Problem
 from drover.meaning.index import keep_index
 from drover.policy import Policy
 from drover.providers.transport import outbound_host, private_literal
+from drover.threads.host import chat_model
 from drover.vault import Vault
 
 _KINDS: list[dict[str, object]] = json.loads(
@@ -297,13 +298,17 @@ def model_routes(
         user = await access(request, space_id, write=True)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
+            settings = await db.fetchval(
+                "SELECT settings FROM spaces WHERE id=$1 FOR UPDATE", space_id
+            )
             row = await db.fetchrow(
                 "SELECT * FROM model_connections WHERE id=$1 FOR UPDATE", connection_id
             )
             if not row:
                 raise Problem(404)
             count = await db.fetchval(
-                "SELECT count(*) FROM bots WHERE model_connection_id=$1", connection_id
+                "SELECT count(*) FROM bots WHERE NOT is_chat_host AND model_connection_id=$1",
+                connection_id,
             )
             if count:
                 raise Problem(
@@ -312,9 +317,26 @@ def model_routes(
                     if count == 1
                     else f"{count} bots use this connection. Choose another model for them first.",
                 )
-            settings = await db.fetchval(
-                "SELECT settings FROM spaces WHERE id=$1 FOR UPDATE", space_id
-            )
+            if await db.fetchval(
+                "SELECT true FROM bots WHERE is_chat_host AND model_connection_id=$1", connection_id
+            ):
+                next_id, model = await chat_model(work, connection_id)
+                await db.execute(
+                    "UPDATE bots SET model_connection_id=$1,model=$2 WHERE is_chat_host",
+                    next_id,
+                    model,
+                )
+                defaults = json.loads(settings).get("bot_defaults") or {}
+                if defaults.get("model_connection_id") == str(connection_id):
+                    settings = await db.fetchval(
+                        """UPDATE spaces SET settings=jsonb_set(settings,'{bot_defaults}',
+                            settings->'bot_defaults' || jsonb_build_object(
+                                'model_connection_id',$2::uuid,'model',$3::text))
+                        WHERE id=$1 RETURNING settings""",
+                        space_id,
+                        next_id,
+                        model,
+                    )
             if str(connection_id) in settings:
                 raise Problem(409, "Choose another default model for this space first.")
             own = await db.fetchval(
@@ -331,7 +353,10 @@ def model_routes(
                 connection_id,
             )
             await db.execute(
-                "UPDATE threads SET model_connection_id=NULL, model=NULL WHERE model_connection_id=$1",
+                """UPDATE threads SET model_connection_id=NULL, model=NULL,
+                   reasoning_effort=CASE WHEN bot_id<>space_id THEN reasoning_effort END,
+                   web_search=CASE WHEN bot_id<>space_id THEN web_search END
+                   WHERE model_connection_id=$1""",
                 connection_id,
             )
             try:

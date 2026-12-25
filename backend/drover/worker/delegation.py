@@ -64,7 +64,7 @@ async def begin(
     target = await db.fetchrow(
         """SELECT b.*,s.settings,h.owner_user_id,caller.run_limits AS caller_limits
         FROM bots b JOIN spaces s ON b.space_id=s.id JOIN bots caller ON caller.id=$1
-        JOIN threads h ON h.id=$2 WHERE b.id=$3 AND b.accepts_bot_requests AND b.status='active'
+        JOIN threads h ON h.id=$2 WHERE b.id=$3 AND NOT b.is_chat_host AND b.accepts_bot_requests AND b.status='active'
         AND ($4 OR b.parent_bot_id=$1) FOR SHARE OF b""",
         parent.bot,
         parent.thread,

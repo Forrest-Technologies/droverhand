@@ -4,6 +4,7 @@ import AgentCardView from './AgentCard'
 import type { AgentCard } from './agentCards'
 import { ApprovalDetails } from './ApprovalDetails'
 import type { Activity, Bot, Message, Request } from './client'
+import { AskAboutNote, ChatNoteLine } from './ChatNoteLine'
 import ConnectCard from './ConnectCard'
 import { SuggestedRule } from './ConversationCard'
 import type { Decision, PlacedSuggestion } from './conversationDecisions'
@@ -21,6 +22,7 @@ import ProposeCard from './ProposeCard'
 import { readProposal } from './proposal'
 import Reply from './Reply'
 import { liveCards, showLiveCards, waitingForReply } from './richHistory'
+import { needsSandboxInput } from './screenAccess'
 import { screenStep } from './screenSteps'
 import SkillFixLine, { FixesUnread } from './SkillFixLine'
 import SkillProposal from './SkillProposal'
@@ -69,10 +71,11 @@ type Props = {
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
     openMessage: LookupLinks['openMessage']
+    openWaiting: () => void
     openWork: (work: WorkSelection) => void
     openFixMessage: (target: string) => void
     openDreamMessage: (place: { threadId: string; messageId: string }) => void
-    answerApproval: (call: string, approve: boolean, for15Minutes?: boolean) => void
+    answerApproval: (call: string, approve: boolean, for15Minutes?: boolean, always?: boolean) => void
     onFooterHeight: (height: number) => void
     onLiveReplyLayout: (y: number, height: number) => void
 }
@@ -116,6 +119,7 @@ export default React.memo(function ChatLiveFooter({
     openPage,
     openMessage,
     openWork,
+    openWaiting,
     openFixMessage,
     openDreamMessage,
     answerApproval,
@@ -124,6 +128,7 @@ export default React.memo(function ChatLiveFooter({
 }: Props) {
     const c = useTheme()
     const groupY = useRef(0)
+    const requester = (id?: string) => id ? bots.find(bot => bot.id === id)?.name ?? 'Another bot' : name
     const delegation = { request, bots, thread: threadId, open: openWork }
     const cards = liveCards(activity?.tools, messages, deferredCards)
     const drawCards = showLiveCards(run, liveText, cards)
@@ -165,12 +170,12 @@ export default React.memo(function ChatLiveFooter({
                     }}
                 >
                     <View style={s.row}>
-                        <Face
+                        {bot && <Face
                             bot={bot}
                             size={layout.identity}
                             pose={pose}
                             working={!approval && !reconnecting && !workOpen && !expandedCall}
-                        />
+                        />}
                         <View style={s.fill} accessibilityLiveRegion="polite">
                             <T kind="name">
                                 {reconnecting
@@ -191,6 +196,8 @@ export default React.memo(function ChatLiveFooter({
                     />
                     {liveCardViews}
                     {activity?.tools.map((tool) => {
+                        if (tool.chatNote && !messages.some(m => m.chatNotes?.some(n => n.call === tool.toolCallId)))
+                            return <ChatNoteLine key={tool.toolCallId} note={tool.chatNote} request={request} />
                         if (
                             tool.handoff &&
                             !messages.some((m) =>
@@ -230,7 +237,7 @@ export default React.memo(function ChatLiveFooter({
                                 <SkillProposal
                                     key={tool.toolCallId}
                                     call={tool.toolCallId}
-                                    bot={name}
+                                    bot={requester(tool.helperId)}
                                     request={request}
                                     waiting={tool.state === 'awaiting_approval'}
                                     openSkill={openSkill}
@@ -264,7 +271,7 @@ export default React.memo(function ChatLiveFooter({
                                 <ProposeCard
                                     key={tool.toolCallId}
                                     proposal={proposal}
-                                    bot={name}
+                                    bot={requester(tool.helperId)}
                                     request={request}
                                     manage={manage}
                                     waiting={tool.state === 'awaiting_approval'}
@@ -275,12 +282,21 @@ export default React.memo(function ChatLiveFooter({
                         }
                         return null
                     })}
-                    {approval &&
+                    {approval?.noteApproval && <AskAboutNote note={approval.noteApproval} disabled={sending}
+                        answer={(approve, always) => answerApproval(approval.toolCallId, approve, false, always)} />}
+                    {approval && needsSandboxInput(approval.toolName) ? (
+                        <View style={[s.panel, { backgroundColor: c.panel }]}>
+                            <T kind="name">{approval.title}</T>
+                            <T kind="sub">Requested by {requester(approval.helperId)}</T>
+                            <Button title="Open waiting requests" press={openWaiting} />
+                        </View>
+                    ) : approval && !approval.noteApproval &&
                         !proposesSkill(approval.toolName) &&
                         approval.toolName !== 'tools.propose_connection' &&
                         approval.toolName !== 'tools_propose_connection' && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
+                            {approval.helperId && <T kind="sub">Requested by {requester(approval.helperId)}</T>}
                             {!!approval.approvalRequestedAt && (
                                 <TimestampLabel at={approval.approvalRequestedAt} prefix="Requested " />
                             )}

@@ -148,6 +148,7 @@ async def conversation(
         return ToolOutcome({"error": str(exc)}, True)
     if include:
         await db.execute("UPDATE runs SET tainted=true WHERE id=$1", claim.run)
+        claim.calls.read_outside = True
     # Exclude the synthetic tool-call message just written for this invocation.
     position = await db.fetchval("SELECT position FROM messages WHERE id=$1", source)
     before = min(before, position)

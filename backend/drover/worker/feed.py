@@ -25,7 +25,7 @@ _LOG = logging.getLogger(__name__)
 # A root run in a conversation private to its person, with a bot that keeps memory of them and may
 # use the service for it.
 _ELIGIBLE = """FROM runs r
-    JOIN threads t ON t.id=r.thread_id JOIN bots b ON b.id=t.bot_id
+    JOIN threads t ON t.id=r.thread_id JOIN bots b ON b.id=t.bot_id AND NOT b.is_chat_host
     JOIN memberships m ON m.space_id=t.space_id AND m.user_id=r.principal_user_id
     WHERE r.id=$1 AND t.id=$2 AND b.id=$3 AND t.audience_user_id=$4
     AND r.principal_user_id=$4 AND r.parent_run_id IS NULL AND r.status=$5

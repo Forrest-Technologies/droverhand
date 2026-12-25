@@ -879,9 +879,23 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
             await schema.configure_database(connection)
             with monkeypatch.context() as earlier:
                 cutoff = schema.PYTHON_MIGRATIONS.index(migration)
-                earlier.setattr(schema, "_PYTHON_STEPS", schema._PYTHON_STEPS[:cutoff])
+                # The personal chat host shipped before these tools on develop.
+                previous = tuple(
+                    step
+                    for index, step in enumerate(schema._PYTHON_STEPS)
+                    if index < cutoff or step.name == "20261225150000_YourChats"
+                )
+                earlier.setattr(schema, "_PYTHON_STEPS", previous)
                 await _migrate(connection)
             seed = await _seed_execution(connection, Vault([b"x" * 32]))
+            await connection.execute(
+                """INSERT INTO bots(id,space_id,is_chat_host,name,handle,description_for_bots,
+                     instructions,model_connection_id,model,sandbox_policy,status,depth,
+                     accepts_bot_requests,initiative_allowed,suggest_rules)
+                   SELECT space_id,space_id,true,'Your chats','@chats','','',model_connection_id,
+                     model,'none','active',0,false,false,false FROM bots WHERE id=$1""",
+                seed.bot,
+            )
             await connection.execute(
                 """INSERT INTO tools(id,space_id,source_kind,name,description,input_schema,
                      definition_hash,sensitivity,state,first_seen_at,last_seen_at)
@@ -897,6 +911,9 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
                 tool_name,
             )
             assert row is not None
+            assert not await connection.fetchval(
+                "SELECT true FROM tool_grants WHERE tool_id=$1 AND bot_id=space_id", row["id"]
+            )
             assert (row["title"], row["description"], row["definition_hash"]) == (
                 item.title,
                 item.description,

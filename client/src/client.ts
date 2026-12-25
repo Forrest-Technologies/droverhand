@@ -41,6 +41,7 @@ export type Thread = {
     title?: string
     botId: string
     isMain: boolean
+    isYours?: boolean
     isShared: boolean
     activeRunId?: string
     projectId?: string
@@ -67,8 +68,8 @@ export type Message = {
     links?: import('./ReplyLinks').ReplyLink[]
     excerpt?: string
     quote?: { id: string; author?: string; text?: string }
-    /** Where the text names a skill the person chose with @. */
-    skills?: import('./composerReferences').SkillMark[]
+    /** Where the text names a bot or skill the person chose with @. */
+    skills?: import('./composerReferences').ReferenceMark[]
     runId?: string
     text: string
     files: StoredFile[]
@@ -87,6 +88,7 @@ export type Message = {
     cards?: import('./agentCards').AgentCard[]
     skillAnswers?: import('./skillProposals').SkillAnswer[]
     lookups?: import('./lookups').Lookup[]
+    chatNotes?: import('./chatNotes').ChatNote[]
     connectOffers?: import('./toolCatalog').ConnectOffer[]
     proposals?: { toolCallId: string; proposal: import('./proposal').Proposal; connection?: string }[]
     answerTo?: string
@@ -138,6 +140,9 @@ export type Activity = {
         connectOffer?: import('./toolCatalog').ConnectOffer
         proposedConnection?: string
         approvalRequestedAt?: string
+        helperId?: string
+        noteApproval?: import('./chatNotes').NoteApproval
+        chatNote?: import('./chatNotes').ChatNote
         canApproveFor15Minutes?: boolean
         consent?: string
     }[]
@@ -183,7 +188,7 @@ export const call: Request = <T>(action: string, args?: Params, onEvent?: (event
     if (!transport) return Promise.reject(new Error('Missing client transport'))
     return transport<T>(action, args, onEvent)
 }
-export const label = (t: Thread) => (t.isMain ? 'Main chat' : t.title || 'Side chat')
+export const label = (t: Thread) => (t.isMain ? 'Main chat' : t.title || (t.isYours ? 'New chat' : 'Side chat'))
 export function failure(ex: unknown) {
     return ex instanceof Error ? ex.message : 'Couldn’t connect. Try again.'
 }

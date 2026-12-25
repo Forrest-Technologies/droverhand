@@ -519,7 +519,10 @@ class Schedules:
 
     async def _bot(self, db: DbConnection, bot_id: UUID) -> bool:
         return bool(
-            await db.fetchval("SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id)
+            await db.fetchval(
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed'",
+                bot_id,
+            )
         )
 
     async def list_bot(self, access: Access, bot_id: UUID) -> list[BotScheduleResponse] | None:
@@ -1175,7 +1178,7 @@ class Schedules:
                 owner,
             )
             bot_status = await db.fetchval(
-                "SELECT status FROM bots WHERE id=$1", schedule["bot_id"]
+                "SELECT status FROM bots WHERE NOT is_chat_host AND id=$1", schedule["bot_id"]
             )
             if role is None or bot_status in {None, "removed"}:
                 await db.execute(
@@ -1542,7 +1545,8 @@ class Initiative:
         async with self._scope(access).begin() as work:
             db = work.connection
             allowed = await db.fetchval(
-                "SELECT initiative_allowed FROM bots WHERE id=$1 AND status<>'removed'", bot_id
+                "SELECT initiative_allowed FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed'",
+                bot_id,
             )
             if allowed is None:
                 return None
@@ -1768,7 +1772,8 @@ class Initiative:
         async with self._scope(access).begin() as work:
             db = work.connection
             if bot_id is not None and not await db.fetchval(
-                "SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed'",
+                bot_id,
             ):
                 return None
             self._check_limit(
@@ -1835,7 +1840,7 @@ class Initiative:
         async with self._scope(access).begin() as work:
             db = work.connection
             bot = await db.fetchrow(
-                "SELECT status,initiative_allowed FROM bots WHERE id=$1 AND status<>'removed'",
+                "SELECT status,initiative_allowed FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed'",
                 body.botId,
             )
             if bot is None:

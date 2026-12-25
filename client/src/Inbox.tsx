@@ -11,7 +11,8 @@ import type { ProjectHit } from './search'
 import type { SearchStore } from './useConversationSearch'
 
 type Props = {
-    heading?: React.ReactNode
+    spaceId: string
+    start: () => void
     preview?: string
     role: string
     bots: Bot[]
@@ -30,18 +31,21 @@ type Props = {
     openProject: (project: ProjectHit, file?: string) => void
 }
 export default function Inbox(props: Props) {
-    const { heading, preview, role, bots, threads, current, request, open, show, loading, wide, seeking, sought, search, openProject } = props
+    const { preview, role, bots, threads, current, request, open, show, loading, wide, seeking, sought, search, openProject } = props
     const c = useTheme(),
         [journal, showRuns] = useState(false)
+    const start = <Button title="New chat" mark="Plus" press={props.start}
+        style={[s.listAction, wide && { paddingHorizontal: layout.small }]} />
     const rows = useMemo(() => chatSections(inbox(bots, threads, ''), crewTree(bots)), [bots, threads])
     return (
         <>
             {journal && (
-                <Runs key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
+                <Runs spaceId={props.spaceId} key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
             )}
             <MessageSearch
                 store={search}
-                {...{ request, bots, threads, wide, heading, seeking, sought, show, openProject }}
+                heading={wide && start}
+                {...{ request, bots, threads, wide, seeking, sought, show, openProject }}
                 openBot={open}
                 aside={
                     <Button
@@ -55,6 +59,7 @@ export default function Inbox(props: Props) {
             >
                 <FlatList
                     style={ringRoom?.list}
+                    ListHeaderComponent={wide ? undefined : start}
                     data={rows}
                     keyExtractor={(v) => v.id}
                     keyboardShouldPersistTaps="handled"
@@ -65,7 +70,7 @@ export default function Inbox(props: Props) {
                         const roleColor = r.thread?.attention?.failed ? c.error
                             : r.thread?.attention?.waitingForYou ? c.warning : c.live
                         const time = r.thread && activityTime(r.thread.lastActivityAt, new Date())
-                        const excerpt = active ? preview : undefined
+                        const excerpt = active && !r.thread?.isYours ? preview : undefined
                         const inset = Math.min(3, r.depth) * (wide ? 8 : 14)
                         const line = {
                             borderBottomWidth: wide ? 0 : 1,
@@ -105,7 +110,7 @@ export default function Inbox(props: Props) {
                                             else if (r.bot) open(r.bot)
                                         }}
                                     >
-                                        <Face
+                                        {!r.thread?.isYours && <Face
                                             bot={r.bot}
                                             pose={
                                                 r.thread?.attention?.waitingForYou
@@ -115,7 +120,7 @@ export default function Inbox(props: Props) {
                                                       : undefined
                                             }
                                             size={c.desktop?.portrait ?? layout.portrait}
-                                        />
+                                        />}
                                         <View style={{ flex: 1, gap: 3 }}>
                                             <View style={s.row}>
                                                 <View style={s.fill}><T kind="name" one>{r.title}</T></View>
@@ -140,7 +145,7 @@ export default function Inbox(props: Props) {
                     }}
                     ListEmptyComponent={
                         !loading ? (
-                            <T kind="sub">No bots in this space.</T>
+                            <T kind="sub">No conversations yet.</T>
                         ) : undefined
                     }
                 />

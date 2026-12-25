@@ -14,17 +14,19 @@ import asyncpg
 
 from drover.agents.events import UsageRecorded
 from drover.agents.summary import SummaryAnswer, summarize
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.limits import Selection
 from drover.models.catalog import project
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import OutboundConnections, ProviderClientFactory, ProviderConfig
+from drover.providers.failures import single_attempt
 from drover.redaction import Secrets, redact
 from drover.signins import load_signed_in_provider
 from drover.threads.handoff import reference_text
 from drover.vault import Vault
+from drover.worker import titles
 from drover.worker.ledger import Claim, roll_up_usage
 from drover.worker.options import RunOptions
 
@@ -74,8 +76,8 @@ class SummaryPlan:
 
 
 @dataclass(frozen=True, slots=True)
-class _Pending:
-    plan: SummaryPlan
+class _Pending[Plan]:
+    plan: Plan
     config: ProviderConfig | None = field(repr=False)
     sign_in: bool
     connection: UUID
@@ -88,7 +90,7 @@ class _Pending:
     bot: UUID
 
 
-type SummaryAsk = Callable[[_Pending, str, UUID], Awaitable[SummaryAnswer]]
+type SummaryAsk = Callable[[_Pending[SummaryPlan], str, UUID], Awaitable[SummaryAnswer]]
 # What came of a person's wish to shorten a conversation: everything before its latest messages is
 # in the summary, some of it is, nothing was left to add, or the conversation changed meanwhile.
 type Shortened = Literal["done", "partly", "nothing", "changed"]
@@ -120,11 +122,14 @@ class ConversationSummarizer:
         if not self._policy.enabled("AllowConversationSummaries"):
             return
         try:
-            await self._write(claim)
+            if claim.bot == claim.space:
+                await self._title(claim)
+            else:
+                await self._write(claim)
         except asyncio.CancelledError:
             raise
         except (asyncpg.PostgresError, RuntimeError, ValueError, OSError, KeyError, TypeError):
-            self._logger.warning("Conversation summary failed after run %s", claim.run)
+            self._logger.warning("Conversation summary or title failed after run %s", claim.run)
 
     async def shorten(self, claim: Claim) -> Shortened:
         """Summarize everything before the latest messages now, because a person asked, and make
@@ -189,7 +194,7 @@ class ConversationSummarizer:
             if pending is None or pending.plan.previous_through != current.through:
                 return outcome
 
-    async def _prepare(self, claim: Claim, *, asked: bool = False) -> _Pending | None:
+    async def _prepare(self, claim: Claim, *, asked: bool = False) -> _Pending[SummaryPlan] | None:
         """What to summarize next. ``asked`` when a person wants it now, however little it is and
         whoever reads it."""
         scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
@@ -293,7 +298,71 @@ class ConversationSummarizer:
                 claim.bot,
             )
 
-    async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
+    async def _title(self, claim: Claim) -> None:
+        scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
+        async with scope.begin() as work:
+            row = await titles.claim_title(work, claim)
+            if row is None or not self._policy.offers(row["kind"]):
+                return
+            connection, model = row["id"], row["chosen_model"]
+            catalog = await work.connection.fetchrow(
+                "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
+                connection,
+                model,
+            )
+            view = project(catalog) if catalog else {}
+            discovered = _object(json.loads(catalog["capabilities"] or "{}")) if catalog else {}
+            raw_reasoning = discovered.get("reasoning")
+            discovered_reasoning = raw_reasoning if isinstance(raw_reasoning, bool) else None
+            sign_in = uses_sign_in(row)
+            config = (
+                None
+                if sign_in
+                else await provider_config(work, claim.space, row, self._vault, model, self._policy)
+            )
+            effort = titles.lowest_effort(
+                view,
+                model if config and config.openai_api else None,
+                gemini_model=model if row["kind"] == "gemini" else None,
+                discovered_reasoning=discovered_reasoning,
+            )
+            plan = await titles.plan_title(work, claim.thread, row, effort)
+            if plan is None:
+                await work.commit()
+                return
+            if config and config.openai_api:
+                config = replace(config, allowed_efforts=frozenset([effort] if effort else []))
+            selected = Selection.create(connection, model, _object(view.get("price")))
+            pending = _Pending(
+                plan,
+                config,
+                sign_in,
+                connection,
+                model,
+                selected,
+                None,
+                claim.run,
+                claim.space,
+                claim.thread,
+                claim.bot,
+            )
+            await work.commit()
+        answer = await asyncio.wait_for(
+            self._ask(pending, "", claim.user),
+            timeout=self._policy.limit("MaxConversationSummarySeconds"),
+        )
+        # Deleting a connection locks it before its threads, and recording usage locks it too.
+        # Separate transactions keep the title from holding the thread while it waits for one.
+        async with scope.begin() as work:
+            await _record_usage(work, claim, pending, answer)
+            await work.commit()
+        async with scope.begin() as work:
+            await titles.store_title(work, claim, plan, selected, answer.text)
+            await work.commit()
+
+    async def _ask(
+        self, pending: _Pending[SummaryPlan] | _Pending[titles.TitlePlan], prompt: str, user: UUID
+    ) -> SummaryAnswer:
         # new Redactor([pending.Key]): the connection's key, or for a sign-in its access token
         # and each one renewed for the call, is removed from what is sent and what comes back.
         secrets = Secrets([pending.config.api_key] if pending.config is not None else [])
@@ -326,60 +395,39 @@ class ConversationSummarizer:
             else ProviderClientFactory.create(cast("ProviderConfig", pending.config), connections)
         )
         async with provider as client:
-            answer = await summarize(
-                client, INSTRUCTION, redact(prompt, secrets), MAX_SUMMARY_TOKENS
-            )
-        return replace(answer, text=redact(answer.text, secrets))
+            if isinstance(pending.plan, titles.TitlePlan):
+                token = single_attempt.set(True)
+                try:
+                    answer = await summarize(
+                        client,
+                        titles.INSTRUCTION,
+                        pending.plan.prompt(secrets),
+                        titles.MAX_TOKENS,
+                        pending.plan.effort,
+                    )
+                finally:
+                    single_attempt.reset(token)
+            else:
+                answer = await summarize(
+                    client, INSTRUCTION, redact(prompt, secrets), MAX_SUMMARY_TOKENS
+                )
+        text = redact(answer.text, secrets)
+        if isinstance(pending.plan, titles.TitlePlan):
+            # A provider may return a partial line alongside a refusal or cutoff.
+            text = titles.clean_title(text, secrets) if answer.finished else ""
+        return replace(answer, text=text)
 
     async def _store(
         self,
         claim: Claim,
-        pending: _Pending,
+        pending: _Pending[SummaryPlan],
         current: SummaryPlan,
         answer: SummaryAnswer,
         text: str,
     ) -> str:
         scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
         async with scope.begin() as work:
-            usage = UsageRecorded(
-                answer.input_tokens, answer.output_tokens, answer.cached_tokens, 0
-            )
-            cost = pending.selection.cost(usage)
-            await work.connection.execute(
-                """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,
-                       model_connection_id,model,input_tokens,output_tokens,cached_tokens,
-                       cost,currency,principal_user_id)
-                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
-                uuid4(),
-                claim.space,
-                claim.run,
-                pending.root_run,
-                claim.bot,
-                pending.connection,
-                pending.model,
-                answer.input_tokens,
-                answer.output_tokens,
-                answer.cached_tokens,
-                cost,
-                pending.selection.currency,
-                claim.user,
-            )
-            if answer.input_tokens or answer.output_tokens:
-                await work.connection.execute(
-                    """UPDATE runs SET usage=usage||jsonb_build_object(
-                         'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
-                         'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
-                         'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint,
-                         'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($5::numeric,0),
-                         'metered_calls',coalesce((usage->>'metered_calls')::int,0)+1)
-                       WHERE id=$1""",
-                    claim.run,
-                    answer.input_tokens,
-                    answer.output_tokens,
-                    answer.cached_tokens,
-                    cost,
-                )
-                await roll_up_usage(work, claim)
+            await _record_usage(work, claim, pending, answer)
             if not text:
                 await work.commit()
                 return "kept"
@@ -434,6 +482,51 @@ class ConversationSummarizer:
             )
             await work.commit()
             return "written"
+
+
+async def _record_usage(
+    work: TenantWork,
+    claim: Claim,
+    pending: _Pending[SummaryPlan] | _Pending[titles.TitlePlan],
+    answer: SummaryAnswer,
+) -> None:
+    usage = UsageRecorded(answer.input_tokens, answer.output_tokens, answer.cached_tokens, 0)
+    cost = pending.selection.cost(usage)
+    await work.connection.execute(
+        """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,
+               model_connection_id,model,input_tokens,output_tokens,cached_tokens,
+               cost,currency,principal_user_id)
+           VALUES($1,$2,$3,$4,$5,(SELECT id FROM model_connections WHERE id=$6 FOR KEY SHARE),$7,$8,$9,$10,$11,$12,$13)""",
+        uuid4(),
+        claim.space,
+        claim.run,
+        pending.root_run,
+        claim.bot,
+        pending.connection,
+        pending.model,
+        answer.input_tokens,
+        answer.output_tokens,
+        answer.cached_tokens,
+        cost,
+        pending.selection.currency,
+        claim.user,
+    )
+    if answer.input_tokens or answer.output_tokens:
+        await work.connection.execute(
+            """UPDATE runs SET usage=usage||jsonb_build_object(
+                 'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
+                 'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
+                 'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint,
+                 'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($5::numeric,0),
+                 'metered_calls',coalesce((usage->>'metered_calls')::int,0)+1)
+               WHERE id=$1""",
+            claim.run,
+            answer.input_tokens,
+            answer.output_tokens,
+            answer.cached_tokens,
+            cost,
+        )
+        await roll_up_usage(work, claim)
 
 
 def _may_be_due(

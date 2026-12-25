@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
-import { chromiumPath, loadPlaywright } from './playwright.mjs'
+import { chromiumPath, loadPlaywright, openMore } from './playwright.mjs'
 
 const out = new URL('../dist/browser/', import.meta.url)
 const read = name => readFile(new URL(name, out), 'utf8')
@@ -135,6 +135,7 @@ async function check(page, width, theme) {
         }
     }
     await page.goto(origin)
+    await openMore(page)
     await act('Crew')
     for (const capability of [undefined, false]) {
         status.terminal = capability

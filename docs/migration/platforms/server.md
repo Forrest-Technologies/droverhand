@@ -35,7 +35,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Create an account where registration is open](../capabilities.md#accessregistration) | 2 | Missing |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | 2 | Missing |
 | [Switch between spaces](../capabilities.md#accessspaces) | 1 | Implemented |
-| [Read, send, stream and stop in a conversation](../capabilities.md#chatconversation) | 14 | Implemented |
+| [Read, send, stream and stop in a conversation](../capabilities.md#chatconversation) | 16 | Implemented |
 | [Edit, regenerate, remove, restore and compare message versions](../capabilities.md#chatmessage-actions) | 7 | Implemented |
 | [React to a message](../capabilities.md#chatreactions) | 3 | Implemented |
 | [Side chats: create, fork, move and delete](../capabilities.md#chatside-chats) | 3 | Implemented |
@@ -74,7 +74,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Write skills and give them to bots](../capabilities.md#botsskills) | 19 | Missing |
 | [Knowledge bases of linked pages](../capabilities.md#botsknowledge) | 19 | Missing |
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | 1 | Implemented |
-| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 13 | Implemented |
+| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 15 | Implemented |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | 11 | Implemented |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |

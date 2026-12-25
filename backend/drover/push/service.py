@@ -128,7 +128,7 @@ class Devices:
     async def notify(self, space: UUID, bot: UUID, value: bool | None) -> dict[str, bool]:
         async with self.tenant(space).begin() as work:
             db = work.connection
-            if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot):
+            if not await db.fetchval("SELECT true FROM bots WHERE NOT is_chat_host AND id=$1", bot):
                 raise Problem(404)
             if value is None:
                 value = bool(

@@ -13,7 +13,7 @@ export async function handleCrewUsage(http: ScopedHttp, action: string, args: Re
                 await call(http, 'GET', spacePath(http, `/usage/bots/${encodeURIComponent(botId)}/runs${query}`)),
             )
         }
-        return readCrewUsage(await call(http, 'GET', spacePath(http, `/usage${query}`)))
+        return readCrewUsage(await call(http, 'GET', spacePath(http, `/usage${query}`)), http.spaceId)
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }

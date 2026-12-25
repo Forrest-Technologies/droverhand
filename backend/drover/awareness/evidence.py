@@ -70,7 +70,7 @@ _FROM_MESSAGE: Final = """
 SELECT m.created_at,m.tainted OR coalesce(r.tainted,false) AS tainted
   FROM messages m JOIN threads t ON t.space_id=m.space_id AND t.id=m.thread_id
   LEFT JOIN runs r ON r.id=m.run_id
- WHERE m.id=$1 AND t.audience_user_id=$2 AND t.owner_user_id=$2
+ WHERE m.id=$1 AND t.bot_id<>t.space_id AND t.audience_user_id=$2 AND t.owner_user_id=$2
    AND t.origin NOT IN ('initiative','delegation')
    AND m.position IS NOT NULL AND m.deleted_at IS NULL AND m.shelved_at IS NULL AND NOT m.withheld
    AND m.schedule_id IS NULL AND m.mark IS DISTINCT FROM 'initiative'

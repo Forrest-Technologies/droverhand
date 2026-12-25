@@ -191,7 +191,7 @@ class MemoryPlans:
             bot = await work.connection.fetchrow(
                 """SELECT memory_settings::text,EXISTS(SELECT FROM person_initiative i
                      WHERE i.audience_user_id=$2 AND b.id=ANY(i.private_bot_ids)) AS kept_private
-                   FROM bots b WHERE b.id=$1""",
+                   FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host""",
                 bot_id,
                 access.user_id,
             )
@@ -233,7 +233,10 @@ class MemoryPlans:
         """Keeps this bot's conversations from the person's other bots, or shares them again."""
         async with self._scope(access).begin() as work:
             db = work.connection
-            if await db.fetchval("SELECT id FROM bots WHERE id=$1", bot_id) is None:
+            if (
+                await db.fetchval("SELECT id FROM bots WHERE id=$1 AND NOT is_chat_host", bot_id)
+                is None
+            ):
                 return None
             now = datetime.now(UTC)
             row = await db.fetchrow(
@@ -542,7 +545,7 @@ class MemoryPlans:
         """The most an entry and the plan may hold: as this bot's notes, or without one as the lead's.
         None for a bot that is not there."""
         settings = await connection.fetchval(
-            """SELECT memory_settings::text FROM bots WHERE id=coalesce($1,
+            """SELECT memory_settings::text FROM bots WHERE NOT is_chat_host AND id=coalesce($1,
                (SELECT lead_bot_id FROM person_initiative WHERE audience_user_id=$2))""",
             bot_id,
             access.user_id,
@@ -555,7 +558,8 @@ class MemoryPlans:
     @staticmethod
     async def _bot(connection: DbConnection, bot_id: UUID) -> asyncpg.Record | None:
         return await connection.fetchrow(
-            "SELECT id,name,memory_settings::text FROM bots WHERE id=$1", bot_id
+            "SELECT id,name,memory_settings::text FROM bots WHERE id=$1 AND NOT is_chat_host",
+            bot_id,
         )
 
     @staticmethod

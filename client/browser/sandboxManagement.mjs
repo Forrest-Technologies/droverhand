@@ -1,4 +1,5 @@
 // Offline proof against the signed-in sample server. Never retain a value or record a request body.
+import { openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -167,6 +168,7 @@ async function check(page, origin, width) {
     })
     async function open() {
         await page.goto(origin)
+        await openMore(page)
         await act('Crew')
         await act('Sandbox for ' + bot.name)
     }

@@ -6,15 +6,16 @@ import { Pending } from './Feedback'
 import { tooltip } from './findPlatform'
 import ImportNotes from './ImportNotes'
 import NoteRow, { aboutNoteNames, NoteEditor, Removed, Spoken } from './NoteRow'
-import type { Note } from './records'
+import type { Note, Origin } from './records'
 import { ScreenModal, useSettings } from './ScreenNavigation'
 import { everyBot, type SharedMemory } from './sharedMemory'
 import { layout, useTheme } from './theme'
-import { Button, Problem, Row, T, s } from './ui'
+import { Button, Problem, Row, SettingSwitch, T, s } from './ui'
 import type { Guard } from './useEditorExit'
-import { useNotes, type Notes, type NoteSource } from './useNotes'
+import { useNotes, type NoteSource } from './useNotes'
 
-/** The notes a person writes once for every bot of theirs in this space. */
+const permission = 'Save notes from my chats without asking'
+type Locate = (origin: Origin) => void
 export function useAboutYou(request: Request) {
     const source = useMemo((): NoteSource<SharedMemory> => ({
         read: () => request('aboutYou'),
@@ -26,11 +27,19 @@ export function useAboutYou(request: Request) {
             return { restore: () => request<Note>('addAboutYou', { text }) }
         },
     }), [request])
-    return useNotes(source)
+    const notes = useNotes(source)
+    return {
+        ...notes,
+        setPermission: (always: boolean) => void notes.run(async () => {
+            await request('setChatNotes', { always })
+            await notes.load()
+        }),
+    }
 }
 
-export default function AboutYou({ notes, locked, withheld, more }: {
-    notes: Notes<SharedMemory>
+export default function AboutYou({ notes, locked, withheld, more, locate }: {
+    locate: Locate
+    notes: ReturnType<typeof useAboutYou>
     locked: boolean
     /** Why the bot on this screen is given none of them. */
     withheld?: string
@@ -48,9 +57,16 @@ export default function AboutYou({ notes, locked, withheld, more }: {
                         ref={node => tooltip(node, 'Add a note about you')} />}
                     {more}
                 </View>
-                <T kind="sub">Every bot of yours in this space is given these.</T>
+                <T kind="sub">You and your chats save these notes for every bot of yours in this space.</T>
                 {!!withheld && <T>{withheld}</T>}
             </View>
+            {!failed && data?.savesChatNotesWithoutAsking !== undefined && (
+                <View style={s.row}>
+                    <View style={s.fill}><T>{permission}</T></View>
+                    <SettingSwitch accessibilityLabel={permission} value={data.savesChatNotesWithoutAsking}
+                        disabled={disabled} onValueChange={notes.setPermission} />
+                </View>
+            )}
             {draft && !draft.note && <NoteEditor {...{ notes }} names={aboutNoteNames} />}
             {!draft && !!problem && <Problem text={problem} />}
             {!!failed && <Problem text={failed} retry={() => void notes.load()} />}
@@ -61,23 +77,24 @@ export default function AboutYou({ notes, locked, withheld, more }: {
                     <Button title="Add a note" disabled={disabled} press={add} style={s.listAction} />
                 </View>
             )}
-            {data?.notes.map(note => <NoteRow key={note.id} names={aboutNoteNames} {...{ note, notes, locked }} />)}
+            {data?.notes.map(note => <NoteRow key={note.id} names={aboutNoteNames} by="Your chat"
+                locate={note.origin && (() => locate(note.origin!))} {...{ note, notes, locked }} />)}
         </View>
     )
 }
 
 /** The same notes from Settings, for a person who is not in a conversation. */
-export function AboutYouSettings({ request, space }: { request: Request; space: string }) {
+export function AboutYouSettings({ request, space, locate }: { request: Request; space: string; locate: Locate }) {
     const { panel, choose } = useSettings()
     return (
         <>
             <Row title="About you" detail={'Notes for every bot of yours in ' + space} press={() => choose('aboutYou')} />
-            {panel === 'aboutYou' && <Sheet {...{ request, space }} close={() => choose()} />}
+            {panel === 'aboutYou' && <Sheet {...{ request, space, locate }} close={() => choose()} />}
         </>
     )
 }
 
-function Sheet({ request, space, close }: { request: Request; space: string; close: () => void }) {
+function Sheet({ request, space, close, locate }: { request: Request; space: string; close: () => void; locate: Locate }) {
     const c = useTheme()
     const notes = useAboutYou(request)
     const [importing, bring] = useState(false)
@@ -106,7 +123,7 @@ function Sheet({ request, space, close }: { request: Request; space: string; clo
                 <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                     <Removed notes={notes} />
                     {!!receipt && <View><Spoken words={receipt} /><T>{receipt}</T></View>}
-                    <AboutYou notes={notes} locked={false} />
+                    <AboutYou notes={notes} locked={false} locate={origin => { close(); locate(origin) }} />
                     <Button title="Bring notes in" mark="File" disabled={notes.busy || !!notes.draft}
                         style={{ alignSelf: 'flex-start', marginTop: layout.gap }}
                         press={() => { report(''); bring(true) }} />

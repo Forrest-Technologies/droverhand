@@ -1,5 +1,5 @@
 // Opt-in, sample-only proof using the browser runner's signed-in loopback session.
-import { reloadScreen } from './playwright.mjs'
+import { reloadScreen, openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -222,6 +222,7 @@ async function check(page, origin, width) {
     })
 
     await page.goto(origin)
+    await openMore(page)
     await act('Crew')
     await alternate('Initiative for Sample Scout')
     await fit('Loading initiative…')
@@ -340,6 +341,7 @@ async function check(page, origin, width) {
     await act('Close routines')
     bot.status = 'paused'
     settings.botAllowed = true
+    await openMore(page)
     await act('Crew')
     await page.getByText('paused', { exact: true }).waitFor()
     await alternate('Chat with Sample Scout')

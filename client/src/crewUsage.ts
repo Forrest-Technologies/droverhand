@@ -22,6 +22,7 @@ export class CrewUsageProblem extends Error {
 export type UsageAmount = { cost: string; input: string; output: string; excluded?: string }
 export type UsagePeriod = { id: string; name: string }
 export type UsageTotal = {
+    isYours?: boolean
     id: string
     name: string
     isRemoved: boolean
@@ -83,11 +84,12 @@ export function usageQuery(period: string, zone: string): string {
     return `?period=${encodeURIComponent(period)}&zone=${encodeURIComponent(zone)}`
 }
 
-export function readCrewUsage(value: unknown): CrewUsageView {
+export function readCrewUsage(value: unknown, space?: string): CrewUsageView {
     const record = objectOf(value, 'usage')
     const currency = text(record, 'currency')
     if (!Array.isArray(record.crew)) throw unreadable('crew')
     const rows = flatten(record.crew.map(readNode), currency)
+    for (const row of rows) if (row.id === space) row.isYours = true
     return {
         periods: [...periods],
         rows,

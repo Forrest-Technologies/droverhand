@@ -95,7 +95,8 @@
 
     function content(level, kind, text) {
         if (level === 'private') return { title: 'DroverHand', body: generic }
-        var name = brief(text.botName)
+        var own = isId(text.botId) && text.botId === text.spaceId
+        var name = own ? (level === 'detailed' && brief(text.conversationTitle)) || 'Your chats' : brief(text.botName)
         var event = {
             'run.finished': 'Your reply is ready.',
             'run.failed': 'The run failed. Open the conversation to see why.',
@@ -111,7 +112,7 @@
             if (kind === 'run.failed' && brief(text.conversationTitle)) body = 'Could not finish ' + brief(text.conversationTitle)
         }
         // Only bundled art may be used. Never load an image URL from a push.
-        var icon = isId(text.botId) && typeof notificationHeads !== 'undefined'
+        var icon = !own && isId(text.botId) && typeof notificationHeads !== 'undefined'
             ? notificationHeads[parseInt(text.botId.slice(0, 6), 16) % notificationHeads.length] : undefined
         return { title: name, body: body, icon: icon }
     }

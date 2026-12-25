@@ -13,7 +13,7 @@ type Node = {
     getBoundingClientRect: () => Box
     getClientRects: () => ArrayLike<Box>
     querySelector: (query: string) => Node | null
-    scrollIntoView: (place: { block: 'center'; inline: 'center' }) => void
+    scrollIntoView: (place: { block: 'center' | 'nearest'; inline: 'center' | 'nearest' }) => void
 }
 type Key = FindPress & { defaultPrevented: boolean; preventDefault: () => void }
 type Page = {
@@ -69,6 +69,22 @@ export function bringMark(node: unknown) {
 }
 
 type Scroller = React.ComponentRef<typeof ScrollView> | null
+
+// The modal tries to focus the scroll container before its children. Forward
+// that focus so its first and last stops are controls even in a short window.
+export function focusMenuItem(scroller: Scroller) {
+    const list = scroller as unknown as Node | null
+    if (list && list === page.document.activeElement) {
+        list.querySelector('[tabindex="0"]:not([aria-disabled="true"]), input:enabled')?.focus()
+    }
+}
+
+// The browser scrolls on Tab but not when resizing clips the focused control.
+export function revealFocus(scroller: Scroller) {
+    const held = (scroller as unknown as Node | null)?.querySelector(':focus')
+    held?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return !!held
+}
 
 export function measureMatch(scroller: Scroller, _place: unknown, _known: unknown, done: (at?: MatchView) => void) {
     done(measure(scroller, '[data-find=current]', 0.5))

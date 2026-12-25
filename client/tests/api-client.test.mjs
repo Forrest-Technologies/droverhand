@@ -537,6 +537,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...pageActions,
         ...chatCardActions,
         ...systemStatusActions,
+        'startChat', 'yourChats',
         'spaceThemes', 'deviceTheme', 'keepBotPrivate',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)

@@ -13,6 +13,7 @@ from drover.http import Problem
 from drover.policy import Policy
 from drover.schedules.initiative import device_zone
 from drover.threads.cards import Answer
+from drover.threads.contracts import SideChatPage, ThreadSummary
 from drover.threads.deletion import delete_side_chat
 from drover.threads.idempotency import read_request_key, send_payload_hash
 from drover.threads.outreach import Dismiss, Feedback, respond
@@ -105,6 +106,19 @@ def thread_routes(
     async def by_bot(request: Request, space_id: UUID, bot_id: UUID) -> list[dict[str, object]]:
         return await (await service(request, space_id)).list_threads(bot=bot_id)
 
+    @router.post("/chats", status_code=201, response_model=ThreadSummary)
+    async def new_chat(request: Request, space_id: UUID) -> dict[str, object]:
+        return await (await service(request, space_id)).create(None, main=False)
+
+    @router.get("/chats", response_model=SideChatPage)
+    async def chats(
+        request: Request,
+        space_id: UUID,
+        beforeActivityAt: datetime | None = None,
+        beforeId: UUID | None = None,
+    ) -> dict[str, object]:
+        return await page(request, space_id, None, beforeActivityAt, beforeId)
+
     @router.get("/bots/{bot_id:uuid}/side-chats")
     async def side_chats(
         request: Request,
@@ -112,6 +126,15 @@ def thread_routes(
         bot_id: UUID,
         beforeActivityAt: datetime | None = None,
         beforeId: UUID | None = None,
+    ) -> dict[str, object]:
+        return await page(request, space_id, bot_id, beforeActivityAt, beforeId)
+
+    async def page(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID | None,
+        beforeActivityAt: datetime | None,
+        beforeId: UUID | None,
     ) -> dict[str, object]:
         threads = await service(request, space_id)
         if (beforeActivityAt is None) != (beforeId is None) or (
@@ -127,8 +150,12 @@ def thread_routes(
         return await (await service(request, space_id)).steer(thread_id, message_id, runId)
 
     @router.delete("/threads/{thread_id:uuid}", status_code=204)
-    async def delete(request: Request, space_id: UUID, thread_id: UUID) -> None:
-        await delete_side_chat(await service(request, space_id), thread_id, settings, policy)
+    async def delete(
+        request: Request, space_id: UUID, thread_id: UUID, onlyIfEmpty: bool = False
+    ) -> None:
+        await delete_side_chat(
+            await service(request, space_id), thread_id, settings, policy, only_if_empty=onlyIfEmpty
+        )
 
     @router.get("/threads/{thread_id:uuid}")
     async def get(request: Request, space_id: UUID, thread_id: UUID) -> dict[str, object]:

@@ -15,7 +15,12 @@ from drover.threads.service import Threads
 
 
 async def delete_side_chat(
-    service: Threads, thread: UUID, settings: FileSettings, policy: Policy
+    service: Threads,
+    thread: UUID,
+    settings: FileSettings,
+    policy: Policy,
+    *,
+    only_if_empty: bool = False,
 ) -> None:
     space, user = service.space, service.user
     async with service.scope.begin() as work:
@@ -27,6 +32,15 @@ async def delete_side_chat(
             raise Problem(403)
         if row["is_main"] or row["origin"] == "delegation":
             raise Problem(409, "Only side chats can be deleted.")
+        if only_if_empty and (
+            row["bot_id"] != space
+            or await db.fetchval(
+                """SELECT EXISTS(SELECT FROM messages WHERE thread_id=$1)
+                   OR EXISTS(SELECT FROM files WHERE thread_id=$1)""",
+                thread,
+            )
+        ):
+            raise Problem(409, "This chat is no longer empty.")
         tree = await db.fetch(
             """SELECT id,thread_id,status FROM runs WHERE root_run_id IN
             (SELECT root_run_id FROM runs WHERE thread_id=$1

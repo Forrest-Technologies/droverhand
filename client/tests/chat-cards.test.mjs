@@ -1272,3 +1272,55 @@ test('placeSuggestions puts rule suggestions below the turn reply or live footer
     assert.equal(solo.end.length, 0)
     assert.equal(solo.after.get(userMsg.id)?.[0].moved, false)
 })
+
+import { toolGroups } from '../src/messageReading.ts'
+import { noteAnswers, noteTitles, reviewInChat } from '../src/chatNotes.ts'
+import { decisionOf } from '../src/runDetail.ts'
+
+test('Chat notes keep the exact approval text and the same change on replay and in history', () => {
+    const toolCallId = ids.toolCall
+    const text = 'Tea. '.repeat(200)
+    const before = 'Coffee.'
+    const runId = ids.message
+    for (const [toolName, action, title] of [
+        ['memory.save', 'save', 'Saved to About you'],
+        ['memory_change', 'change', 'Changed in About you'],
+        ['memory.forget', 'remove', 'Removed from About you'],
+    ]) {
+        const live = liveRun()
+        const send = (seq, type, data) => applyRunEvent(live, { runId, seq, type, data: JSON.stringify({ toolCallId, ...data }) }, runId)
+        send(1, 'tool.requested', { toolName })
+        const remove = action === 'remove'
+        const proposed = { text: remove ? '' : text, before: action === 'save' ? undefined : before }
+        send(2, 'tool.approval_requested', { aboutYou: proposed })
+        assert.deepEqual(activityOf(live).tools[0].noteApproval, { ...proposed, remove })
+        assert.deepEqual(noteAnswers(remove), { yes: remove ? 'Remove' : 'Save', always: 'Always allow',
+            no: remove ? 'Keep it' : 'Don’t save' })
+        const aboutYou = { action, text: remove ? before : text }
+        send(3, 'tool.completed', { outcome: 'completed', isError: false, aboutYou })
+        const note = { call: toolCallId, ...aboutYou }
+        assert.deepEqual(activityOf(live).tools[0].chatNote, note)
+        assert.equal(noteTitles[action], title)
+        const page = { messages: [
+            { role: 'assistant', parts: [{ kind: 'tool_call', toolCallId, toolName }] },
+            { role: 'tool', parts: [{ kind: 'tool_result', toolCallId, result: JSON.stringify({ aboutYou }) }] },
+        ].map((m, i) => ({ ...m, runId, id: i ? ids.otherMessage : ids.message, createdAt: new Date(0).toISOString() })) }
+        const m = projectHistory({ isYours: true }, page, '').messages[0]
+        assert.deepEqual(m.chatNotes, [note])
+        assert.deepEqual(m.tools, [])
+        assert.equal(reviewInChat({ botId: ids.space, toolName }, ids.space), true)
+        assert.equal(reviewInChat({ botId: ids.otherSpace, toolName }, ids.space), false)
+        assert.equal(toolGroups([{ ...m, pending: false, tools: ['time_now', 'memory_list'] }]).groups.size, 0)
+        assert.equal(projectHistory({}, page, '').messages[0].chatNotes, undefined)
+        page.messages[1].parts[0].result = JSON.stringify({ aboutYou: { ...aboutYou, undone: true } })
+        const previous = projectHistory({ isYours: true }, page, '').messages[0]
+        assert.deepEqual(previous.chatNotes, [{ ...note, undone: true }])
+        const failed = structuredClone(page.messages[0])
+        failed.parts[0].result = JSON.stringify({ aboutYou })
+        assert.deepEqual(projectHistory({ isYours: true }, { messages: [failed] }, '').messages[0].chatNotes, [note])
+        page.messages[1].withheld = true
+        assert.equal(projectHistory({ isYours: true }, page, '').messages[0].chatNotes, undefined)
+    }
+    assert.deepEqual(decisionOf({ approve: true, always: true }), { approved: true, always: true })
+    assert.deepEqual(decisionOf({ approve: false, always: true }), { approved: false })
+})

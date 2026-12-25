@@ -66,7 +66,7 @@ async def record_event(db: Connection, space: UUID, user: UUID, event: Event) ->
                  dedupe_key,occurred_at,tainted,bot_id)
                SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid FROM person_initiative
                WHERE audience_user_id=$3 AND level<>'off'
-                 AND ($11::uuid IS NULL OR NOT $11::uuid=ANY(private_bot_ids))
+                 AND $11::uuid IS DISTINCT FROM $2 AND ($11::uuid IS NULL OR NOT $11::uuid=ANY(private_bot_ids))
                ON CONFLICT(space_id,audience_user_id,source,dedupe_key) DO NOTHING RETURNING true""",
             uuid7(),
             space,
@@ -91,7 +91,7 @@ _ACTIVITY = f"""
 WITH theirs AS (
   SELECT t.id,t.space_id,t.bot_id,t.origin FROM threads t JOIN person_initiative i
     ON i.audience_user_id=$1 AND NOT t.bot_id=ANY(i.private_bot_ids)
-   WHERE t.owner_user_id=$1 AND t.audience_user_id=$1 AND t.last_activity_at>=$2),
+   WHERE t.bot_id<>t.space_id AND t.owner_user_id=$1 AND t.audience_user_id=$1 AND t.last_activity_at>=$2),
 said AS (
   SELECT t.space_id,t.bot_id,m.id,m.thread_id,m.created_at,m.role,m.parts,
          m.tainted OR coalesce((SELECT r.tainted FROM runs r WHERE r.id=m.run_id),false) AS tainted
@@ -117,7 +117,7 @@ found AS (
   SELECT r.space_id,'approvals','unanswered','run:'||r.id,'',r.id||' '||r.waiting_since,r.waiting_since,false,r.bot_id
     FROM runs r JOIN threads t ON t.space_id=r.space_id AND t.id=r.thread_id AND t.audience_user_id=$1
     JOIN person_initiative i ON i.audience_user_id=$1 AND NOT r.bot_id=ANY(i.private_bot_ids)
-   WHERE r.status='waiting' AND r.principal_user_id=$1 AND r.parent_run_id IS NULL AND r.waiting_since<=$3)
+   WHERE r.bot_id<>r.space_id AND r.status='waiting' AND r.principal_user_id=$1 AND r.parent_run_id IS NULL AND r.waiting_since<=$3)
 INSERT INTO awareness_events(id,space_id,audience_user_id,source,kind,reference,summary,dedupe_key,
   occurred_at,tainted,bot_id,handled_at)
 SELECT gen_random_uuid(),space_id,$1,source,kind,reference,

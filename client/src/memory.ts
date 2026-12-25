@@ -80,6 +80,7 @@ export function readNote(value: unknown): Note {
     }
     const origin = readOrigin(record.origin)
     if (origin) note.origin = origin
+    if (record.tainted === true) note.tainted = true
     if (typeof record.given === 'boolean') note.given = record.given
     return note
 }

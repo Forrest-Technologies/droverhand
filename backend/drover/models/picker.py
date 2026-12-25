@@ -264,7 +264,12 @@ def picker_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> A
                     "UPDATE threads SET model=$2,model_connection_id=$3,reasoning_effort=$4,web_search=$5 WHERE id=$1",
                     thread,
                     chosen,
-                    cid if chosen and across and body.connectionId else None,
+                    # A personal chat can lose its default provider without its
+                    # owner's knowledge. Keep the provider with the override.
+                    cid
+                    if (chosen and across and body.connectionId)
+                    or (bot["bot_id"] == space and (chosen or effort or web))
+                    else None,
                     effort,
                     web,
                 )

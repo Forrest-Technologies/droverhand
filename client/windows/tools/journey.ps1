@@ -49,15 +49,16 @@ try {
 
     # Typing @ offers the bot's skills, and pressing one puts its name in the message.
     Enter 'Message*' '@'
-    Find '@trail-check*' | Out-Null
+    Find 'Skill trail-check,*' 'Button' | Out-Null
     Save-Picture '05-skills'
-    Press '@trail-check*'
+    Press 'Skill trail-check,*' 'Button'
     Wait-For 'the skill in the message' {
         (Find 'Message*' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value.Trim() -eq '@trail-check'
     } | Out-Null
     Press 'Send' 'Button'
     Wait-Server 'message names a skill'
 
+    Open-More
     foreach ($tab in 'Projects', 'Crew', 'Connections', 'Settings', 'Computers') {
         Press $tab 'Button'
         Start-Sleep -Seconds 2

@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
 import type { Activity, Bot, Message, Request, StoredFile, Thread } from './client'
+import { ChatNoteLine } from './ChatNoteLine'
 import ConnectCard from './ConnectCard'
 import { Outreach, SuggestedRule } from './ConversationCard'
 import ProposeCard from './ProposeCard'
@@ -62,6 +63,7 @@ export type MessageItemActions = {
     quoteMessage: (quote: NonNullable<ReturnType<typeof quoteDraft>>) => void
     toggleReadAloud: (message: Message, readingAloud: boolean) => void
     openMessageActions: (id: string) => void
+    openBot: (bot: Bot) => void
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
     openKeptPage?: (id: string) => void
@@ -444,7 +446,7 @@ function SingleMessage({
                         {replyId ? 'Quoted message' : 'Selected message'}
                     </T>
                 )}
-                {showAuthor && (
+                {showAuthor && (!thread.isYours || user) && (
                     <View
                         style={[
                             s.row,
@@ -533,6 +535,8 @@ function SingleMessage({
                             text={m.text}
                             blocks={m.blocks}
                             skills={m.skills}
+                            bots={m.skills && bots}
+                            openBot={m.skills && actions.openBot}
                             openSkill={m.skills && actions.openSkill}
                         />
                     )}
@@ -576,6 +580,7 @@ function SingleMessage({
                             openMessage={actions.openMessage}
                         />
                     ))}
+                    {m.chatNotes?.map(note => <ChatNoteLine key={note.call} note={note} request={request} />)}
                     {m.connectOffers?.map((offer) => (
                         <ConnectCard
                             key={offer.toolCallId}

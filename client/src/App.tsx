@@ -1,4 +1,6 @@
-import { Pending } from './Feedback'
+import { DiscardChanges } from './AutomationControls'
+import { useEditorExit, type Guard } from './useEditorExit'
+import { focusControl, Pending } from './Feedback'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
     AppState,
@@ -15,7 +17,7 @@ import {
 } from 'react-native'
 import { desktopLayout, desktopTheme, settingsLayout } from './desktop'
 import { useWorkspaceZoom } from './deviceSettings'
-import { changes } from './signals'
+import { changes, inboxTitle, mergeThreadTitle, sidebarTitles } from './signals'
 import {
     fileSharing,
     nextSubscription,
@@ -38,6 +40,7 @@ import MemoryModelsSetting from './MemoryModelsSetting'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
+import Runs from './Runs'
 import { Menu, type MenuItem } from './KnowledgePieces'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
@@ -70,20 +73,21 @@ import { pagePlace } from './lookups'
 import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
+import type { AttachedDraft, UnconfirmedSend } from './ChatComposer'
 import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import Jump from './Jump'
 import { groupSize, type Place } from './jumpSearch'
 import type { FindRequest } from './conversationFind'
-import { watchFindKeys } from './findPlatform'
+import { holdFocus, revealFocus, watchFindKeys } from './findPlatform'
 import { createFindShortcuts } from './findShortcuts'
 import SideChats from './SideChats'
 import { syncSystemBars, useBackAction } from './bridge'
 import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
-import { ScreenNavigation } from './ScreenNavigation'
+import { NavigationContext, ScreenNavigation } from './ScreenNavigation'
 import {
-    chatPath, connections, crewPath, knowledgePath, pagesPath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    chatPath, connections, crewPath, knowledgePath, pagesPath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, dock, workspaceNavigation,
     type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
 } from './screenRoutes'
 
@@ -410,6 +414,23 @@ function Login({
     )
 }
 
+function NewName({ guard, busy, dirty, chat, cancel, children }: {
+    guard: Guard
+    busy: boolean
+    dirty: boolean
+    chat: boolean
+    cancel: () => void
+    children: React.ReactNode
+}) {
+    const [asking, ask] = useState(false)
+    const { discard } = useEditorExit(guard, dirty, busy, cancel, () => ask(true))
+    useBackAction(asking, () => ask(false))
+    if (!asking) return children
+    return <DiscardChanges stay={() => ask(false)} discard={discard}>
+        {chat ? 'This chat has not been created.' : 'This project has not been created.'}
+    </DiscardChanges>
+}
+
 type WorkspaceProps = {
     firstRun: boolean
     person: Person
@@ -494,6 +515,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const desktop = Platform.OS === 'web' || Platform.OS === 'windows' || linux || catalyst
         ? desktopLayout(width, catalyst, zoom, display.value.sidebar, c.quiet) : undefined
     const compact = desktop?.wide && hidden
+    // Below nine rows, share the first row with Jump to leave room for
+    // a whole destination and the native scroll bar between More and Settings.
+    const lowRail = !compact && height < 9 * layout.target
+    const pane = React.useRef<React.ComponentRef<typeof View>>(null)
+    const selectedPlace = React.useRef<React.ComponentRef<typeof View>>(null)
+    const landOnPlace = React.useRef(false)
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
     const canManage = space.role === 'owner' || space.role === 'admin'
     const [preview, setPreview] = useState<{ id: string; text: string }>()
@@ -520,11 +547,33 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [tab, setTab] = useState<Tab>('Chats'),
         [bots, setBots] = useState<Bot[]>([]),
         [thread, setThread] = useState<Thread>()
+    const [initialSend, setInitialSend] = useState<UnconfirmedSend | AttachedDraft>()
     const [recent, setRecent] = useState<Thread[]>([]),
         [focus, setFocus] = useState<string>(),
         [wanted, want] = useState<FindRequest>(),
         [error, setError] = useState(''),
         [loading, setLoading] = useState(!guide)
+    const nav = workspaceNavigation(tab, wide, display.value.moreOpen)
+    // Keep the composer shortcut and a list row visible. In a low window leave one
+    // row for More's choices after the brand, Jump, More, Settings and their insets.
+    const inboxHeight = lowRail
+        ? Math.max(layout.phoneHeader, Math.min(2 * layout.target + layout.small, height - 4 * layout.target - layout.space))
+        : 2 * layout.target + layout.gap
+    const placesList = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
+    const placeRows = React.useRef(new Map<Tab, { y: number; height: number }>())
+    const viewport = React.useRef({ y: 0, height: 0 })
+    function revealPlace() {
+        if (revealFocus(placesList.current)) return
+        const row = nav.current && placeRows.current.get(nav.current)
+        const { y, height } = viewport.current
+        if (!row || !height) return
+        if (row.y < y || row.y + row.height > y + height)
+            placesList.current?.scrollTo({ y: row.y, animated: false })
+    }
+    React.useLayoutEffect(() => {
+        if (!nav.expanded || compact || !wide) viewport.current.y = 0
+        else revealPlace()
+    }, [nav.current, nav.expanded, compact, wide])
     const [projects, setProjects] = useState<Project[]>([])
     const [project, setProject] = useState<Project>()
     // A new object for each request to show a file, so that the same file can be asked for again.
@@ -536,6 +585,21 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
+    const showDock = !wide && !thread && !creating && !(short && project && tab === 'Projects')
+    const navigationMode = wide ? compact ? 'compact' : 'rail' : showDock ? 'dock' : 'hidden'
+    const previous = React.useRef({ navigationMode, tab })
+    React.useLayoutEffect(() => {
+        // A new destination or layout can unmount the focused button, including
+        // when a chat finishes loading and hides the phone dock.
+        const resized = previous.current.navigationMode !== navigationMode
+        const moved = previous.current.tab !== tab
+        previous.current = { navigationMode, tab }
+        if (landOnPlace.current || ((resized || moved) && !holdFocus()())) {
+            // A link can open a detail on key down. Its key up must not press a tab.
+            focusControl(!landOnPlace.current && moved ? pane.current : selectedPlace.current ?? pane.current)
+        }
+        landOnPlace.current = false
+    })
     const [crewPanel, setCrewPanel] = useState<CrewPanel>()
     const [panel, setPanel] = useState<Setting>()
     const [section, setSection] = useState<ConnectionTab>('Models')
@@ -581,6 +645,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const serial = React.useRef(0)
     const [change, setChange] = useState(() => changes([]))
     const readNumber = React.useRef(0)
+    const latestInbox = React.useRef<{ number: number; list: Thread[] } | undefined>(undefined)
     const [operation, describe] = useState('')
     function work<T>(task: () => Promise<T>, accept: (result: T) => void, linked = false, label = '') {
         describe(label)
@@ -650,13 +715,21 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         if (next === 'Chats') {
             const target: Screen = incoming?.tab === 'Chats' ? incoming : { tab: 'Chats' }
+            const started = readNumber.current
             work(() => linkedChat(target, request), result => {
                 setBots(result.crew)
-                setRecent(result.list)
+                // A signal can finish refreshing the inbox while the roster or
+                // bookmark is still loading. Keep the newer titles in both views.
+                const fresh = latestInbox.current
+                const newer = fresh && fresh.number > started ? fresh.list : undefined
+                const list = newer ? sidebarTitles(result.list, newer) : result.list
+                setRecent(list)
                 if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
-                const { list, thread, bot } = result
+                const { bot } = result
+                const thread = newer ? inboxTitle(result.thread, newer) : result.thread
                 const tapped = list.find(item => item.notificationTarget)
-                if (target.records && bot) {
+                if (target.create && !target.records) startChat(true)
+                else if (target.records && bot) {
                     side(bot, target.records, true)
                     if (target.create && bot.status !== 'paused') setCreating(true)
                 } else if (thread) show(thread, undefined, true)
@@ -698,7 +771,11 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         }
         load(screen.tab, screen, path)
     }
-    const onArrival = React.useEffectEvent(arrive)
+    const onArrival = React.useEffectEvent((path: string) => {
+        // Back can unmount a discard prompt even within the same destination.
+        landOnPlace.current = true
+        arrive(path)
+    })
     const guard = React.useEffectEvent((accept: () => void) => {
         if (!dismiss.current) return navigate(accept)
         closing.current = accept
@@ -759,7 +836,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         const revision = serial.current
         request<Thread[]>('inbox')
             .then((list) => {
-                if (number !== readNumber.current || revision !== serial.current) return
+                if (number !== readNumber.current) return
+                latestInbox.current = { number, list }
+                setThread(open => inboxTitle(open, list))
+                if (revision !== serial.current) {
+                    setRecent(rows => sidebarTitles(rows, list))
+                    return
+                }
                 setRecent(list)
                 const news = alerts ? alertsFor(unalerted.current, recent, list, thread?.id) : []
                 unalerted.current = []
@@ -827,7 +910,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setLoading(false)
         setUnavailable('')
         setShortcutChat(undefined)
-        visit(chatPath(t.id), replace)
+        setInitialSend(undefined)
+        visit(t.id ? chatPath(t.id) : '/chats/new', replace)
         setCreating(false)
         setName('')
         setFocus(focus)
@@ -838,11 +922,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setProject(undefined)
         setError('')
     }
+    function startChat(replace = false) {
+        show({ id: '', botId: '', isMain: false, isShared: false, isYours: true, lastActivityAt: '' }, undefined, replace)
+    }
     function open(b: Bot) {
         if (b.status === 'paused') {
+            const started = readNumber.current
             work<Thread[]>(
                 () => request('inbox'),
-                (list) => {
+                (rows) => {
+                    const fresh = latestInbox.current
+                    const list = fresh && fresh.number > started ? sidebarTitles(rows, fresh.list) : rows
                     setRecent(list)
                     const main = list.find((t) => t.botId === b.id && t.isMain)
                     if (main) show(main)
@@ -964,6 +1054,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     useEffect(() => watchFindKeys(shortcuts), [shortcuts])
     useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
     const [jump, setJump] = useState(false)
+    const [waiting, setWaiting] = useState(false)
     const history = React.useRef<string[]>([])
     const here = tab === 'Settings' && panel ? 'setting:' + panel
         : tab === 'Connections' ? 'connection:' + section
@@ -977,6 +1068,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     function go(place: Place, crew: Bot[]) {
         setJump(false)
         navigate(() => {
+            landOnPlace.current = place.kind !== 'setup'
             switch (place.kind) {
                 case 'setup':
                     setGuide(true)
@@ -1062,9 +1154,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 />
             </>
         )
-    const rows = (heading?: React.ReactNode) => (
+    const rows = () => (
         <Inbox
-            heading={heading}
+            spaceId={space.id}
+            start={() => navigate(() => startChat())}
             preview={preview?.id === thread?.id && tab === 'Chats' ? preview?.text : undefined}
             role={space.role}
             {...{ bots, request, loading, wide }}
@@ -1076,51 +1169,55 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             current={tab === 'Chats' ? thread : undefined}
         />
     )
-    function updated(t: Thread) {
-        setThread(t)
-        setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
+    const inboxVersion = () => readNumber.current
+    function updated(t: Thread, started?: number) {
+        const latest = latestInbox.current
+        setThread(open => open?.id === t.id ? mergeThreadTitle(t, started, latest, open) : open)
+        setRecent(rows => {
+            const index = rows.findIndex(row => row.id === t.id)
+            if (index < 0) return [mergeThreadTitle(t, started, latest), ...rows]
+            const next = rows.slice()
+            next[index] = mergeThreadTitle(t, started, latest, rows[index])
+            return next
+        })
     }
-    // On phones, Settings leads to Files, Pages and Knowledge, and both the composer and Crew lead to Skills.
-    const at = !wide && (tab === 'Knowledge' || tab === 'Files' || tab === 'Pages') ? 'Settings' : tab
-    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills' && t !== 'Files' && t !== 'Pages')).map((t) => (
-        <Button
-            key={t}
-            active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
-            title={t}
-            press={() => navigate(() => {
-                if (compact && t === 'Chats') collapse(false)
-                load(t)
-            })}
-            style={
-                wide
-                    ? { flexDirection: 'row', justifyContent: compact ? 'center' : 'flex-start', gap: layout.inset, paddingHorizontal: compact ? 0 : layout.gap }
-                    : {
-                          flex: width / fontScale < 480 && at === t ? 1.65 : 1,
-                          paddingHorizontal: 1,
-                          minHeight: 56,
-                      }
-            }
-        >
-            <Icon
-                name={t === 'Knowledge' || t === 'Files' || t === 'Pages' ? 'File' : t === 'Skills' ? 'Pencil' : t}
-                color={at === t ? c.ink : c.sub}
-                size={desktop?.icon ?? 22}
-            />
-            {!compact && (wide || width / fontScale >= 480 || (at === t && width / fontScale >= 305)) && (
-                <Text
-                    numberOfLines={1}
-                    style={{
-                        fontSize: wide ? desktop?.text.body.fontSize ?? layout.label : layout.inset,
-                        flexShrink: 1,
-                        fontWeight: at === t ? '600' : '400',
-                        color: at === t ? c.ink : c.sub,
-                    }}
-                >
-                    {t}
-                </Text>
-            )}
-        </Button>
-    ))
+    function visitTab(t: Tab) {
+        // A guard may defer this action until its own buttons go away.
+        let deferred = false
+        navigate(() => {
+            const expand = compact && t === 'Chats'
+            landOnPlace.current = !!expand || deferred
+            if (expand) collapse(false)
+            load(t)
+        })
+        deferred = true
+    }
+    type NavItem = Tab | 'Jump' | 'More'
+    function mark(t: NavItem) {
+        return t === 'Files' || t === 'Pages' || t === 'Knowledge' ? 'File' : t === 'Skills' ? 'Pencil' : t === 'Jump' ? 'Search' : t
+    }
+    function navButton(t: NavItem) {
+        const active = t === 'More' ? !!nav.current : nav.at === t
+        const color = active ? c.ink : c.sub
+        const style = wide
+            ? { ...s.row, justifyContent: compact ? 'center' as const : 'flex-start' as const,
+                gap: layout.inset, paddingHorizontal: compact ? 0 : layout.gap }
+            : { flex: t === 'Settings' ? 1.4 : 1, paddingHorizontal: 0, minHeight: layout.phoneHeader }
+        const label = <>
+            <Icon name={mark(t)} color={color} size={desktop?.icon ?? layout.icon} />
+            {!compact && <Text style={{ color, fontWeight: active ? '600' : '400',
+                fontSize: wide ? desktop?.text.body.fontSize ?? layout.label : layout.inset }}>{t}</Text>}
+        </>
+        if (t === 'More') return (
+            <NavigationContext.Provider key={t} value={{ panel, choose: settings, dismiss }}>
+                <Menu trigger={active ? selectedPlace : undefined} title={t} active={active} style={style} button={label}
+                    items={nav.places.map(place => ({ title: place, mark: mark(place),
+                        active: place === nav.current, press: () => visitTab(place) }))} />
+            </NavigationContext.Provider>
+        )
+        return <Button key={t} ref={active ? selectedPlace : undefined} title={t} active={t === 'Jump' ? undefined : active} style={style}
+            press={() => t === 'Jump' ? setJump(true) : visitTab(t)}>{label}</Button>
+    }
     const configuring = tab === 'Settings' || tab === 'Connections' || tab === 'Skills' ||
         (tab === 'Crew' && crewPanel && crewPanel.view !== 'console')
     const settingsSize = configuring ? settingsLayout(width, height, catalyst, zoom, fontScale) : undefined
@@ -1256,6 +1353,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     </T>
                 )}
                 <PersonalPreferences request={request} space={space.name}
+                    locate={({ threadId }) => openMessage({ thread: threadId })}
                     crew={bots.length ? () => load('Crew') : undefined} />
                 <ChatDisplay {...display} sidebar={desktop?.wide} />
                 <About />
@@ -1295,14 +1393,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         }}
                     />
                     {!wide && (
-                        <>
-                            <Row title="Files" detail="Files your bots have made" face={<Icon name="File" color={c.sub} />}
-                                press={() => load('Files')} />
-                            <Row title="Pages" detail="Dashboards and documents your bots keep" face={<Icon name="File" color={c.sub} />}
-                                press={() => load('Pages')} />
-                            <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
-                                press={() => load('Knowledge')} />
-                        </>
+                        <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                            press={() => load('Knowledge')} />
                     )}
                 </View>
                 <View style={[s.group, { marginTop: layout.section }]}>
@@ -1317,22 +1409,22 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
-            <T>Connect a model and create a bot to start chatting.</T>
+            {!wide && <Button title="New chat" mark="Plus" press={() => startChat()} />}
             <Button primary title="Set up your first bot" press={() => setGuide(true)} />
         </View>
     ) : !wide ? (
         <View style={[s.fill, { padding: layout.inset }]}>{rows()}</View>
     ) : (
         <View style={[s.fill, s.center, s.inset]}>
-            <Face full size={112} />
             <T kind="title">Choose a chat</T>
-            <T kind="sub">Select a bot from your crew.</T>
         </View>
     )
     return (
         <Characters.Provider value={characters}>
             <Pictures.Provider value={pictures}>
                 {shared.dialog}
+                {waiting && <Runs spaceId={space.id} role={space.role} request={request} bots={bots}
+                    startWaiting close={() => setWaiting(false)} show={thread => navigate(() => show(thread))} />}
                 {jump && <Jump request={request} manage={canManage} recent={history.current}
                     close={() => setJump(false)} choose={go} messages={searchMessages} />}
                 <View
@@ -1342,42 +1434,72 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     {wide && (
                         <Theme.Provider value={workspace}>
                             <View style={[s.rail, { backgroundColor: c.panel, borderColor: c.line },
+                                lowRail && { paddingVertical: layout.tiny, gap: 0 },
                                 desktop?.wide && { width: compact ? desktop.collapsed : desktop.rail }]}>
-                                <View style={[s.row, s.center, { paddingLeft: compact ? 0 : layout.gap,
-                                    minHeight: layout.header - layout.space }]}>
-                                    {!compact && <>
-                                        <BrandMark />
-                                        <View style={s.fill}><T one kind="chatName">DroverHand</T></View>
-                                    </>}
-                                    {desktop?.wide && (
-                                        <Button title={compact ? 'Show sidebar' : 'Collapse sidebar'}
-                                            icon={compact ? '›' : '‹'} expanded={!compact} press={() => collapse(!compact)} />
+                                <View style={lowRail ? s.row : { gap: layout.small }}>
+                                    <View style={[s.row, s.center, lowRail && s.fill, { paddingLeft: compact ? 0 : layout.gap,
+                                        minHeight: layout.header - layout.space }]}>
+                                        {!compact && <Button title="Chats" ref={tab === 'Chats' ? selectedPlace : undefined}
+                                            press={() => visitTab('Chats')}
+                                            style={[s.row, s.fill, { paddingHorizontal: 0 }]}>
+                                            <BrandMark />
+                                            <View style={s.fill}><T one kind="chatName">DroverHand</T></View>
+                                        </Button>}
+                                        {desktop?.wide && (
+                                            <Button title={compact ? 'Show sidebar' : 'Collapse sidebar'}
+                                                icon={compact ? '›' : '‹'} expanded={!compact} press={() => collapse(!compact)} />
+                                        )}
+                                    </View>
+                                    <Button title="Jump" press={() => setJump(true)}
+                                        style={[s.row, { paddingHorizontal: compact ? 0 : layout.gap, justifyContent: compact ? 'center' : 'flex-start' }]}>
+                                        {lowRail ? <T>Jump</T> : compact ? <Icon name="Search" color={c.sub} /> : <>
+                                            <View style={s.fill}><T>Jump</T></View>
+                                            {Platform.OS === 'web' && <T kind="sub">Ctrl+K or ⌘K</T>}
+                                        </>}
+                                    </Button>
+                                </View>
+                                {compact && navButton('Chats')}
+                                <View style={[s.fill, { minHeight: inboxHeight },
+                                    compact && { display: 'none' }]}>{rows()}</View>
+                                {compact ? navButton('More') : <>
+                                    <Button title="More" expanded={nav.expanded} disabled={!!nav.current}
+                                        press={() => display.select('moreOpen', !nav.expanded)}
+                                        style={[s.row, { paddingHorizontal: layout.gap, borderTopWidth: layout.line,
+                                            borderColor: c.line, gap: layout.inset }]}>
+                                        <Icon name="More" color={c.sub} />
+                                        <View style={s.fill}><T>More</T></View>
+                                        <View style={{ transform: [{ rotate: nav.expanded ? '90deg' : '0deg' }] }}>
+                                            <Icon name="Next" color={c.sub} size={layout.smallIcon} />
+                                        </View>
+                                    </Button>
+                                    {nav.expanded && (
+                                        <ScrollView ref={placesList}
+                                            onLayout={event => {
+                                                viewport.current.height = event.nativeEvent.layout.height
+                                                revealPlace()
+                                            }}
+                                            onScroll={event => { viewport.current.y = event.nativeEvent.contentOffset.y }}
+                                            scrollEventThrottle={32}
+                                            style={{ flexGrow: 0, maxHeight: '42%', ...ringRoom?.list }}
+                                            contentContainerStyle={ringRoom?.content} keyboardShouldPersistTaps="handled">
+                                            {nav.places.map(place => (
+                                                <View key={place} onLayout={event => {
+                                                    placeRows.current.set(place, event.nativeEvent.layout)
+                                                    if (place === nav.current) revealPlace()
+                                                }}>{navButton(place)}</View>
+                                            ))}
+                                        </ScrollView>
                                     )}
-                                </View>
-                                <Button title="Jump" press={() => setJump(true)}
-                                    style={[s.row, { paddingHorizontal: compact ? 0 : layout.gap, justifyContent: compact ? 'center' : 'flex-start' }]}>
-                                    {compact ? <Icon name="Search" color={c.sub} /> : <>
-                                        <View style={s.fill}><T>Jump</T></View>
-                                        {Platform.OS === 'web' && <T kind="sub">Ctrl+K or ⌘K</T>}
-                                    </>}
-                                </Button>
-                                <View style={[s.fill, compact && { display: 'none' }]}>
-                                    {rows(compact ? undefined : nav[0])}
-                                </View>
-                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '56%',
-                                    borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
-                                    contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
-                                    {compact ? nav : nav.slice(1, -1)}
-                                </ScrollView>
-                                {!compact && <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,
+                                </>}
+                                <View style={[s.row, { borderTopWidth: layout.line, borderColor: c.line,
                                     paddingTop: layout.small }]}>
-                                    {nav.at(-1)}
-                                    <View style={s.fill}><T kind="sub" one>{space.name}</T></View>
-                                </View>}
+                                    {navButton('Settings')}
+                                    {!compact && <View style={s.fill}><T kind="sub" one>{space.name}</T></View>}
+                                </View>
                             </View>
                         </Theme.Provider>
                     )}
-                    <View style={s.fill}>
+                    <View ref={pane} style={s.fill} tabIndex={-1} accessibilityLabel={tab}>
                         {thisComputer && <SharingBar desktop={thisComputer} />}
                         {loading && (
                             <View accessibilityLabel="Loading" style={s.center}>
@@ -1419,7 +1541,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     <Button title={'Open ' + tab.toLowerCase()} press={() => load(tab)} />
                                 </View>
                             ) : creating ? (
-                                form
+                                <NewName guard={beforeLeave} busy={loading} dirty={!!name} chat={!!picker} cancel={closeName}>
+                                    {form}
+                                </NewName>
                             ) : tab === 'Computers' ? (
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
@@ -1482,6 +1606,19 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Theme.Provider value={workspace}><PageLinks.Provider value={followPage}>
                                     <Chat
                                         previewText={setPreview}
+                                        connect={canManage ? () => load('Connections') : undefined}
+                                        initialSend={initialSend}
+                                        started={(made, initial) => {
+                                            const named = mergeThreadTitle(
+                                                made,
+                                                undefined,
+                                                latestInbox.current,
+                                                recent.find(row => row.id === made.id),
+                                            )
+                                            show(named, undefined, true)
+                                            setInitialSend(initial)
+                                            updated(named)
+                                        }}
                                         starter={starter?.thread === thread.id ? starter : undefined}
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
@@ -1494,7 +1631,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         places={places}
                                         scope={person.account + space.id}
                                         key={thread.id + (focus || '')}
-                                        {...{ thread, bot, bots, request, focus, updated, shortcuts, wanted }}
+                                        {...{ thread, bot, bots, setBots, request, focus, updated, inboxVersion, shortcuts, wanted }}
                                         took={() => want(undefined)}
                                         manage={canManage}
                                         memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {
@@ -1504,6 +1641,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         back={() => load('Chats')}
                                         botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}
+                                        openBot={open}
+                                        openWaiting={() => setWaiting(true)}
+                                        spaceId={space.id}
                                         openPage={openKnowledge}
                                         openKeptPage={id => navigate(() => {
                                             load('Pages', { tab: 'Pages', page: id }, pagesPath(id))
@@ -1519,12 +1659,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             )}
                         </ScreenNavigation>
                     </View>
-                    {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
-                        <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>
-                            {nav}
-                            <Button title="Jump" press={() => setJump(true)} style={{ paddingHorizontal: 0 }}>
-                                <T kind="sub">Jump</T>
-                            </Button>
+                    {showDock && (
+                        <View style={[s.row, { gap: layout.tiny, padding: layout.small, backgroundColor: c.panel }]}>
+                            {dock.map(navButton)}
                         </View>
                     )}
                 </View>

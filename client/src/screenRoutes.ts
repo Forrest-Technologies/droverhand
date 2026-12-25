@@ -1,8 +1,20 @@
 import { isUuid } from './attachmentBounds.ts'
 import type { Bot, Request, Thread } from './client.ts'
 
-export const tabs = ['Chats', 'Projects', 'Files', 'Pages', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'] as const
+const more = ['Projects', 'Files', 'Pages', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers'] as const
+export const tabs = ['Chats', ...more, 'Settings'] as const
+export const dock = ['Chats', 'Jump', 'More', 'Settings'] as const
 export type Tab = typeof tabs[number]
+
+/** A direct address can open More without changing the saved preference. */
+export function workspaceNavigation(tab: Tab, wide: boolean, saved: boolean) {
+    const places = more.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills'))
+    const current = places.find(t => t === tab)
+    // On phones Settings leads to Knowledge. Skills is reached from Crew or a conversation.
+    const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
+    return { places, current, at, expanded: !!current || saved }
+}
+
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
     Git: '/connections/git', Phone: '/connections/phone',
@@ -77,6 +89,7 @@ export function readScreen(path: string): Screen | undefined {
     if (clean === '/files') return { tab: 'Files' }
     if (clean === '/pages') return { tab: 'Pages' }
     if (clean === '/knowledge') return { tab: 'Knowledge' }
+    if (clean === '/chats/new') return { tab: 'Chats', create: true }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }
     if (clean === '/skills' || clean === '/connections/skills') return { tab: 'Skills' }

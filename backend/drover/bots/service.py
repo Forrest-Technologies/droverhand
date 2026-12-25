@@ -30,7 +30,7 @@ from drover.bots.contracts import (
     ToolGrantChange,
     UpdateBotRequest,
 )
-from drover.catalog import builtins
+from drover.catalog import builtins, sync_builtins_if_changed
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
@@ -147,6 +147,7 @@ def _summary(row: asyncpg.Record) -> BotSummary:
         status=row["status"],
         parentBotId=row["parent_bot_id"],
         madeByBotId=row["created_by_bot_id"],
+        descriptionForBots=row["description_for_bots"],
         avatar=BotAvatarBody.model_validate(
             _avatar(row["avatar_text"]), strict=False, extra="ignore"
         ),
@@ -160,7 +161,6 @@ def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None)
         simliFaceId=UUID(str(face["simli_face_id"])) if face.get("simli_face_id") else None,
         talkingAvatarId=str(face["talking_avatar_id"]) if face.get("talking_avatar_id") else None,
         **summary.model_dump(exclude={"madeByBotId"}),
-        descriptionForBots=row["description_for_bots"],
         modelSettings=ModelSettingsBody.model_validate(
             _api_json(
                 row["model_settings_text"],
@@ -259,9 +259,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None)
     )
 
 
-# What `_summary` reads. The settings and descriptions of every bot stay out of a list.
+# What `_summary` reads. Include the short description for mentions, leaving settings out of lists.
 _SUMMARY_COLUMNS = """
-    b.id, b.name, b.handle, b.instructions, b.model_connection_id, b.model, b.status,
+    b.id, b.name, b.handle, b.description_for_bots, b.instructions, b.model_connection_id, b.model, b.status,
     b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text
 """
 _BOT_COLUMNS = """
@@ -293,7 +293,7 @@ class Bots:
     async def list_bots(self, access: Access) -> list[BotSummary]:
         async with self._scope(access).begin() as work:
             rows = await work.connection.fetch(
-                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE NOT b.is_chat_host AND b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
             )
             await work.commit()
         return [_summary(row) for row in rows]
@@ -301,7 +301,7 @@ class Bots:
     async def get(self, access: Access, bot_id: UUID) -> BotSummary | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
+                f"SELECT {_SUMMARY_COLUMNS} FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host AND b.status <> 'removed'",  # noqa: S608
                 bot_id,
             )
             await work.commit()
@@ -317,7 +317,7 @@ class Bots:
                     ) AS shares,
                     EXISTS(SELECT 1 FROM memory_service_status
                       WHERE failed_at > now()-interval '1 hour') AS memory_service_failed
-                    FROM bots b WHERE b.id=$1 AND b.status <> 'removed'""",  # noqa: S608
+                    FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host AND b.status <> 'removed'""",  # noqa: S608
                 bot_id,
             )
             await work.commit()
@@ -341,7 +341,7 @@ class Bots:
             if request.requestId is not None and not request.requestId.int:
                 raise BotProblem("Choose a request id that is not empty.")
             replay = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1",  # noqa: S608
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host",  # noqa: S608
                 identifier,
             )
             if replay is not None:
@@ -392,7 +392,7 @@ class Bots:
             cap = settings.get("max_bots")
             maximum = self._bot_limit(cap)
             live = await work.connection.fetchval(
-                "SELECT count(*) FROM bots WHERE status <> 'removed'"
+                "SELECT count(*) FROM bots WHERE NOT is_chat_host AND status <> 'removed'"
             )
             if live >= maximum:
                 raise BotProblem(f"This space may have at most {maximum} bots.")
@@ -400,7 +400,7 @@ class Bots:
             parent = None
             if request.parentBotId is not None:
                 parent = await work.connection.fetchrow(
-                    "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE",
+                    "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
                     request.parentBotId,
                 )
                 if parent is None:
@@ -455,7 +455,7 @@ class Bots:
             await self._grant_defaults(work.connection, access, identifier, parent)
             await self._audit(work.connection, access, "bot.created", identifier)
             created = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1",  # noqa: S608
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND NOT b.is_chat_host",  # noqa: S608
                 identifier,
             )
             await work.commit()
@@ -487,7 +487,8 @@ class Bots:
         async with self._scope(access).begin() as work:
             await self._lock_tree(work.connection, access.space_id)
             source = await work.connection.fetchrow(
-                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+                "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
+                bot_id,
             )
             if source is None:
                 await work.commit()
@@ -512,7 +513,7 @@ class Bots:
                        status, 0, build_limits, run_limits, $5,
                        accepts_bot_requests, suggest_rules, initiative_allowed, voice,
                        ignores_space_instructions, approval_level
-                  FROM bots WHERE id=$1
+                  FROM bots WHERE NOT is_chat_host AND id=$1
                 """,
                 bot_id,
                 identifier,
@@ -563,7 +564,8 @@ class Bots:
             )
             await self._lock_tree(work.connection, access.space_id)
             bot = await work.connection.fetchrow(
-                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+                "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
+                bot_id,
             )
             if bot is None:
                 await work.commit()
@@ -582,7 +584,7 @@ class Bots:
                 ):
                     raise BotProblem(f"{bot['name']} cannot go beneath itself or a bot beneath it.")
                 parent = await work.connection.fetchrow(
-                    "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE",
+                    "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
                     new_parent_id,
                 )
                 if parent is None:
@@ -652,13 +654,14 @@ class Bots:
         async with self._scope(access).begin() as work:
             await self._lock_tree(work.connection, access.space_id)
             bot = await work.connection.fetchrow(
-                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+                "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
+                bot_id,
             )
             if bot is None:
                 await work.commit()
                 return False
             children = await work.connection.fetch(
-                """SELECT * FROM bots WHERE parent_bot_id=$1 AND status <> 'removed'
+                """SELECT * FROM bots WHERE NOT is_chat_host AND parent_bot_id=$1 AND status <> 'removed'
                      ORDER BY name, id FOR UPDATE""",
                 bot_id,
             )
@@ -741,7 +744,8 @@ class Bots:
         async with self._scope(access).begin() as work:
             await self._lock_tree(work.connection, access.space_id)
             row = await work.connection.fetchrow(
-                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+                "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
+                bot_id,
             )
             if row is None:
                 await work.commit()
@@ -762,7 +766,9 @@ class Bots:
                     "A handle is up to 100 lower-case letters, digits, and hyphens, and starts and ends with a letter or digit."
                 )
             if handle != row["handle"] and await work.connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1 AND id<>$2)", handle, bot_id
+                "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND handle=$1 AND id<>$2)",
+                handle,
+                bot_id,
             ):
                 raise BotProblem(
                     f"Another bot already uses the handle {handle}. Choose a different one."
@@ -1019,11 +1025,13 @@ class Bots:
     async def list_tools(self, access: Access, bot_id: UUID) -> list[BotToolEntry] | None:
         async with self._scope(access).begin() as work:
             bot = await work.connection.fetchrow(
-                "SELECT id, parent_bot_id FROM bots WHERE id=$1 AND status <> 'removed'", bot_id
+                "SELECT id, parent_bot_id FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed'",
+                bot_id,
             )
             if bot is None:
                 await work.commit()
                 return None
+            await sync_builtins_if_changed(work, access.space_id)
             if self.sandbox:
                 await ensure_sandbox_tools(work, access.space_id, self.sandbox, self.policy)
             await ensure_search_tool(work, access.space_id, web_search_configured())
@@ -1036,7 +1044,8 @@ class Bots:
     ) -> list[BotToolEntry] | None:
         async with self._scope(access).begin() as work:
             bot = await work.connection.fetchrow(
-                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+                "SELECT * FROM bots WHERE NOT is_chat_host AND id=$1 AND status <> 'removed' FOR UPDATE",
+                bot_id,
             )
             if bot is None:
                 await work.commit()
@@ -1063,7 +1072,7 @@ class Bots:
                     )
                 }
                 parent_name = await work.connection.fetchval(
-                    "SELECT name FROM bots WHERE id=$1", bot["parent_bot_id"]
+                    "SELECT name FROM bots WHERE NOT is_chat_host AND id=$1", bot["parent_bot_id"]
                 )
                 for change in changes:
                     tool = by_id[change.toolId]
@@ -1140,7 +1149,9 @@ class Bots:
         )
         cap = settings.get("max_bots")
         maximum = self._bot_limit(cap)
-        live = await connection.fetchval("SELECT count(*) FROM bots WHERE status <> 'removed'")
+        live = await connection.fetchval(
+            "SELECT count(*) FROM bots WHERE NOT is_chat_host AND status <> 'removed'"
+        )
         if live >= maximum:
             raise BotProblem(
                 f"This space allows at most {maximum} bots, and already has {live}. "
@@ -1186,7 +1197,7 @@ class Bots:
         stem = stem or "bot"
         handle, suffix = stem, 2
         while await connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1)", handle
+            "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND handle=$1)", handle
         ):
             handle, suffix = f"{stem}-{suffix}", suffix + 1
         return handle
@@ -1204,7 +1215,7 @@ class Bots:
         caps = [cap for cap in (child_cap, own_cap) if isinstance(cap, int)]
         if caps:
             count = await connection.fetchval(
-                "SELECT count(*) FROM bots WHERE parent_bot_id=$1 AND status <> 'removed'",
+                "SELECT count(*) FROM bots WHERE NOT is_chat_host AND parent_bot_id=$1 AND status <> 'removed'",
                 parent["id"],
             )
             if count >= min(caps):
@@ -1292,7 +1303,8 @@ class Bots:
         if bot_id in unique:
             raise BotProblem("A bot cannot share a sandbox with itself.")
         found = await connection.fetchval(
-            "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[]) AND status <> 'removed'", unique
+            "SELECT count(*) FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[]) AND status <> 'removed'",
+            unique,
         )
         if found != len(unique):
             raise BotProblem("Choose bots of this space for sandbox sharing.")
@@ -1333,7 +1345,9 @@ class Bots:
         parent_name = None
         ceilings: dict[UUID, str] = {}
         if parent_id is not None:
-            parent_name = await connection.fetchval("SELECT name FROM bots WHERE id=$1", parent_id)
+            parent_name = await connection.fetchval(
+                "SELECT name FROM bots WHERE NOT is_chat_host AND id=$1", parent_id
+            )
             ceilings = {
                 row["tool_id"]: row["effect"]
                 for row in await connection.fetch(

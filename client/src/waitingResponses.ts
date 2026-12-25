@@ -131,13 +131,18 @@ function numberOf(value: unknown): number | undefined {
     return typeof parsed === 'number' && Number.isInteger(parsed) ? parsed : undefined
 }
 
+export function isSecretRequest(name: string) {
+    return name === 'computer.ask_secret' || name === 'computer_ask_secret'
+}
+
 /** A 204 also covers a refusal after the server claimed the call. Only its own
  * completion event can confirm typing. Never render free text from a result. */
 export function typingResult(
     tools: ActivityToolView[],
     call: WaitingCallView,
 ): 'typed' | 'unconfirmed' | 'unknown' {
-    const tool = tools.find((step) => step.toolCallId === call.id && step.toolName === call.toolName)
+    if (!isSecretRequest(call.toolName)) return 'unknown'
+    const tool = tools.find((step) => step.toolCallId === call.id && isSecretRequest(step.toolName))
     if (tool?.outcome !== 'completed' || tool.isError || !tool.preview) return 'unknown'
     try {
         const result: unknown = JSON.parse(tool.preview)

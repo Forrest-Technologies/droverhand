@@ -411,6 +411,7 @@ class AgentRuntime:
         pending_calls: dict[str, Content] = {}
         while True:
             automatic: list[ApprovalResponse] = []
+            deferred: dict[str, tuple[ApprovalRequested, Callable[[], Awaitable[bool | None]]]] = {}
             async for update in _until_ended(agent.run(inputs, session=session, stream=True)):
                 if shaper is not None:
                     for step in shaper.estimates[estimated:]:
@@ -421,6 +422,13 @@ class AgentRuntime:
                         event = replace(event, context=shaper.context_use(event.input_tokens))
                     if isinstance(event, ApprovalRequested):
                         decision = gate.prepared_decision(event.call_id)
+                        # A partial answer can release calls that waited on a sibling.
+                        # On resume the in-memory gate no longer has their decisions.
+                        if decision is None and request.approvals:
+                            await gate.prepare(
+                                event.call_id, event.tool_name, json.loads(event.arguments)
+                            )
+                            decision = gate.prepared_decision(event.call_id)
                         if decision is not None and decision.verdict == "refuse":
                             automatic.append(ApprovalResponse(event.request_id, False))
                             # A held call refused before anyone is asked (RefusesBeforeAsking).
@@ -429,6 +437,12 @@ class AgentRuntime:
                                 event.tool_name,
                                 decision.reason or "Refused.",
                                 held=event,
+                            )
+                            continue
+                        if decision is not None and decision.after_batch:
+                            deferred[event.request_id] = (
+                                replace(event, rule=decision.rule),
+                                decision.after_batch,
                             )
                             continue
                         if decision is not None and decision.reuse_consent:
@@ -444,6 +458,18 @@ class AgentRuntime:
                             continue
                         waiting[event.request_id] = event
                     yield event
+            # Finish sibling tools before reusing consent. With partial responses the
+            # framework repeats the still outstanding approvals on the next pass.
+            if not automatic:
+                for deferred_call, reuse in deferred.values():
+                    allowed = await reuse()
+                    if allowed is None:
+                        continue
+                    if allowed:
+                        automatic.append(ApprovalResponse(deferred_call.request_id, True))
+                    elif deferred_call.request_id not in waiting:
+                        waiting[deferred_call.request_id] = deferred_call
+                        yield deferred_call
             if not automatic:
                 break
             inputs = [self._approval_message(session, automatic)]

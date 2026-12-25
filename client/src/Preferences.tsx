@@ -25,7 +25,8 @@ const labels = {
 type Panel = keyof typeof labels
 const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as const
 
-export function PersonalPreferences({ request, space, crew }: {
+export function PersonalPreferences({ request, space, crew, locate }: {
+    locate: (origin: import('./records').Origin) => void
     request: Request
     space: string
     crew?: () => void
@@ -34,7 +35,7 @@ export function PersonalPreferences({ request, space, crew }: {
     return (
         <>
             <Row title={labels.replyStyle} detail="Your account across all spaces" press={() => choose('replyStyle')} />
-            <AboutYouSettings request={request} space={space} />
+            <AboutYouSettings locate={locate} request={request} space={space} />
             <Notifications request={request} crew={crew} />
         </>
     )

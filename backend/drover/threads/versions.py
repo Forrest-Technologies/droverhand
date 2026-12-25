@@ -19,7 +19,7 @@ from drover.ids import uuid7
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import signal_users
-from drover.threads.parts import rewritten, written_text
+from drover.threads.parts import Reference, rewritten, written_text
 from drover.threads.service import HANDOFF_READ_ONLY, Threads, message_view
 
 _INVALID = "Write a message of up to 100000 characters."
@@ -27,6 +27,14 @@ _INVALID = "Write a message of up to 100000 characters."
 
 class Edit(BaseModel):
     text: str | None = None
+    references: list[Reference] | None = None
+
+    def apply(self, original: list[dict[str, object]]) -> list[dict[str, object]]:
+        return rewritten(original, self.text or "", self.references)
+
+
+def _mentioned(parts: list[dict[str, object]]) -> list[UUID]:
+    return [UUID(str(p["bot_id"])) for p in parts if p["type"] == "bot_mention"]
 
 
 class Change(Edit):
@@ -186,8 +194,13 @@ class Branch:
         if msg["author_user_id"] != self.service.user:
             raise Problem(403)
         await self.idle(version=True)
+        parts = edit.apply(json.loads(msg["parts"])) if edit else []
         if not await db.fetchval(
-            "SELECT true FROM bots WHERE id=$1 AND status='active'", self.thread["bot_id"]
+            """SELECT true FROM bots WHERE id=$1 AND status='active'
+            AND NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) AS target(id) WHERE NOT EXISTS
+              (SELECT 1 FROM bots b WHERE b.id=target.id AND NOT b.is_chat_host AND b.status='active'))""",
+            self.thread["bot_id"],
+            _mentioned(parts),
         ):
             raise Problem(409, "This bot is paused or removed, so it cannot answer.")
         position = msg["position"]
@@ -202,7 +215,6 @@ class Branch:
         )
         if edit:
             text = edit.text or ""
-            parts = rewritten(json.loads(msg["parts"]), text)
             if len(text.encode("utf-16-le")) > 200000 or not parts:
                 raise Problem(400, _INVALID)
             created = await db.fetchrow(
@@ -264,14 +276,19 @@ class Branch:
             raise Problem(400, "This reply has no text to change.")
         if body.was is not None and words != body.was:
             raise Problem(409, "The text changed in the meantime.")
+        changed = body.apply(parts)
         updated = await self.work.connection.fetchrow(
-            "UPDATE messages SET parts=$2,edited_at=$3 WHERE id=$1 RETURNING *",
+            """UPDATE messages SET parts=$2,edited_at=$3 WHERE id=$1
+            AND NOT EXISTS (SELECT 1 FROM unnest($4::uuid[]) AS target(id) WHERE NOT EXISTS
+              (SELECT 1 FROM bots b WHERE b.id=target.id AND NOT b.is_chat_host AND b.status='active'))
+            RETURNING *""",
             target["id"],
-            json.dumps(rewritten(parts, text)),
+            json.dumps(changed),
             self.now,
+            _mentioned(changed),
         )
         if not updated:
-            raise Problem(404)
+            raise Problem(409, "This bot is paused or removed, so it cannot answer.")
         await self.touch(target["position"])
         return message_view(updated)
 

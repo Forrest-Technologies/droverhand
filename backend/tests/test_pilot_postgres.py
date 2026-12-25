@@ -473,6 +473,59 @@ async def test_browser_action_round_trip(
         assert result.picture is None
 
 
+async def test_upgraded_space_offers_the_granted_browser_alongside_phone_tools(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from test_cleared_at_postgres import _thread
+    from test_run_shaping_postgres import _world
+
+    async with _world(database, app_pool) as world:
+        owner = await database.fetchval(
+            "SELECT user_id FROM memberships WHERE space_id=$1", world.space
+        )
+        browser = await database.fetchval(
+            """UPDATE tools SET definition_hash='previous',input_schema='{}'
+               WHERE space_id=$1 AND name='local.browser' RETURNING id""",
+            world.space,
+        )
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+               SELECT space_id,$1,id,'allow','current',$2 FROM tools
+               WHERE space_id=$3 AND name IN ('local.browser','local.open','local.windows')""",
+            UUID(world.bot),
+            owner,
+            world.space,
+        )
+        await _mobile_browser(app_pool, world.space, owner)
+        thread = await _thread(world)
+        run = await world.run(thread, "Use the paired browser")
+        assert (await world.status(run))["status"] == "completed"
+        offered = {t["function"]["name"]: t["function"] for t in world.called[-1]["tools"]}
+        assert {"local_open", "local_windows"} <= offered.keys()
+        assert "local_browser" in offered
+        assert any(
+            "call local_browser directly" in message["content"]
+            for message in world.called[-1]["messages"]
+            if message["role"] == "system"
+        )
+        properties = offered["local_browser"]["parameters"]["properties"]
+        assert properties["computer"]["enum"] == ["Mobile"]
+        assert "tabs" in properties["action"]["enum"]
+        assert await database.fetchval(
+            "SELECT definition_hash FROM tools WHERE id=$1", browser
+        ) == next(t.definitionHash for t in builtins() if t.name == "local.browser")
+
+        await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", browser)
+        revoked = await world.run(thread, "Use the paired browser again")
+        assert (await world.status(revoked))["status"] == "completed"
+        assert any(
+            "Never substitute device control" in message["content"]
+            for message in world.called[-1]["messages"]
+            if message["role"] == "system"
+        )
+        assert "local_browser" not in {t["function"]["name"] for t in world.called[-1]["tools"]}
+
+
 async def test_allowed_browser_does_not_ask_after_its_first_result(
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
