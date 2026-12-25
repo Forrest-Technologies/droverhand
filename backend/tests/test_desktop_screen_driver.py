@@ -18,8 +18,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
 import pytest
 from test_desktop_screen_fakes import FakeStopKey, png_header
