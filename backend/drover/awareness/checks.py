@@ -17,7 +17,7 @@ from drover.awareness import log
 from drover.awareness.events import Event, record_event
 from drover.awareness.evidence import CONVERSATION
 from drover.awareness.items import Connection
-from drover.awareness.sources import kind_of_server, reader_of
+from drover.awareness.sources import reader_of
 from drover.policy import Policy
 
 SOURCE: Final = "checks"
@@ -192,7 +192,11 @@ async def sources_read(db: Connection, user: UUID, run: UUID) -> frozenset[str]:
     found: set[str] = set()
     for row in rows:
         reader = reader_of(row["url"], row["name"])
-        found.add(reader.kind if reader else kind_of_server(row["url"]) or row["tool_name"])
+        # Other reads on the same server, such as listing labels, say nothing about arrivals.
+        if reader is not None:
+            found.add(reader.kind)
+        elif row["tool_name"] not in {"mail", "calendar"}:
+            found.add(row["tool_name"])
     return frozenset(found)
 
 

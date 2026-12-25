@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -28,6 +28,7 @@ from scenario_world import (
 from test_watched_sources_postgres import POLICY
 
 from drover.awareness import checks
+from drover.awareness import sources as watched
 from drover.data import DatabasePool
 from drover.policy import Policy
 from drover.schedules.dispatch import InitiativeDispatcher
@@ -87,6 +88,7 @@ async def test_the_signed_scope_that_never_came_is_one_message_with_a_draft(
 ) -> None:
     item = await _promised(scenario)
     assert item["next_check_at"] == item["due_at"]
+    assert item["due_at"].astimezone(UTC).time() == time(14)
     calls = scenario.model_calls
     for _ in range(2):
         await scenario.later(timedelta(days=1))
@@ -196,6 +198,25 @@ async def test_a_pass_that_did_not_read_the_mail_says_nothing_and_looks_again(
     await scenario.later(timedelta(minutes=61))
     await scenario.check(ASK_FOR_IT)
     assert await scenario.told() == []
+
+
+async def test_reading_labels_does_not_count_as_checking_the_mail(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The stand-in shares a host with the calendar. Here it serves mail alone.
+    mail = tuple(reader for reader in watched.readers() if reader.kind == "mail")
+    monkeypatch.setattr(watched, "readers", lambda: mail)
+    item = await _promised(scenario)
+    sources = scenario.sources
+    sources.server.answers[ACCOUNT, "list_labels"] = {"labels": []}
+    labels = await sources.connect("list_labels")
+    await sources.sign_in(labels, sources.access.user_id, ACCOUNT)
+    await scenario.until_due()
+    late = raises("open_loop", "The signed scope has not arrived.", str(item["id"]))
+    await scenario.check(Use("list_labels"), late)
+    assert (ACCOUNT, "list_labels") in sources.server.read
+    assert await scenario.told() == []
+    assert "not_read" in await scenario.reasons()
 
 
 async def test_a_read_that_failed_inside_the_pass_is_no_read(scenario: Scenario) -> None:
