@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from io import BytesIO
 
 import pytest
@@ -25,6 +25,7 @@ from drover.desktop_screen.models import (
 from drover.desktop_screen.sentences import (
     MARK_COVERED_SENTENCE,
     MARK_NOT_THERE_SENTENCE,
+    MARK_PASSWORD_SENTENCE,
     NO_MARKS_SENTENCE,
 )
 
@@ -44,6 +45,8 @@ class SeenScreen(FakeScreen):
         }
         self.elements = {"e12": (Box(300, 200, 80, 30), "Reply")}
         self.behind = False
+        self.secret: Box | None = None
+        self.on_covered: Callable[[], None] = lambda: None
         self.under_another = False
         self.glimpse: bytes | None = picture()
 
@@ -52,7 +55,12 @@ class SeenScreen(FakeScreen):
 
     def covered(self, window: str, point: tuple[float, float]) -> bool:
         del window, point
+        self.on_covered()
         return self.behind
+
+    def holds_secret(self, window: str, area: Box) -> bool:
+        del window
+        return self.secret is not None and self.secret.meets(area)
 
     def overlapped(self, window: str) -> bool:
         del window
@@ -249,6 +257,25 @@ async def test_marks_are_not_drawn_when_the_screen_changed_while_the_element_was
     outcome = await desk.show(CIRCLE)
     assert outcome.is_error if change == "stopped" else outcome.result["done"] is False
     assert not [message for message in desk.overlay.sent if message["do"] == "marks"]
+
+
+async def test_a_pause_while_marks_are_placed_draws_none(desk: Desk) -> None:
+    desk.screen.on_covered = desk.jobs.pause
+    await desk.show(CIRCLE)
+    assert not [message for message in desk.overlay.sent if message["do"] == "marks"]
+
+
+async def test_a_point_or_an_area_at_a_password_is_not_marked(desk: Desk) -> None:
+    await desk.do("screen_look", window=MAIL)
+    desk.screen.secret = Box(200, 150, 80, 30)
+    for mark in (
+        {"shape": "arrow", "x": 110, "y": 110},
+        {"shape": "circle", "x": 85, "y": 110},
+        {"shape": "box", "x": 20, "y": 20, "toX": 300, "toY": 300},
+    ):
+        assert (await desk.show(mark)).result["note"] == MARK_PASSWORD_SENTENCE, mark
+    assert desk.drawn() == []
+    assert (await desk.show({"shape": "circle", "x": 20, "y": 20})).result["done"] is True
 
 
 async def test_a_pause_takes_everything_off_the_screen(desk: Desk) -> None:

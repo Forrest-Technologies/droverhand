@@ -26,7 +26,7 @@ WHITE = (255, 255, 255, 255)
 CLEAR = (0, 0, 0, 0)
 _SHADOW = (0, 0, 0, 70)
 _ROOM = 6
-_POINT_ACROSS = 56
+POINT_ACROSS = 56
 _STROKE = 3.0
 _EDGE = 1.5
 _ARROW_LENGTH = 64
@@ -181,7 +181,7 @@ def _around(mark: Drawn, unit: float) -> Box:
     area, room = mark.area, _ROOM * unit
     if not mark.is_area:
         x, y = area.middle
-        half = _POINT_ACROSS * unit / 2
+        half = POINT_ACROSS * unit / 2
         return Box(x - half, y - half, half * 2, half * 2)
     wide, high = room, room
     if mark.shape == CIRCLE:

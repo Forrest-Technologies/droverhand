@@ -207,6 +207,9 @@ class ScreenFeedbackTests {
         }
         for (text in words(texts.getValue("hidden"))) assertEquals(refused(listOf(text)), PhoneGuide.MARK_TEXT_SENTENCE)
         for (text in words(texts.getValue("allowed"))) assertFalse(ScreenMarkText.asksForSecret(text), text)
+        for (said in texts.getValue("allowedTogether").jsonArray) {
+            assertFalse(ScreenMarkText.askForSecret(words(said)), said.toString())
+        }
     }
 
     @Test

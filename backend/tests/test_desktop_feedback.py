@@ -111,6 +111,8 @@ def test_marks_never_ask_for_a_secret() -> None:
         assert str(refused.value) == TEXT_SENTENCE, text
     for text in texts["allowed"]:
         assert read(text)[0].text == text
+    for said in texts["allowedTogether"]:
+        assert [mark.text for mark in read(*said)] == said
 
 
 def test_marks_and_their_time_are_read() -> None:

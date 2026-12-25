@@ -6,7 +6,6 @@ import re
 import unicodedata
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from itertools import product
 from typing import Final
 
 MAX_MARKS: Final = 8
@@ -43,6 +42,17 @@ _ASKS_FOR_A_SECRET = re.compile(
 )
 
 
+# For texts that lie next to each other: a word of the first list with all of one of the second.
+_ASKING: Final = ("enter", "type", "give", "send", "share", "tell", "provide", "confirm", "paste")
+_SECRETS: Final = (
+    *((word,) for word in ("password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc")),
+    ("code",),
+    ("seed", "phrase"),
+    ("recovery", "key"),
+    ("recovery", "phrase"),
+)
+
+
 class MarkRefusedError(Exception):
     """The marks cannot be drawn. The message is the sentence for the bot."""
 
@@ -63,17 +73,47 @@ def read_marks(raw: object) -> tuple[Mark, ...]:
         raise MarkRefusedError(COUNT_SENTENCE)
     marks = tuple(_read(item) for item in raw)
     said = [mark.text for mark in marks if mark.text is not None]
-    # Marks lie next to each other on the screen, so together they can say what none says alone.
-    if any(map(_asks_for_a_secret, _read_together(said))):
+    if any(map(_asks_for_a_secret, said)) or _ask_together(said):
         raise MarkRefusedError(ASKS_FOR_A_CODE_SENTENCE)
     return marks
 
 
-def _read_together(said: list[str]) -> Iterator[str]:
-    """The texts in both directions. Each two can be two words, or the halves of one."""
-    for texts in (said, said[::-1]):
-        for gaps in product((" ", ""), repeat=max(len(texts) - 1, 0)):
-            yield "".join(text + gap for text, gap in zip(texts, (*gaps, ""), strict=False))
+def _ask_together(said: list[str]) -> bool:
+    """Marks lie next to each other on the screen, so together they can say what none says alone.
+    A person reads them as they lie there, so their order in the request means nothing."""
+    texts = [
+        text for item in said if (text := re.sub("[^a-z0-9]+", " ", _plain(item).lower()).strip())
+    ]
+    asking = {used for word in _ASKING for used in _spelled(word, texts)}
+    for words in _SECRETS:
+        secrets = {frozenset[int]()}
+        for word in words:
+            parts = {used for end in ("", "s") for used in _spelled(word + end, texts)}
+            secrets = {one | other for one in secrets for other in parts}
+        # What one text says alone has been looked at.
+        if any(len(ask | secret) > 1 for ask in asking for secret in secrets):
+            return True
+    return False
+
+
+def _spelled(
+    word: str, texts: list[str], used: frozenset[int] = frozenset()
+) -> Iterator[frozenset[int]]:
+    """The texts that have this word: one text, or some that have a part of it each."""
+    for index, text in enumerate(texts):
+        if index in used:
+            continue
+        now = used | {index}
+        if not used:
+            if f" {word} " in f" {text} ":
+                yield now
+            for cut in range(1, len(word)):
+                if f" {text}".endswith(f" {word[:cut]}"):
+                    yield from _spelled(word[cut:], texts, now)
+        elif f"{text} ".startswith(f"{word} "):
+            yield now
+        elif word.startswith(text):
+            yield from _spelled(word[len(text) :], texts, now)
 
 
 def read_seconds(raw: object) -> int:
@@ -124,14 +164,17 @@ def _text(value: object, shape: str) -> str | None:
     return value.strip()
 
 
-def _asks_for_a_secret(text: str) -> bool:
+def _plain(text: str) -> str:
     # Accents, full-width letters and joiners must not hide a word.
-    plain = "".join(
+    return "".join(
         character
         for character in unicodedata.normalize("NFKD", text)
         if unicodedata.category(character) not in _UNSEEN
     )
-    return _ASKS_FOR_A_SECRET.search(plain) is not None
+
+
+def _asks_for_a_secret(text: str) -> bool:
+    return _ASKS_FOR_A_SECRET.search(_plain(text)) is not None
 
 
 _HIDDEN: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})

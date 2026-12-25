@@ -24,13 +24,15 @@ from urllib.parse import urlsplit
 
 from drover.connectors.clipboard_text import looks_secret
 from drover.desktop_overlay.marks import (
+    BOX,
+    CIRCLE,
     MARK_SECONDS,
     Mark,
     MarkRefusedError,
     read_marks,
     read_seconds,
 )
-from drover.desktop_overlay.painting import Drawn
+from drover.desktop_overlay.painting import POINT_ACROSS, Drawn
 from drover.desktop_overlay.place import Box
 from drover.desktop_screen import feedback
 from drover.desktop_screen import sentences as msg
@@ -1481,10 +1483,10 @@ class ScreenJobs:
         # The person can lock the computer or close the window while the drawing program starts.
         listed = self._listed(window)
         refusal = await self._unmarkable(listed)
-        if refusal is None and any(mark.element is not None for mark in job.marks):
+        if refusal is None:
             seen = self._screen.bounds(window)
             await self._screen.find_again(window)
-            # Finding them takes a moment, in which the same can happen.
+            # Reading takes a moment, in which the same can happen.
             refusal = await self._unmarkable(listed)
             if refusal is None and self._screen.bounds(window) != seen:
                 refusal = _not_done(msg.MARK_NOT_THERE_SENTENCE)
@@ -1498,9 +1500,13 @@ class ScreenJobs:
             there = self._drawn(window, mark)
             if there is None:
                 return _not_done(msg.MARK_NOT_THERE_SENTENCE)
+            if mark.element is None and self._screen.holds_secret(window, _goes_around(there)):
+                return _not_done(msg.MARK_PASSWORD_SENTENCE)
             if self._screen.covered(window, there.area.middle):
                 return _not_done(msg.MARK_COVERED_SENTENCE)
             drawn.append(there)
+        # The person can pause from another thread, and that has taken away what was there.
+        self._stop_if_interrupted()
         self._feedback.mark(window, drawn, job.seconds)
         if self._watching_marks is None or self._watching_marks.done():
             self._watching_marks = asyncio.create_task(self._watch_marks())
@@ -2870,3 +2876,12 @@ def _share(part: float) -> bool:
 def chunks(text: str) -> list[str]:
     """The text in pieces of at most 32 UTF-16 units, never splitting a character."""
     return _chunks(text)
+
+
+def _goes_around(drawn: Drawn) -> Box:
+    """What a mark is around. A circle and a box at a point have a size of their own."""
+    area = drawn.area
+    if drawn.is_area or drawn.shape not in (CIRCLE, BOX):
+        return area
+    room = POINT_ACROSS / 2
+    return Box(area.x - room, area.y - room, POINT_ACROSS, POINT_ACROSS)

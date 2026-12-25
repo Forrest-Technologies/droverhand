@@ -76,6 +76,7 @@ MARK_NOT_THERE_SENTENCE: Final = (
     "This computer cannot tell where that is in the window now. Look at the window again, then give x "
     "and y from its picture."
 )
+MARK_PASSWORD_SENTENCE: Final = "Bots cannot mark a password field."  # noqa: S105 - a sentence, not a value
 MARK_COVERED_SENTENCE: Final = (
     "Another window covers that place, so the person would not see the mark there. Ask them to bring "
     "the window to the front, then show the marks again."

@@ -1504,7 +1504,7 @@ async function takeFrame(tabId, owner, signal) {
 
 // Asks the document itself, because what `read` goes by leaves out all that is behind a dialog. A script cannot look
 // into a closed shadow root, so the browser hands over what is in one.
-async function showsSecret(tabId, evenEmpty = false) {
+async function showsSecret(tabId, evenEmpty = false, areas = null) {
     const contextId = controlContexts.get(tabId);
     if (!contextId) return true;
     const objectGroup = `drover-picture-${crypto.randomUUID()}`;
@@ -1522,7 +1522,7 @@ async function showsSecret(tabId, evenEmpty = false) {
         const { result } = await command(tabId, "Runtime.callFunctionOn", {
             executionContextId: contextId, functionDeclaration: String(holdsSecret), returnByValue: true,
             arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source }, { value: evenEmpty },
-                ...found.map(({ object }) => ({ objectId: object.objectId }))],
+                { value: areas }, ...found.map(({ object }) => ({ objectId: object.objectId }))],
         });
         return result?.value !== false;
     } finally {
@@ -1531,7 +1531,8 @@ async function showsSecret(tabId, evenEmpty = false) {
 }
 
 // Whether the page shows a filled protected field, or a frame that may hold one. An empty one can count as well.
-function holdsSecret(labels, fills, evenEmpty, ...inShadow) {
+// With areas of the view, only what is in one of them counts.
+function holdsSecret(labels, fills, evenEmpty, areas, ...inShadow) {
     const label = new RegExp(labels, "iu");
     const fill = new RegExp(fills, "iu");
     const names = field => [
@@ -1552,10 +1553,15 @@ function holdsSecret(labels, fills, evenEmpty, ...inShadow) {
             && box.left < innerWidth && box.top < innerHeight
             && style.visibility === "visible" && style.opacity !== "0";
     };
+    const within = node => {
+        const box = node.getBoundingClientRect();
+        return !areas || box.width > 0 && box.height > 0 && areas.some(([left, top, right, bottom]) =>
+            left < box.right && right >= box.left && top < box.bottom && bottom >= box.top);
+    };
     const frames = "iframe, frame, object, embed";
     const fields = "input, textarea, [contenteditable], [role=textbox], [role=searchbox]";
     return [...document.querySelectorAll(`${frames}, ${fields}`), ...inShadow]
-        .some(node => node.matches(frames) ? shows(node) : node.matches(fields) && secret(node));
+        .some(node => within(node) && (node.matches(frames) ? shows(node) : node.matches(fields) && secret(node)));
 }
 
 // A page already at its end never answers a scroll.
@@ -2249,6 +2255,13 @@ async function select(tabId, request, owner, generation) {
     return { done: true };
 }
 
+// What a mark at a point goes around. A circle and a box are 56 pixels wide there.
+function areaOfPoint({ shape, x, y, toX, toY }) {
+    if (toX !== undefined) return [Math.min(x, toX), Math.min(y, toY), Math.max(x, toX), Math.max(y, toY)];
+    const room = ["circle", "box"].includes(shape) ? 28 : 0;
+    return [x - room, y - room, x + room, y + room];
+}
+
 // A mark on a password field would ask a person to fill it in.
 async function refuseProtected(tabId, backendNodeId) {
     const { nodes = [] } = await command(tabId, "Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: false });
@@ -2280,6 +2293,10 @@ async function show(tabId, { marks, seconds }, owner, generation) {
             if (!object?.objectId) throw new Error("That element is no longer available. Read the page again.");
             await refuseProtected(tabId, backendId(mark.element));
             elements[index] = { objectId: object.objectId };
+        }
+        const areas = marks.filter(mark => !mark.element).map(areaOfPoint);
+        if (areas.length && await showsSecret(tabId, true, areas)) {
+            throw new Error("Bots cannot mark a password, sign-in code, or other sensitive field, or an embedded page.");
         }
         await ensureAccess(tabId, owner, generation);
         const drawn = await command(tabId, "Runtime.callFunctionOn", {

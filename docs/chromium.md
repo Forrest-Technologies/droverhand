@@ -62,7 +62,7 @@ Some mobile browsers expose page scripting without the debugger. On those browse
 
 ### What you see while it works
 
-The bot's pointer moves to each place it uses, with a few words beside it, such as "Sample scout: Click Export". With the `show` action the bot can also draw circles, boxes, arrows and labels on a page to point something out. The words go after a few seconds, and the pointer rests where it was as long as the bot controls the tab. Marks click nothing, cannot be put on a password or other sensitive field, follow the element they belong to, and go after at most 60 seconds.
+The bot's pointer moves to each place it uses, with a few words beside it, such as "Sample scout: Click Export". With the `show` action the bot can also draw circles, boxes, arrows and labels on a page to point something out. The words go after a few seconds, and the pointer rests where it was as long as the bot controls the tab. Marks click nothing, cannot be put on a password or other sensitive field, cannot be put on an embedded page by a point, follow the element they belong to, and go after at most 60 seconds.
 
 Your conversation shows a small picture of the tab after each step, also when the tab is in the background. Only you can load it, and the bot never gets it. When a step opens another page, the picture shows that page. No picture is sent of a page with a password field, a protected field or a visible embedded frame, or in a browser without the debugger. The words in the conversation still say what the bot did.
 

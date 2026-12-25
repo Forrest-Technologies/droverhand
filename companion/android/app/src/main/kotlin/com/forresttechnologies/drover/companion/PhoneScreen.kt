@@ -309,7 +309,8 @@ class PhoneScreen(
     ) = withContext(Dispatchers.Main) {
         val window = requireAllowedWindow(windowId, choices)
         val bounds = boundsOf(window)
-        val root = if (marks.any { it.element != null }) rootOf(window) else null
+        val root = rootOf(window)
+        val passwords = root?.let(::passwordAreas).orEmpty()
         val above = windowsAbove(window, visibleWindows()).map(::boundsOf)
         fun ensureSeen(x: Int, y: Int) {
             ensurePointNotCovered(window.id, x, y)
@@ -339,7 +340,15 @@ class PhoneScreen(
                 ensureSeen(place.centerX, place.centerY)
                 ScreenMarkTarget(element = place)
             }
-            MarkGeometry.drawing(mark, target, bounds, service.resources.displayMetrics.density)
+            MarkGeometry.drawing(mark, target, bounds, service.resources.displayMetrics.density).also { drawing ->
+                // A box between two points can have a password field or another window within it.
+                if (target.element == null && passwords.any { it.overlaps(drawing.area) || it.contains(drawing.area.left, drawing.area.top) }) {
+                    throw ConnectorRefusedException(PhoneGuide.MARK_PASSWORD_SENTENCE)
+                }
+                if (above.any { it.contains(drawing.area.centerX, drawing.area.centerY) }) {
+                    throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
+                }
+            }
         }
         service.overlay.show(window.id, bounds, drawings, seconds)
     }
@@ -1049,6 +1058,17 @@ class PhoneScreen(
             for (i in 0 until node.childCount) stack.addLast(node.getChild(i) ?: return true)
         }
         return false
+    }
+
+    private fun passwordAreas(root: AccessibilityNodeInfo): List<RectInt> {
+        val stack = ArrayDeque(listOf(root))
+        val found = mutableListOf<RectInt>()
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            if (node.isPassword) found.add(boundsOf(node))
+            for (i in 0 until node.childCount) node.getChild(i)?.let(stack::addLast)
+        }
+        return found
     }
 
     /** The windows over [window], but for the ones of this app that show the pointer and the marks. */

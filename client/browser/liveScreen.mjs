@@ -89,6 +89,12 @@ async function follow(page, size) {
             return image && image.src !== old
         }, ['Picture of the screen after this step: Work through a plan on the computer', first])
         await capture('live-screen-plan')
+        // Its next step has no picture, for example at a password, and the one before does not stay.
+        const last = pictures.get(plan)
+        pictures.delete(plan)
+        await planned.waitFor({ state: 'detached' })
+        pictures.set(plan, last)
+        await planned.waitFor()
         await end(plan)
         await page.waitForTimeout(400)
         const count = reads.length

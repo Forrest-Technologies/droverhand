@@ -182,6 +182,9 @@ class ConnectorLoop:
         try:
             try:
                 outcome = await execution
+                # What follows can take longer for this step than for the next one.
+                self._steps += 1
+                step = self._steps
             except asyncio.CancelledError:
                 if not execution.done():
                     execution.cancel()
@@ -204,9 +207,6 @@ class ConnectorLoop:
             beat_stop.set()
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
-        # Answers can arrive in another order than the steps were done in.
-        self._steps += 1
-        step = self._steps
         try:
             await self._api.result(job, outcome)
         except ConnectorRemovedError as error:

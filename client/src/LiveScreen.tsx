@@ -15,7 +15,7 @@ export default function LiveScreen({ tools, request, heading, paused }: {
     paused?: boolean
 }) {
     const c = useTheme()
-    const [shown, show] = useState<{ picture: ScreenPicture; step: string }>()
+    const [shown, show] = useState<{ picture: ScreenPicture; step: string; call: string }>()
     const tool = picturedTool(tools)
     const call = tool?.toolCallId
     const going = tool?.state === 'running'
@@ -28,23 +28,26 @@ export default function LiveScreen({ tools, request, heading, paused }: {
         let last: string | undefined
         let every: number = pilotEvery
         let failures = 0
+        let missing = 0
         async function read(turn: number) {
             let picture: ScreenPicture | null = null
             try {
                 picture = await request<ScreenPicture | null>('computerScreen', { call })
                 failures = 0
+                missing = picture ? 0 : missing + 1
             } catch {
                 failures++
             }
             if (stopped) return
-            if (picture) show({ picture, step: step! })
+            if (picture) show({ picture, step: step!, call: call! })
             every = picture && picture.uri !== last ? pilotEvery : Math.min(every * 2, pilotSlowest)
             last = picture?.uri ?? last
             // One lost answer is nothing. A server that keeps refusing is not asked again.
             const wait = failures > 2 ? undefined : going ? every : picture ? undefined : pictureWaits[turn]
             if (wait) timer = setTimeout(() => void read(turn + 1), wait)
-            // An older picture must not pass for this step.
-            else if (!picture) show(undefined)
+            // An older picture must not pass for this step. Between two steps of a plan there is none for a moment.
+            if (!picture && !wait) show(undefined)
+            else if (missing > 1) show(now => now?.call === call ? undefined : now)
         }
         void read(0)
         return () => {

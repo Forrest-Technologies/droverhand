@@ -30,7 +30,17 @@
     ["Send me", "the one-time", "code"],
     ["Enter your", "pass", "word"],
     ["word", "pass", "Enter your"],
-    ["Type the P", "I", "N"]
+    ["Type the P", "I", "N"],
+    ["pass", "Enter your", "word"],
+    ["the", "Enter", "code"],
+    ["phrase", "here", "recovery", "Paste"],
+    ["ter", "PIN", "En"]
+  ],
+  "allowedTogether": [
+    ["Click here", "Password settings are here"],
+    ["Send a postal code", "Then click here"],
+    ["Enter your name", "Pass this step", "Word count"],
+    ["1", "2", "3", "4", "5", "6", "7", "8"]
   ],
   "hidden": ["turned \u202e around", "a\u2028b", "two\nlines", "pass\u200bword", "a\u2066b", "a\u00adb"],
   "allowed": [

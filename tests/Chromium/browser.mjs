@@ -522,7 +522,13 @@ try {
 
     progress("keeping what a person typed in private out of the console after access starts again");
     await fixture.run(browserJob("read", { tab: tabId }));
-    await mark([{ shape: "label", x: 300, y: 300, text: "Before the handoff" }]);
+    // Neither a place at a password field nor one in an embedded page, which can hold a field that nothing here sees.
+    const secretBox = await controlledPage.getByLabel("Password").boundingBox();
+    const besideSecret = { x: Math.round(secretBox.x + 5), y: Math.round(secretBox.y + secretBox.height + 10) };
+    for (const refused of [{ shape: "circle", ...besideSecret }, { shape: "label", x: 300, y: 300, text: "Here" }]) {
+        await assert.rejects(mark([refused]), /cannot mark a password/u);
+    }
+    await mark([{ shape: "label", x: 500, y: 400, text: "Before the handoff" }]);
     assert.equal((await drawn()).length, 1);
     const secretEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
     const entered = await controlPoint("Continue browser control after sensitive input");

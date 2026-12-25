@@ -3,6 +3,7 @@ package com.forresttechnologies.drover.companion.core
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -93,24 +94,54 @@ object ScreenMarkText {
     /** Control and format characters can hide or turn around what a text says. Joiners are a part of some scripts. */
     fun isOneReadableLine(text: String): Boolean = !hidden.containsMatchIn(text)
 
-    /** Marks lie next to each other on the screen, so together they can say what none says alone. */
-    fun askForSecret(texts: List<String>): Boolean =
-        listOf(texts, texts.reversed()).any { said ->
-            // Each two can be two words, or the halves of one.
-            (0 until (1 shl (said.size - 1).coerceAtLeast(0))).any { gaps ->
-                asksForSecret(
-                    said.withIndex().joinToString("") { (index, text) ->
-                        if (index > 0 && (gaps shr (index - 1)) and 1 == 0) " $text" else text
-                    },
-                )
+    /** For texts that lie next to each other: a word of the first list with all of one of the second. */
+    private val asking = listOf("enter", "type", "give", "send", "share", "tell", "provide", "confirm", "paste")
+    private val secrets = listOf(
+        "password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc", "code",
+        "seed phrase", "recovery key", "recovery phrase",
+    ).map { it.split(" ") }
+    private val between = Regex("[^a-z0-9]+")
+
+    fun askForSecret(texts: List<String>): Boolean = texts.any(::asksForSecret) || askTogether(texts)
+
+    fun asksForSecret(text: String): Boolean = asks.containsMatchIn(plain(text))
+
+    /** Accents, full-width letters and joiners must not hide a word. */
+    private fun plain(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(unseen, "")
+
+    /**
+     * Marks lie next to each other on the screen, so together they can say what none says alone. A person
+     * reads them as they lie there, so their order in the request means nothing.
+     */
+    private fun askTogether(said: List<String>): Boolean {
+        val texts = said.map { plain(it).lowercase(Locale.ROOT).replace(between, " ").trim() }.filter { it.isNotEmpty() }
+        val asks = asking.flatMap { spelled(it, texts) }
+        return secrets.any { words ->
+            val found = words.fold(listOf(emptySet<Int>())) { sofar, word ->
+                val parts = spelled(word, texts) + spelled("${word}s", texts)
+                sofar.flatMap { one -> parts.map { one + it } }
+            }
+            // What one text says alone has been looked at.
+            asks.any { ask -> found.any { (ask + it).size > 1 } }
+        }
+    }
+
+    /** The texts that have this word: one text, or some that have a part of it each. */
+    private fun spelled(word: String, texts: List<String>, used: Set<Int> = emptySet()): List<Set<Int>> =
+        texts.indices.filter { it !in used }.flatMap { index ->
+            val text = texts[index]
+            val now = used + index
+            when {
+                used.isEmpty() -> {
+                    val whole = if (" $word " in " $text ") listOf(now) else emptyList()
+                    whole + (1 until word.length).filter { " $text".endsWith(" ${word.take(it)}") }
+                        .flatMap { spelled(word.drop(it), texts, now) }
+                }
+                "$text ".startsWith("$word ") -> listOf(now)
+                word.startsWith(text) -> spelled(word.drop(text.length), texts, now)
+                else -> emptyList()
             }
         }
-
-    fun asksForSecret(text: String): Boolean {
-        // Accents, full-width letters and joiners must not hide a word from the pattern.
-        val plain = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(unseen, "")
-        return asks.containsMatchIn(plain)
-    }
 }
 
 /** Where a mark goes, in display pixels: an element's area, or one or two points. */

@@ -137,6 +137,10 @@ class Screen(Protocol):
         """Where a target is on the screen, and its name, as of the last look and list."""
         ...
 
+    def holds_secret(self, window: str, area: Box) -> bool:
+        """Whether a password field is in this part of the screen, or could be."""
+        ...
+
     async def find_again(self, window: str) -> None:
         """Reads where the elements of the last look are now. One that is gone has no place."""
         ...
@@ -231,6 +235,10 @@ class ScreenBase:
     ) -> tuple[Box | None, str | None]:
         del window, target, picture
         return None, None
+
+    def holds_secret(self, window: str, area: Box) -> bool:
+        del window, area
+        return False
 
     async def find_again(self, window: str) -> None:
         del window

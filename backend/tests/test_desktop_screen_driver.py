@@ -1992,6 +1992,8 @@ async def test_fields_have_no_name_and_password_fields_no_place(tmp_path: Path) 
         assert screen.place(WINDOW, ScreenTarget("1"), None) == (Box(300, 200, 80, 30), None)
         for field in ("2", "3"):
             assert screen.place(WINDOW, ScreenTarget(field), None) == (None, None)
+        assert screen.holds_secret(WINDOW, Box(310, 210, 0, 0))
+        assert not screen.holds_secret(WINDOW, Box(700, 500, 10, 10))
     finally:
         await screen.aclose()
 

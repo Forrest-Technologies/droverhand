@@ -75,6 +75,7 @@ function fakeChrome(options = {}) {
             sessionStored = {};
             for (const kind of Object.values(listeners)) kind.length = 0;
         },
+        answerSecret(there) { options.secret = there; },
         debugger: {
             onDetach: { addListener: listener => listeners.detach.push(listener) },
             onEvent: { addListener: listener => listeners.event.push(listener) },
@@ -886,7 +887,7 @@ test("a picture nobody asked for never shows a filled protected field", async ()
     });
     assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
     const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
-    assert.deepEqual(check[2].arguments.slice(3), Array(3).fill({ objectId: "field" }));
+    assert.deepEqual(check[2].arguments.slice(4), Array(3).fill({ objectId: "field" }));
     const handed = rooted.chrome.calls.filter(call => call[0] === "DOM.resolveNode" && call[2].objectGroup?.startsWith("drover-picture-"));
     assert.deepEqual(handed.map(call => call[2].backendNodeId), [30, 31, 33]);
     await rooted.close();
@@ -1944,6 +1945,7 @@ test("a mark cannot ask for a password or a code", async () => {
     }
     for (const text of texts.hidden) assert.throws(() => labels(text), /one line of 1 to 80 printable characters/u, text);
     for (const text of texts.allowed) assert.equal(labels(text).marks[0].text, text);
+    for (const said of texts.allowedTogether) assert.deepEqual(labels(...said).marks.map(mark => mark.text), said);
 });
 
 test("marks are drawn at the elements a click would use, and only while those are there", async () => {
@@ -1972,6 +1974,14 @@ test("marks are drawn at the elements a click would use, and only while those ar
     const field = browser.calls.length;
     await assert.rejects(run({ action: "show", marks: [{ shape: "circle", element: "e22" }] }), /cannot mark a password/u);
     assert.equal(browser.calls.slice(field).some(call => call[0] === "Runtime.callFunctionOn"), false);
+
+    // A point has no element, so the page itself is asked what is there.
+    browser.answerSecret(true);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "circle", x: 40, y: 50 }, { shape: "box", x: 9, y: 8, toX: 3, toY: 4 }] }), /cannot mark a password/u);
+    const asked = browser.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"))[2];
+    assert.deepEqual(asked.arguments.slice(2), [{ value: true }, { value: [[12, 22, 68, 78], [3, 4, 9, 8]] }]);
+    assert.equal(browser.calls.at(-1)[2].functionDeclaration?.includes("__droverMarks"), undefined);
+    browser.answerSecret(false);
 
     const send = browser.debugger.sendCommand;
     browser.debugger.sendCommand = async (...args) => {

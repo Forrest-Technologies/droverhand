@@ -1219,6 +1219,34 @@ async def test_a_late_answer_does_not_stop_the_picture_of_a_newer_step(
         assert host.ended == [] and server.frames == []
 
 
+async def test_a_heartbeat_that_ends_late_does_not_stop_the_picture_of_a_newer_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended = asyncio.Event()
+
+    async def beat(
+        loop: ConnectorLoop, job: JobAssignment, execution: object, stop: object
+    ) -> None:
+        del loop, execution, stop
+        try:
+            await asyncio.sleep(60)
+        finally:
+            if job.kind == "screen_type":
+                await ended.wait()
+
+    monkeypatch.setattr(ConnectorLoop, "_beat", beat)
+    async with FakeConnectorServer() as server, _pictures(server, tmp_path) as (host, _):
+        host.slow = True
+        older = server.queue("screen_type", {"window": "w1"})
+        await asyncio.sleep(0.1)
+        await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=5)
+        await asyncio.sleep(0.05)
+        ended.set()
+        await asyncio.wait_for(older, timeout=5)
+        await asyncio.sleep(0.05)
+        assert host.ended == []
+
+
 @pytest.mark.parametrize("status", [401, 410])
 async def test_a_refused_chat_picture_costs_the_computer_nothing(
     tmp_path: Path, status: int
