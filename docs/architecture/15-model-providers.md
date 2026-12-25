@@ -473,6 +473,8 @@ Speech has three jobs, each behind an interface DroverHand owns in `Drover.Domai
 
 The first-party OpenAI API-key connection and compatible connections share the same audio protocols. Refresh an existing OpenAI connection under **Models** to discover its speech and live models, then choose them under **Voice**. No package was added: the adapter speaks the protocol with `HttpClient` and `ClientWebSocket`, through the same checked outbound handler as every other provider call, with the space's private-address rule on each request.
 
+In this server, a process keeps one HTTP client for each speech address that connections name, shared by every space, so that calls reuse sockets (`SpeechConnections` in `drover/voice/providers.py`). A client holds no key and keeps no cookie: each request carries its connection's own key. An address reached under the rule that allows private networks has a client apart from the same address under the strict rule. At most 32 clients nobody is using are kept, and shutdown closes them all. Live calls open their own sockets.
+
 | Provider | Base address | Listens | Speaks | Live calls |
 | --- | --- | --- | --- | --- |
 | OpenAI | `https://api.openai.com/v1` | yes | yes | yes |

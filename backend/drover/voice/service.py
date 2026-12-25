@@ -21,6 +21,7 @@ from drover.voice.protocols import LiveCallProvider, SpeechProvider, SpeechReque
 from drover.voice.providers import (
     ConnectionSpeechProvider,
     OperatorSpeechProvider,
+    SpeechConnections,
     VoiceProviderError,
 )
 from drover.voice.speech_text import plain, text_of
@@ -74,12 +75,14 @@ class VoiceService:
         policy: Policy,
         speech: OperatorSpeechProvider | None,
         realtime: LiveCallProvider | None,
+        connections: SpeechConnections,
     ) -> None:
         self._pool = pool
         self._vault = vault
         self._policy = policy
         self._speech = speech
         self._realtime = realtime
+        self._connections = connections
 
     def _scope(self, space: UUID, user: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space, user))
@@ -267,6 +270,10 @@ class VoiceService:
                 if owned:
                     await provider.close()
                 raise Problem(error.status, str(error)) from error
+            except BaseException:
+                if owned:
+                    await provider.close()
+                raise
             spoken = choices[0].id if choices else None
         if spoken is None:
             if owned:
@@ -406,7 +413,7 @@ class VoiceService:
             except (ProviderError, ValueError) as error:
                 raise Problem(409, f"This model's {label} connection is not ready.") from error
         try:
-            return ConnectionSpeechProvider(config), True
+            return ConnectionSpeechProvider(config, self._connections), True
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
 

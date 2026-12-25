@@ -80,7 +80,8 @@ class SyntheticSpeech(OperatorSpeechProvider):
 class SyntheticConnectionSpeech:
     instances: ClassVar[list[SyntheticConnectionSpeech]] = []
 
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(self, config: ProviderConfig, connections: object = None) -> None:
+        del connections
         assert not tenant_scope_is_open()
         self.config = config
         self.transcriptions: list[tuple[bytes, str, str]] = []

@@ -32,7 +32,9 @@ def voice_routes(
 ) -> APIRouter:
     router = APIRouter()
     voice = APIRouter(prefix="/api/spaces/{space_id:uuid}/voice")
-    service = VoiceService(pool, vault, policy, providers.speech, providers.realtime)
+    service = VoiceService(
+        pool, vault, policy, providers.speech, providers.realtime, providers.connections
+    )
 
     async def access(request: Request, space: UUID, *, write: bool = False) -> UUID:
         identity, role = await auth.require_member(request, space)

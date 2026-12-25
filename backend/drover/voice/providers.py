@@ -6,7 +6,7 @@ import json
 import os
 import unicodedata
 from collections.abc import AsyncGenerator, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -30,6 +30,7 @@ from drover.voice.protocols import (
 
 _MAX_JSON = 4 * 1024 * 1024
 _MAX_AUDIO = 64 * 1024 * 1024
+_IDLE_CLIENTS = 32
 _HOSTED_SPEECH = (
     "alloy",
     "ash",
@@ -90,11 +91,24 @@ class VoiceProviderError(RuntimeError):
 
 
 class _Http:
-    def __init__(self, base_url: str, *, timeout: float = 120, allow_private: bool = False) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 120,
+        allow_private: bool = False,
+        limit: int = 32,
+        limit_per_host: int = 16,
+    ) -> None:
         self._base = _address(base_url, allow_private=allow_private)
+        self._limit, self._limit_per_host = limit, limit_per_host
         self._timeout = timeout
         self._allow_private = allow_private
         self._session: aiohttp.ClientSession | None = None
+
+    @property
+    def base(self) -> str:
+        return self._base
 
     def open(
         self,
@@ -148,12 +162,58 @@ class _Http:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 base_url=self._base,
-                connector=guarded_connector(self._allow_private, limit=32, limit_per_host=16),
+                connector=guarded_connector(
+                    self._allow_private, limit=self._limit, limit_per_host=self._limit_per_host
+                ),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 trust_env=False,
             )
         return self._session
+
+
+class SpeechConnections:
+    """One client, and so one pool of sockets, for each speech address that connections name.
+
+    Every space shares it. A client holds no key, cookie or header of anyone's: each request
+    carries its own key, and the server's cookies are not kept. An address reached under the
+    rule that allows private networks has a client apart from the same address under the strict
+    one. Clients in use are kept, and at most ``_IDLE_CLIENTS`` of the others.
+    """
+
+    def __init__(self) -> None:
+        # By address and rule, least recently taken first: the client and its holders.
+        self._clients: dict[tuple[str, bool], tuple[_Http, int]] = {}
+        self._closed = False
+
+    @property
+    def in_use(self) -> int:
+        return sum(holders for _, holders in self._clients.values())
+
+    def take(self, address: str, *, allow_private: bool) -> _Http:
+        # No connection limit: a call of one space must not wait for the sockets of another's.
+        client = _Http(address, allow_private=allow_private, limit=0, limit_per_host=0)
+        key = (client.base, allow_private)
+        client, holders = self._clients.pop(key, (client, 0))
+        self._clients[key] = (client, holders + 1)
+        return client
+
+    async def give_back(self, client: _Http) -> None:
+        for key, (held, holders) in self._clients.items():
+            if held is client:
+                self._clients[key] = (client, holders - 1)
+                break
+        idle = [key for key, (_, holders) in self._clients.items() if not holders]
+        spare = idle if self._closed else idle[: max(0, len(idle) - _IDLE_CLIENTS)]
+        for unused in [self._clients.pop(key)[0] for key in spare]:
+            await unused.close()
+
+    async def close(self) -> None:
+        self._closed = True
+        clients = [client for client, _ in self._clients.values()]
+        self._clients.clear()
+        for client in clients:
+            await client.close()
 
 
 class OperatorSpeechProvider:
@@ -245,7 +305,9 @@ class OperatorSpeechProvider:
 
 
 class ConnectionSpeechProvider:
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(
+        self, config: ProviderConfig, connections: SpeechConnections | None = None
+    ) -> None:
         if config.kind not in {"openai", "openai_compatible"}:
             raise VoiceProviderError(
                 "This server has no speech adapter for that connection.", status=409
@@ -253,7 +315,14 @@ class ConnectionSpeechProvider:
         address = "https://api.openai.com/v1/" if config.kind == "openai" else config.base_url
         if address is None:
             raise VoiceProviderError("The speech connection has no address.", status=409)
-        self._http = _Http(address, allow_private=config.allow_private_network)
+        # The client is borrowed where the process keeps them, and this provider's own if not.
+        self._connections = connections
+        self._http = (
+            connections.take(address, allow_private=config.allow_private_network)
+            if connections
+            else _Http(address, allow_private=config.allow_private_network)
+        )
+        self._closed = False
         self._key = config.api_key
         self._address = address
 
@@ -311,7 +380,13 @@ class ConnectionSpeechProvider:
         raise VoiceProviderError("No live voice provider is configured.", status=409)
 
     async def close(self) -> None:
-        await self._http.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._connections is None:
+            await self._http.close()
+        else:
+            await self._connections.give_back(self._http)
 
 
 class SimliHttpProvider:
@@ -579,9 +654,10 @@ class VoiceProviders:
     phone: tuple[BlandPhoneProvider, ...]
     realtime: LiveCallProvider | None = None
     avatar_peer: PeerFactory | None = None
+    connections: SpeechConnections = field(default_factory=SpeechConnections)
 
     async def close(self) -> None:
-        items = (self.speech, self.simli, self.talking_avatar, *self.phone)
+        items = (self.speech, self.simli, self.talking_avatar, *self.phone, self.connections)
         for provider in items:
             if provider is not None:
                 await provider.close()
