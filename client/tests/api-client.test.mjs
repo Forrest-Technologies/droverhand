@@ -28,6 +28,7 @@ import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
 import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
 import { libraryActions } from '../src/libraryHandlers.ts'
+import { pageActions } from '../src/pagesHandlers.ts'
 import { chatCardActions } from '../src/chatCardHandlers.ts'
 import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
@@ -529,6 +530,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...catalogSettingsActions,
         ...projectRemovalActions,
         ...libraryActions,
+        ...pageActions,
         ...chatCardActions,
         ...systemStatusActions,
         'spaceThemes', 'deviceTheme',

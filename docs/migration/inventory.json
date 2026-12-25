@@ -2407,6 +2407,47 @@
       ]
     },
     {
+      "id": "chat.pages",
+      "title": "Pages a bot keeps, that open full screen, refresh, and can be asked about",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "implemented",
+        "wave4": "missing"
+      },
+      "tested": "offline",
+      "operations": [
+        "ListPages",
+        "GetPage",
+        "KeepPage",
+        "RefreshPage",
+        "AskPage"
+      ],
+      "actions": [
+        "pages",
+        "page",
+        "keepPage",
+        "refreshPage",
+        "askPage"
+      ],
+      "sources": [
+        "client/src/PagesScreen.tsx",
+        "client/src/PageView.tsx",
+        "client/src/pages.ts",
+        "client/src/pagesHandlers.ts"
+      ],
+      "tests": [
+        "client/tests/pages.test.mjs",
+        "backend/tests/test_pages_postgres.py"
+      ],
+      "issues": [
+        {
+          "number": 1428,
+          "role": "tracks"
+        }
+      ]
+    },
+    {
       "id": "files.library",
       "title": "Files library of what bots made, with earlier versions",
       "scope": "shared",

@@ -537,6 +537,10 @@
       "state": "OPEN",
       "title": "feat: webhook triggers you can trust: daily cap, stop switch, owner-only setup, delivery log and a secret no bot can reach"
     },
+    "1428": {
+      "state": "OPEN",
+      "title": "feat: pages, a dashboard or document a bot keeps that opens full screen, refreshes, and can be asked about"
+    },
     "980": {
       "state": "OPEN",
       "title": "docs: refresh integration captures that show retired setup copy"

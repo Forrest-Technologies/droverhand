@@ -90,6 +90,7 @@ ENABLED = (
     | {
         "conversation.search",
         "conversation.show",
+        "output.write",
         "conversation.reply_to",
         "conversation.read",
         "time.now",
@@ -478,7 +479,11 @@ class Governor:
                 continue
             if tool.name == "message_bot" and not self.policy.enabled("AllowBotMessaging"):
                 continue
-            if c.root and tool.name in {"conversation.reply_to", "conversation.show"}:
+            if c.root and tool.name in {
+                "conversation.reply_to",
+                "conversation.show",
+                "output.write",
+            }:
                 continue
             if gate is not None and not gate.offers(tool.name, tool.sensitivity):
                 continue
@@ -1327,6 +1332,10 @@ class Governor:
                 result = await conversation(work, c, request, source)
             elif grant.tool.name == "conversation.show":
                 result = await show(work, c, self.policy, dict(request.arguments))
+            elif grant.tool.name == "output.write":
+                from drover.pages.write import write
+
+                result = await write(work, c, dict(request.arguments))
             elif grant.tool.name == "conversation.reply_to":
                 result = await choose(work, c, dict(request.arguments))
             elif grant.tool.name == "crew.list":

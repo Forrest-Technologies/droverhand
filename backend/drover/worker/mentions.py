@@ -83,7 +83,7 @@ def _task_parts(parts: list[dict[str, Any]], secrets: Sequence[str]) -> list[dic
         elif kind == "skill_reference":
             # Only the name: the other bot loads the skill if it has it.
             task.append({"type": "text", "text": f"@{part.get('name', '')}"})
-        elif kind == "thread_reference":
+        elif kind in {"thread_reference", "page_reference"}:
             task.append(
                 part
                 | {

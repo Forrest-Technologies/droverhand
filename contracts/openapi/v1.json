@@ -238,6 +238,34 @@
         ],
         "type": "object"
       },
+      "AskOpened": {
+        "properties": {
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "runId"
+        ],
+        "type": "object"
+      },
+      "AskPage": {
+        "properties": {
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "AttachmentRules": {
         "description": "What a conversation's bot can take, so the composer can say before sending why a file cannot go. The server\ndecides again when the file is uploaded and when the message is sent. bool AttachmentRules.HasSandbox is whether files\ncan go to the bot's sandbox from this conversation: never from a private one in a space where others can reach the\nsandbox.",
         "properties": {
@@ -5546,6 +5574,60 @@
         "type": "object"
       },
       "JsonElement": {},
+      "KeepPage": {
+        "properties": {
+          "kept": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
+      "KeptPageListed": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "botId",
+          "botName",
+          "threadId",
+          "version",
+          "changedAt"
+        ],
+        "type": "object"
+      },
       "KnowledgeBase": {
         "description": "botId is set for the base that is one bot's own, and name for a shared one. unchecked counts the pages from outside that no person has checked.",
         "properties": {
@@ -6126,6 +6208,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "pageReference": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PageReferencePartResponse"
+              }
             ]
           },
           "quotedAuthorUserId": {
@@ -7757,6 +7849,71 @@
         ],
         "type": "object"
       },
+      "PageDetail": {
+        "properties": {
+          "body": {
+            "type": "object"
+          },
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kept": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "refreshNote": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/PageVersionListed"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "botId",
+          "botName",
+          "threadId",
+          "version",
+          "changedAt",
+          "kept",
+          "body",
+          "refreshNote",
+          "versions"
+        ],
+        "type": "object"
+      },
       "PageFound": {
         "properties": {
           "id": {
@@ -7871,6 +8028,29 @@
         ],
         "type": "object"
       },
+      "PageReferencePartResponse": {
+        "description": "A page the person asked about, attached as quoted reference material.",
+        "properties": {
+          "pageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pageId",
+          "title"
+        ],
+        "type": "object"
+      },
       "PageSource": {
         "description": "Where a page came from, as far as the reader may see it.",
         "properties": {
@@ -7930,6 +8110,22 @@
           "title",
           "text",
           "tainted"
+        ],
+        "type": "object"
+      },
+      "PageVersionListed": {
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "changedAt"
         ],
         "type": "object"
       },
@@ -22087,6 +22283,176 @@
         "summary": "Every chat model the caller may use in the space, on every model connection, with the efforts and web search each takes and whether the caller starred it, and the connections they cannot use yet with why. No cost filter: this is the list the bot editor chooses from.",
         "tags": [
           "ModelPickerEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages": {
+      "get": {
+        "operationId": "ListPages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KeptPageListed"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        },
+        "summary": "The kept pages the caller may read, newest first.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}": {
+      "get": {
+        "operationId": "GetPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "One page the caller may read, at its current version or an earlier one.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/ask": {
+      "post": {
+        "operationId": "AskPage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskPage"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskOpened"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Open a side chat with the page as quoted reference material.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/kept": {
+      "put": {
+        "operationId": "KeepPage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Keep a page on the Pages screen, or stop keeping it.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/refresh": {
+      "post": {
+        "operationId": "RefreshPage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "summary": "Refresh a board by rerunning its stored reads. No model is called.",
+        "tags": [
+          "PageEndpoints"
         ]
       }
     },

@@ -50,6 +50,7 @@ from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
 from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
+from drover.pages import page_routes
 from drover.policy import DEFAULT, Policy
 from drover.precedence import refused_first
 from drover.projects import project_routes
@@ -376,6 +377,7 @@ def create_app(
     app.include_router(dream_routes(auth, pool, policy))
     app.include_router(meaning_routes(auth, pool, policy))
     app.include_router(knowledge_routes(auth, pool, policy, files))
+    app.include_router(page_routes(auth, pool, policy))
     app.include_router(usage_routes(auth, pool))
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))

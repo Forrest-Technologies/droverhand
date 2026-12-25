@@ -1191,6 +1191,10 @@ This part describes the current React client. The words and states are in [docs/
 - A model list draws the rows near the screen, so its length does not change what opening costs. `browser/modelPicker.mjs`
   prints the time for 2,000 models.
 
+### Pages
+
+The Pages screen lists kept outputs. A page opens at `/pages/{id}` with Refresh, Ask, and earlier versions. The conversation line that names a page opens the same view.
+
 ### Knowledge pages and search by meaning
 
 This part describes the current React client. The words and states are in [docs/ux/knowledge.md](../ux/knowledge.md).
