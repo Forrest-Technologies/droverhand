@@ -16,6 +16,7 @@ from drover.memory.contracts import (
     BotMemoryResponse,
     ChangePlanEntryRequest,
     ForgetNoteRequest,
+    KeepPrivateRequest,
     MemoryNoteResponse,
     PlanEntryBody,
     RemovedNoteResponse,
@@ -68,6 +69,20 @@ def memory_routes(
         if found is None:
             raise Problem(404)
         return found
+
+    @router.put("/bots/{bot_id:uuid}/memory/private", status_code=204)
+    async def keep_private(
+        request: Request, space_id: UUID, bot_id: UUID, body: KeepPrivateRequest
+    ) -> Response:
+        try:
+            changed = await service.keep_private(
+                await access(request, space_id), bot_id, body.private, body.removeShared
+            )
+        except MemoryProblem as error:
+            raise problem(error) from error
+        if changed is None:
+            raise Problem(404)
+        return Response(status_code=204)
 
     @router.post(
         "/bots/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201

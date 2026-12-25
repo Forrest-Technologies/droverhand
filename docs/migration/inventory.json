@@ -3507,14 +3507,16 @@
         "ChangeSharedNote",
         "RemoveSharedNote",
         "ProposeImportedNotes",
-        "SaveImportedNotes"
+        "SaveImportedNotes",
+        "KeepBotPrivate"
       ],
       "actions": [
         "memory",
         "addNote",
         "changeNote",
         "forgetNote",
-        "restoreNote"
+        "restoreNote",
+        "keepBotPrivate"
       ],
       "legacySources": [
         "src/Drover.Native/Chat/MemoryPanel.cs"
@@ -3524,6 +3526,7 @@
         "client/src/AboutYou.tsx",
         "client/src/ImportNotes.tsx",
         "client/src/MemoryPanel.tsx",
+        "client/src/KeepPrivate.tsx",
         "client/src/NoteRow.tsx",
         "client/src/sharedMemoryHandlers.ts"
       ],
@@ -3532,7 +3535,8 @@
         "backend/tests/test_memory_postgres.py",
         "client/tests/memory-notes.test.mjs",
         "client/tests/shared-memory.test.mjs",
-        "backend/tests/test_shared_memory_postgres.py"
+        "backend/tests/test_shared_memory_postgres.py",
+        "backend/tests/test_awareness_postgres.py"
       ],
       "evidence": [
         "react-memory"

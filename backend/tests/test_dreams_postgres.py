@@ -16,6 +16,7 @@ from skill_review_world import says, sent
 from test_run_shaping_postgres import _World, _world
 from test_skill_runs_postgres import _offered, _system, _thread
 
+from drover.awareness.items import plan_sql
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.memory.service import _MAX_NOTES_CHARACTERS
 from drover.schedules.dispatch import InitiativeDispatcher
@@ -147,8 +148,9 @@ async def refused(world: _World, path: str, body: object = None) -> str:
 async def kept(world: _World) -> dict[str, Any]:
     """Every column of every note and of the plan."""
     rows = await world.database.fetchrow(
-        """SELECT (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.created_at,m.id) FROM memories m)::text n,
-             (SELECT jsonb_agg(to_jsonb(p)) FROM person_plans p)::text p"""
+        f"""SELECT (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.created_at,m.id) FROM memories m)::text n,
+             (SELECT jsonb_agg(to_jsonb(q)||jsonb_build_object('content',
+               {plan_sql("q.audience_user_id")})) FROM person_plans q)::text p"""  # noqa: S608
     )
     assert rows is not None
     return {"notes": json.loads(rows["n"] or "[]"), "plan": json.loads(rows["p"] or "[]")}
@@ -493,7 +495,7 @@ async def test_dream_never_touches_rules_routines_grants_or_settings(
         )
         await database.execute("UPDATE person_initiative SET dream_apply='auto'")
         may_change = {
-            "agent_sessions", "person_initiative", "person_plans", "dreams", "memories",
+            "agent_sessions", "person_initiative", "person_plans", "awareness_items", "dreams", "memories",
             "memory_vectors", "messages", "runs", "search_entries", "threads", "thread_reads",
             "usage_records", "worker_status",
         }  # fmt: skip

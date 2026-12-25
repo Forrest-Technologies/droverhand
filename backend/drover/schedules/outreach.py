@@ -18,6 +18,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import items
 from drover.catalog import stored_names
 from drover.ids import uuid7
 from drover.memory.service import flatten
@@ -369,11 +370,8 @@ class Outreach:
             return
         since = self.settings["last_brief_at"] or now - timedelta(days=1)
         end_of_day = words.next_midnight(self.zone, now)
-        plan = await self.db.fetchval(
-            "SELECT content::text FROM person_plans WHERE audience_user_id=$1",
-            self.user,
-        )
-        loops = json.loads(plan).get("loops", []) if plan else []
+        plan, _ = await items.read_plan(self.db, self.user)
+        loops = plan["loops"] if plan else []
         due: list[dict[str, Any]] = []
         for entry in loops:
             at = words._parse_moment(entry.get("due")) if isinstance(entry, dict) else None
@@ -659,17 +657,8 @@ async def accept_plan(db: Connection, user_id: UUID, now: datetime) -> None:
     )
     if settings is None:
         return
-    plan = await db.fetchrow(
-        "SELECT updated_at,content::text content FROM person_plans WHERE audience_user_id=$1",
-        user_id,
-    )
-    seen = (
-        words.plan_version(
-            plan["updated_at"], json.loads(plan["content"]), settings["last_pass_at"] or now
-        )
-        if plan
-        else None
-    )
+    plan, plan_at = await items.read_plan(db, user_id)
+    seen = words.plan_version(plan_at, plan, settings["last_pass_at"] or now)
     await db.execute(
         "UPDATE person_initiative SET plan_seen_at=$2 WHERE audience_user_id=$1",
         user_id,

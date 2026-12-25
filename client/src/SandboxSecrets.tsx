@@ -8,7 +8,7 @@ import type { SecretMetadata, SecretEvent, VaultRecord } from './sandboxManageme
 import { MaskedEntry } from './ScreenTarget'
 import { useServiceAction } from './ServiceScreen'
 import { useTheme } from './theme'
-import { Button, Input, SettingSwitch, T, s } from './ui'
+import { Button, Input, T, Toggle, s } from './ui'
 
 type Props = { request: Request; bot: Bot; bots: Bot[]; close: () => void }
 const actions = {
@@ -137,13 +137,6 @@ function Vault({ request }: { request: Request }) {
             </View>
         ))}
     </>
-}
-
-function Toggle({ label, value, change }: { label: string; value: boolean; change: (value: boolean) => void }) {
-    return <View style={s.row}>
-        <View style={s.fill}><T>{label}</T></View>
-        <SettingSwitch accessibilityLabel={label} value={value} onValueChange={change} />
-    </View>
 }
 
 function SecretForm({ request, bots, bot, task, selected, busy, submit }: Omit<Props, 'close'> & {

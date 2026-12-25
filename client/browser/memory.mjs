@@ -18,6 +18,7 @@ export async function checkMemory(browser, out) {
         if (shots) await fs.mkdir(shots, { recursive: true })
         await everySize(browser, rail, out)
         await everySize(browser, bringIn, out)
+        await everySize(browser, privacy, out)
         await everySize(browser, settings, out)
         await everySize(browser, meter, out)
         await checkModelPicker(browser, out)
@@ -34,7 +35,7 @@ const tool = (name, grant) => ({
 
 /** Answers as the server does for the notes for every bot, the notes of one bot, and notes brought in from a text. */
 function memory(botId, notes) {
-    const state = { about: [], notes, limit: 1000, allowance: 2000, fits: 14, tools: 'allow', failing: 0, clash: false }
+    const state = { about: [], notes, limit: 1000, allowance: 2000, fits: 14, tools: 'allow', failing: 0, clash: false, leads: false }
     const sum = rows => rows.reduce((total, row) => total + row.text.length, 0)
     state.answer = ({ endpoint, method, body, query }) => {
         if (endpoint === '/me/memory') {
@@ -82,7 +83,12 @@ function memory(botId, notes) {
         if (endpoint === root) {
             const given = state.notes.map((row, at) => ({ ...row, given: at < state.fits }))
             return [{ enabled: true, nearlyFull: false, notes: given, allowanceCharacters: state.allowance,
-                givenCharacters: sum(given.filter(row => row.given)) }]
+                givenCharacters: sum(given.filter(row => row.given)), keptPrivate: state.kept }]
+        }
+        if (endpoint === root + '/private') {
+            if (state.leads) return [{ title: 'This is your lead bot. Make another bot your lead first.' }, 409]
+            state.kept = body.private
+            return [null, 204]
         }
         if (endpoint === root + '/notes/restore') {
             state.notes.splice(state.gone.at, 0, state.gone.note)
@@ -182,7 +188,7 @@ async function rail(page, size) {
         // A removed note comes back with the same words.
         await button('Remove note about you').first().press('Enter')
         await text('Note removed').waitFor()
-        assert.equal(await text('Prefers short answers in the morning.').count(), 0)
+        await text('Prefers short answers in the morning.').waitFor({ state: 'detached' })
         await settled(button('Undo removal'))
         assert.ok(await focused(button('Undo removal')))
         await capture('about-removed')
@@ -337,6 +343,65 @@ async function bringIn(page, size) {
         await text('Has two dogs.').waitFor()
         await button('Bring notes in').waitFor()
         await capture('settings-about-you')
+        assert.deepEqual(errors, [])
+    } catch (error) {
+        await host.failed(error)
+    }
+}
+
+async function privacy(page, size) {
+    let store
+    const host = await memoryHost(page, size, call => store.answer(call))
+    const { origin, bot, errors, narrow, button, text, act, focused, capture, last, writes } = host
+    store = memory(bot.id, twenty(3))
+    const label = 'Keep these chats private'
+    const choice = name => page.getByRole('switch', { name, exact: true })
+    const flip = name => narrow ? choice(name).tap() : choice(name).click()
+    try {
+        // A server from before this choice says nothing about it, so nothing is offered.
+        await page.goto(`${origin}/talk/${bot.id}/memory`)
+        await text(`Your notes with ${bot.name}`).waitFor()
+        await button('Add note').waitFor()
+        assert.equal(await choice(label).count(), 0)
+
+        store.kept = false
+        await page.reload()
+        await text('Your bots share what’s open in your chats, like promises and dates.').waitFor()
+        await capture('private-off')
+
+        // Turning it on asks first, and leaving changes nothing.
+        await flip(label)
+        const dialog = page.getByRole('dialog', { name: `Keep your chats with ${bot.name} private?` })
+        await dialog.waitFor()
+        await act('Cancel')
+        await dialog.waitFor({ state: 'detached' })
+        assert.equal(writes.length, 0)
+        assert.ok(await focused(choice(label)), 'the focus is back on the switch')
+
+        await choice(label).press('Space')
+        await dialog.waitFor()
+        await choice(`Remove what ${bot.name} already shared`).press('Space')
+        await capture('private-ask')
+        await button('Keep private').press('Enter')
+        await text(`Your other bots don’t see what’s open in your chats with ${bot.name}.`).waitFor()
+        assert.deepEqual(last(), { method: 'PUT', endpoint: `/bots/${bot.id}/memory/private`, body: { private: true, removeShared: true } })
+        assert.ok(await choice(label).isChecked())
+        await capture('private-on')
+
+        // Turning it off takes one press.
+        await flip(label)
+        await text('Your bots share what’s open in your chats, like promises and dates.').waitFor()
+        assert.deepEqual(last().body, { private: false, removeShared: false })
+
+        // The lead works for every bot, so the server refuses, and the switch stays off.
+        store.leads = true
+        await flip(label)
+        await act('Keep private')
+        await page.getByRole('alert').getByText('This is your lead bot. Make another bot your lead first.').waitFor()
+        await dialog.waitFor({ state: 'detached' })
+        assert.ok(!await choice(label).isChecked())
+        assert.deepEqual(last().body, { private: true, removeShared: false })
+        await capture('private-lead')
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

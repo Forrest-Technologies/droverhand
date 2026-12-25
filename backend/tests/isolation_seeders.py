@@ -535,6 +535,39 @@ SEEDERS: Mapping[str, Seeder] = {
         A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
     ),
     "person_plans": Seeder(A, lambda seed: {}, one_person=True),
+    "awareness_items": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "kind": "promise",
+            "title": "Sample matter",
+            "noticed_by_bot_id": seed.parent("bots"),
+        },
+        one_person=True,
+    ),
+    "awareness_events": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "source": "sample",
+            "kind": "changed",
+            "dedupe_key": str(uuid7()),
+            "bot_id": seed.parent("bots"),
+            "occurred_at": datetime.now(UTC),
+        },
+        one_person=True,
+    ),
+    "awareness_log": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "item_id": seed.parent("awareness_items"),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "reason": "sample",
+        },
+        one_person=True,
+    ),
     "dreams": Seeder(
         A,
         # Discarded, not waiting: one waiting row per bot and person is unique, and the suite

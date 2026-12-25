@@ -16,6 +16,7 @@ from uuid import UUID
 import asyncpg
 
 from drover import audit
+from drover.awareness import items
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.service import MemoryPlans
@@ -1537,7 +1538,7 @@ class Initiative:
         db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
         user_id: UUID,
         requested_zone: str,
-    ) -> tuple[asyncpg.Record | None, str | None, budget.Day]:
+    ) -> tuple[asyncpg.Record | None, items.Plan | None, budget.Day]:
         row = await db.fetchrow(
             """SELECT i.*,i.sources::text sources_text,i.quiet_hours::text quiet_text,
                  i.daily_budget::text budget_text,i.muted_topics::text muted_text,i.kinds::text kinds_text,
@@ -1546,9 +1547,7 @@ class Initiative:
                WHERE i.audience_user_id=$1""",
             user_id,
         )
-        plan = await db.fetchval(
-            "SELECT content::text FROM person_plans WHERE audience_user_id=$1", user_id
-        )
+        plan, _ = await items.read_plan(db, user_id)
         quiet = (
             cast(dict[str, str], _json(row["quiet_text"], {})) if row and row["zone_known"] else {}
         )
@@ -1567,7 +1566,7 @@ class Initiative:
         allowed: bool,
         row: asyncpg.Record | None,
         requested_zone: str,
-        plan_raw: str | None,
+        stored_plan: items.Plan | None,
         day: budget.Day,
     ) -> BotInitiativeResponse:
         selected_zone = requested_zone if requested_zone else "UTC"
@@ -1598,7 +1597,7 @@ class Initiative:
                 "readyDraft": stored_kinds.get("ready_draft", True),
             }
             feeds = cast(list[str], _json(row["feeds_text"], []))
-        plan = MemoryPlans._plan_entries(cast(dict[str, object], _json(plan_raw, {})))
+        plan = MemoryPlans._plan_entries(stored_plan or {})
         return BotInitiativeResponse(
             botAllowed=allowed,
             deploymentAllowed=self.policy.enabled("AllowInitiative"),
@@ -1783,6 +1782,11 @@ class Initiative:
                 access.user_id,
                 datetime.now(UTC) + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
             )
+            if await leads.is_private(db, access.user_id, body.botId):
+                raise ScheduleProblem(
+                    "You keep this bot's conversations private, so it can't be your lead. "
+                    "Change that on its Memory page first."
+                )
             await leads.give(db, access.user_id, body.botId)
             await _take_zone(db, access.user_id, body.timeZone)
             await work.commit()

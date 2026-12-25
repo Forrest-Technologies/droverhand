@@ -254,6 +254,18 @@
       "enforcedBy": "Initiative settings, when a person saves a daily limit, and the initiative check"
     },
     {
+      "rule": "MaxAwarenessEventDays",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeDispatcher, at each check for a person: older rows of awareness_events are removed"
+    },
+    {
+      "rule": "MaxAwarenessLogDays",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeDispatcher, at each check for a person: older lines of awareness_log are removed"
+    },
+    {
       "rule": "MaxSchedulesPerSpace",
       "setting": "100",
       "isEnforced": true,

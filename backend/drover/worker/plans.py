@@ -1,15 +1,16 @@
 """Private plan operations using the same locks and limits as person-initiated edits."""
 
+import copy
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from drover.agents import ToolCallRequest, ToolOutcome
+from drover.awareness import items
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.memory.service import (
-    Access,
     MemoryPlans,
     _memory_limits,
     _text_length,
@@ -18,8 +19,6 @@ from drover.memory.service import (
 from drover.policy import Policy
 from drover.redaction import redact
 from drover.worker.ledger import Claim
-
-_LISTS = ("goals", "upcoming", "loops", "ideas")
 
 
 def _entry(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -41,7 +40,7 @@ async def plan(
         """SELECT b.memory_settings FROM bots b JOIN threads t ON t.bot_id=b.id
         WHERE t.id=$1 AND b.id=$2 AND t.audience_user_id=$3 AND b.initiative_allowed
         AND NOT EXISTS(SELECT 1 FROM person_initiative i WHERE i.audience_user_id=$3
-          AND i.level='off') FOR SHARE OF b""",
+          AND (i.level='off' OR b.id=ANY(i.private_bot_ids))) FOR SHARE OF b""",
         claim.thread,
         claim.bot,
         claim.user,
@@ -55,13 +54,13 @@ async def plan(
         policy.limit("MaxMemoryNoteCharacters"),
         policy.limit("MaxMemoryCharactersPerPerson"),
     )
-    await MemoryPlans._lock_plan(db, claim.user)
-    current = await MemoryPlans._find_plan(db, claim.user) or {}
-    content: dict[str, Any] = {key: current.get(key, []) for key in _LISTS}
+    await items.lock_plan(db, claim.user)
+    current, _ = await items.read_plan(db, claim.user)
+    content = {key: copy.copy((current or {}).get(key, [])) for key in items.LISTS}
     used = MemoryPlans._plan_used(content)
     limits: dict[str, Any] = {"characters_allowed": allowed, "longest_entry": longest}
     if request.tool_name == "plan_read":
-        if any(item.get("tainted") for items in content.values() for item in items):
+        if any(entry.get("tainted") for entries in content.values() for entry in entries):
             await db.execute("UPDATE runs SET tainted=true WHERE id=$1", claim.run)
         return ToolOutcome(
             {
@@ -76,7 +75,7 @@ async def plan(
     if (
         operation not in ("add", "change", "remove")
         or not isinstance(key, str)
-        or key not in _LISTS
+        or key not in items.LISTS
     ):
         return ToolOutcome(
             {
@@ -138,11 +137,12 @@ async def plan(
             "source_ref": str(source),
             "tainted": bool(tainted or (before and before.get("tainted"))),
             "updated_at": now.isoformat(),
-            "bot_id": str(claim.bot),
+            # Who noticed it stays, whichever bot writes it down again.
+            "bot_id": (before and before.get("bot_id")) or str(claim.bot),
         }
         content[key].append(entry)
         used += length
-    await MemoryPlans._save_plan(db, Access(claim.space, claim.user), content, now)
+    await items.save_plan(db, claim.space, claim.user, current, content, now)
     return ToolOutcome(
         {
             **limits,

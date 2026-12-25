@@ -331,6 +331,7 @@ They run in pull request CI on hosted runners. The data test fixture appends its
 | Model connection | Space | Its key is a space secret |
 | Sandbox | Space, owned by one bot | Access by other bots follows the sandbox policy |
 | Connector, connector job, connector thread approval | Space, with an audience (one person) | Refuses `sys.everyone()` via check constraint and `one_person` policy; removing a membership cascades to connectors, jobs, and approvals |
+| Person's plan, initiative settings, open matters, events, and decision log | Space, with an audience (one person) | Shared by that person's own bots. The `one_person` policy refuses every other member and `sys.everyone()`, and a shared conversation is given none of it. |
 | Secret | Space, with an audience | Ciphertext is also bound to space and secret id; see [08-auth-and-secrets.md](08-auth-and-secrets.md) |
 | Push subscription, session | User | Not tied to a space |
 
