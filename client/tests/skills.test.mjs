@@ -182,8 +182,10 @@ test('counts and the removal warning read as sentences', () => {
     assert.equal(removalWarning(['Ada', 'Bo']), '2 bots lose it: Ada, Bo.')
 })
 
-test('the Skills screen has its own address', () => {
-    assert.deepEqual(readScreen('/connections/skills'), { tab: 'Connections', section: 'Skills' })
+test('Skills has its own destination and accepts the old Connections bookmark', () => {
+    assert.deepEqual(readScreen('/skills'), { tab: 'Skills' })
+    assert.deepEqual(readScreen('/connections/skills'), { tab: 'Skills' })
+    assert.equal(readScreen('/connections/skills/other'), undefined)
 })
 
 test('the library says where a skill came from, how far it is trusted and which keys it lacks', async () => {

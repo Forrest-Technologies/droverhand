@@ -167,6 +167,10 @@ export default function Crew({
             <FlatList
                 contentContainerStyle={s.inset}
                 data={data}
+                ListHeaderComponent={width < layout.phone ? (
+                    <Row title="Skills" detail="Browse the skills in this space"
+                        face={<Icon name="Pencil" color={c.sub} />} press={skills} />
+                ) : undefined}
                 keyExtractor={(row) => row[0].bot.id}
                 renderItem={({ item: row }) => {
                     const paired = row.length === 2

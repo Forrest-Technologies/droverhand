@@ -48,6 +48,7 @@ import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
+import Skills from './SkillScreens'
 import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
@@ -531,6 +532,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [panel, setPanel] = useState<Setting>()
     const [section, setSection] = useState<ConnectionTab>('Models')
     const [skill, setSkill] = useState<string>()
+    const [skillChat, setSkillChat] = useState<string>()
     const [records, setRecords] = useState<RecordsTab>('Chats')
     const [destination, setDestination] = useState<{ path: string; replace: boolean }>()
     const [unavailable, setUnavailable] = useState('')
@@ -549,9 +551,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPanel(next)
         visit(settingsPath(next))
     }
-    function connection(next: ConnectionTab, item?: string) {
+    function connection(next: ConnectionTab) {
         setSection(next)
-        setSkill(item)
         visit(connections[next])
     }
     function read(next: KnowledgePlace, replace = false) {
@@ -596,6 +597,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPanel(undefined)
         setSection('Models')
         setSkill(undefined)
+        setSkillChat(next === 'Skills' && tab === 'Chats' ? thread?.id : undefined)
         setRemovedProject('')
         setTab(next)
         setError('')
@@ -608,7 +610,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setFocus(undefined)
         ++serial.current
         setLoading(false)
-        visit(path ?? '/' + next.toLowerCase(), replace)
+        visit(next === 'Skills' ? '/skills' : path ?? '/' + next.toLowerCase(), replace)
         setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
         if (incoming?.tab === 'Settings') {
             if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
@@ -882,8 +884,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const beforeLeave = React.useRef<((leave: () => void) => void) | null>(null)
     function openSkills(item?: string) {
         navigate(() => {
-            load('Connections')
-            connection('Skills', item)
+            load('Skills')
+            setSkill(item)
         })
     }
     function navigate(leave: () => void) {
@@ -925,6 +927,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     })
     useEffect(() => watchFindKeys(shortcuts), [shortcuts])
     useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
+    const backToChat = tab === 'Skills' && skillChat
+        ? () => navigate(() => load('Chats', { tab: 'Chats', thread: skillChat }))
+        : undefined
     const canStepBack =
         creating ||
         (tab === 'Projects' && !!project) ||
@@ -936,6 +941,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         else if (tab === 'Projects' && project) navigate(() => load('Projects'))
         else if (tab === 'Chats' && thread && !wide) navigate(() => load('Chats'))
         else if (picker) load(tab)
+        else if (backToChat) backToChat()
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
     const shared = useShareReview(request, space.name, (target, recipients) => {
@@ -986,9 +992,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    // The bar at the bottom has no room for Knowledge, so Settings leads there.
+    // On phones, Settings leads to Knowledge and both the composer and Crew lead to Skills.
     const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
-    const nav = choices.filter(t => wide || t !== 'Knowledge').map((t) => (
+    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills')).map((t) => (
         <Button
             key={t}
             active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
@@ -1008,7 +1014,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }
         >
             <Icon
-                name={t === 'Knowledge' ? 'File' : t}
+                name={t === 'Knowledge' ? 'File' : t === 'Skills' ? 'Pencil' : t}
                 color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
@@ -1027,7 +1033,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             )}
         </Button>
     ))
-    const configuring = tab === 'Settings' || tab === 'Connections' ||
+    const configuring = tab === 'Settings' || tab === 'Connections' || tab === 'Skills' ||
         (tab === 'Crew' && crewPanel && crewPanel.view !== 'console')
     const settingsSize = configuring ? settingsLayout(width, height, catalyst, zoom, fontScale) : undefined
     const title = picker?.name ?? tab
@@ -1312,7 +1318,10 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                             ) : tab === 'Computers' ? (
                                 <Computers request={request} space={space.name} origin={address} />
                             ) : tab === 'Connections' ? (
-                                <Connections beforeLeave={beforeLeave} key={section} section={section} choose={connection} skill={skill} request={request} space={space.name} manage={canManage} />
+                                <Connections key={section} {...{ beforeLeave, section, request }} choose={connection}
+                                    openSkill={openSkills} space={space.name} manage={canManage} />
+                            ) : tab === 'Skills' ? (
+                                <Skills {...{ beforeLeave, skill, request, backToChat }} space={space.name} manage={canManage} />
                             ) : tab === 'Knowledge' ? (
                                 <KnowledgeScreen
                                     request={request}

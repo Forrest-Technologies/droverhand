@@ -1,11 +1,11 @@
 import { isUuid } from './attachmentBounds.ts'
 import type { Bot, Request, Thread } from './client.ts'
 
-export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Connections', 'Computers', 'Settings'] as const
+export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'] as const
 export type Tab = typeof tabs[number]
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
-    Git: '/connections/git', Phone: '/connections/phone', Skills: '/connections/skills',
+    Git: '/connections/git', Phone: '/connections/phone',
     Extensions: '/connections/extensions',
 } as const
 export type ConnectionTab = keyof typeof connections
@@ -22,6 +22,7 @@ export type Screen =
     | { tab: 'Projects'; project?: string; file?: string }
     | { tab: 'Knowledge'; base?: string; page?: string }
     | { tab: 'Crew'; bot?: string; view?: CrewView }
+    | { tab: 'Skills' }
     | { tab: 'Connections'; section?: ConnectionTab }
     | { tab: 'Settings'; panel?: Setting }
     | { tab: 'Computers' }
@@ -69,6 +70,7 @@ export function readScreen(path: string): Screen | undefined {
     if (clean === '/knowledge') return { tab: 'Knowledge' }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }
+    if (clean === '/skills' || clean === '/connections/skills') return { tab: 'Skills' }
     if (clean === '/computers') return { tab: 'Computers' }
     if (clean === '/settings') return { tab: 'Settings' }
     for (const panel of Object.keys(settings) as Setting[]) {
