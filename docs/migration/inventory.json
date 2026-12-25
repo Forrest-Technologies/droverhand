@@ -4880,7 +4880,7 @@
       "sources": [
         "client/src/memoryModels.ts",
         "client/src/memoryModelsHandlers.ts",
-        "client/src/MemoryModels.tsx"
+        "client/src/MemoryModelsSetting.tsx"
       ],
       "tests": [
         "client/tests/memory-models.test.mjs",

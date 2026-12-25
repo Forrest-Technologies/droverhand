@@ -162,6 +162,6 @@ test('the page and the chooser both say where private text goes', () => {
     for (const words of ['Private chats', 'every space on this server', 'provider']) {
         assert.ok(memoryPrivacy.includes(words))
     }
-    const source = readFileSync(new URL('../src/MemoryModels.tsx', import.meta.url), 'utf8')
+    const source = readFileSync(new URL('../src/MemoryModelsSetting.tsx', import.meta.url), 'utf8')
     assert.equal(source.split('<T>{memoryPrivacy}</T>').length, 3)
 })

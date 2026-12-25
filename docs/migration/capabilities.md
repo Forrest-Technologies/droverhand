@@ -1038,7 +1038,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Work package: [models-admin](work-packages.md#models-admin)
 - Evidence, 2026-12-25: Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs)
 - Tests: [client/tests/memory-models.test.mjs](../../client/tests/memory-models.test.mjs), [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs), [backend/tests/test_memory_models_postgres.py](../../backend/tests/test_memory_models_postgres.py), [backend/tests/test_memory_relay.py](../../backend/tests/test_memory_relay.py)
-- Current source: [client/src/memoryModels.ts](../../client/src/memoryModels.ts), [client/src/memoryModelsHandlers.ts](../../client/src/memoryModelsHandlers.ts), [client/src/MemoryModels.tsx](../../client/src/MemoryModels.tsx)
+- Current source: [client/src/memoryModels.ts](../../client/src/memoryModels.ts), [client/src/memoryModelsHandlers.ts](../../client/src/memoryModelsHandlers.ts), [client/src/MemoryModelsSetting.tsx](../../client/src/MemoryModelsSetting.tsx)
 - Server operations: `GetMemoryModels`, `ChooseMemoryModel`, `TurnOffMemoryModel`
 - Client actions: `memoryModels`, `chooseMemoryModel`, `turnOffMemoryModel`
 - Tracking issues: [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098)
