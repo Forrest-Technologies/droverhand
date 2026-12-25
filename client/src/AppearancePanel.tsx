@@ -4,6 +4,7 @@ import { Options, ThemeChoices } from './AppearanceChoices'
 import { previewTheme, sameTheme } from './appearanceSettings'
 import { focusControl, Pending } from './Feedback'
 import Reply from './Reply'
+import { useSettings } from './ScreenNavigation'
 import { ThemeMiniature } from './ThemeMiniature'
 import { editor, useTheme, type Appearance } from './theme'
 import type { useAppearance } from './useAppearance'
@@ -73,6 +74,11 @@ export default function AppearancePanel(settings: Settings) {
     const [advanced, showAdvanced] = useState(false)
     const [previous, remember] = useState<Appearance>()
     const opener = useRef<React.ComponentRef<typeof View>>(null)
+    const { panel } = useSettings()
+    const loaded = !!saved
+    useEffect(() => {
+        if (panel === 'appearance' && loaded) focusControl(opener.current)
+    }, [panel, loaded])
     const advancedButton = useRef<React.ComponentRef<typeof View>>(null)
     const wasSaving = useRef(false)
     const returnToChooser = useRef(false)

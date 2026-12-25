@@ -976,6 +976,19 @@ None of these was run where the native client was verified; each needs a person 
   check saves the same two states of the browser build as `pasted-picture-<width>-<theme>.png` and
   `drop-cue-<width>-<theme>.png`.
 
+### Jump to a bot, chat or setting
+
+Jump opens from the sidebar or the phone navigation bar. Inside a phone conversation, tap the bot's face.
+In the browser, Ctrl+K or Cmd+K opens and closes Jump. The arrow keys, Home and End move the selection.
+Enter opens it. Escape closes Jump and returns focus.
+
+On open, the client reads the current space's bots and inbox through the signed-in session. It matches bot
+names and handles, side chat titles, settings and screens locally. A bot opens its main chat through the
+same path as Chats. Settings use the existing panel navigation and browser history. The last five distinct
+destinations stay in memory for this account and space and are resolved against the available rows on open.
+Typed words stay in the dialog unless the person chooses **Search messages**. That action opens the normal
+conversation search with those words, including its recent search behavior.
+
 ### Search every conversation: what the server does
 
 `POST /api/spaces/{spaceId}/threads/search` searches every conversation a person may read in one space. It is the one

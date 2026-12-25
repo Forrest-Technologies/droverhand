@@ -3,6 +3,7 @@ import { AccessibilityInfo, Platform, SafeAreaView, ScrollView, StyleSheet, View
 import { backgroundPreviews, notificationOffers } from './deviceSettings'
 import { NotificationChoices } from './NotificationChoices'
 import { Modal } from './Modal'
+import { NavigationContext, useDismissal } from './ScreenNavigation'
 import { androidNotificationPreference, type DeliveryPreference, type Distributor } from './androidNotificationPreference'
 import { Pending, movesFocus } from './Feedback'
 import type { Request } from './client'
@@ -71,7 +72,8 @@ export default function Notifications({ request, crew, invitation, finish }: {
     finish?: (later: boolean) => void
 }) {
     const c = useTheme()
-    const [visible, show] = useState(!!invitation)
+    const navigation = React.useContext(NavigationContext)
+    const visible = !!invitation || navigation?.panel === 'notifications'
     const [result, setResult] = useState<DeliveryPreference | undefined>(invitation)
     const [pending, setPending] = useState<NotificationAction>()
     const busy = useRef(false)
@@ -107,16 +109,15 @@ export default function Notifications({ request, crew, invitation, finish }: {
         }
     }
 
-    function open() {
-        show(true)
-        void run('notifications')
-    }
+    useEffect(() => {
+        if (visible && !invitation) void run('notifications')
+    }, [visible, invitation])
 
     const inviting = !!invitation && result === invitation && !pending
     const canDefer = inviting && invitation.action === 'enableNotifications'
     const close = () => {
-        show(false)
-        finish?.(canDefer)
+        if (finish) finish(canDefer)
+        else navigation?.choose()
     }
     const action = result?.action
     const native = host !== 'web'
@@ -129,7 +130,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
             {!invitation && <Row
                 title="Notifications"
                 detail={native ? 'Alerts for your account on this device' : 'Your account in this browser'}
-                press={open}
+                press={() => navigation?.choose('notifications')}
             />}
             {visible && (
                 <Modal
@@ -139,6 +140,7 @@ export default function Notifications({ request, crew, invitation, finish }: {
                     supportedOrientations={['portrait', 'landscape']}
                     onRequestClose={close}
                 >
+                    <NotificationDismissal close={close} />
                     <View style={[StyleSheet.absoluteFill, s.muted, { backgroundColor: c.base }]} />
                     <SafeAreaView style={s.fill}>
                         <ScrollView
@@ -252,4 +254,9 @@ function DistributorChoices({ apps, enable }: {
             />
         </>
     )
+}
+
+function NotificationDismissal({ close }: { close: () => void }) {
+    useDismissal(close)
+    return null
 }
