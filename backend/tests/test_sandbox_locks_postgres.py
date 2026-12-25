@@ -100,24 +100,22 @@ async def test_a_full_queue_refuses_at_once_and_a_wait_ends(app_pool: DatabasePo
     locks = CommandLocks(CommandLimits(max_queued_per_sandbox=2, wait_for_turn=0.3))
     space, sandbox = uuid4(), uuid4()
 
-    async def wait() -> str:
-        try:
+    async def wait_for_refusal(expected: str) -> float:
+        started = time.monotonic()
+        with pytest.raises(SandboxBusyError) as refused:
             async with locks.hold(app_pool, space, sandbox):
-                return "held"
-        except SandboxBusyError as busy:
-            return str(busy)
+                pytest.fail("The holder never let go.")
+        assert str(refused.value) == expected
+        return time.monotonic() - started
 
     async with locks.hold(app_pool, space, sandbox):
-        waiter = asyncio.create_task(wait())
-        await asyncio.sleep(0.05)
+        waiter = asyncio.create_task(wait_for_refusal(_STILL_BUSY))
+        await asyncio.sleep(0)  # Let the waiter enter the queue.
         assert locks.queued(sandbox) == 2
-        started = time.monotonic()
-        assert await wait() == _QUEUE_FULL
-        assert time.monotonic() - started < 0.2
+        assert await wait_for_refusal(_QUEUE_FULL) < 0.2
         # The waiter held no session while it queued, and its wait ended at the bound.
         assert locks.held == 1
-        assert await waiter == _STILL_BUSY
-        assert 0.25 <= time.monotonic() - started < 5
+        assert 0.25 <= await waiter < 5
         assert locks.queued(sandbox) == 1
     assert locks.queued(sandbox) == 0 and locks.held == 0
 
