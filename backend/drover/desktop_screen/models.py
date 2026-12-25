@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -155,3 +156,7 @@ class LocalJobOutcome:
     result: dict[str, Any]
     is_error: bool = False
     picture: bytes | None = None
+    # Takes a picture for the person's conversation, after the bot has its answer.
+    frame: Callable[[], Awaitable[bytes | None]] | None = field(
+        default=None, repr=False, compare=False
+    )

@@ -251,6 +251,8 @@ A run that is offered the tool is also told, in its instructions, that work on t
 
 ## In the conversation
 
+While a plan runs, the conversation shows the window after each of its steps, with the bot's pointer in it ([22-your-own-computer.md](22-your-own-computer.md)). Only the person of that computer can load these pictures. They are apart from the pictures the plan itself uses.
+
 The tool streams one line per action as standard tool output (`s2: click "button Send"`), so the closed card shows the latest line under it while the plan runs, the open card shows them all, and the run's stop control stops it like any tool. Nothing about it is a side channel.
 
 ## A call while the screen is used

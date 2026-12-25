@@ -1,6 +1,7 @@
 package com.forresttechnologies.drover.companion
 
 import android.accessibilityservice.AccessibilityService
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.InputDevice
@@ -13,15 +14,21 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Bound by Android while enabled in Accessibility settings.
  * Hosts [PhoneScreen] and a one-pixel accessibility overlay that detects physical
- * screen touches to pause an active bot session immediately.
+ * screen touches to pause an active bot session immediately. The bot's pointer and marks have a
+ * window of their own, [ScreenOverlay].
  */
 class ScreenService : AccessibilityService() {
     private var touchOverlay: View? = null
+    lateinit var overlay: ScreenOverlay
+        private set
     lateinit var phoneScreen: PhoneScreen
         private set
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // Android may connect a service again without destroying it first.
+        if (::overlay.isInitialized) overlay.close()
+        overlay = ScreenOverlay(this)
         phoneScreen = PhoneScreen(this)
         instance.set(this)
         installTouchOverlay()
@@ -29,14 +36,22 @@ class ScreenService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Windows are read on demand when a bot invokes a screen job.
+        // Windows are read on demand when a bot invokes a screen job. Only marks have to follow them.
+        if (::phoneScreen.isInitialized) phoneScreen.windowsChanged()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::overlay.isInitialized) overlay.clear()
     }
 
     override fun onInterrupt() {
+        if (::overlay.isInitialized) overlay.clear()
         CompanionRuntime.onScreenInterrupted()
     }
 
     override fun onDestroy() {
+        if (::overlay.isInitialized) overlay.close()
         removeTouchOverlay()
         instance.compareAndSet(this, null)
         CompanionRuntime.onScreenServiceDisconnected()
@@ -65,6 +80,7 @@ class ScreenService : AccessibilityService() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            title = ScreenOverlay.TITLE
         }
         try {
             wm.addView(view, params)

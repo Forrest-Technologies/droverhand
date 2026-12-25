@@ -16,13 +16,25 @@ import threading
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
-from dataclasses import dataclass
+from contextlib import AbstractAsyncContextManager, nullcontext, suppress
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
 from drover.connectors.clipboard_text import looks_secret
+from drover.desktop_overlay.marks import (
+    BOX,
+    CIRCLE,
+    MARK_SECONDS,
+    Mark,
+    MarkRefusedError,
+    read_marks,
+    read_seconds,
+)
+from drover.desktop_overlay.painting import POINT_ACROSS, Drawn
+from drover.desktop_overlay.place import Box
+from drover.desktop_screen import feedback
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen.allowed_apps import AllowedApps
 from drover.desktop_screen.constants import (
@@ -75,6 +87,7 @@ from drover.desktop_screen.constants import (
     SCREEN_QUEUE,
     SCREEN_REPEAT,
     SCREEN_SCROLL,
+    SCREEN_SHOW,
     SCREEN_TREE,
     SCREEN_TYPE,
     SCREEN_WINDOWS,
@@ -119,6 +132,7 @@ from drover.desktop_screen.models import (
 )
 from drover.desktop_screen.names import bot_name, shown
 from drover.desktop_screen.notifications import shape_notifications
+from drover.desktop_screen.overlay import Overlay
 from drover.desktop_screen.picture_format import PNG_MEDIA_TYPE, media_type
 from drover.desktop_screen.screen import Screen
 from drover.desktop_screen.tree_text import ScreenTreeText
@@ -134,6 +148,26 @@ WATCH_EVERY_SECONDS = 0.08
 MAX_QUEUE_TIME_SECONDS = 90.0
 RELEASE_LIMIT_SECONDS = 10.0
 _READ_KINDS = READ_SCREEN_JOB_KINDS
+# A window needs a moment to show what a step did.
+FRAME_WAIT_SECONDS = 0.15
+FRAME_EVERY_SECONDS = 1.0
+FRAME_LIMIT_SECONDS = 10.0
+MARKS_WATCH_SECONDS = 1.0
+
+
+_FRAMED_KINDS = frozenset(
+    {
+        SCREEN_LOOK,
+        SCREEN_TREE,
+        SCREEN_CLICK,
+        SCREEN_TYPE,
+        SCREEN_KEY,
+        SCREEN_REPEAT,
+        SCREEN_SCROLL,
+        SCREEN_QUEUE,
+        SCREEN_SHOW,
+    }
+)
 
 
 def current_platform() -> str:
@@ -163,6 +197,13 @@ class _LookJob(_BaseJob):
     find: str | None = None
     side: int | None = None
     quality: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ShowJob(_BaseJob):
+    window: str | None = None
+    marks: tuple[Mark, ...] = ()
+    seconds: int = MARK_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,6 +548,18 @@ def _parse_look(raw: Mapping[str, object]) -> _LookJob:
     )
 
 
+def _parse_show(raw: Mapping[str, object]) -> _ShowJob:
+    base = _base(raw)
+    return _ShowJob(
+        base.run,
+        base.conversation,
+        base.bot,
+        window=_opt_str(raw, "window"),
+        marks=read_marks(raw.get("marks")),
+        seconds=read_seconds(raw.get("seconds")),
+    )
+
+
 def _parse_click(raw: Mapping[str, object]) -> _ClickJob:
     base = _base(raw)
     return _ClickJob(
@@ -730,8 +783,18 @@ class ScreenJobs:
         watch_every: float = WATCH_EVERY_SECONDS,
         max_queue_time: float = MAX_QUEUE_TIME_SECONDS,
         logger: logging.Logger | None = None,
+        overlay: Overlay | None = None,
+        frame_every: float = FRAME_EVERY_SECONDS,
     ) -> None:
         self._screen = screen
+        self._feedback = feedback.Feedback(overlay)
+        screen.overlook(lambda: self._feedback.process)
+        self._frame_every = frame_every
+        self._framing: asyncio.Task[bytes | None] | None = None
+        # Counts the jobs, so that a picture is only ever of the newest one.
+        self._entered = 0
+        self._framed_at = -math.inf
+        self._watching_marks: asyncio.Task[None] | None = None
         self._logger = logger or _LOGGER
         self._limits = limits or ScreenLimits.for_platform(current_platform())
         self._always = allowed or AllowedApps(None, self._logger)
@@ -818,6 +881,7 @@ class ScreenJobs:
             self._pauses += 1
             self._taken_back_unsaid = True
             acting = self._acting
+        self._feedback.clear()
         if acting is not None:
             self._signal_event(acting.stop, acting.loop)
         self._announce()
@@ -839,6 +903,11 @@ class ScreenJobs:
             idle = self._idle_task
             self._idle_task = None
             acting = self._acting
+            framing, watching = self._framing, self._watching_marks
+        self._feedback.close()
+        for task in (framing, watching):
+            if task is not None:
+                self._cancel_task(task)
         self._signal_event(self._closing_event, self._loop)
         if idle is not None:
             self._cancel_task(idle)
@@ -882,6 +951,7 @@ class ScreenJobs:
         busy = self._enter(asking, bot, caller, action)
         if busy is not None:
             return _refused(action, busy.sentence, busy.code)
+        entered = self._entered
         try:
             if not await self._acquire_turn():
                 return _error(msg.NO_SCREEN_SENTENCE)
@@ -892,7 +962,7 @@ class ScreenJobs:
                 result = await self._run(kind, raw, asking, bot, caller, action)
                 if self._closing:
                     return _error(msg.NO_SCREEN_SENTENCE)
-                return result
+                return self._with_frame(kind, raw, asking, result, entered)
             finally:
                 self._turn.release()
         except _ClosedError:
@@ -929,8 +999,13 @@ class ScreenJobs:
                     )
                 )
             self._running += 1
+            self._entered += 1
             self._last_job_at = now
             self._holder_bot = bot
+            framing = self._framing
+        if framing is not None:
+            # A picture for the conversation never holds up the next step.
+            framing.cancel()
         if started:
             self._announce()
         return None
@@ -1011,6 +1086,7 @@ class ScreenJobs:
         self._brought_forward = None
         self._in_use = None
         self._holder_bot = msg.UNNAMED_BOT
+        self._feedback.rest()
 
     def _while_paused_locked(
         self, asking: _Holder, caller: ScreenCaller, action: bool
@@ -1065,6 +1141,7 @@ class ScreenJobs:
                 self._pauses += 1
             self._taken_back_unsaid = self._taken_back_unsaid and not self._paused
         if took:
+            self._feedback.clear()
             self._announce()
         return self._interrupted()
 
@@ -1175,6 +1252,8 @@ class ScreenJobs:
                 return self._open(_parse_open(raw), asking, bot, caller)
             if kind == SCREEN_NOTIFICATIONS:
                 return _Checked(work=self._notifications)
+            if kind == SCREEN_SHOW:
+                return self._show(_parse_show(raw))
             if kind == SCREEN_CLIPBOARD_READ:
                 return self._clipboard_read()
             if kind == SCREEN_CLIPBOARD_WRITE:
@@ -1184,6 +1263,8 @@ class ScreenJobs:
                 "A screen job's request could not be read (%s).", type(error).__name__
             )
             return _Checked(refusal=msg.INCOMPLETE_SENTENCE)
+        except MarkRefusedError as refused:
+            return _Checked(refusal=str(refused))
         return _Checked(
             refusal=f"This connector does not do {kind} jobs. Update the connector on this computer."
         )
@@ -1249,6 +1330,7 @@ class ScreenJobs:
     async def _read_tree(self, window: str, find: str | None) -> LocalJobOutcome:
         with self._lock:
             self._pictures.pop(window, None)
+        self._point(window, feedback.READ)
         tree = await self._screen.read_tree(window)
         if tree is None or not tree.strip():
             return _error(msg.NO_TREE_SENTENCE, REFUSAL_NO_TREE)
@@ -1303,7 +1385,10 @@ class ScreenJobs:
             if kept is not None:
                 return _error(kept)
             self._stop_if_interrupted()
-        capture = await self._screen.capture(window, ask)
+            await self._point_at_the_screen(feedback.READ_SCREEN)
+        else:
+            self._point(window, feedback.READ)
+        capture = await self._capture(window, ask)
         if not self._can_be_sent(capture, ask):
             return _error(msg.BAD_PICTURE_SENTENCE)
         if window is None:
@@ -1321,6 +1406,244 @@ class ScreenJobs:
             },
             capture.picture,
         )
+
+    # -- what the person sees -----------------------------------------------------
+
+    def _point(self, window: str, deed: feedback.Deed) -> None:
+        """Shows the bot's pointer where the bot acts. It never holds up the step."""
+        with self._lock:
+            bot, picture = self._holder_bot, self._pictures.get(window)
+        place, name = None, None
+        if deed.target is not None:
+            place, name = self._screen.place(window, deed.target, picture)
+        self._feedback.point(
+            window,
+            bot,
+            deed,
+            place=place,
+            name=name,
+            seen=self._screen.bounds(window),
+            app=self._app_of(window),
+            covered=lambda at: self._screen.covered(window, at),
+        )
+
+    async def _point_at_the_screen(self, deed: feedback.Deed) -> None:
+        if not self._feedback.shows:
+            return
+        with suppress(DriverFailedError, TimeoutError):
+            size = await self._screen.size()
+            with self._lock:
+                bot, paused = self._holder_bot, self._paused
+            if paused:
+                return
+            self._feedback.point(
+                None,
+                bot,
+                deed,
+                place=None,
+                name=None,
+                seen=Box(0, 0, size.width, size.height),
+                app="",
+                covered=lambda _: False,
+            )
+
+    async def _capture(self, window: str | None, ask: ScreenPictureAsk) -> ScreenCapture:
+        async with self._out_of(window):
+            return await self._screen.capture(window, ask)
+
+    def _out_of(self, window: str | None) -> AbstractAsyncContextManager[None]:
+        """Keeps what a bot drew out of a picture that can hold more than the window."""
+        if window is None or self._limits.platform == "linux":
+            return self._feedback.away()
+        return nullcontext()
+
+    def _show(self, job: _ShowJob) -> _Checked:
+        if job.window is None:
+            return _Checked(refusal=msg.INCOMPLETE_SENTENCE)
+        window = job.window
+        refusal = self._window_refusal(window)
+        for mark in job.marks:
+            refusal = refusal or self._target_refusal(
+                window, mark.element, mark.x, mark.y, required=True
+            )
+            if mark.to_x is not None:
+                refusal = refusal or self._target_refusal(
+                    window, None, mark.to_x, mark.to_y, required=True
+                )
+        if refusal is not None:
+            return _Checked(refusal=refusal)
+        return _Checked(work=lambda: self._show_work(window, job))
+
+    async def _show_work(self, window: str, job: _ShowJob) -> LocalJobOutcome:
+        if not job.marks:
+            self._feedback.unmark()
+            return _ok(_action_result(True))
+        if not await self._feedback.can_mark():
+            return _not_done(msg.NO_MARKS_SENTENCE)
+        # The person can lock the computer or close the window while the drawing program starts.
+        listed = self._listed(window)
+        refusal = await self._unmarkable(listed)
+        if refusal is None:
+            seen = self._screen.bounds(window)
+            await self._screen.find_again(window)
+            # Reading takes a moment, in which the same can happen.
+            refusal = await self._unmarkable(listed)
+            if refusal is None and self._screen.bounds(window) != seen:
+                refusal = _not_done(msg.MARK_NOT_THERE_SENTENCE)
+        if self._closing:
+            raise _ClosedError()
+        self._stop_if_interrupted()
+        if refusal is not None:
+            return refusal
+        drawn: list[Drawn] = []
+        for mark in job.marks:
+            there = self._drawn(window, mark)
+            if there is None:
+                return _not_done(msg.MARK_NOT_THERE_SENTENCE)
+            if mark.element is None and self._screen.holds_secret(window, _goes_around(there)):
+                return _not_done(msg.MARK_PASSWORD_SENTENCE)
+            if self._screen.covered(window, there.area.middle):
+                return _not_done(msg.MARK_COVERED_SENTENCE)
+            drawn.append(there)
+        # The person can pause from another thread, and that has taken away what was there.
+        self._stop_if_interrupted()
+        self._feedback.mark(window, drawn, job.seconds)
+        if self._watching_marks is None or self._watching_marks.done():
+            self._watching_marks = asyncio.create_task(self._watch_marks())
+        return _ok(_action_result(True))
+
+    async def _unmarkable(self, listed: ScreenWindow | None) -> LocalJobOutcome | None:
+        if listed is None or not await self._is_still(listed):
+            return _not_done(msg.MARK_NOT_THERE_SENTENCE)
+        if await self._screen.locked():
+            return _not_done(msg.SCREEN_LOCKED_REPEAT_SENTENCE, REFUSAL_NEEDS_PERSON)
+        return None
+
+    def _drawn(self, window: str, mark: Mark) -> Drawn | None:
+        with self._lock:
+            picture = self._pictures.get(window)
+        seen = self._screen.bounds(window)
+        place, _ = self._screen.place(window, ScreenTarget(mark.element, mark.x, mark.y), picture)
+        # An element can be scrolled out of its window, and the mark would lie on something else.
+        if place is None or seen is None or not seen.holds(place.middle):
+            return None
+        if mark.to_x is not None:
+            other = ScreenTarget(None, mark.to_x, mark.to_y)
+            corner, _ = self._screen.place(window, other, picture)
+            if corner is None:
+                return None
+            left, right = sorted((place.x, corner.x))
+            top, bottom = sorted((place.y, corner.y))
+            place = Box(left, top, right - left, bottom - top)
+        return Drawn(
+            mark.shape, place, mark.text, mark.element is not None or mark.to_x is not None
+        )
+
+    async def _watch_marks(self) -> None:
+        """Marks belong to a window. They go when it moves, closes or goes behind another one, and
+        when the computer locks."""
+        began = None
+        while (marked := self._feedback.marked) is not None:
+            window, drawn = marked
+            try:
+                if began is None or began[0] is not drawn:
+                    began = drawn, self._screen.bounds(window)
+                await asyncio.sleep(MARKS_WATCH_SECONDS)
+                await self._screen.windows()
+                gone = (
+                    self._screen.bounds(window) != began[1]
+                    or any(self._screen.covered(window, mark.area.middle) for mark in drawn)
+                    or await self._screen.locked()
+                )
+            except (DriverFailedError, ConnectorRefusedError, TimeoutError):
+                gone = True
+            now = self._feedback.marked
+            if gone and now is not None and now[1] is drawn:
+                self._feedback.unmark()
+
+    def _with_frame(
+        self,
+        kind: str,
+        raw: dict[str, object],
+        asking: _Holder,
+        outcome: LocalJobOutcome,
+        entered: int,
+    ) -> LocalJobOutcome:
+        """Adds the picture for the person's conversation to a step that did something."""
+        window = raw.get("window")
+        result = outcome.result
+        if (
+            raw.get("frame") is not True
+            or kind not in _FRAMED_KINDS
+            or outcome.is_error
+            or result.get("done") is False
+            or result.get("stop") == QUEUE_REFUSED
+            or not isinstance(window, str)
+        ):
+            # A look at the whole screen has none: it can show any window, also a password in it.
+            return outcome
+        listed = self._listed(window)
+        if listed is None:
+            return outcome
+
+        async def frame() -> bytes | None:
+            with self._lock:
+                # The screen belongs to a step that came meanwhile, also when that one is over.
+                if self._entered != entered or self._closing:
+                    return None
+                task = asyncio.create_task(self._frame(listed, asking))
+                self._framing = task
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                task.cancel()
+                raise
+            return None if task.cancelled() else task.result()
+
+        return replace(outcome, frame=frame)
+
+    async def _frame(self, listed: ScreenWindow, asking: _Holder) -> bytes | None:
+        window = listed.id
+        try:
+            async with asyncio.timeout(FRAME_LIMIT_SECONDS + self._frame_every):
+                since = time.monotonic() - self._framed_at
+                await asyncio.sleep(max(FRAME_WAIT_SECONDS, self._frame_every - since))
+                seen = await self._picturable(listed, asking)
+                if seen is None:
+                    return None
+                async with self._out_of(window):
+                    picture = await self._screen.glance(window)
+                # The screen can change while the picture is taken, so it is checked again.
+                if picture is None or await self._picturable(listed, asking) != seen:
+                    return None
+                painted = await asyncio.to_thread(self._feedback.paint, window, picture, seen)
+                if not self._may_picture(asking):
+                    return None
+                self._framed_at = time.monotonic()
+                return painted
+        except Exception as error:  # noqa: BLE001 - the step is over, and its answer is sent
+            self._logger.info("No picture for the conversation (%s).", type(error).__name__)
+            return None
+
+    async def _picturable(self, listed: ScreenWindow, asking: _Holder) -> Box | None:
+        """Where the window is, while a picture of it may go to the conversation."""
+        if not self._may_picture(asking) or await self._screen.locked():
+            return None
+        if not await self._is_still(listed):
+            return None
+        # On Linux the picture is a part of the screen, with whatever is over the window.
+        if self._limits.platform == "linux" and self._screen.overlapped(listed.id):
+            return None
+        return self._screen.bounds(listed.id)
+
+    async def _is_still(self, listed: ScreenWindow) -> bool:
+        """Whether a new list has this window, of the same app, and the app may be used."""
+        now = next((w for w in await self._screen.windows() if w.id == listed.id), None)
+        return now is not None and now.app_id == listed.app_id and self._app_refusal(now) is None
+
+    def _may_picture(self, asking: _Holder) -> bool:
+        with self._lock:
+            return not self._closing and not self._paused and self._holder == asking
 
     # -- actions ------------------------------------------------------------------
 
@@ -1348,6 +1671,7 @@ class ScreenJobs:
             return await self._act(
                 window,
                 [lambda foreground: self._screen.click(window, target, button, twice, foreground)],
+                deed=feedback.click(target, button, twice),
                 app=listed,
             )
 
@@ -1367,6 +1691,7 @@ class ScreenJobs:
             work=lambda: self._act(
                 window,
                 [lambda foreground: self._screen.click_holding(window, target, keys, foreground)],
+                deed=feedback.click(target),
             ),
             app=self._listed(window),
         )
@@ -1388,6 +1713,7 @@ class ScreenJobs:
             work=lambda: self._act(
                 window,
                 [lambda foreground: self._screen.choose_menu(window, path, foreground)],
+                deed=feedback.choose(path),
                 lands_where_may_not=lambda: self._secure_refusal(window),
             ),
             app=self._listed(window),
@@ -1432,6 +1758,7 @@ class ScreenJobs:
             return await self._act(
                 window,
                 [choose] if chooses else steps,
+                deed=feedback.set_value(element) if chooses else feedback.type_into(element),
                 lands_where_may_not=lambda: self._field_refusal(window, element),
                 app=listed,
             )
@@ -1520,6 +1847,7 @@ class ScreenJobs:
             return await self._act(
                 window,
                 steps,
+                deed=feedback.press(keys),
                 lands_where_may_not=lands,
                 app=needs_yes,
             )
@@ -1562,6 +1890,7 @@ class ScreenJobs:
                         window, target, direction, amount, foreground
                     )
                 ],
+                deed=feedback.scroll(direction, target),
                 app=listed,
             )
 
@@ -1583,6 +1912,9 @@ class ScreenJobs:
             unanswered = await self._unanswered(asking, bot, caller, app)
             if unanswered is not None:
                 return _not_done(unanswered.sentence, unanswered.code)
+            if self._stopped_by_the_person():
+                return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
+            await self._point_at_the_screen(feedback.open_app(self._name_of(app)))
             if self._stopped_by_the_person():
                 return _not_done(msg.TAKEN_BACK_SENTENCE, REFUSAL_PAUSED)
             if await self._screen.open(app, link) is ScreenAct.DONE:
@@ -1889,6 +2221,7 @@ class ScreenJobs:
             return await self._act(
                 window,
                 [lambda foreground: self._screen.touch(window, fingers, foreground)],
+                deed=feedback.drag(fingers[0].points[0].target, len(fingers[0].points) > 1),
                 app=listed,
             )
 
@@ -1915,7 +2248,7 @@ class ScreenJobs:
                     ),
                     job.quality if job.quality is not None and 1 <= job.quality <= 100 else None,
                 )
-                capture = await self._screen.capture(window, ask)
+                capture = await self._capture(window, ask)
                 if self._interrupted():
                     return _ok(paused)
                 if self._can_be_sent(capture, ask):
@@ -1993,6 +2326,7 @@ class ScreenJobs:
         window: str,
         steps: Sequence[Callable[[bool], Awaitable[ScreenAct]]],
         *,
+        deed: feedback.Deed | None = None,
         lands_where_may_not: Callable[[], Awaitable[str | None]] | None = None,
         app: ScreenWindow | None = None,
     ) -> LocalJobOutcome:
@@ -2023,6 +2357,8 @@ class ScreenJobs:
                 refused = await may_not()
                 if refused is not None:
                     return refused
+                if deed is not None:
+                    self._point(window, deed)
                 came = await self._await_stop(partial(step, foreground), stop)
                 if came is ScreenAct.NOT_IN_BACKGROUND and not foreground:
                     if not self.take_over:
@@ -2493,7 +2829,7 @@ class ScreenJobs:
             loop.call_soon_threadsafe(event.set)
 
     @staticmethod
-    def _cancel_task(task: asyncio.Task[None]) -> None:
+    def _cancel_task(task: asyncio.Task[Any]) -> None:
         loop = task.get_loop()
         if not loop.is_running():
             task.cancel()
@@ -2540,3 +2876,12 @@ def _share(part: float) -> bool:
 def chunks(text: str) -> list[str]:
     """The text in pieces of at most 32 UTF-16 units, never splitting a character."""
     return _chunks(text)
+
+
+def _goes_around(drawn: Drawn) -> Box:
+    """What a mark is around. A circle and a box at a point have a size of their own."""
+    area = drawn.area
+    if drawn.is_area or drawn.shape not in (CIRCLE, BOX):
+        return area
+    room = POINT_ACROSS / 2
+    return Box(area.x - room, area.y - room, POINT_ACROSS, POINT_ACROSS)

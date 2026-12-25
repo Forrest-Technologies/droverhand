@@ -20,7 +20,11 @@ class ConnectorLoop(
     private val onRemoved: suspend () -> Unit = {},
     private val heartbeatIntervalMs: Long = 15_000L,
     private val stateIntervalMs: Long = 30_000L,
+    /** Takes the picture of the window after a step, or answers null when there may be none. */
+    private val frame: suspend (ConnectorJobAssignment) -> ByteArray? = { null },
 ) {
+    private var frameJob: Job? = null
+
     sealed class ConnectionStatus {
         data object Connecting : ConnectionStatus()
         data object Connected : ConnectionStatus()
@@ -45,6 +49,8 @@ class ConnectorLoop(
                 backoffMs = 1_000L
 
                 val job = api.claim() ?: continue
+                // Not joined: a picture still on its way may not hold up the job.
+                frameJob?.cancel()
                 executeWithHeartbeat(scope, job)
             } catch (cancelled: CancellationException) {
                 onStatusChange(ConnectionStatus.Stopped)
@@ -85,9 +91,25 @@ class ConnectorLoop(
                 outcome = executor(job)
             }
             workJob.join()
-            outcome?.let { api.submitResult(job, it) }
+            outcome?.let {
+                api.submitResult(job, it)
+                if (ScreenFrames.wanted(job, it)) sendFrame(scope, job)
+            }
         } finally {
             heartbeatJob.cancel()
+        }
+    }
+
+    /** Runs beside the next claim. Whatever goes wrong with it is nobody's concern. */
+    private fun sendFrame(scope: CoroutineScope, job: ConnectorJobAssignment) {
+        frameJob = scope.launch {
+            try {
+                frame(job)?.takeIf { it.size in 1..ScreenFrames.MAX_BYTES }?.let { api.sendFrame(job, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The person's conversation goes on without this picture.
+            }
         }
     }
 }

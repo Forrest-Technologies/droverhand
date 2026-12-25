@@ -126,6 +126,7 @@ What the live Chromium smoke checks:
 11. [Memory and models](memory.mjs) covers what the section above lists, in both color schemes at both widths.
 12. [Knowledge](knowledge.mjs) covers what its section above lists, in both color schemes at both widths.
 13. [Overnight changes](dreams.mjs) covers what a bot tidied at night, in its main conversation: the line, each kind of change, the way to the message behind a new entry, applying, a refusal, undoing, discarding, entries edited since, a closed one, a failed read, and the initiative setting, in both color schemes at both widths.
+14. [A computer at work](liveScreen.mjs) covers what the conversation shows while a bot uses a person's computer: the words of a step, its picture, a tall picture of a phone, a plan in progress, and a step without a picture, in both color schemes at both widths.
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 

@@ -27,6 +27,10 @@ object ConnectorLimits {
     const val MAX_WATCH_CHARACTERS: Int = 120
     const val MAX_TREE_CHARACTERS: Int = 200_000
     const val MAX_SETTLE_MS: Int = 2000
+    const val MAX_MARKS: Int = 8
+    const val MAX_MARK_CHARACTERS: Int = 80
+    const val MAX_MARK_SECONDS: Int = 60
+    const val DEFAULT_MARK_SECONDS: Int = 10
 }
 
 class ConnectorRefusedException(
@@ -140,6 +144,9 @@ data class ConnectorJobResultRequest(
     val isError: Boolean = false,
     val picture: String? = null,
 )
+
+@Serializable
+data class ConnectorJobFrameRequest(val claimId: String, val picture: String)
 
 data class LocalJobOutcome(
     val result: JsonElement,

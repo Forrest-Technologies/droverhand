@@ -103,6 +103,8 @@ import {
     type Draft,
 } from './composerReferences'
 import type { BotSkill, BotSkills } from './skills'
+import LiveScreen from './LiveScreen'
+import { screenStep } from './screenSteps'
 import LookupCard, { type LookupLinks } from './LookupCard'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
@@ -1564,6 +1566,7 @@ export default function Chat({
         ? undefined
         : activity?.tools.find((tool) => tool.state === 'awaiting_approval')
     const working = run ? activity?.tools.find((tool) => tool.state === 'running') : undefined
+    const workingTitle = working && (screenStep(working.toolName, working.arguments) ?? working.title)
     const pose = reconnecting
         ? 'Waiting'
         : approval
@@ -1618,11 +1621,12 @@ export default function Chat({
                                     ? 'Reconnecting…'
                                     : approval
                                       ? 'Approval needed'
-                                      : working?.title || 'Working…'}
+                                      : workingTitle || 'Working…'}
                             </T>
                         </View>
                     </View>
                     {liveReply}
+                    <LiveScreen key={run} tools={activity?.tools ?? []} request={request} heading={workingTitle} paused={paused} />
                     {activity?.tools.map(tool => {
                         if (tool.card && !messages.some(m => m.cards?.some(card => card.toolCallId === tool.toolCallId)))
                             return <AgentCardView key={tool.toolCallId} card={tool.card} locked="Waiting for the reply to finish" />

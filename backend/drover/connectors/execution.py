@@ -26,6 +26,8 @@ _KINDS = {
     "local.agent": "agent",
     "local.windows": "screen_windows",
     "local.look": "screen_look",
+    # Its request has `marks`, which gives it a wire kind of its own.
+    "local.show": "screen_look",
     "local.click": "screen_click",
     "local.type": "screen_type",
     "local.key": "screen_key",
@@ -65,6 +67,13 @@ _PAGE_ACTIONS = frozenset(
         "scroll",
     }
 )
+# What a tab does without a step that a picture could show to the person.
+_UNPICTURED_ACTIONS = frozenset({"tabs", "handoff", "console", "close"})
+# Asks a computer for a small picture of its window after the answer, with the bot's pointer in it.
+# It is for the conversation of the computer's own person. No run waits for it or gets it.
+_FRAMED = frozenset(
+    {"local.look", "local.show", "local.click", "local.type", "local.key", "local.scroll"}
+)
 # How much of a screen comes with an action. A longer one is read in parts with `find`.
 _MAX_SHOWN_TREE = 8_000
 _SHOWN_IDS = (
@@ -98,6 +107,21 @@ _RENUMBERED = (
 _OLD_COMPUTER = (
     "Update DroverHand on this computer to drag, hold keys during a click or use a menu."
 )
+# What a computer answers that does not know marks.
+_NO_MARKS = (
+    "This phone does not support job kind 'screen_show'.",
+    "This connector does not do screen_show jobs. Update the connector on this computer.",
+)
+# The other reasons of the connector itself. Any other text can hold what the screen shows.
+_NO_JOBS = (
+    "This computer does not let routines use it. Its person can allow that where the connector runs.",
+    "A routine cannot use this computer's screen, because nobody may be at the computer.",
+    (
+        "This computer does not take work from shared conversations. "
+        "Its person can allow that where the connector runs."
+    ),
+)
+_OLD_FOR_MARKS = "Update DroverHand on this computer to show marks on its screen."
 # How long the button is down on the way from one place to another.
 _DRAG_MS = 500
 # What makes a click more than a click. Only a step of a queue can say it: a computer that is asked
@@ -164,6 +188,9 @@ class ConnectorExecution:
             return self._error("Fast browser plans run on the server.")
         if call.tool_name == "local.browser" and not valid_command(call.arguments):
             return self._error("Check the browser action, tab and arguments.")
+        if call.tool_name == "local.show" and not isinstance(call.arguments.get("marks"), list):
+            # Without marks this job would be a look, which the bot may have no leave for.
+            return self._error("Give marks, a list. An empty list clears them.")
         kind = _KINDS.get(call.tool_name)
         if kind is None:
             return self._error("This is not a supported local computer call.")
@@ -226,6 +253,8 @@ class ConnectorExecution:
                 },
                 picture=(data, media),
             )
+        if call.tool_name == "local.show":
+            return self._marks_shown(computer, result)
         outcome = self._outcome(call.tool_name, computer, result)
         if call.tool_name == "local.browser" and not result.is_error:
             return await self._tab_pictured(call, outcome, result.picture)
@@ -342,6 +371,7 @@ class ConnectorExecution:
                 "steps": [dict(step)],
                 "bot": computer.bot_name,
                 "picture": picture,
+                "frame": True,
                 **({"quality": _PICTURE_QUALITY} if picture else {}),
                 # Calls side by side name elements by the numbers of one look, so none may read.
                 **({"settleMs": settle} if call.shows_screen else {"read": False}),
@@ -427,6 +457,7 @@ class ConnectorExecution:
                     "window": window,
                     **({"treeOnly": True} if tree else {"quality": _PICTURE_QUALITY}),
                     "bot": computer.bot_name,
+                    "frame": True,
                 },
                 _READ_SECONDS,
             )
@@ -586,6 +617,7 @@ class ConnectorExecution:
                     if call.shows_screen and arguments.get("action") in _PAGE_ACTIONS
                     else {}
                 ),
+                **({} if arguments.get("action") in _UNPICTURED_ACTIONS else {"frame": True}),
             }
         if call.tool_name in _SCREEN_TOOLS:
             allowed = _ARGUMENTS[call.tool_name]
@@ -599,6 +631,7 @@ class ConnectorExecution:
                     else {}
                 ),
                 "bot": computer.bot_name,
+                **({"frame": True} if call.tool_name in _FRAMED else {}),
             }
         return arguments
 
@@ -640,6 +673,25 @@ class ConnectorExecution:
         if result.truncated:
             value["truncated"] = True
         return ToolOutcome(cast("JsonValue", value))
+
+    @staticmethod
+    def _marks_shown(computer: _Computer, result: JobResult) -> ToolOutcome:
+        """Only whether the marks are there. This tool gives no leave to see the screen, and a
+        server or a computer that does not know marks takes the job for a look."""
+        value = result.result if isinstance(result.result, dict) else {}
+        if result.is_error:
+            if value.get("error") in _NO_MARKS:
+                return ConnectorExecution._error(_OLD_FOR_MARKS, computer.name)
+            if value.get("error") in _NO_JOBS:
+                return ConnectorExecution._outcome("local.show", computer, result)
+            return ConnectorExecution._error("The computer could not do that.", computer.name)
+        done = value.get("done")
+        if not isinstance(done, bool):
+            return ConnectorExecution._error(_OLD_FOR_MARKS, computer.name)
+        shown: dict[str, object] = {"computer": computer.name, "done": done}
+        if isinstance(note := value.get("note"), str):
+            shown["note"] = note
+        return ToolOutcome(cast("JsonValue", shown))
 
     @staticmethod
     def _error(reason: str, computer: str | None = None) -> ToolOutcome:

@@ -20,6 +20,7 @@ _SCREEN = frozenset(
     {
         "local.windows",
         "local.look",
+        "local.show",
         "local.click",
         "local.type",
         "local.key",

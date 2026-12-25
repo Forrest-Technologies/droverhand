@@ -211,6 +211,35 @@ try {
     const secondPage = await run({ action: "read", offset: firstPage.nextOffset });
     assert(secondPage.elements.length < 100);
     await assert.rejects(run({ action: "screenshot" }), /tab-specific screenshots/u);
+    const pictured = async () => (await page.screenshot()).toString("base64");
+    const marked = secondPage.elements[0].ref;
+    await assert.rejects(run({ action: "show", marks: [{ shape: "box", element: "m1" }] }), /current element references/u);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "box", x: 360, y: 10 }] }), /outside the visible page/u);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "label", x: 1, y: 1, text: "Type the PIN" }] }), /password or a code/u);
+    assert.deepEqual(await run({ action: "show", marks: [{ shape: "circle", element: marked, text: "This one" }] }), { done: true, tab });
+    const withMarks = await pictured();
+    if (process.env.DROVER_CHROMIUM_PICTURES) {
+        await writeFile(path.join(process.env.DROVER_CHROMIUM_PICTURES, "mobile-marks.png"), Buffer.from(withMarks, "base64"));
+    }
+    assert.doesNotMatch((await run({ action: "read" })).text, /This one/u);
+    // A field that is hidden from a screen reader can still be seen. A very deep page is no obstacle.
+    await page.evaluate(() => {
+        const form = document.createElement("div");
+        form.id = "sample-form";
+        form.setAttribute("aria-hidden", "true");
+        form.style.cssText = "position:fixed;left:40px;top:200px;z-index:9";
+        form.innerHTML = '<input type="password" style="width:120px;height:30px">';
+        let deep = form;
+        for (let level = 0; level < 5000; level++) deep = deep.appendChild(document.createElement("i"));
+        document.body.append(form);
+    });
+    await assert.rejects(run({ action: "show", marks: [{ shape: "arrow", x: 60, y: 210 }] }), /protected or unavailable/u);
+    await run({ action: "show", marks: [{ shape: "arrow", x: 60, y: 400 }] });
+    await page.evaluate(() => document.getElementById("sample-form").remove());
+    await run({ action: "show", marks: [{ shape: "circle", element: marked, text: "This one" }] });
+    assert.equal(await page.evaluate(() => document.getElementById("drover-browser-control").shadowRoot), null);
+    await run({ action: "show", marks: [] });
+    assert.notEqual(await pictured(), withMarks, "an empty list left the marks on the page");
     await page.locator("#drover-browser-control").waitFor({ state: "attached" });
     await page.evaluate(() => {
         const host = document.getElementById("drover-browser-control");

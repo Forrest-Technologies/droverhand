@@ -30,4 +30,4 @@ class DesktopConnector:
             return JobOutcome({"error": NO_SCREEN_SENTENCE}, True)
         person = DesktopCaller(caller.connector_id, caller.connector_name, caller.account_name)
         outcome = await jobs.do(kind, request, person)
-        return JobOutcome(outcome.result, outcome.is_error, outcome.picture)
+        return JobOutcome(outcome.result, outcome.is_error, outcome.picture, outcome.frame)

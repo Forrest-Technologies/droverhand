@@ -8,8 +8,10 @@ screen of the signed-in session through the pinned driver.
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import ctypes
+import io
 import json
 import os
 import re
@@ -24,6 +26,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import helper
 from aiohttp import web
+from PIL import Image, ImageGrab
 
 from drover.connector_cli.api import ConnectorCredential
 from drover.desktop_screen.checks import (
@@ -37,6 +40,7 @@ from drover.desktop_screen.checks import (
     ScreenState,
 )
 from drover.desktop_screen.models import ScreenAppAnswer
+from drover.desktop_overlay.painting import BLUE
 
 
 # A command that starts a program and does not wait for it.
@@ -102,6 +106,9 @@ class Server:
         }
         self.states: list[dict] = []
         self.results: dict[str, dict] = {}
+        # The pictures of steps for the person's conversation.
+        self.frames: list[bytes] = []
+        self.pictures: list[bytes] = []
         self.removed = asyncio.Event()
         self.revoked = False
         self.origin = ""
@@ -156,7 +163,12 @@ class Server:
             )
         elif request.path.endswith("/result"):
             # Jobs run at the same time, so results can arrive in any order.
-            self.results[request.path.split("/")[-2]] = await request.json()
+            answer = await request.json()
+            if answer.get("picture"):
+                self.pictures.append(base64.b64decode(answer["picture"]))
+            self.results[request.path.split("/")[-2]] = answer
+        elif request.path.endswith("/frame"):
+            self.frames.append(base64.b64decode((await request.json())["picture"]))
         elif request.method == "DELETE":
             self.removed.set()
         else:
@@ -446,6 +458,47 @@ def go_to(title: str) -> None:
     subprocess.run(["xdotool", *words], check=True, timeout=20)
 
 
+def has_pointer(picture: Image.Image) -> bool:
+    """Whether the color of a bot's pointer and marks is in this picture."""
+    colors = picture.convert("RGB").getcolors(picture.width * picture.height) or []
+    return any(all(abs(a - b) < 12 for a, b in zip(color, BLUE)) for _, color in colors)
+
+
+async def check_marks(server: Server) -> None:
+    """The person sees what the bot does: on the screen, and in the conversation."""
+    sample = await dialog("question", "Marks", "--text=A sample question")
+    try:
+        async with asyncio.timeout(30):
+            window = None
+            while window is None:
+                listed = (await server.ask("screen_windows"))["windows"]
+                window = next((item["id"] for item in listed if item["title"] == "Marks"), None)
+        picture = await server.ask("screen_look", window=window)
+        middle = {"x": picture["width"] // 2, "y": picture["height"] // 2}
+        mark = {"shape": "circle", **middle, "text": "Here"}
+        server.frames.clear()
+        shown = await server.ask("screen_show", window=window, marks=[mark], seconds=30, frame=True)
+        assert shown["done"], shown
+        async with asyncio.timeout(15):
+            while not server.frames:
+                await asyncio.sleep(0.05)
+        with Image.open(io.BytesIO(server.frames[0])) as frame:
+            assert has_pointer(frame)
+        assert has_pointer(ImageGrab.grab())
+        # The bot's own picture is of its window, without what is drawn over it.
+        await server.ask("screen_look", window=window)
+        with Image.open(io.BytesIO(server.pictures[-1])) as seen:
+            assert not has_pointer(seen)
+        await server.ask("screen_show", window=window, marks=[])
+        async with asyncio.timeout(10):
+            while has_pointer(ImageGrab.grab()):
+                await asyncio.sleep(0.2)
+        assert sample.returncode is None
+    finally:
+        await end_all(sample)
+    print("marks and the pointer on the screen and in the conversation passed")
+
+
 async def check_control(app: Program, server: Server) -> None:
     """A bot uses another program: one action at a time, and with several in a row (the fast lane)."""
     app.send("start", folders=[], screen=True, control=True)
@@ -493,6 +546,7 @@ async def check_control(app: Program, server: Server) -> None:
         printed = await asyncio.wait_for(sample.stdout.read(), 10)
         assert printed.decode().strip() == "1000" + steps[0]["text"] + steps[1]["text"], printed
         await check_password_field(server)
+        await check_marks(server)
     finally:
         await end_all(sample, person)
     app.send("stop")
@@ -754,6 +808,10 @@ async def check_setup(home: Path) -> None:
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
+    # The packaged program starts itself again, and Python starts this file.
+    for name, packaged in (("DroverHandDesktop", True), ("DroverHandDesktop.exe", True), ("python3", False)):
+        with patch.object(sys, "executable", f"/sample/{name}"):
+            assert (helper.program() == [sys.executable]) is packaged, name
 
 
 async def main() -> None:
