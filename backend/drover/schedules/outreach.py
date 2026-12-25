@@ -48,7 +48,7 @@ _KIND_WORDS = {
 _LEFT_WORDS = {
     "removed": "was removed",
     "paused": "is paused",
-    "not_allowed": "may no longer take initiative",
+    "not_allowed": "had initiative turned off",
 }
 
 
@@ -215,8 +215,8 @@ class Outreach:
         await self._queue(
             _Saying(
                 "heads_up",
-                f"{before}, so I look ahead for you from now on. Your settings and plan are the same. "
-                "You can choose another lead in Initiative.",
+                f"{before}, so I'm your lead now. I have your plan and settings. "
+                "You can pick a different lead under Initiative.",
                 # Each handover is said, also when the role goes back and forth within a week.
                 f"lead since {now.isoformat(timespec='seconds')}",
                 None,

@@ -211,8 +211,8 @@ async def test_a_move_during_a_check_keeps_the_last_lead_from_starting_a_pass(
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
-        ("status='paused'", "Resume this bot first"),
-        ("initiative_allowed=false", "may not take initiative"),
+        ("status='paused'", "Resume it before you make it your lead"),
+        ("initiative_allowed=false", "Initiative is turned off for this bot"),
     ],
 )
 async def test_a_bot_that_cannot_lead_is_refused_in_words(
@@ -237,7 +237,7 @@ async def test_a_bot_that_cannot_lead_is_refused_in_words(
     [
         ("status='removed'", "Planner was removed"),
         ("status='paused'", "Planner is paused"),
-        ("initiative_allowed=false", "Planner may no longer take initiative"),
+        ("initiative_allowed=false", "Planner had initiative turned off"),
     ],
 )
 async def test_a_lead_that_can_no_longer_lead_is_followed_once_with_one_message(
@@ -261,7 +261,7 @@ async def test_a_lead_that_can_no_longer_lead_is_followed_once_with_one_message(
     (said,) = await _spoken(database)
     assert said["author_bot_id"] == bots[1]
     text = json.loads(said["parts"])[0]["text"]
-    assert text.startswith(words) and "I look ahead for you from now on" in text
+    assert text.startswith(words) and "I'm your lead now" in text
     assert "Ship the sample" in str(await database.fetchval("SELECT content FROM person_plans"))
 
 

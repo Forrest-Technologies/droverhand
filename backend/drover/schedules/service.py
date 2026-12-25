@@ -1733,10 +1733,10 @@ class Initiative:
             if bot is None:
                 return None
             if bot["status"] != "active":
-                raise ScheduleProblem("Resume this bot first. A paused bot cannot be your lead.")
+                raise ScheduleProblem("This bot is paused. Resume it before you make it your lead.")
             if not bot["initiative_allowed"]:
                 raise ScheduleProblem(
-                    "This bot may not take initiative, so it cannot be your lead."
+                    "Initiative is turned off for this bot, so it can't be your lead."
                 )
             await db.execute(
                 """INSERT INTO person_initiative(space_id,audience_user_id,next_check_at)

@@ -123,7 +123,7 @@ function safely(error: unknown, method: string): ApiError {
     // The server writes its 400 sentences for the person, including the plan's size limits.
     if (error instanceof ApiError && status === 400) return error
     if (status === 401) return new ApiError(401, 'Sign in before continuing.')
-    if (status === 403) return new ApiError(403, 'You cannot use initiative or the game plan here.')
+    if (status === 403) return new ApiError(403, 'You don’t have access to initiative in this space.')
     if (status === 404) return new ApiError(404, 'That bot, plan entry, or space is no longer available.')
     if (status === 0 || status >= 500) {
         return new ApiError(

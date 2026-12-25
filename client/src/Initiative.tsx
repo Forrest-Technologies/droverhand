@@ -234,7 +234,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
             return (
                 <>
                     {!data.plan.length && (
-                        <T>Add a goal, deadline or idea for your bots to keep track of with you.</T>
+                        <T>Add goals, deadlines or ideas you want your bots to track.</T>
                     )}
                     <Button
                         primary
@@ -284,21 +284,21 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
         const reason = !data.deploymentAllowed
             ? 'Initiative is off on this server.'
             : data.lead && !data.botAllowed
-              ? data.lead.name + ' may no longer take initiative.'
+              ? data.lead.name + ' has initiative turned off.'
               : leads && bot.status === 'paused'
-                ? 'This bot is paused. Another bot you use takes over as your lead.'
+                ? 'This bot is paused. If you have another bot, it becomes your lead.'
                 : ''
         return (
             <>
-                <T kind="sub">These choices are yours in this space. They stay the same when your lead changes.</T>
+                <T kind="sub">These settings are just for you. You keep them if you switch leads.</T>
                 {!!reason && <T>{reason}</T>}
                 <View style={[s.panel, { backgroundColor: c.panel }]}>
-                    <T kind="sub">Your lead</T>
-                    <T kind="chatName">{data.lead?.name ?? 'No bot yet'}</T>
+                    <T kind="sub">Lead bot</T>
+                    <T kind="chatName">{data.lead?.name ?? 'None yet'}</T>
                     <T>
                         {data.lead
-                            ? 'One bot looks ahead for you, so nothing is raised twice.'
-                            : 'The next bot you write to looks ahead for you, or choose one now.'}
+                            ? 'Your lead checks your plan and messages you when something needs attention.'
+                            : 'The next bot you message becomes your lead.'}
                     </T>
                     {!leads && bot.status === 'active' && data.deploymentAllowed && (
                         <Button
@@ -309,7 +309,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                                 write(
                                     'setInitiativeLead',
                                     { bot: bot.id },
-                                    bot.name + ' looks ahead for you now.',
+                                    bot.name + ' is now your lead.',
                                 )
                             }
                         />

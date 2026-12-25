@@ -206,7 +206,7 @@ test('pause, add and remove each send one request', async () => {
 })
 
 test('making a bot the lead names it once, and a refusal keeps the server’s words', async () => {
-    const paused = 'Resume this bot first. A paused bot cannot be your lead.'
+    const paused = 'This bot is paused. Resume it before you make it your lead.'
     let respond = () => Response.json({ ...wireInitiative, lead: { botId: ids.feed, name: 'Second' } })
     const { request, calls } = await signedIn({ [`PUT ${root}/initiative/lead`]: () => respond() })
     const moved = await request('setInitiativeLead', { ...scope, bot: ids.feed })
@@ -258,7 +258,7 @@ test('refusals follow the server and nothing is retried', async () => {
     const unconfirmed = 'Couldn’t confirm the change. Reload before trying again.'
     for (const [answer, status, message] of [
         [() => problem(400, limit), 400, limit],
-        [() => problem(403, 'Forbidden'), 403, 'You cannot use initiative or the game plan here.'],
+        [() => problem(403, 'Forbidden'), 403, 'You don’t have access to initiative in this space.'],
         [() => problem(404, 'Not Found'), 404, 'That bot, plan entry, or space is no longer available.'],
         [() => problem(429, 'Slow down'), 429, 'The server refused the request.'],
         [() => problem(500, 'trace'), 500, unconfirmed],
