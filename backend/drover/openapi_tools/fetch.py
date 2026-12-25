@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 
 from drover.openapi_tools.parser import DocumentProblem
-from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
+from drover.providers.transport import OutboundBlockedError, SecureTransport, outbound_host
 
 _SECONDS = 20
 
@@ -25,30 +25,24 @@ async def fetch_document(url: str, *, limit: int, private: bool) -> str:
         outbound_host(url, allow_private_network=private)
     except (ValueError, OutboundBlockedError) as failure:
         raise DocumentProblem("This address is not one this server will use.") from failure
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = parsed._replace(path="", query="", fragment="").geturl()
     current = url
     try:
-        async with aiohttp.ClientSession(
-            connector=guarded_connector(private),
-            cookie_jar=aiohttp.DummyCookieJar(),
-            timeout=aiohttp.ClientTimeout(total=_SECONDS),
-            trust_env=False,
-        ) as session:
-            for _ in range(4):
-                try:
-                    outbound_host(current, allow_private_network=private)
-                except (ValueError, OutboundBlockedError) as failure:
-                    raise DocumentProblem(
-                        "This address is not one this server will use."
-                    ) from failure
-                async with session.get(current, allow_redirects=False) as response:
+        for _ in range(4):
+            here = urlsplit(current)
+            if here._replace(path="", query="", fragment="").geturl() != origin:
+                raise DocumentProblem("The description redirected to another host.")
+            path = (here.path or "/") + ("?" + here.query if here.query else "")
+            try:
+                async with (
+                    SecureTransport(
+                        origin, allow_private_network=private, timeout_seconds=_SECONDS
+                    ) as transport,
+                    transport.stream("GET", path) as response,
+                ):
                     target = response.headers.get("Location")
                     if response.status in {301, 302, 303, 307, 308} and target:
-                        nxt = urljoin(current, target)
-                        next_parsed = urlsplit(nxt)
-                        if f"{next_parsed.scheme}://{next_parsed.netloc}" != origin:
-                            raise DocumentProblem("The description redirected to another host.")
-                        current = nxt
+                        current = urljoin(current, target)
                         continue
                     if response.status != 200:
                         raise DocumentProblem(
@@ -60,8 +54,10 @@ async def fetch_document(url: str, *, limit: int, private: bool) -> str:
                         if len(body) > limit:
                             raise DocumentProblem(f"This description is larger than {limit} bytes.")
                     return body.decode()
+            except ValueError as failure:
+                raise DocumentProblem("This address is not one this server will use.") from failure
     except DocumentProblem:
         raise
-    except (aiohttp.ClientError, OSError, UnicodeDecodeError) as failure:
+    except (aiohttp.ClientError, OutboundBlockedError, OSError, UnicodeDecodeError) as failure:
         raise DocumentProblem("The description could not be read from that address.") from failure
     raise DocumentProblem("The description redirected too many times.")

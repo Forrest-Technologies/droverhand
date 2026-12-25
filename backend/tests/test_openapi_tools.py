@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from drover.openapi_tools.fetch import fetch_document
 from drover.openapi_tools.parser import DocumentProblem, parse_document
 from drover.openapi_tools.service import _url, call_operation
 
@@ -73,6 +74,15 @@ async def test_call_refuses_authorization_and_host_arguments() -> None:
             headers={},
             private=False,
             limit=1000,
+        )
+
+
+async def test_fetch_refuses_a_private_address_and_a_query() -> None:
+    with pytest.raises(DocumentProblem, match="not one this server will use"):
+        await fetch_document("http://127.0.0.1/openapi.json", limit=1000, private=False)
+    with pytest.raises(DocumentProblem, match="http or https"):
+        await fetch_document(
+            "https://pets.example.test/openapi.json?key=1", limit=1000, private=False
         )
 
 

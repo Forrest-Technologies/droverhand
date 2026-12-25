@@ -81,9 +81,15 @@ def responsible(process: int) -> int:
 async def number(path: Path) -> int:
     """The process id that a command wrote."""
     async with asyncio.timeout(20):
-        while not path.exists() or not path.read_text().strip():
+        while True:
+            try:
+                text = path.read_text().strip() if path.exists() else ""
+            except PermissionError:
+                # Windows can refuse a read while the command still holds the file.
+                text = ""
+            if text:
+                return int(text)
             await asyncio.sleep(0.02)
-    return int(path.read_text())
 
 
 class Server:
