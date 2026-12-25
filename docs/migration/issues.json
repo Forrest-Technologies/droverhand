@@ -273,6 +273,10 @@
       "state": "OPEN",
       "title": "feat: a bot asks for a credential on a card, Drover keeps it, and the bot gets only a handle"
     },
+    "2098": {
+      "state": "OPEN",
+      "title": "models: a memory service reaches models through DroverHand, so keys stay in the vault"
+    },
     "241": {
       "state": "OPEN",
       "title": "feat: extensions, one file that adds a bot, a tool connection, or both"

@@ -138,6 +138,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Implemented | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [models-admin](work-packages.md#models-admin) |
+| [Memory models for the whole server](capabilities.md#modelsmemory-models) | Not applicable | Missing | Implemented | Sample in an app | From source, web | [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098) | [models-admin](work-packages.md#models-admin) |
 
 ## Tools and extensions
 

@@ -82,6 +82,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Implemented | Implemented | Implemented | Implemented | Running server |

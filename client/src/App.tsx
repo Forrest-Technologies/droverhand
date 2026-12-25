@@ -34,6 +34,7 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSetting from './WorkspaceSettings'
+import MemoryModelsSetting from './MemoryModels'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
@@ -1298,6 +1299,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     <T kind="title">This server</T>
                     <T one kind="mono">{address}</T>
                     <WorkspaceSetting panel="Status" request={request} manage={canManage} space={space.name} />
+                    <MemoryModelsSetting request={request} manage={canManage} space={space.name} />
                 </View>
             </View>
             <PreferenceEditor request={request} manage={canManage} space={space.name}

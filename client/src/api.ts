@@ -47,6 +47,7 @@ import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
+import { handleMemoryModels } from './memoryModelsHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
@@ -484,6 +485,9 @@ export function createDroverClient(options: DroverClientOptions) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
             }
+        },
+        async memoryModels(action: string, args: Record<string, unknown> = {}) {
+            return handleMemoryModels(scopedHttp(), action, args)
         },
         async botDefaults(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation

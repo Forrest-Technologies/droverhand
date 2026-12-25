@@ -8,7 +8,7 @@ Open license reviews: `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `
 
 Shared features use one implementation. Host evidence is blank where nobody recorded a check on iOS itself.
 
-29 of 96 capabilities have a gap here.
+29 of 97 capabilities have a gap here.
 
 ## Gaps
 
@@ -103,6 +103,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Implemented | Sample in an app |  |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Running server |  |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Sample in an app |  |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | Implemented | Sample in an app |  |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Implemented | Sample in an app |  |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Implemented | Running server |  |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Sample in an app |  |

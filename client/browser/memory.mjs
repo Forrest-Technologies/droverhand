@@ -7,6 +7,7 @@ import fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { within } from './findHost.mjs'
 import { memoryHost, shots } from './memoryHost.mjs'
+import { checkMemoryModels } from './memoryModels.mjs'
 import { checkModelPicker } from './modelPicker.mjs'
 import { chromiumPath, loadPlaywright } from './playwright.mjs'
 import { everySize } from './skillHost.mjs'
@@ -21,6 +22,7 @@ export async function checkMemory(browser, out) {
         await everySize(browser, settings, out)
         await everySize(browser, meter, out)
         await checkModelPicker(browser, out)
+        await checkMemoryModels(browser, out)
     })
 }
 

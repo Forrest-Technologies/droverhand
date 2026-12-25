@@ -36,6 +36,8 @@ export type CrewUsageView = {
     rows: (UsageTotal | UsageRun)[]
     unopened?: string
     empty?: boolean
+    /** What a memory service spent through this space's connections. No bot has it. */
+    memory?: UsageAmount
 }
 
 type Figure = {
@@ -90,6 +92,7 @@ export function readCrewUsage(value: unknown): CrewUsageView {
         periods: [...periods],
         rows,
         empty: rows.length === 0,
+        ...(record.memory == null ? {} : { memory: formatAmount(readFigure(record.memory), currency) }),
     }
 }
 
