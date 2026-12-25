@@ -109,7 +109,9 @@ async def test_signed_in_provider_is_private_encrypted_and_removable(
     await client.aclose()
     # A worker's clients borrow its connections. Those of a sign-in are its person's alone.
     connections = OutboundConnections()
-    conversation = connections.of(space, uuid4(), connection)
+    conversation = connections.of(
+        space, uuid4(), connection, person=other, bot=uuid4(), use="reply"
+    )
     client = await load_signed_in_provider(
         app_pool, vault, DEFAULT, space, user, connection, "model-test", connections=conversation
     )

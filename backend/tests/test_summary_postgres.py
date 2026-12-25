@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Self, cast
 from uuid import UUID, uuid4
 
@@ -203,6 +204,7 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
         uuid4(),
         uuid4(),
         uuid4(),
+        uuid4(),
     )
     connections = OutboundConnections()
     summarizer = ConversationSummarizer(
@@ -214,8 +216,13 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
     expected = "[redacted]" if sign_in else renewed
     assert answer.text == f"  It used [redacted] and {expected}.  "
     of = connections.of(
-        pending.space, pending.thread, pending.connection, person=person, use="summary"
+        pending.space,
+        pending.thread,
+        pending.connection,
+        person=person,
+        bot=pending.bot,
+        use="summary",
     )
     assert borrowed == [of], "a summary uses its own connections, apart from the bot's replies"
-    reply = connections.of(pending.space, pending.thread, pending.connection, person=person)
+    reply = replace(of, use="reply")
     assert of != reply, "a summary never borrows a connection a reply is using"

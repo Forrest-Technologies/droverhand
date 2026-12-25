@@ -669,7 +669,12 @@ class Runtime:
         )
         connections = (
             self.connections.of(
-                claim.space, claim.thread, row["id"], person=claim.user, bot=claim.bot
+                claim.space,
+                claim.thread,
+                row["id"],
+                person=claim.user,
+                bot=claim.bot,
+                use="reply",
             )
             if self.connections
             else None

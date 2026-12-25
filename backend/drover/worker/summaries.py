@@ -85,6 +85,7 @@ class _Pending:
     root_run: UUID
     space: UUID
     thread: UUID
+    bot: UUID
 
 
 type SummaryAsk = Callable[[_Pending, str, UUID], Awaitable[SummaryAnswer]]
@@ -289,6 +290,7 @@ class ConversationSummarizer:
                 row["root_run_id"],
                 claim.space,
                 claim.thread,
+                claim.bot,
             )
 
     async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
@@ -298,7 +300,12 @@ class ConversationSummarizer:
         # A thread's summaries take turns on connections of their own, apart from its replies.
         connections = (
             self._connections.of(
-                pending.space, pending.thread, pending.connection, person=user, use="summary"
+                pending.space,
+                pending.thread,
+                pending.connection,
+                person=user,
+                bot=pending.bot,
+                use="summary",
             )
             if self._connections
             else None

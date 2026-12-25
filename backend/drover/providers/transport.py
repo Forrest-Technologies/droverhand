@@ -8,7 +8,7 @@ import socket
 from collections import OrderedDict
 from copy import copy
 from dataclasses import dataclass, replace
-from typing import Self
+from typing import Literal, Self
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
 from weakref import WeakSet
@@ -83,6 +83,9 @@ class JsonResponse:
     body: object
 
 
+type ConnectionUse = Literal["reply", "summary"]
+
+
 @dataclass(frozen=True, slots=True)
 class ConversationConnections:
     """The connections one conversation's calls with one set of credentials take turns on.
@@ -100,9 +103,10 @@ class ConversationConnections:
     space: UUID
     thread: UUID
     model_connection: UUID
-    person: UUID | None = None
-    bot: UUID | None = None
-    use: str = "reply"
+    # None of these has a default: a caller that left one out would share across it unnoticed.
+    person: UUID
+    bot: UUID
+    use: ConnectionUse
 
     def signed_in(self, person: UUID) -> "ConversationConnections":
         return replace(self, person=person)
@@ -157,9 +161,9 @@ class OutboundConnections:
         thread: UUID,
         model_connection: UUID,
         *,
-        person: UUID | None = None,
-        bot: UUID | None = None,
-        use: str = "reply",
+        person: UUID,
+        bot: UUID,
+        use: ConnectionUse,
     ) -> ConversationConnections:
         """What the calls of one ``use`` for ``person`` by ``bot`` in ``thread`` may borrow.
         ``thread`` is the run's own thread, so a child run's is not its parent's."""

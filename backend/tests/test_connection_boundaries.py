@@ -2,7 +2,7 @@
 
 An endpoint may send an answer nobody asked for on a connection that lies idle. The next request on
 that connection reads it as its own, and so does every one after it. A connection is therefore used
-again only inside the conversation, and with the model connection, it was opened for.
+again only for the space, thread, bot, person, model connection and kind of call it was opened for.
 """
 
 from __future__ import annotations

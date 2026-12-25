@@ -32,6 +32,7 @@ from drover.providers import (
 )
 from drover.providers.failures import ProviderFailure
 from drover.providers.transport import (
+    ConnectionUse,
     ConversationConnections,
     OutboundBlockedError,
     OutboundConnections,
@@ -92,7 +93,27 @@ async def _json(request: web.Request, response: web.StreamResponse) -> None:
 
 def _of(connections: OutboundConnections, thread: int = 1) -> ConversationConnections:
     """What the calls of one conversation of one space borrow, with one model connection."""
-    return connections.of(UUID(int=1), UUID(int=thread), UUID(int=1))
+    return _key(connections, thread=thread)
+
+
+def _key(
+    connections: OutboundConnections,
+    *,
+    space: int = 1,
+    thread: int = 1,
+    model: int = 1,
+    person: int = 1,
+    bot: int = 1,
+    use: ConnectionUse = "reply",
+) -> ConversationConnections:
+    return connections.of(
+        UUID(int=space),
+        UUID(int=thread),
+        UUID(int=model),
+        person=UUID(int=person),
+        bot=UUID(int=bot),
+        use=use,
+    )
 
 
 async def test_the_next_run_of_a_conversation_uses_its_connection_and_sends_no_cookie(
@@ -119,19 +140,68 @@ async def test_the_next_run_of_a_conversation_uses_its_connection_and_sends_no_c
     assert len(model.connections) == 1, "the later runs paid for no connection of their own"
 
 
+class _Watched(OutboundConnections):
+    """Remembers who borrowed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.borrowers: list[ConversationConnections] = []
+
+    def lend(
+        self, conversation: ConversationConnections, allow_private_network: bool
+    ) -> transport._Loan:
+        self.borrowers.append(conversation)
+        return super().lend(conversation, allow_private_network)
+
+
+async def test_a_run_borrows_as_its_own_space_thread_bot_person_and_model_connection(
+    database: asyncpg.Connection,
+) -> None:
+    vault = Vault([secrets.token_bytes(32)])
+    connections = _Watched()
+    async with provider() as model, worker_pool(database, []) as pool:
+        seed = await seed_runs(database, 0)
+        await answered_by(database, pool, seed, vault, model.origin, secrets.token_urlsafe(16))
+        run = await ask(database, seed)
+        row = await database.fetchrow(
+            """SELECT r.thread_id, r.bot_id, r.principal_user_id, b.model_connection_id
+                 FROM runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=$1""",
+            run,
+        )
+        assert row is not None
+        runtime = Runtime(pool, vault)
+        runtime.connections = connections
+        assert await Runner(pool, runtime.execute).run_one()
+    await connections.aclose()
+
+    assert connections.borrowers, "the run's model call borrowed a connection"
+    assert set(connections.borrowers) == {
+        connections.of(
+            seed.space,
+            row["thread_id"],
+            row["model_connection_id"],
+            person=row["principal_user_id"],
+            bot=row["bot_id"],
+            use="reply",
+        )
+    }
+
+
 async def test_only_the_same_thread_bot_person_connection_and_use_get_a_connection_again(
     connections: OutboundConnections,
 ) -> None:
-    one = connections.of(UUID(int=1), UUID(int=1), UUID(int=1))
+    one = _key(connections)
+    assert one.signed_in(UUID(int=1)) == one, "a sign-in of the run's own person changes nothing"
+    # Each differs from ``one`` in exactly one part of the key.
     others = [
-        connections.of(UUID(int=2), UUID(int=1), UUID(int=1)),
-        connections.of(UUID(int=1), UUID(int=2), UUID(int=1)),
-        connections.of(UUID(int=1), UUID(int=1), UUID(int=2)),
-        one.signed_in(UUID(int=1)),
-        one.signed_in(UUID(int=2)),
-        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), bot=UUID(int=1)),
-        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), bot=UUID(int=2)),
-        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), use="summary"),
+        _key(connections, space=2),
+        _key(connections, thread=2),
+        _key(connections, model=2),
+        _key(connections, person=2),
+        one.signed_in(UUID(int=3)),
+        _key(connections, bot=2),
+        _key(connections, bot=3),
+        _key(connections, use="summary"),
     ]
     async with _server(_json) as (port, came_from):
         for lent in [one, *others, one, *others]:
