@@ -650,7 +650,10 @@ def _spawn_command(tmp_path: Path, marker: Path) -> str:
         "import pathlib, subprocess, sys, time\n"
         "marker = pathlib.Path(sys.argv[1])\n"
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        "marker.write_text(str(child.pid), encoding='ascii')\n"
+        # The test stops the process as soon as the marker exists. Publish only a complete PID.
+        "pending = marker.with_suffix('.tmp')\n"
+        "pending.write_text(str(child.pid), encoding='ascii')\n"
+        "pending.replace(marker)\n"
         "time.sleep(60)\n",
         encoding="utf-8",
     )
