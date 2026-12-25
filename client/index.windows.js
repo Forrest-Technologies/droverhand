@@ -39,13 +39,17 @@ const socket = windowsModule('DroverSocket')
 const sharing = windowsModule('DroverSharing')
 bindAppleHttp(windowsModule('DroverHttp'))
 bindAppleSocket(socket)
+let alertsChanged = () => {}
 bindAppAlerts({
     show(title, body, chat, portrait) {
         const png = portraits[portrait]?.Rest.split(',')[1] ?? ''
         host.notify(title, body, false, chat, png)
     },
     on: () => host.runsInBackground(),
-    turn: (on) => host.runInBackground(on),
+    async turn(on) {
+        await host.runInBackground(on)
+        alertsChanged()
+    },
     listen(open) {
         const sub = events.addListener('droverNotice', open)
         return () => sub.remove()
@@ -67,6 +71,7 @@ configureTransport(createAppleEntryTransport({
     files: createWindowsFileOperations(windowsModule('DroverFiles')),
     sharing: createAppleSharing(sharing, sharing, events),
     runStatus: windowsModule('DroverRunStatus'),
+    ownAlerts: { on: () => host.runsInBackground(), changes: (listener) => { alertsChanged = listener } },
     speech: (session) => ({
         platform: 'device',
         recorder: (maxBytes) => createAppleRecorder(session, media, { maxBytes }),
