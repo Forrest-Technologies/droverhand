@@ -1644,6 +1644,7 @@
         "backend/tests/test_conversation_search_filters.py",
         "backend/tests/test_search_indexed.py",
         "backend/tests/test_project_search.py",
+        "backend/tests/test_conversation_file_search.py",
         "backend/tests/test_recent_searches.py"
       ],
       "evidence": [

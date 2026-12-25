@@ -3115,6 +3115,55 @@
         ],
         "type": "object"
       },
+      "ConversationFileHit": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "inMainConversation": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "threadId",
+          "messageId",
+          "botId",
+          "botName",
+          "fileName",
+          "sizeBytes",
+          "sharedAt",
+          "inMainConversation"
+        ],
+        "type": "object"
+      },
       "ConversationModelChoice": {
         "description": "The models a conversation may answer with. string ConversationModelChoice.BotModel is the bot's own model, named\nstring ConversationModelChoice.BotModelName; it answers while string? ConversationModelChoice.Chosen is null. string? ConversationModelChoice.Chosen is the model the\nconversation answers with in its place. IReadOnlyList&lt;ConversationModelOption&gt; ConversationModelChoice.Models are the models it may choose. Newer clients ask for\nall connections; older clients receive the bot connection they have always received.\nstring? ConversationModelChoice.ReasoningEffort and string? ConversationModelChoice.WebSearch are the conversation's own values: null follows the bot's\nsetting, an empty effort is the model's default (no effort is sent), and any other effort is one level; web search is\n`off`, `automatic` or `on`. string? ConversationModelChoice.BotReasoningEffort and string ConversationModelChoice.BotWebSearch are the\nbot's own, so a client can show what \"follows the bot\" means. These four are filled only for a client that asked\nfor all connections.",
         "properties": {
@@ -6412,6 +6461,19 @@
       "MessageSearchResult": {
         "description": "What one search found. A search looks at the newest Window messages of the conversations it covers (the caller's own and the shared ones, or only their own), or\nat the next Window before the cursor it was given. Older is null when\nevery message of those conversations has been looked at, and otherwise the cursor that continues the search into older messages.",
         "properties": {
+          "conversationFileTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "conversationFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationFileHit"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/MessageSearchHit"

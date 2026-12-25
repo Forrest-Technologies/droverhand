@@ -21,6 +21,17 @@ export type SearchHit = {
 }
 export type ProjectHit = { projectId: string; name: string }
 export type ProjectFileHit = { fileId: string; projectId: string; projectName: string; fileName: string; sizeBytes: number }
+export type ConversationFileHit = {
+    fileId: string
+    threadId: string
+    messageId: string
+    botId: string
+    botName: string
+    fileName: string
+    sizeBytes: number
+    sharedAt: string
+    inMainConversation: boolean
+}
 export type Found<Row> = { rows: Row[]; total: number }
 export type SearchResults = {
     hits: SearchHit[]
@@ -30,9 +41,10 @@ export type SearchResults = {
     window: number
     projects?: Found<ProjectHit>
     files?: Found<ProjectFileHit>
+    chatFiles?: Found<ConversationFileHit>
 }
 export type SearchSender = 'Person' | 'Bot'
-export type SearchSection = 'projects' | 'project-files'
+export type SearchSection = 'projects' | 'project-files' | 'conversation-files'
 export type SearchArgs = {
     query: string
     mine?: boolean
@@ -89,6 +101,7 @@ export function readSearchResults(value: unknown): SearchResults {
         window: record.window == null ? 0 : intOf(record.window, unreadable),
         projects: readFound(record.projects, record.projectTotal, readProject),
         files: readFound(record.projectFiles, record.projectFileTotal, readFile),
+        chatFiles: readFound(record.conversationFiles, record.conversationFileTotal, readChatFile),
     }
 }
 
@@ -145,5 +158,21 @@ function readFile(value: unknown): ProjectFileHit {
         projectName: textField(record, 'projectName'),
         fileName: textField(record, 'fileName'),
         sizeBytes: intOf(record.sizeBytes, unreadable),
+    }
+}
+
+function readChatFile(value: unknown): ConversationFileHit {
+    const record = recordOf(value, 'search')
+    if (typeof record.inMainConversation !== 'boolean') throw new ConversationProblem(unreadable)
+    return {
+        fileId: uuidField(record, 'fileId'),
+        threadId: uuidField(record, 'threadId'),
+        messageId: uuidField(record, 'messageId'),
+        botId: uuidField(record, 'botId'),
+        botName: textField(record, 'botName'),
+        fileName: textField(record, 'fileName'),
+        sizeBytes: intOf(record.sizeBytes, unreadable),
+        sharedAt: textField(record, 'sharedAt'),
+        inMainConversation: record.inMainConversation,
     }
 }
