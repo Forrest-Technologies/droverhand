@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from decimal import Decimal
 from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -22,6 +21,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.service import MemoryPlans
 from drover.policy import Policy
+from drover.schedules import budget
 from drover.schedules import lead as leads
 from drover.schedules.contracts import (
     BotInitiativeResponse,
@@ -47,6 +47,7 @@ from drover.schedules.contracts import (
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
+from drover.schedules.initiative import zone_of
 from drover.vault import Vault
 
 EVERYONE = UUID(int=0)
@@ -1515,15 +1516,15 @@ class Initiative:
             )
             if allowed is None:
                 return None
-            row, plan = await self._read(db, access.user_id)
-        return self._response(allowed, row, requested_zone, plan)
+            row, plan, day = await self._read(db, access.user_id, requested_zone)
+        return self._response(allowed, row, requested_zone, plan, day)
 
     async def get_person(self, access: Access, requested_zone: str) -> PersonInitiativeResponse:
         async with self._scope(access).begin() as work:
-            row, plan = await self._read(work.connection, access.user_id)
+            row, plan, day = await self._read(work.connection, access.user_id, requested_zone)
         leads = row is not None and row["lead_name"] is not None
         found = self._response(
-            row["lead_allowed"] if row and leads else True, row, requested_zone, plan
+            row["lead_allowed"] if row and leads else True, row, requested_zone, plan, day
         )
         return PersonInitiativeResponse(
             **dict(found),
@@ -1532,10 +1533,12 @@ class Initiative:
             else None,
         )
 
-    @staticmethod
     async def _read(
-        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record], user_id: UUID
-    ) -> tuple[asyncpg.Record | None, str | None]:
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        user_id: UUID,
+        requested_zone: str,
+    ) -> tuple[asyncpg.Record | None, str | None, budget.Day]:
         row = await db.fetchrow(
             """SELECT i.*,i.sources::text sources_text,i.quiet_hours::text quiet_text,
                  i.daily_budget::text budget_text,i.muted_topics::text muted_text,i.kinds::text kinds_text,
@@ -1547,10 +1550,24 @@ class Initiative:
         plan = await db.fetchval(
             "SELECT content::text FROM person_plans WHERE audience_user_id=$1", user_id
         )
-        return row, plan
+        quiet = cast(dict[str, str], _json(row["quiet_text"], {})) if row else {}
+        day = await budget.today(
+            db,
+            self.policy,
+            user_id,
+            row["budget_text"] if row else None,
+            zone_of(quiet.get("time_zone", requested_zone)),
+            datetime.now(UTC),
+        )
+        return row, plan, day
 
     def _response(
-        self, allowed: bool, row: asyncpg.Record | None, requested_zone: str, plan_raw: str | None
+        self,
+        allowed: bool,
+        row: asyncpg.Record | None,
+        requested_zone: str,
+        plan_raw: str | None,
+        day: budget.Day,
     ) -> BotInitiativeResponse:
         selected_zone = requested_zone if requested_zone else "UTC"
         try:
@@ -1558,7 +1575,7 @@ class Initiative:
         except CronProblem:
             selected_zone = "UTC"
         quiet = {"start": "21:00", "end": "07:00", "timeZone": selected_zone}
-        level, sources, budget, muted = "draft", ["conversations", "notes", "tool_reads"], {}, []
+        level, sources, muted = "draft", ["conversations", "notes", "tool_reads"], []
         kinds, feeds = {"morningBrief": True, "headsUp": True, "readyDraft": True}, []
         if row:
             level = row["level"]
@@ -1569,7 +1586,6 @@ class Initiative:
                 "end": raw_quiet.get("end", "07:00")[:5],
                 "timeZone": raw_quiet.get("time_zone", selected_zone),
             }
-            budget = cast(dict[str, object], _json(row["budget_text"], {}))
             muted = cast(list[str], _json(row["muted_text"], []))
             stored_kinds = cast(dict[str, bool], _json(row["kinds_text"], {}))
             kinds = {
@@ -1586,14 +1602,16 @@ class Initiative:
             sources=sources,
             quietHours=QuietHoursBody.model_validate(quiet, strict=False, extra="ignore"),
             briefTime=str(row["brief_time"])[:5] if row else "08:00",
-            dailyBudget=DailyBudgetBody.model_validate(budget, strict=False, extra="ignore"),
-            budgetSpent=False,
+            dailyBudget=_budget_body(day.limit),
+            budgetSpent=day.spent,
+            budgetResetsAt=day.ends_at if day.spent else None,
             spend=InitiativeSpendBody(
-                cost=Decimal(0),
-                currency="USD",
-                inputTokens=0,
-                outputTokens=0,
-                hasUnpricedCalls=False,
+                cost=day.cost,
+                currency=day.currency,
+                inputTokens=day.input_tokens,
+                outputTokens=day.output_tokens,
+                hasUnpricedCalls=day.unpriced,
+                hasZeroCostCalls=day.free,
             ),
             actAfterUntrusted=row["act_after_untrusted"] if row else "ask",
             mutedTopics=muted,
@@ -1683,6 +1701,13 @@ class Initiative:
                 "SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id
             ):
                 return None
+            self._check_limit(
+                body.dailyBudget,
+                await db.fetchval(
+                    """SELECT settings->'max_initiative_daily_cost_cents' FROM spaces
+                       WHERE id=sys.current_space()"""
+                ),
+            )
             await db.execute(
                 """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
                    brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds)
@@ -1717,6 +1742,13 @@ class Initiative:
             )
             await work.commit()
         return quiet.timeZone
+
+    def _check_limit(self, chosen: DailyBudgetBody, space_most: str | None) -> None:
+        highest = budget.most(self.policy, space_most)
+        if highest is None or chosen.tokens is not None:
+            return
+        if chosen.cost is None or chosen.cost > highest:
+            raise ScheduleProblem(f"The highest daily limit allowed here is {highest:.2f} USD.")
 
     async def lead(
         self, access: Access, body: SetInitiativeLeadRequest
@@ -1817,10 +1849,16 @@ class Initiative:
         return selected
 
 
-def _budget_json(budget: DailyBudgetBody) -> str:
-    """The stored budget, with the cost as a JSON number that keeps every digit."""
-    cost = "null" if budget.cost is None else format(budget.cost, "f")
-    return f'{{"cost": {cost}, "tokens": {json.dumps(budget.tokens)}}}'
+def _budget_json(chosen: DailyBudgetBody) -> str:
+    """The stored budget, with the cost as a JSON number that keeps every digit. Two empty amounts
+    are the person's choice of no limit."""
+    cost = "null" if chosen.cost is None else format(chosen.cost, "f")
+    return f'{{"cost": {cost}, "tokens": {json.dumps(chosen.tokens)}}}'
+
+
+def _budget_body(limit: budget.DailyLimit) -> DailyBudgetBody:
+    """What holds today. A limit in tokens is shown alone, also under a highest cost."""
+    return DailyBudgetBody(cost=limit.cost if limit.tokens is None else None, tokens=limit.tokens)
 
 
 def _next_brief(time_zone: str, brief: time, after: datetime) -> datetime:

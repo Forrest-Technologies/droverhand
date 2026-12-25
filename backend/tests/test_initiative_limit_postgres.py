@@ -1,0 +1,367 @@
+"""What a person's bots do on their own has a daily limit, and the settings say what was used (#2090)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI
+from fixed_authentication import FixedAuthentication
+from test_initiative_outreach import _say
+from test_schedules_postgres import _seed
+
+from drover.accounts.credentials import Identity
+from drover.data import DatabasePool
+from drover.models.connections import costs_nothing
+from drover.policy import DEFAULT, Policy
+from drover.runs.usage import usage_routes
+from drover.schedules.contracts import (
+    DailyBudgetBody,
+    InitiativeKindsBody,
+    PersonInitiativeResponse,
+    QuietHoursBody,
+    SetInitiativeLeadRequest,
+    UpdateInitiativeRequest,
+)
+from drover.schedules.dispatch import InitiativeDispatcher
+from drover.schedules.service import Access, Initiative, ScheduleProblem
+
+type Person = tuple[Access, UUID]
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+@pytest.fixture
+async def person(database: asyncpg.Connection[Any]) -> Person:
+    """Someone whose lead is due for a check, and who never opened the settings."""
+    access, bot = await _seed(database)
+    await _say(database, access.space_id, bot, access.user_id, "Hello.")
+    await database.execute(
+        """INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,quiet_hours)
+           VALUES($1,$2,$3,'{"start":"00:00","end":"00:00","time_zone":"America/New_York"}')""",
+        access.space_id,
+        access.user_id,
+        bot,
+    )
+    return access, bot
+
+
+async def _run(
+    database: asyncpg.Connection[Any],
+    person: Person,
+    trigger: str,
+    parent: UUID | None = None,
+) -> UUID:
+    access, bot = person
+    thread, run = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,title)
+           VALUES($1,$2,$3,$4,$3,'delegation','Sample')""",
+        thread,
+        access.space_id,
+        access.user_id,
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
+             root_run_id,depth,status,tainted,attempt,last_event_seq)
+           VALUES($1::uuid,$2,$3,$4,$5,$6,$7::uuid,coalesce($7::uuid,$1::uuid),0,'completed',false,0,0)""",
+        run,
+        access.space_id,
+        thread,
+        bot,
+        access.user_id,
+        trigger,
+        parent,
+    )
+    return run
+
+
+async def _used(
+    database: asyncpg.Connection[Any],
+    person: Person,
+    run: UUID,
+    cost: str | None,
+    *,
+    at: datetime | None = None,
+    connection: UUID | None = None,
+) -> None:
+    access, bot = person
+    await database.execute(
+        """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,model,
+             input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id,created_at)
+           SELECT $1,$2,r.id,r.root_run_id,$3,
+             coalesce($4,(SELECT id FROM model_connections WHERE space_id=$2 LIMIT 1)),
+             'test',100,20,0,$5,'USD',$6,$7 FROM runs r WHERE r.id=$8""",
+        uuid4(),
+        access.space_id,
+        bot,
+        connection,
+        None if cost is None else Decimal(cost),
+        access.user_id,
+        at or datetime.now(UTC),
+        run,
+    )
+
+
+async def _connection(
+    database: asyncpg.Connection[Any], person: Person, kind: str, address: str | None = None
+) -> UUID:
+    found = uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,base_url,auth_kind,credential_scope,status)
+           VALUES($1,$2,$3::text,$3::text,$4,'api_key','space','ready')""",
+        found,
+        person[0].space_id,
+        kind,
+        address,
+    )
+    return found
+
+
+async def _pass_starts(database: asyncpg.Connection[Any], pool: DatabasePool) -> bool:
+    """Whether a change starts a planning pass now. The first check only records what is there."""
+    await database.execute(
+        """UPDATE person_initiative SET next_check_at=now()-interval '1 minute',fingerprint='before'"""
+    )
+    return await InitiativeDispatcher(pool).run_due() == 1
+
+
+async def _settings(
+    pool: DatabasePool, person: Person, policy: Policy = DEFAULT
+) -> PersonInitiativeResponse:
+    return await Initiative(pool, policy).get_person(person[0], "UTC")
+
+
+def _choice(cost: str | None = None, tokens: int | None = None) -> UpdateInitiativeRequest:
+    return UpdateInitiativeRequest(
+        level="draft",
+        sources=["conversations"],
+        quietHours=QuietHoursBody(start="00:00", end="00:00", timeZone="America/New_York"),
+        briefTime="08:00",
+        dailyBudget=DailyBudgetBody(cost=None if cost is None else Decimal(cost), tokens=tokens),
+        actAfterUntrusted="ask",
+        mutedTopics=[],
+        kinds=InitiativeKindsBody(),
+        dreamApply="review",
+    )
+
+
+# --- what counts ----------------------------------------------------------------------------------
+
+
+async def test_chat_and_routines_do_not_use_up_the_limit(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    for trigger in ("message", "schedule"):
+        run = await _run(database, person, trigger)
+        await _used(database, person, run, "20")
+        await _used(database, person, run, None)
+    found = await _settings(app_pool, person)
+    assert found.dailyBudget.cost == 5 and found.dailyBudget.tokens is None
+    assert found.spend.cost == 0 and found.spend.inputTokens == 0
+    assert not found.budgetSpent and found.budgetResetsAt is None
+    assert await _pass_starts(database, app_pool)
+
+
+async def test_a_pass_and_the_runs_it_started_use_up_the_limit_until_midnight(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    root = await _run(database, person, "initiative")
+    child = await _run(database, person, "delegation", root)
+    today = datetime.combine(datetime.now(NEW_YORK).date(), time.min, NEW_YORK)
+    # A second before midnight where the person is, which is hours into the day in UTC.
+    await _used(database, person, root, "4", at=today - timedelta(seconds=1))
+    await _used(database, person, root, "3", at=today)
+    await _used(database, person, child, "1.99", at=today)
+    found = await _settings(app_pool, person)
+    assert found.spend.cost == Decimal("4.99") and not found.budgetSpent
+    assert (found.spend.inputTokens, found.spend.outputTokens) == (200, 40)
+
+    await _used(database, person, child, "0.01", at=today)
+    found = await _settings(app_pool, person)
+    assert found.budgetSpent and not found.spend.hasUnpricedCalls
+    tomorrow = datetime.combine(today.date() + timedelta(days=1), time.min, NEW_YORK)
+    assert found.budgetResetsAt == tomorrow
+    messages = await database.fetchval("SELECT count(*) FROM messages")
+    assert not await _pass_starts(database, app_pool)
+    assert await database.fetchval("SELECT count(*) FROM messages") == messages, "nothing is said"
+
+    later = InitiativeDispatcher(app_pool, clock=lambda: tomorrow.astimezone(UTC))
+    access, bot = person
+    assert await later.stop_before_inference(access.space_id, bot, access.user_id) is None
+
+
+async def test_a_reached_limit_stops_the_work_a_pass_gave_to_another_bot(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, _ = person
+    stop = InitiativeDispatcher(app_pool).stop_before_inference
+    assert await stop(access.space_id, None, access.user_id) is None
+    await _used(database, person, await _run(database, person, "initiative"), "5")
+    assert await stop(access.space_id, None, access.user_id) == "limit"
+
+
+@pytest.mark.parametrize(
+    ("kind", "address", "free"),
+    [
+        ("anthropic_signin", None, True),
+        ("copilot_signin", None, True),
+        ("openrouter_signin", None, False),
+        ("poe_signin", None, False),
+        ("openai", None, False),
+        ("openai_compatible", "http://192.168.1.20:11434/v1", True),
+        ("openai_compatible", "http://[fd00::1]:8080/v1", True),
+        ("openai_compatible", "http://ollama:11434/v1", True),
+        ("openai_compatible", "http://models.home.arpa/v1", True),
+        ("openai_compatible", "https://models.example.com/v1", False),
+        ("openai_compatible", "https://8.8.8.8/v1", False),
+        ("openai_compatible", "https://local.example.com/v1", False),
+        (None, None, False),
+        ("openai_compatible", "not an address", False),
+    ],
+)
+def test_a_call_without_a_price_is_free_only_through_a_plan_or_at_home(
+    kind: str | None, address: str | None, free: bool
+) -> None:
+    assert costs_nothing(kind, address) is free
+
+
+async def test_calls_through_a_plan_count_as_nothing(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    plan = await _connection(database, person, "anthropic_signin")
+    home = await _connection(database, person, "openai_compatible", "http://10.0.0.4:8000/v1")
+    root = await _run(database, person, "initiative")
+    for connection in (plan, home):
+        await _used(database, person, root, None, connection=connection)
+    found = await _settings(app_pool, person)
+    assert found.spend.cost == 0 and found.spend.hasZeroCostCalls
+    assert not found.spend.hasUnpricedCalls and not found.budgetSpent
+    assert await _pass_starts(database, app_pool)
+
+
+async def test_a_paid_call_without_a_price_uses_up_a_cost_limit_but_not_a_token_limit(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    root = await _run(database, person, "initiative")
+    await _used(database, person, root, None)
+    found = await _settings(app_pool, person)
+    assert found.budgetSpent and found.spend.hasUnpricedCalls and not found.spend.hasZeroCostCalls
+    assert not await _pass_starts(database, app_pool)
+
+    service = Initiative(app_pool, DEFAULT)
+    assert not (await service.set_person(person[0], _choice(tokens=121))).budgetSpent
+    assert (await service.set_person(person[0], _choice(tokens=120))).budgetSpent
+    assert not (await service.set_person(person[0], _choice())).budgetSpent
+
+
+async def test_the_amount_is_the_one_usage_reports_for_the_same_runs(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, _ = person
+    root = await _run(database, person, "initiative")
+    child = await _run(database, person, "delegation", root)
+    plan = await _connection(database, person, "openai_signin")
+    await _used(database, person, root, "0.123456789")
+    await _used(database, person, child, "1.5")
+    await _used(database, person, child, None, connection=plan)
+    app = FastAPI()
+    identity = Identity(access.user_id, uuid4(), "stamp")
+    app.include_router(usage_routes(FixedAuthentication(identity, app_pool), app_pool))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://usage.test"
+    ) as client:
+        answer = await client.get(
+            f"/api/spaces/{access.space_id}/usage", params={"period": "today", "zone": "UTC"}
+        )
+    assert answer.status_code == 200, answer.text
+    (bot,) = answer.json()["crew"]
+    total = bot["own"]
+    spend = (await _settings(app_pool, person)).spend
+    assert spend.cost is not None and float(spend.cost) == float(total["cost"])
+    assert (spend.inputTokens, spend.outputTokens) == (total["inputTokens"], total["outputTokens"])
+
+
+async def test_another_member_has_a_limit_of_their_own(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, _ = person
+    other = uuid4()
+    await database.execute(
+        """INSERT INTO users(id,user_name,normalized_user_name,email,normalized_email,email_confirmed,
+             security_stamp,concurrency_stamp,phone_number_confirmed,two_factor_enabled,lockout_enabled,access_failed_count)
+           VALUES($1,'other','OTHER','other@limit.test','OTHER@LIMIT.TEST',true,'a','b',false,false,false,0)""",
+        other,
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        access.space_id,
+        other,
+    )
+    await _used(database, person, await _run(database, person, "initiative"), "7")
+    theirs = await _settings(app_pool, (Access(access.space_id, other, "member"), person[1]))
+    assert theirs.spend.cost == 0 and not theirs.budgetSpent
+
+
+# --- what the limit is ----------------------------------------------------------------------------
+
+
+async def test_no_limit_is_a_choice_the_default_never_replaces(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot = person
+    service = Initiative(app_pool, DEFAULT)
+    saved = await service.set_person(access, _choice())
+    assert (saved.dailyBudget.cost, saved.dailyBudget.tokens) == (None, None)
+    moved = await service.lead(access, SetInitiativeLeadRequest(botId=bot))
+    assert moved is not None and moved.dailyBudget.cost is None
+    await _used(database, person, await _run(database, person, "initiative"), "50")
+    found = await _settings(app_pool, person)
+    assert found.spend.cost == 50 and not found.budgetSpent
+    assert await _pass_starts(database, app_pool)
+
+
+async def test_a_person_may_go_above_the_default(person: Person, app_pool: DatabasePool) -> None:
+    saved = await Initiative(app_pool, DEFAULT).set_person(person[0], _choice("80"))
+    assert saved.dailyBudget.cost == 80
+
+
+@pytest.mark.parametrize(("cents", "cost"), [("250", Decimal("2.5")), ("No limit", None)])
+async def test_an_operator_sets_the_default(
+    person: Person, app_pool: DatabasePool, cents: str, cost: Decimal | None
+) -> None:
+    policy = Policy.resolve(overrides={"InitiativeDailyCostCents": cents})
+    assert (await _settings(app_pool, person, policy)).dailyBudget.cost == cost
+
+
+@pytest.mark.parametrize("where", ["server", "space"])
+async def test_nobody_goes_above_a_highest_limit(
+    person: Person, database: asyncpg.Connection[Any], app_pool: DatabasePool, where: str
+) -> None:
+    access, _ = person
+    await Initiative(app_pool, DEFAULT).set_person(access, _choice())
+    policy = DEFAULT
+    if where == "server":
+        policy = Policy.resolve(overrides={"MaxInitiativeDailyCostCents": "300"})
+    else:
+        await database.execute(
+            """UPDATE spaces SET settings=settings||'{"max_initiative_daily_cost_cents":300}'"""
+        )
+    service = Initiative(app_pool, policy)
+    assert (await _settings(app_pool, person, policy)).dailyBudget.cost == 3, "no limit is lowered"
+    for refused in (_choice(), _choice("3.01")):
+        with pytest.raises(ScheduleProblem, match=r"allowed here is 3\.00 USD"):
+            await service.set_person(access, refused)
+    assert (await service.set_person(access, _choice("3"))).dailyBudget.cost == 3
+
+    # A limit in tokens is the person's to choose, and the highest cost still holds.
+    assert (await service.set_person(access, _choice(tokens=10**9))).dailyBudget.cost is None
+    await _used(database, person, await _run(database, person, "initiative"), "3")
+    assert (await _settings(app_pool, person, policy)).budgetSpent

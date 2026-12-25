@@ -6,9 +6,8 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
-from decimal import Decimal
-from typing import cast
+from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 from uuid import UUID
 
 import asyncpg
@@ -20,8 +19,8 @@ from drover.mcp.execution import GovernedMcp, McpAuthorizationError, McpRunConte
 from drover.memory import dreams
 from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue, Wake
+from drover.schedules import budget, lead, outreach
 from drover.schedules import initiative as words
-from drover.schedules import lead, outreach
 from drover.schedules.cron import CronProblem, UnknownTimeZone, next_occurrences
 from drover.schedules.service import Schedules, _queue
 from drover.skills import reviews as skill_reviews
@@ -286,28 +285,66 @@ class InitiativeDispatcher:
 
     # --- inference gate -------------------------------------------------------------------------
 
-    async def recheck_before_inference(
-        self, space_id: UUID, bot_id: UUID, user_id: UUID, *, brief: bool = False
-    ) -> bool:
-        """Recheck mutable initiative gates immediately before a worker calls a model.
+    async def stop_before_inference(
+        self, space_id: UUID, bot_id: UUID | None, user_id: UUID
+    ) -> Literal["off", "limit"] | None:
+        """Why a run the person did not ask for may not call a model now, or None when it may.
 
-        As InitiativeService.FindGate: initiative allowed, bot active and allowed, level on, not paused, still a
-        member. The day's budget is also rechecked here, stricter than .NET, which checks it only when a pass starts.
-        Quiet hours hold outreach, never a pass. ``brief`` is accepted for callers and no longer changes the answer.
+        ``bot_id`` is the bot that thinks ahead, and None for a bot it gave work to: that one needs
+        no permission of its own to take initiative, and its calls count to the same day's limit.
+        Quiet hours hold outreach, never a pass.
         """
-        del brief
-        if not self.policy.enabled("AllowInitiative"):
-            return False
         async with TenantScope(
             self.pool.raw_pool, TenantContext(space_id, user_id)
         ).begin() as work:
-            settings = await work.connection.fetchrow(
+            db, now = work.connection, self.clock()
+            settings = await db.fetchrow(
                 "SELECT * FROM person_initiative WHERE audience_user_id=$1", user_id
             )
-            return bool(
-                settings
-                and await self._eligible(work.connection, settings, bot_id, user_id, self.clock())
+            if settings is None or (
+                bot_id is not None and not await self._allowed(db, settings, bot_id, user_id, now)
+            ):
+                return "off"
+            return None if await self._within_limit(db, settings, user_id, now) else "limit"
+
+    async def _allowed(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        settings: asyncpg.Record,
+        bot_id: UUID,
+        user_id: UUID,
+        now: datetime,
+    ) -> bool:
+        """Whether this person lets this bot think ahead now: reads only."""
+        paused = settings["paused_until"]
+        if (
+            not self.policy.enabled("AllowInitiative")
+            or settings["level"] == "off"
+            or (paused is not None and paused > now)
+        ):
+            return False
+        return bool(
+            await db.fetchval(
+                """SELECT b.status='active' AND b.initiative_allowed
+                   AND EXISTS(SELECT FROM memberships m WHERE m.space_id=b.space_id AND m.user_id=$2)
+                   FROM bots b WHERE b.id=$1""",
+                bot_id,
+                user_id,
             )
+        )
+
+    async def _within_limit(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        settings: asyncpg.Record,
+        user_id: UUID,
+        now: datetime,
+    ) -> bool:
+        """Whether the person's bots may still spend today on what they do on their own."""
+        quiet = words.json_value(settings["quiet_hours"], {})
+        zone = words.zone_of(quiet.get("time_zone", "UTC") if isinstance(quiet, dict) else "UTC")
+        day = await budget.today(db, self.policy, user_id, settings["daily_budget"], zone, now)
+        return not day.spent
 
     async def _eligible(
         self,
@@ -317,47 +354,10 @@ class InitiativeDispatcher:
         user_id: UUID,
         now: datetime,
     ) -> bool:
-        """Whether this bot may think ahead for this person now: reads only."""
-        paused = settings["paused_until"]
-        if (
-            not self.policy.enabled("AllowInitiative")
-            or settings["level"] == "off"
-            or (paused is not None and paused > now)
-        ):
-            return False
-        allowed = await db.fetchval(
-            """SELECT b.status='active' AND b.initiative_allowed
-                   AND EXISTS(SELECT FROM memberships m WHERE m.space_id=b.space_id AND m.user_id=$2)
-               FROM bots b WHERE b.id=$1""",
-            bot_id,
-            user_id,
+        """Whether this bot may think ahead for this person now, and today's limit is not reached."""
+        return await self._allowed(db, settings, bot_id, user_id, now) and await self._within_limit(
+            db, settings, user_id, now
         )
-        if not allowed:
-            return False
-        budget = json.loads(settings["daily_budget"], parse_float=Decimal)
-        if not isinstance(budget, dict) or not budget:
-            return True
-        quiet = words.json_value(settings["quiet_hours"], {})
-        zone = words.zone_of(quiet.get("time_zone", "UTC") if isinstance(quiet, dict) else "UTC")
-        local = now.astimezone(zone)
-        day_start = datetime.combine(local.date(), time.min, zone).astimezone(UTC)
-        spend = await db.fetchrow(
-            """SELECT coalesce(sum(u.cost),0) cost,coalesce(sum(u.input_tokens+u.output_tokens),0) tokens,
-               bool_or(u.cost IS NULL) unpriced
-               FROM usage_records u JOIN runs r ON r.id=u.run_id
-               WHERE u.bot_id=$1 AND r.principal_user_id=$2 AND u.created_at>=$3""",
-            bot_id,
-            user_id,
-            day_start,
-        )
-        if spend is None:
-            return True
-        cost, tokens = budget.get("cost"), budget.get("tokens")
-        spent = (
-            cost is not None
-            and (bool(spend["unpriced"]) or Decimal(spend["cost"]) >= Decimal(str(cost)))
-        ) or (tokens is not None and int(spend["tokens"]) >= int(tokens))
-        return not spent
 
     async def _still_leads(
         self,
@@ -564,9 +564,9 @@ class InitiativeDispatcher:
             settings = await db.fetchrow(
                 "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
             )
-            if settings is None:
-                return
             now = self.clock()
+            if settings is None or not await self._within_limit(db, settings, user_id, now):
+                return
             bots = await db.fetch(
                 """SELECT b.id FROM bots b WHERE b.status='active' AND b.initiative_allowed
                    AND EXISTS(SELECT FROM threads t WHERE t.bot_id=b.id AND t.owner_user_id=$1
@@ -574,7 +574,7 @@ class InitiativeDispatcher:
                 user_id,
             )
             for bot in bots:
-                if not await self._eligible(db, settings, bot["id"], user_id, now):
+                if not await self._allowed(db, settings, bot["id"], user_id, now):
                     continue
                 for quiet in await skill_reviews.due(db, bot["id"], user_id, now):
                     await _start_hidden(

@@ -138,15 +138,15 @@ async def test_daily_cost_budget_rejects_what_is_not_a_positive_amount(
 
 
 @pytest.mark.parametrize(
-    ("budget", "may_run"),
-    [("0.3000000000000000000001", True), ("0.3", False)],
+    ("budget", "stop"),
+    [("0.3000000000000000000001", None), ("0.3", "limit")],
 )
 async def test_cost_budget_is_compared_with_spend_exactly(
     seeded: Seeded,
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
     budget: str,
-    may_run: bool,
+    stop: str | None,
 ) -> None:
     client, url, access, bot_id = seeded
     saved = await client.put(url, json=_settings({"cost": budget}))
@@ -167,10 +167,9 @@ async def test_cost_budget_is_compared_with_spend_exactly(
         bot_id,
     )
     dispatcher = InitiativeDispatcher(app_pool)
-    assert (
-        await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
-        is may_run
-    )
+    await database.execute("UPDATE runs SET trigger='initiative' WHERE id=$1", queued[1])
+    found = await dispatcher.stop_before_inference(access.space_id, bot_id, access.user_id)
+    assert found == stop
 
 
 def _assert_midnight(paused_until: str, zone: str) -> None:

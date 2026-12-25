@@ -132,13 +132,14 @@ export function SettingsFields({
                 />
             )}
             <Select
-                title="Daily budget"
+                title="Daily limit"
                 labels={{ none: 'No limit', cost: 'Cost', tokens: 'Tokens' }}
                 value={draft.unit}
                 choose={unit => {
                     if (unit !== draft.unit) update({ unit, amount: '' })
                 }}
             />
+            <T kind="sub">This covers background work only. Chats and routines don’t count.</T>
             {draft.unit !== 'none' && (
                 <Field
                     label={draft.unit === 'cost' ? 'Daily cost in USD' : 'Tokens per day'}

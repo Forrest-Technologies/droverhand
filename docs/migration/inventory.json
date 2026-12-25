@@ -3877,7 +3877,7 @@
           "role": "related"
         }
       ],
-      "gap": "Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.",
+      "gap": "Verify enabled planning, live spending and the daily limit on a running server.",
       "package": "space-automation"
     },
     {

@@ -120,7 +120,7 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - The server's own speech service, `opus` and `pcm`, text long enough to be spoken in pieces, the read-aloud and recording size limits, speech provider failures other than the two statuses above or in device mode, a sign-out while a speech request is still in flight, and live voice samples
 - Another account's or space's notification choice for the same bot
 - Initiative at any level but `off`: planning passes, briefs, checks and outreach, and keeping an enabled bot scheduled through a pause (`backend/tests/test_initiative_settings_postgres.py` covers that last one)
-- Connected change feeds, spend or budget enforcement, plan entries written by a bot, plan size limits, or another account's or space's initiative and plan
+- Connected change feeds, limit enforcement, plan entries written by a bot, plan size limits, or another account's or space's initiative and plan
 - Member or admin permissions inside one space: no v1 route invites or adds a member, so the second account is only ever the owner of its own space and a non-member of the first
 - Tenant isolation beyond the space, extension and theme routes above (`backend/tests/` covers row-level security), or one account that belongs to two spaces
 - Chat attachments, cancellation, and bot lifecycle actions such as pause or move

@@ -81,6 +81,9 @@ async function check(page, origin, width) {
         changeFeeds: [feed],
         botAllowed: true,
         deploymentAllowed: true,
+        budgetSpent: true,
+        budgetResetsAt: '2027-01-05T00:00:00Z',
+        spend: { cost: 1.25, currency: 'USD', inputTokens: 1000, outputTokens: 200, hasUnpricedCalls: false },
     }
     const routine = {
         id: randomUUID(),
@@ -225,7 +228,9 @@ async function check(page, origin, width) {
     loading.resolve()
     await fit('Couldn’t load from the server. Try again.')
     await act('Try again')
-    await fit('Daily budget of 1.25 USD')
+    await fit('Daily limit: USD 1.25')
+    await fit('Used today: USD 1.25')
+    await fit(/^You’ve reached today’s limit\. Background work starts again .+\.$/)
     await alternate('Make Sample Scout my lead')
     await fit('Sample Scout is now your lead.')
     assert.equal(writes.shift().botId, bot.id)
@@ -239,7 +244,7 @@ async function check(page, origin, width) {
     )
     await act('Edit settings')
     await fit('Initiative level')
-    await alternate('Daily budget, Tokens')
+    await alternate('Daily limit, Tokens')
     await field('Tokens per day').fill('1200')
     await field('Start').fill('20:00')
     await field('Weekday brief time').fill('07:45')
