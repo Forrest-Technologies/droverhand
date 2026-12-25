@@ -16,6 +16,7 @@ import {
     type EntryDraft,
     type SettingsDraft,
 } from './initiativeDraft'
+import { spendWords } from './initiativeSpend'
 import { deviceZone, localTime } from './routineSchedule'
 import { useTheme } from './theme'
 import { Button, Icon, Problem, T, s } from './ui'
@@ -278,7 +279,8 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                     })}
                 </>
             )
-        const { quietHours: hours, dailyBudget: budget, pausedUntil } = data
+        const { quietHours: hours, pausedUntil } = data
+        const day = spendWords(data, moment => localTime(moment, hours.timeZone))
         const paused = pausedUntil && Date.parse(pausedUntil) > Date.now()
         const leads = data.lead?.botId.toLowerCase() === bot.id.toLowerCase()
         const reason = !data.deploymentAllowed
@@ -340,13 +342,9 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                         Quiet from {hours.start} to {hours.end} in {hours.timeZone}
                     </T>
                     {data.kinds.morningBrief && <T>Weekday brief at {data.briefTime}</T>}
-                    <T>
-                        {budget.cost !== null
-                            ? 'Daily budget of ' + budget.cost + ' USD'
-                            : budget.tokens !== null
-                              ? budget.tokens.toLocaleString() + ' tokens per day'
-                              : 'No personal daily limit'}
-                    </T>
+                    <T>{day.limit}</T>
+                    <T>{day.used}</T>
+                    {!!day.note && <T kind="sub">{day.note}</T>}
                     <Button
                         primary
                         title="Edit settings"

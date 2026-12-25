@@ -48,7 +48,7 @@ const wireInitiative = {
     botAllowed: true,
     deploymentAllowed: true,
     budgetSpent: false,
-    spend: { cost: 0, currency: 'USD', inputTokens: 0, outputTokens: 0, hasUnpricedCalls: false },
+    spend: { cost: '0.42', currency: 'USD', inputTokens: 900, outputTokens: '100', hasUnpricedCalls: false },
     plan: [],
     changeFeeds: [{ toolId: ids.feed, name: '', connection: '', selected: true }],
     pausedUntil: null,
@@ -101,7 +101,7 @@ test('all eight actions are registered', () => {
     for (const action of botInitiativeActions) assert.ok(implementedActions.includes(action), action)
 })
 
-test('reading projects the settings and plan and leaves the placeholder spend out', async () => {
+test('reading projects the settings, the plan and what was used today', async () => {
     for (const mode of ['browser', 'device']) {
         const { request, calls } = await signedIn(
             {
@@ -115,7 +115,8 @@ test('reading projects the settings and plan and leaves the placeholder spend ou
         assert.deepEqual(found.lead, { botId: ids.bot, name: 'Sample Scout' })
         assert.deepEqual(found.plan, [wireEntry])
         assert.equal(found.lastBriefSent, null)
-        assert.equal('spend' in found || 'budgetSpent' in found, false)
+        assert.deepEqual(found.spend, { cost: 0.42, currency: 'USD', tokens: 1000, unpriced: false, zeroCost: false })
+        assert.equal(found.limitedUntil, null)
         assert.deepEqual(await request('botPlan', scope), [wireEntry])
         assert.equal(calls.length, 2)
     }

@@ -238,6 +238,7 @@ class InitiativeSpendBody(WireModel):
     inputTokens: int
     outputTokens: int
     hasUnpricedCalls: bool
+    hasZeroCostCalls: bool = False
 
 
 class FeedChoiceBody(WireModel):
@@ -269,6 +270,7 @@ class BotInitiativeResponse(WireModel):
     changeFeeds: list[FeedChoiceBody] | None = None
     lastBriefAt: WireDatetime | None = None
     lastBriefSent: bool | None = None
+    budgetResetsAt: WireDatetime | None = None
 
 
 class InitiativeLeadBody(WireModel):

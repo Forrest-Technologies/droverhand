@@ -766,7 +766,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Initiative settings and the bot's plan.** .NET: implemented. Wave 4: missing. develop: implemented. Tested: running server.
 
-- Gap: Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
+- Gap: Verify enabled planning, live spending and the daily limit on a running server.
 - Work package: [space-automation](work-packages.md#space-automation)
 - Evidence, 2026-12-20: Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark. [client/browser/initiativeRoutines.mjs](../../client/browser/initiativeRoutines.mjs)
 - Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)

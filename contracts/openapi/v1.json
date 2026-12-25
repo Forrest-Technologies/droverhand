@@ -791,6 +791,13 @@
           "briefTime": {
             "type": "string"
           },
+          "budgetResetsAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "budgetSpent": {
             "type": "boolean"
           },
@@ -5402,6 +5409,9 @@
           "hasUnpricedCalls": {
             "type": "boolean"
           },
+          "hasZeroCostCalls": {
+            "type": "boolean"
+          },
           "inputTokens": {
             "format": "int64",
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -7785,6 +7795,13 @@
           },
           "briefTime": {
             "type": "string"
+          },
+          "budgetResetsAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "budgetSpent": {
             "type": "boolean"

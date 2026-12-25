@@ -643,7 +643,8 @@ async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
         ),
     )
     # Quiet hours hold outreach, never a pass (InitiativeChecks.FindEligibleBot).
-    assert await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
+    stop = dispatcher.stop_before_inference
+    assert await stop(access.space_id, bot_id, access.user_id) is None
     await database.execute(
         """UPDATE person_initiative SET quiet_hours='{"start":"00:00","end":"00:00","time_zone":"UTC"}',
            next_brief_at=now()-interval '1 minute',next_check_at=NULL WHERE lead_bot_id=$1""",
@@ -673,7 +674,9 @@ async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
            kinds='{"morning_brief":true,"heads_up":true,"ready_draft":true}' WHERE lead_bot_id=$1""",
         bot_id,
     )
-    assert not await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
+    assert await stop(access.space_id, bot_id, access.user_id) is None, "a routine is not counted"
+    await database.execute("UPDATE runs SET trigger='initiative' WHERE id=$1", queued[1])
+    assert await stop(access.space_id, bot_id, access.user_id) == "limit"
 
 
 async def test_schedule_http_wire_defaults_roles_and_complete_lifecycle(

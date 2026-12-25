@@ -110,8 +110,8 @@ export function readBotRunsUsage(value: unknown): CrewUsageView {
 export function formatAmount(figure: Figure, currency: string): UsageAmount {
     const amount: UsageAmount = {
         cost: costWords(figure, currency),
-        input: tokens(figure.inputTokens),
-        output: tokens(figure.outputTokens),
+        input: tokenWords(figure.inputTokens),
+        output: tokenWords(figure.outputTokens),
     }
     const excluded = leftOut(figure)
     if (excluded) amount.excluded = excluded
@@ -210,7 +210,7 @@ function unopenedWords(value: unknown, currency: string, afterListed: boolean): 
 }
 
 function formatFigure(figure: Figure, currency: string): string {
-    return `${costWords(figure, currency)}, ${tokens(figure.inputTokens)} tokens in, ${tokens(figure.outputTokens)} out`
+    return `${costWords(figure, currency)}, ${tokenWords(figure.inputTokens)} tokens in, ${tokenWords(figure.outputTokens)} out`
 }
 
 function costWords(figure: Figure, currency: string): string {
@@ -219,7 +219,7 @@ function costWords(figure: Figure, currency: string): string {
     return moneyWords(null, currency)
 }
 
-function moneyWords(cost: number | null, currency: string): string {
+export function moneyWords(cost: number | null, currency: string): string {
     if (cost == null) return 'price not known'
     if (cost <= -0.01) return `a credit of ${currency} ${grouped(-cost, 2)}`
     if (cost < 0) return `a credit under ${currency} 0.01`
@@ -241,7 +241,7 @@ function leftOut(figure: Figure): string | null {
     return missing.length === 0 ? null : missing.join('. ')
 }
 
-function tokens(value: number): string {
+export function tokenWords(value: number): string {
     return grouped(value, 0)
 }
 

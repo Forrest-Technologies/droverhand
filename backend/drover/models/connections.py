@@ -32,6 +32,27 @@ def uses_sign_in(row: asyncpg.Record) -> bool:
     return row["auth_kind"] == "sign_in" or row["kind"] in SIGN_IN_KINDS
 
 
+_PLAN_KINDS = frozenset(str(k["kind"]) for k in _KINDS if k["personalPlan"])
+# Names that never reach a public address: one label, and the endings kept for private networks.
+_PRIVATE_ENDINGS = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+
+
+def costs_nothing(kind: str | None, address: str | None) -> bool:
+    """Whether a call without a price is known to add no cost: it went through a personal plan, or to
+    a private address. A public name that resolves to a private address is not looked up here."""
+    if kind in _PLAN_KINDS:
+        return True
+    if not address:
+        return False
+    try:
+        host = outbound_host(address, allow_private_network=True).rstrip(".").lower()
+        if private_literal(address):
+            return True
+    except ValueError:
+        return False
+    return ("." not in host and ":" not in host) or host.endswith(_PRIVATE_ENDINGS)
+
+
 class NewConnection(BaseModel):
     name: str
     kind: str

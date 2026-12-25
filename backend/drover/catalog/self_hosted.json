@@ -242,6 +242,18 @@
       "enforcedBy": "InitiativeChecks, which holds back a pass started by a change"
     },
     {
+      "rule": "InitiativeDailyCostCents",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "The initiative check, for a person who chose no daily limit of their own"
+    },
+    {
+      "rule": "MaxInitiativeDailyCostCents",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "Initiative settings, when a person saves a daily limit, and the initiative check"
+    },
+    {
       "rule": "MaxSchedulesPerSpace",
       "setting": "1000",
       "isEnforced": true,

@@ -1,8 +1,7 @@
 // Contract v1 initiative and plan: what the signed-in person lets their bots do unasked, the one bot
 // that leads, and the plan their bots keep with them. All of it is the person's own in this space.
 //
-// Only the contract's fields are projected, except spend and budgetSpent: the server fills both
-// with placeholders today, so no screen should be able to show them.
+// Only the contract's fields are projected.
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emptyId = '00000000-0000-0000-0000-000000000000'
@@ -20,8 +19,18 @@ export type InitiativeSource = (typeof initiativeSources)[number]
 export type BotPlanList = (typeof botPlanLists)[number]
 
 export type QuietHours = { start: string; end: string; timeZone: string }
-/** One limit at most: cost or tokens. Both null means no limit of the person's own. */
+/** One limit at most: cost or tokens. Both null means the person chose no limit. */
 export type DailyBudget = { cost: number | null; tokens: number | null }
+/** What the person's bots used today on their own. Chat and routines are not in it. */
+export type InitiativeSpend = {
+    cost: number
+    currency: string
+    tokens: number
+    /** A call that costs money had no price, which uses up a limit in cost. */
+    unpriced: boolean
+    /** A call went through a plan or the person's own server, which counts as nothing. */
+    zeroCost: boolean
+}
 export type InitiativeKinds = { morningBrief: boolean; headsUp: boolean; readyDraft: boolean }
 export type ChangeFeed = { toolId: string; name: string; connection: string; selected: boolean }
 
@@ -56,6 +65,9 @@ export type BotInitiative = InitiativeSettings & {
     botAllowed: boolean
     deploymentAllowed: boolean
     changeFeeds: ChangeFeed[]
+    spend: InitiativeSpend
+    /** When the reached limit starts again, or null while there is some left. */
+    limitedUntil: string | null
     plan: BotPlanEntry[]
     pausedUntil: string | null
     nextCheckAt: string | null
@@ -213,6 +225,10 @@ export function readBotInitiative(value: unknown): BotInitiative {
         },
         dreamApply: choiceOf(record.dreamApply, dreamApplyChoices, 'memory review choice'),
         changeFeeds: listOf(record.changeFeeds ?? [], 'change feeds').map(readChangeFeed),
+        spend: readSpend(record.spend),
+        limitedUntil: flagOf(record.budgetSpent, 'daily budget')
+            ? optionalText(record.budgetResetsAt, 'daily budget')
+            : null,
         plan: readBotPlan(record.plan),
         pausedUntil: optionalText(record.pausedUntil, 'pause time'),
         nextCheckAt: optionalText(record.nextCheckAt, 'next check time'),
@@ -223,6 +239,18 @@ export function readBotInitiative(value: unknown): BotInitiative {
             record.lastBriefSent === undefined || record.lastBriefSent === null
                 ? null
                 : flagOf(record.lastBriefSent, 'last brief state'),
+    }
+}
+
+function readSpend(value: unknown): InitiativeSpend {
+    const record = objectOf(value, 'spend')
+    const amount = (item: unknown) => optionalNumber(item, 'spend') ?? 0
+    return {
+        cost: amount(record.cost),
+        currency: textOf(record.currency, 'spend'),
+        tokens: amount(record.inputTokens) + amount(record.outputTokens),
+        unpriced: flagOf(record.hasUnpricedCalls, 'spend'),
+        zeroCost: flagOf(record.hasZeroCostCalls ?? false, 'spend'),
     }
 }
 

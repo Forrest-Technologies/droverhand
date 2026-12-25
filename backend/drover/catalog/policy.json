@@ -327,6 +327,22 @@
     "type": "Floor"
   },
   {
+    "name": "InitiativeDailyCostCents",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxInitiativeDailyCostCents",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "MaxSchedulesPerSpace",
     "isLocked": true,
     "isLimit": true,
