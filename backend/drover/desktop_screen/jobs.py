@@ -902,7 +902,7 @@ class ScreenJobs:
             self._idle_task = None
             acting = self._acting
             framing, watching = self._framing, self._watching_marks
-        self._feedback.rest()
+        self._feedback.close()
         for task in (framing, watching):
             if task is not None:
                 self._cancel_task(task)
@@ -1480,12 +1480,19 @@ class ScreenJobs:
             return _not_done(msg.NO_MARKS_SENTENCE)
         # The person can lock the computer or close the window while the drawing program starts.
         listed = self._listed(window)
-        if await self._screen.locked():
-            return _not_done(msg.SCREEN_LOCKED_REPEAT_SENTENCE, REFUSAL_NEEDS_PERSON)
-        if listed is None or not await self._is_still(listed):
-            return _not_done(msg.MARK_NOT_THERE_SENTENCE)
-        if any(mark.element is not None for mark in job.marks):
+        refusal = await self._unmarkable(listed)
+        if refusal is None and any(mark.element is not None for mark in job.marks):
+            seen = self._screen.bounds(window)
             await self._screen.find_again(window)
+            # Finding them takes a moment, in which the same can happen.
+            refusal = await self._unmarkable(listed)
+            if refusal is None and self._screen.bounds(window) != seen:
+                refusal = _not_done(msg.MARK_NOT_THERE_SENTENCE)
+        if self._closing:
+            raise _ClosedError()
+        self._stop_if_interrupted()
+        if refusal is not None:
+            return refusal
         drawn: list[Drawn] = []
         for mark in job.marks:
             there = self._drawn(window, mark)
@@ -1494,11 +1501,17 @@ class ScreenJobs:
             if self._screen.covered(window, there.area.middle):
                 return _not_done(msg.MARK_COVERED_SENTENCE)
             drawn.append(there)
-        self._stop_if_interrupted()
         self._feedback.mark(window, drawn, job.seconds)
         if self._watching_marks is None or self._watching_marks.done():
             self._watching_marks = asyncio.create_task(self._watch_marks())
         return _ok(_action_result(True))
+
+    async def _unmarkable(self, listed: ScreenWindow | None) -> LocalJobOutcome | None:
+        if listed is None or not await self._is_still(listed):
+            return _not_done(msg.MARK_NOT_THERE_SENTENCE)
+        if await self._screen.locked():
+            return _not_done(msg.SCREEN_LOCKED_REPEAT_SENTENCE, REFUSAL_NEEDS_PERSON)
+        return None
 
     def _drawn(self, window: str, mark: Mark) -> Drawn | None:
         with self._lock:
@@ -1521,7 +1534,8 @@ class ScreenJobs:
         )
 
     async def _watch_marks(self) -> None:
-        """Marks belong to a window. They go when it moves, closes or goes behind another one."""
+        """Marks belong to a window. They go when it moves, closes or goes behind another one, and
+        when the computer locks."""
         began = None
         while (marked := self._feedback.marked) is not None:
             window, drawn = marked
@@ -1530,8 +1544,10 @@ class ScreenJobs:
                     began = drawn, self._screen.bounds(window)
                 await asyncio.sleep(MARKS_WATCH_SECONDS)
                 await self._screen.windows()
-                gone = self._screen.bounds(window) != began[1] or any(
-                    self._screen.covered(window, mark.area.middle) for mark in drawn
+                gone = (
+                    self._screen.bounds(window) != began[1]
+                    or any(self._screen.covered(window, mark.area.middle) for mark in drawn)
+                    or await self._screen.locked()
                 )
             except (DriverFailedError, ConnectorRefusedError, TimeoutError):
                 gone = True

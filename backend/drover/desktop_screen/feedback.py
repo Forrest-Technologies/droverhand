@@ -163,6 +163,11 @@ class Feedback:
         if self._overlay is not None:
             self._overlay.rest()
 
+    def close(self) -> None:
+        """Ends the program for good. Nothing starts it again."""
+        self.rest()
+        self._overlay = None
+
     def away(self) -> AbstractAsyncContextManager[None]:
         """Takes everything off the screen while a picture is taken of it."""
         nothing = self._pointed is None and self._marked is None

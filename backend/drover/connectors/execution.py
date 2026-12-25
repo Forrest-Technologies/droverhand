@@ -112,6 +112,15 @@ _NO_MARKS = (
     "This phone does not support job kind 'screen_show'.",
     "This connector does not do screen_show jobs. Update the connector on this computer.",
 )
+# The other reasons of the connector itself. Any other text can hold what the screen shows.
+_NO_JOBS = (
+    "This computer does not let routines use it. Its person can allow that where the connector runs.",
+    "A routine cannot use this computer's screen, because nobody may be at the computer.",
+    (
+        "This computer does not take work from shared conversations. "
+        "Its person can allow that where the connector runs."
+    ),
+)
 _OLD_FOR_MARKS = "Update DroverHand on this computer to show marks on its screen."
 # How long the button is down on the way from one place to another.
 _DRAG_MS = 500
@@ -673,7 +682,9 @@ class ConnectorExecution:
         if result.is_error:
             if value.get("error") in _NO_MARKS:
                 return ConnectorExecution._error(_OLD_FOR_MARKS, computer.name)
-            return ConnectorExecution._outcome("local.show", computer, result)
+            if value.get("error") in _NO_JOBS:
+                return ConnectorExecution._outcome("local.show", computer, result)
+            return ConnectorExecution._error("The computer could not do that.", computer.name)
         done = value.get("done")
         if not isinstance(done, bool):
             return ConnectorExecution._error(_OLD_FOR_MARKS, computer.name)

@@ -73,6 +73,7 @@ class ConnectorLoop:
         self._caller: ScreenCaller | None = None
         self._failed_claims = 0
         self._framing: asyncio.Task[None] | None = None
+        self._steps = self._framed_step = 0
 
     async def run(self, stop: asyncio.Event | None = None) -> None:
         stopping = stop or asyncio.Event()
@@ -203,6 +204,9 @@ class ConnectorLoop:
             beat_stop.set()
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
+        # Answers can arrive in another order than the steps were done in.
+        self._steps += 1
+        step = self._steps
         try:
             await self._api.result(job, outcome)
         except ConnectorRemovedError as error:
@@ -212,7 +216,8 @@ class ConnectorLoop:
         except _UNREACHABLE as error:
             self._logger.warning(f"  the server could not be reached ({error})")
         else:
-            if outcome.frame is not None:
+            if outcome.frame is not None and step > self._framed_step:
+                self._framed_step = step
                 # A slow connection must not hold up the next job, and only the newest step counts.
                 if self._framing is not None:
                     self._framing.cancel()

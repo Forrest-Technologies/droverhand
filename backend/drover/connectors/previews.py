@@ -33,13 +33,13 @@ class _Shelf:
         self._bytes = 0
 
     def keep(self, key: _Key, picture: _Picture) -> bool:
-        self._drop(key)
+        self.drop(key)
         if len(picture.content) > self._room:
             return False
         while self._pictures and (
             self._bytes + len(picture.content) > self._room or len(self._pictures) >= MAX_PICTURES
         ):
-            self._drop(next(iter(self._pictures)))
+            self.drop(next(iter(self._pictures)))
         self._pictures[key] = picture
         self._bytes += len(picture.content)
         return True
@@ -53,12 +53,12 @@ class _Shelf:
     def expire(self) -> None:
         now = monotonic()
         for key in [key for key, picture in self._pictures.items() if picture.expires <= now]:
-            self._drop(key)
+            self.drop(key)
 
     def next_expiry(self) -> float | None:
         return min((picture.expires for picture in self._pictures.values()), default=None)
 
-    def _drop(self, key: _Key) -> None:
+    def drop(self, key: _Key) -> None:
         picture = self._pictures.pop(key, None)
         if picture is not None:
             self._bytes -= len(picture.content)
@@ -109,6 +109,9 @@ class ScreenPreviews:
         if picture is None or (job is not None and job != picture.job):
             return None
         return picture.content
+
+    def forget_shown(self, space_id: UUID, user_id: UUID, call_id: UUID) -> None:
+        self._shown.drop((space_id, user_id, call_id))
 
     def _expire(self) -> None:
         self._asked.expire()

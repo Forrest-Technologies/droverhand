@@ -1969,6 +1969,9 @@ test("marks are drawn at the elements a click would use, and only while those ar
     await assert.rejects(run({ action: "show", marks: [{ shape: "box", x: 800, y: 1 }] }), /outside the visible page/u);
     await assert.rejects(run({ action: "show", marks: [{ shape: "box", x: 1, y: 1, toX: 1, toY: 600 }] }), /outside the visible page/u);
     await assert.rejects(run({ action: "show", marks: [{ shape: "box", element: "m1" }] }), /ref returned by read/u);
+    const field = browser.calls.length;
+    await assert.rejects(run({ action: "show", marks: [{ shape: "circle", element: "e22" }] }), /cannot mark a password/u);
+    assert.equal(browser.calls.slice(field).some(call => call[0] === "Runtime.callFunctionOn"), false);
 
     const send = browser.debugger.sendCommand;
     browser.debugger.sendCommand = async (...args) => {

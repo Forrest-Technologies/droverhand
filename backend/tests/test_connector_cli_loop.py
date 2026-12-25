@@ -44,6 +44,7 @@ from drover.connector_cli.models import (
     ConnectorCredential,
     ConnectorFolder,
     ConnectorSettings,
+    JobAssignment,
     JobOutcome,
 )
 from drover.connector_cli.screens import (
@@ -1193,6 +1194,29 @@ async def test_only_the_newest_chat_picture_is_sent_and_none_holds_up_the_end(
             host.slow = True
             await asyncio.wait_for(server.queue("screen_scroll", {"window": "w1"}), timeout=5)
         assert len(server.frames) == 1
+
+
+async def test_a_late_answer_does_not_stop_the_picture_of_a_newer_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answered = asyncio.Event()
+    send = ConnectorApi.result
+
+    async def result(api: ConnectorApi, job: JobAssignment, outcome: JobOutcome) -> None:
+        await send(api, job, outcome)
+        if job.kind == "screen_type":
+            await answered.wait()
+
+    monkeypatch.setattr(ConnectorApi, "result", result)
+    async with FakeConnectorServer() as server, _pictures(server, tmp_path) as (host, _):
+        await asyncio.wait_for(server.queue("screen_type", {"window": "w1"}), timeout=5)
+        host.slow = True
+        await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=5)
+        await asyncio.sleep(0.05)
+        answered.set()
+        await asyncio.sleep(0.05)
+        # The picture of the newer step is still being taken, and the older one is not sent.
+        assert host.ended == [] and server.frames == []
 
 
 @pytest.mark.parametrize("status", [401, 410])

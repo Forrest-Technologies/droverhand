@@ -2249,6 +2249,16 @@ async function select(tabId, request, owner, generation) {
     return { done: true };
 }
 
+// A mark on a password field would ask a person to fill it in.
+async function refuseProtected(tabId, backendNodeId) {
+    const { nodes = [] } = await command(tabId, "Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: false });
+    const { node } = await command(tabId, "DOM.describeNode", { backendNodeId, depth: 0, pierce: false });
+    const field = nodes.some(item => EditableRoles.has(item.role?.value)) || ["INPUT", "TEXTAREA"].includes(node?.nodeName);
+    if (nodes.some(isProtected) || field && sensitiveField(node)) {
+        throw new Error("Bots cannot mark a password, sign-in code, or other sensitive field.");
+    }
+}
+
 // Draws beside the pointer, in the same closed root. It sends nothing to the page.
 async function show(tabId, { marks, seconds }, owner, generation) {
     const executionContextId = controlContexts.get(tabId);
@@ -2268,6 +2278,7 @@ async function show(tabId, { marks, seconds }, owner, generation) {
                 backendNodeId: backendId(mark.element), executionContextId, objectGroup,
             });
             if (!object?.objectId) throw new Error("That element is no longer available. Read the page again.");
+            await refuseProtected(tabId, backendId(mark.element));
             elements[index] = { objectId: object.objectId };
         }
         await ensureAccess(tabId, owner, generation);

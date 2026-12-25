@@ -310,9 +310,14 @@ class PhoneScreen(
         val window = requireAllowedWindow(windowId, choices)
         val bounds = boundsOf(window)
         val root = if (marks.any { it.element != null }) rootOf(window) else null
-        fun point(x: Int, y: Int) = pictureForPoint(windowId, window, x, y).also {
-            ensurePointNotCovered(window.id, it.first, it.second)
+        val above = windowsAbove(window, visibleWindows()).map(::boundsOf)
+        fun ensureSeen(x: Int, y: Int) {
+            ensurePointNotCovered(window.id, x, y)
+            if (above.any { it.contains(x, y) }) {
+                throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
+            }
         }
+        fun point(x: Int, y: Int) = pictureForPoint(windowId, window, x, y).also { ensureSeen(it.first, it.second) }
         // Every place is found before the marks that are up give way.
         val drawings = marks.map { mark ->
             val x = mark.x
@@ -326,9 +331,12 @@ class PhoneScreen(
                 )
             } else {
                 val cached = elements[windowId to mark.element.orEmpty()]?.takeIf { it.windowId == window.id }
-                val place = cached?.let { known -> root?.let { findNodeNear(it, known) } }?.let(::boundsOf)
+                val node = cached?.let { known -> root?.let { findNodeNear(it, known) } }
                     ?: throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
-                ensurePointNotCovered(window.id, place.centerX, place.centerY)
+                // A mark there would ask the person to fill it in.
+                if (node.isPassword) throw ConnectorRefusedException(PhoneGuide.MARK_PASSWORD_SENTENCE)
+                val place = boundsOf(node)
+                ensureSeen(place.centerX, place.centerY)
                 ScreenMarkTarget(element = place)
             }
             MarkGeometry.drawing(mark, target, bounds, service.resources.displayMetrics.density)
@@ -1043,9 +1051,9 @@ class PhoneScreen(
         return false
     }
 
-    /** The windows over [window]. The bot's own pointer and marks are an accessibility overlay. */
+    /** The windows over [window], but for the ones of this app that show the pointer and the marks. */
     private fun windowsAbove(window: AccessibilityWindowInfo, all: List<AccessibilityWindowInfo>) = all.filter {
-        it.id != window.id && it.layer > window.layer && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+        it.id != window.id && it.layer > window.layer && !ScreenOverlay.isOwn(it)
     }
 
     /**

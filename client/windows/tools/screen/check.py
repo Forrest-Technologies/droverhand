@@ -233,8 +233,11 @@ def check_drawing(check: Check) -> None:
     """Draws one square in this process, which can then let a picture of the screen show it."""
     user = ctypes.windll.user32
     canvas = WindowsCanvas()
+    # The pointer of the steps before can still be there. It is in the program that draws for a bot.
+    others = pointer_windows()
     canvas.put("square", Image.new("RGBA", (60, 40), BLUE), (200, 150), 1)
-    handle = wintypes.HWND(pointer_windows()[0])
+    own = next(window for window in pointer_windows() if window not in others)
+    handle = wintypes.HWND(own)
     canvas.pump()
     time.sleep(0.3)
     place = (205, 155, 255, 185)
@@ -248,7 +251,7 @@ def check_drawing(check: Check) -> None:
     under = user.WindowFromPoint(wintypes.POINT(220, 170))
     check.expect("let a click through the pointer", under != handle.value)
     canvas.drop("square")
-    check.expect("take the pointer off the screen", not pointer_windows())
+    check.expect("take the pointer off the screen", own not in pointer_windows())
 
 
 async def use_marks(check: Check) -> None:

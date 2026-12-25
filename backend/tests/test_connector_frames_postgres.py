@@ -15,6 +15,8 @@ from test_action_screen_postgres import Phone, _jpeg, _phone
 from test_connectors_postgres import _app
 
 from drover.accounts.credentials import Identity, Tickets
+from drover.connector_cli.loop import ROUTINES_OFF_SENTENCE, SHARED_OFF_SENTENCE
+from drover.connector_cli.screens import ROUTINE_SCREEN_SENTENCE
 from drover.connectors import ConnectorBroker, ScreenPreviews, broker
 from drover.connectors import previews as previews_module
 from drover.connectors.contracts import (
@@ -251,3 +253,32 @@ async def test_an_old_computer_asks_for_its_update(
         is_error=True,
     )
     assert outcome.is_error and "Update DroverHand on this computer" in str(outcome.result)
+
+
+async def test_an_error_about_marks_says_nothing_of_the_screen(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.show")
+    asked: dict[str, object] = {"window": "7", "marks": [CIRCLE]}
+    for reason in (ROUTINE_SCREEN_SENTENCE, ROUTINES_OFF_SENTENCE, SHARED_OFF_SENTENCE):
+        _, outcome = await _step(
+            phone, "local.show", asked, result={"error": reason}, is_error=True
+        )
+        assert outcome.is_error and isinstance(outcome.result, dict)
+        assert outcome.result["error"] == reason
+    for told in ({"error": "Bank: balance 12"}, {"error": ["balance"]}, {"tree": "balance"}):
+        _, outcome = await _step(phone, "local.show", asked, result=told, is_error=True)
+        assert outcome.is_error and "balance" not in str(outcome.result)
+
+
+async def test_a_later_step_takes_the_picture_of_an_earlier_one_away(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    phone = await _phone(database, app_pool, "local.click")
+    seed, previews = phone.seed, ScreenPreviews()
+    phone = Phone(seed, app_pool, ConnectorBroker(app_pool, previews), phone.paired)
+    job, _ = await _step(phone)
+    _send(phone, job, _jpeg())
+    assert previews.read(seed.space, seed.owner, seed.call, shown=True) == _jpeg()
+    await _step(phone, result={"done": False, "note": "The person took the screen back."})
+    assert previews.read(seed.space, seed.owner, seed.call, shown=True) is None

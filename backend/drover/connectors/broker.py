@@ -558,6 +558,7 @@ class ConnectorBroker:
         for job_id, awaited in list(self._frames.items()):
             if awaited.tool_call_id == call_id and awaited.space_id == identity.space_id:
                 del self._frames[job_id]
+        self._previews.forget_shown(identity.space_id, identity.user_id, call_id)
 
     def _await_frame(self, job_id: UUID, awaited: _AwaitedFrame) -> None:
         now = monotonic()

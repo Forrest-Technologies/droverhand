@@ -11,6 +11,7 @@ import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityWindowInfo
 import com.forresttechnologies.drover.companion.core.MarkDrawing
 import com.forresttechnologies.drover.companion.core.RectInt
 import com.forresttechnologies.drover.companion.core.ScreenFeedback
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 /**
  * The window over the whole display that holds the bot's pointer and marks. It is there only while
@@ -140,6 +142,7 @@ class ScreenOverlay(private val service: AccessibilityService) {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             setFitInsetsTypes(0)
+            title = TITLE
         }
         return try {
             wm.addView(made, params)
@@ -196,8 +199,14 @@ class ScreenOverlay(private val service: AccessibilityService) {
         }
     }
 
-    private companion object {
-        const val EMPTY_WAIT_MS = 300L
-        const val DETACH_WAIT_MS = 50L
+    companion object {
+        private const val EMPTY_WAIT_MS = 300L
+        private const val DETACH_WAIT_MS = 50L
+
+        /** Another service's overlay can cover an app. Android tells no more of one than its title. */
+        val TITLE = "DroverHand ${UUID.randomUUID()}"
+
+        fun isOwn(window: AccessibilityWindowInfo): Boolean =
+            window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && window.title?.toString() == TITLE
     }
 }

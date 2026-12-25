@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from itertools import product
 from typing import Final
 
 MAX_MARKS: Final = 8
@@ -63,9 +64,16 @@ def read_marks(raw: object) -> tuple[Mark, ...]:
     marks = tuple(_read(item) for item in raw)
     said = [mark.text for mark in marks if mark.text is not None]
     # Marks lie next to each other on the screen, so together they can say what none says alone.
-    if any(_asks_for_a_secret(" ".join(texts)) for texts in (said, said[::-1])):
+    if any(map(_asks_for_a_secret, _read_together(said))):
         raise MarkRefusedError(ASKS_FOR_A_CODE_SENTENCE)
     return marks
+
+
+def _read_together(said: list[str]) -> Iterator[str]:
+    """The texts in both directions. Each two can be two words, or the halves of one."""
+    for texts in (said, said[::-1]):
+        for gaps in product((" ", ""), repeat=max(len(texts) - 1, 0)):
+            yield "".join(text + gap for text, gap in zip(texts, (*gaps, ""), strict=False))
 
 
 def read_seconds(raw: object) -> int:

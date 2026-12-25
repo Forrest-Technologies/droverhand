@@ -666,9 +666,13 @@ function markText(value) {
 function refuseSecrets(marks) {
     const said = marks.map(mark => mark.text).filter(Boolean);
     for (const texts of [said, said.toReversed()]) {
-        // Accents, full-width letters and joiners must not hide a word from this check.
-        const plain = texts.join(" ").normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
-        if (AsksForSecret.test(plain)) throw new Error("A mark cannot ask for a password or a code.");
+        // Each two can be two words, or the halves of one.
+        for (let gaps = 0; gaps < 2 ** Math.max(texts.length - 1, 0); gaps++) {
+            const together = texts.map((text, index) => index && !(gaps >> (index - 1) & 1) ? ` ${text}` : text).join("");
+            // Accents, full-width letters and joiners must not hide a word from this check.
+            const plain = together.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
+            if (AsksForSecret.test(plain)) throw new Error("A mark cannot ask for a password or a code.");
+        }
     }
 }
 

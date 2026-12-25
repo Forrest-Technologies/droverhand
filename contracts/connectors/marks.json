@@ -27,7 +27,10 @@
   "refusedTogether": [
     ["Enter your", "password"],
     ["Verification code", "Type it here: give"],
-    ["Send me", "the one-time", "code"]
+    ["Send me", "the one-time", "code"],
+    ["Enter your", "pass", "word"],
+    ["word", "pass", "Enter your"],
+    ["Type the P", "I", "N"]
   ],
   "hidden": ["turned \u202e around", "a\u2028b", "two\nlines", "pass\u200bword", "a\u2066b", "a\u00adb"],
   "allowed": [

@@ -633,8 +633,8 @@ class CuaDriverScreen(ScreenBase):
             or not read.rows
             or not read.whole
             or read.hide
-            or any(map(_is_password, _all_rows(read.data)))
-            or (self._on_linux and any(map(_is_unreadable, read.rows)))
+            or DriverAnswer.flag(read.data, "observations_truncated") is True
+            or any(_is_password(row) or _is_unreadable(row) for row in _all_rows(read.data))
             or read.of(read.rows) is not ScreenField.OPEN
         ):
             return None
@@ -1666,7 +1666,7 @@ def _takes_text(row: object) -> bool:
 
 
 def _is_unreadable(row: object) -> bool:
-    """The Linux driver leaves the kind of an element out when it could not read it."""
+    """A driver leaves the kind of an element out when it could not read it."""
     return not _role(row)
 
 

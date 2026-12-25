@@ -95,7 +95,16 @@ object ScreenMarkText {
 
     /** Marks lie next to each other on the screen, so together they can say what none says alone. */
     fun askForSecret(texts: List<String>): Boolean =
-        listOf(texts, texts.reversed()).any { asksForSecret(it.joinToString(" ")) }
+        listOf(texts, texts.reversed()).any { said ->
+            // Each two can be two words, or the halves of one.
+            (0 until (1 shl (said.size - 1).coerceAtLeast(0))).any { gaps ->
+                asksForSecret(
+                    said.withIndex().joinToString("") { (index, text) ->
+                        if (index > 0 && (gaps shr (index - 1)) and 1 == 0) " $text" else text
+                    },
+                )
+            }
+        }
 
     fun asksForSecret(text: String): Boolean {
         // Accents, full-width letters and joiners must not hide a word from the pattern.

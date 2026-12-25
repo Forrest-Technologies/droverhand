@@ -2036,12 +2036,11 @@ async def test_the_chat_picture_keeps_the_bots_numbers_and_shows_no_password(
             {"elements": [button], "elements_complete": False},
             {"elements": [button], "degraded": True},
             {"elements": [button], "observations": [secret]},
+            {"elements": [button, unread]},
+            {"elements": [button, None]},
+            {"elements": [button], "observations": [unread]},
+            {"elements": [button], "observations_truncated": True},
         )
-        if on_linux:
-            unsafe += (
-                {"elements": [button, unread]},
-                {"elements": [button], "observations_truncated": True},
-            )
         for answer in unsafe:
             fake.answers(WINDOW_STATE_TOOL, {"observations": [], **answer}, png_header(400, 300))
             assert await screen.glance(WINDOW) is None

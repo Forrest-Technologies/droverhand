@@ -193,7 +193,7 @@ async def test_marks_need_an_allowed_app_and_a_whole_request(desk: Desk) -> None
     assert desk.drawn() == []
 
 
-@pytest.mark.parametrize("change", ["moved", "closed", "covered"])
+@pytest.mark.parametrize("change", ["moved", "closed", "covered", "locked"])
 async def test_marks_go_when_their_window_does(
     desk: Desk, change: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -205,6 +205,8 @@ async def test_marks_go_when_their_window_does(
         desk.screen.at[MAIL] = Box(140, 50, 800, 600)
     elif change == "closed":
         del desk.screen.at[MAIL]
+    elif change == "locked":
+        desk.screen.is_locked = True
     else:
         desk.screen.behind = True
     await _until_no_marks(desk)
@@ -227,6 +229,26 @@ async def test_marks_are_not_drawn_when_the_screen_changed_while_the_program_sta
     monkeypatch.setattr(desk.overlay, "ready", ready)
     assert (await desk.show(CIRCLE)).result["done"] is False
     assert desk.drawn() == []
+
+
+@pytest.mark.parametrize("change", ["locked", "closed", "moved", "stopped"])
+async def test_marks_are_not_drawn_when_the_screen_changed_while_the_element_was_found(
+    desk: Desk, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def find_again(window: str) -> None:
+        if change == "locked":
+            desk.screen.is_locked = True
+        elif change == "closed":
+            desk.screen.on_screen.pop(0)
+        elif change == "moved":
+            desk.screen.at[window] = Box(140, 50, 800, 600)
+        else:
+            desk.jobs.dispose()
+
+    monkeypatch.setattr(desk.screen, "find_again", find_again)
+    outcome = await desk.show(CIRCLE)
+    assert outcome.is_error if change == "stopped" else outcome.result["done"] is False
+    assert not [message for message in desk.overlay.sent if message["do"] == "marks"]
 
 
 async def test_a_pause_takes_everything_off_the_screen(desk: Desk) -> None:

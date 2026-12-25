@@ -45,6 +45,7 @@ object PhoneGuide {
     const val MARK_TEXT_SENTENCE =
         "A mark's text is one line of 1 to ${ConnectorLimits.MAX_MARK_CHARACTERS} characters, and a label needs it."
     const val MARK_SECRET_SENTENCE = "A mark cannot ask for a password or a code."
+    const val MARK_PASSWORD_SENTENCE = "Bots cannot mark a password field."
 }
 
 @Serializable
