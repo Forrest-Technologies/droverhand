@@ -8316,7 +8316,7 @@
         "type": "object"
       },
       "ReplaceToolHeaderRequest": {
-        "description": "Input only: a new header for a header connection. Never part of a response.",
+        "description": "Input only: a new header for a header connection. On a personal connection this is the caller's own key. Never part of a response.",
         "properties": {
           "headerName": {
             "type": [
@@ -12440,7 +12440,7 @@
         "type": "object"
       },
       "ToolConnectionSummary": {
-        "description": "A tool connection as the space sees it. string ToolConnectionSummary.AuthKind is none, header, or oauth;\nstring ToolConnectionSummary.Trust is trusted or untrusted; string ToolConnectionSummary.ProtocolMode is automatic, stateless_only, or\nsession_only; string ToolConnectionSummary.Status is pending, ready, failed, or disabled. string? ToolConnectionSummary.NegotiatedProtocol is\nwhat the server and Drover settled on, for a badge: it starts with \"stateless\" or \"session-based\".\nstring ToolConnectionSummary.Slug prefixes the names a model sees for this connection's tools. A credential is never returned:\na header connection has one, and that is all a response says.\nFor a connection people sign in to (`oauth`), string ToolConnectionSummary.SignInScope is per_user (each person signs\nin themself) or space (an admin signs in once for everyone), and string? ToolConnectionSummary.SignIn says how the sign-in the\ncaller would use stands: signed_in, needs_sign_in, or needs_reconnect. It is null for other connections.",
+        "description": "A tool connection as the space sees it. string ToolConnectionSummary.AuthKind is none, header, or oauth;\nstring ToolConnectionSummary.Trust is trusted or untrusted; string ToolConnectionSummary.ProtocolMode is automatic, stateless_only, or\nsession_only; string ToolConnectionSummary.Status is pending, ready, failed, or disabled. string? ToolConnectionSummary.NegotiatedProtocol is\nwhat the server and Drover settled on, for a badge: it starts with \"stateless\" or \"session-based\".\nstring ToolConnectionSummary.Slug prefixes the names a model sees for this connection's tools. A credential is never returned:\na header connection has one, and that is all a response says.\nFor a connection people sign in to (`oauth`) or give a key to (`header`), string ToolConnectionSummary.SignInScope is per_user (each person uses their own account or key) or space (an admin signs in or sets one key for everyone), and string? ToolConnectionSummary.SignIn says how the credential the\ncaller would use stands: signed_in, needs_sign_in, or needs_reconnect. It is null for a connection with no authentication.",
         "properties": {
           "authKind": {
             "type": "string"

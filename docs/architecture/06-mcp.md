@@ -14,7 +14,7 @@ Bots picked during creation default to Ask and stay in the open form as a draft 
 
 Creating a connection discovers tools unless sign-in is needed. The list reload reads stored connections. Discover tools and Refresh tools post to the selected server’s refresh endpoint. An unsuccessful discovery can still return saved tools. A successful tool sign-in also refreshes the catalog. Signing out leaves grants and review decisions in place. Review compares the last accepted and current definitions, including the server’s read-only or destructive hint. Older pending comparisons mark missing hints as unknown and need one explicit decision.
 
-Any member can sign in and remove their own sign-in on a personal connection. A shared account requires an owner or admin. The browser opens the authorization page separately. After the Python callback, the returning tab tells the editor to check the session again. The person can also check manually. Android listens for an app link during sign-in. Apple uses a system authentication session. Both submit the one-use ticket to the finish endpoint, check the returned space and connection, and reload the saved status and tools. Leaving the editor ends its listener. A lost native return requires starting again.
+Any member can sign in and remove their own sign-in on a personal connection, and can add or replace their own header key on a personal header connection. A shared account or shared header requires an owner or admin. The browser opens the authorization page separately. After the Python callback, the returning tab tells the editor to check the session again. The person can also check manually. Android listens for an app link during sign-in. Apple uses a system authentication session. Both submit the one-use ticket to the finish endpoint, check the returned space and connection, and reload the saved status and tools. Leaving the editor ends its listener. A lost native return requires starting again.
 
 ## What is built
 
@@ -55,7 +55,7 @@ Details the first build settled:
   - **A connection holds one credential for an audience.** The two places that add one (a sign-in's first tokens, a replaced header) take a lock on that connection and audience first, so two requests at once store one credential and not two.
   - **A sign-in in progress never shares a session.** It gets a client of its own that is closed when it ends. A kept session is keyed by connection and credential, and asks nobody: when its tokens stop working the call fails with "sign-in required".
   - **When tokens stop working in a run**, the credential is marked `needs_reconnect`, the model is told the connection needs a new sign-in, and the next use says so at once without trying the dead tokens. The connection's own status is untouched: one person's sign-in says nothing about the server. Signing in again mends it.
-  - **Who may sign in.** On a `per_user` connection, any member, for themself. On a `space` connection, an admin only, because every bot run in the space then acts as that account. The same split applies to removing a sign-in.
+  - **Who may sign in.** On a `per_user` connection, any member, for themself. On a `space` connection, an admin only, because every bot run in the space then acts as that account. The same split applies to removing a sign-in, and to adding or replacing a header key.
   - **The catalog of a `per_user` connection only grows from a listing.** A tool one person's listing lacks is not marked missing, since another person may still be shown it.
   - **The web host does not log request lines.** The callback's query carries the one-time code. The code is useless without the proof key, which never leaves this server, but a credential does not belong in a log.
   - **Removing a connection takes every sign-in to it**, not only the ones the remover can see. A person's own tokens are invisible to anybody else's transaction, so `sys.forget_tool_credentials` deletes the credential rows and their secrets for that one connection, in the remover's own space only, and returns how many ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)).
@@ -108,10 +108,10 @@ Each connection has a `credential_scope`:
 
 | Scope | Meaning | Default for |
 | --- | --- | --- |
-| `per_user` | Each person signs in themself. A run uses the credential of its principal and nobody else's. | OAuth |
-| `space` | One credential shared by everyone in the space | Header or API key, and no-auth |
+| `per_user` | Each person signs in themself, or adds their own header key. A run uses the credential of its principal and nobody else's. | OAuth, and a new header connection |
+| `space` | One credential shared by everyone in the space | No-auth, and a header or OAuth connection an admin marks as shared |
 
-An admin can set an OAuth connection to `space` on purpose (a shared service account). The UI says plainly that every bot run in the space will act as that account.
+An admin can set an OAuth or header connection to `space` on purpose (a shared service account or a shared key). The UI says plainly that every bot run in the space will act as that account. A shared space does not share one mailbox token unless an admin chose that.
 
 ### How a bot acting for one user cannot use another's sign-in
 

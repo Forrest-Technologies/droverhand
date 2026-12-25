@@ -41,7 +41,7 @@ from drover.mcp import (
 from drover.mcp.client import ListedTool, McpEndpoint
 from drover.mcp.oauth import OAuthMetadata, RegisteredClient, SignInDiscovery
 from drover.mcp.routes import mcp_routes
-from drover.mcp.service import McpRefresh
+from drover.mcp.service import McpCredentialError, McpRefresh
 from drover.mcp.source import McpToolSource, announce_change, tool_sessions
 from drover.policy import DEFAULT, Policy
 from drover.vault import Vault
@@ -1848,6 +1848,142 @@ async def test_removing_a_used_connection_keeps_its_tool_call_history(
     else:
         raise AssertionError("A removed connection was still readable.")
     assert not await connections.remove(seed.space, seed.user, connection)
+
+
+async def test_personal_header_credentials_stay_with_each_person(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    member = await accounts.register(
+        f"{uuid4()}@mcp.test", "Member", "correct horse battery staple", None
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    vault = Vault([b"h" * 32])
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(mcp_routes(Authentication(accounts, tickets), app_pool, vault, DEFAULT))
+
+    def authorization(identity: object) -> dict[str, str]:
+        from drover.accounts.credentials import Identity
+
+        return {"authorization": "Bearer " + tickets.issue("access", cast(Identity, identity))}
+
+    async def synthetic_refresh(
+        self: McpConnections,
+        space_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+    ) -> McpRefresh:
+        return McpRefresh(await self.get(space_id, user_id, connection_id), (), None)
+
+    monkeypatch.setattr(McpConnections, "refresh", synthetic_refresh)
+    owner_key = "owner-mailbox-" + uuid4().hex
+    member_key = "member-mailbox-" + uuid4().hex
+    shared_key = "shared-mailbox-" + uuid4().hex
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        created = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json={
+                "name": "Inbox",
+                "url": "https://tools.example.test/mcp",
+                "authKind": "header",
+                "headerName": "Authorization",
+                "headerValue": owner_key,
+                "signInScope": "per_user",
+            },
+            headers=authorization(owner),
+        )
+        assert created.status_code == 201
+        connection = UUID(created.json()["connection"]["id"])
+        assert created.json()["connection"]["signInScope"] == "per_user"
+        assert created.json()["connection"]["signIn"] == "signed_in"
+        assert owner_key not in created.text
+        listed = await client.get(
+            f"/api/spaces/{space}/tool-connections", headers=authorization(member)
+        )
+        assert listed.status_code == 200
+        member_view = next(item for item in listed.json() if item["id"] == str(connection))
+        assert member_view["signIn"] == "needs_sign_in"
+        assert owner_key not in listed.text
+        refused = await client.put(
+            f"/api/spaces/{space}/tool-connections/{connection}/header",
+            json={"headerName": "Authorization", "headerValue": member_key},
+            headers=authorization(member),
+        )
+        assert refused.status_code == 200
+        assert member_key not in refused.text
+        member_listed = await client.get(
+            f"/api/spaces/{space}/tool-connections", headers=authorization(member)
+        )
+        member_ready = next(item for item in member_listed.json() if item["id"] == str(connection))
+        assert member_ready["signIn"] == "signed_in"
+        owner_listed = await client.get(
+            f"/api/spaces/{space}/tool-connections", headers=authorization(owner)
+        )
+        owner_ready = next(item for item in owner_listed.json() if item["id"] == str(connection))
+        assert owner_ready["signIn"] == "signed_in"
+        shared = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json={
+                "name": "Shared inbox",
+                "url": "https://shared.example.test/mcp",
+                "authKind": "header",
+                "headerName": "Authorization",
+                "headerValue": shared_key,
+                "signInScope": "space",
+            },
+            headers=authorization(owner),
+        )
+        assert shared.status_code == 201
+        shared_id = UUID(shared.json()["connection"]["id"])
+        member_shared = await client.put(
+            f"/api/spaces/{space}/tool-connections/{shared_id}/header",
+            json={"headerName": "Authorization", "headerValue": member_key},
+            headers=authorization(member),
+        )
+        assert member_shared.status_code == 403
+        assert shared_key not in member_shared.text
+
+    rows = await database.fetch(
+        """SELECT audience_user_id FROM tool_connection_credentials
+            WHERE tool_connection_id=$1 ORDER BY audience_user_id""",
+        connection,
+    )
+    audiences = {row["audience_user_id"] for row in rows}
+    assert audiences == {owner.user_id, member.user_id}
+    secrets = await database.fetch(
+        "SELECT audience_user_id, kind FROM secrets WHERE space_id=$1 AND kind='tool_header'",
+        space,
+    )
+    assert {row["audience_user_id"] for row in secrets} >= {owner.user_id, member.user_id}
+    service = McpConnections(app_pool, vault, DEFAULT)
+    owner_endpoint = await service.resolve(space, owner.user_id, connection)
+    member_endpoint = await service.resolve(space, member.user_id, connection)
+    assert owner_endpoint.headers["Authorization"] == owner_key
+    assert member_endpoint.headers["Authorization"] == member_key
+    try:
+        await service.resolve(space, uuid4(), connection)
+    except (LookupError, McpCredentialError):
+        pass
+    else:
+        raise AssertionError("A stranger resolved another person's header.")
 
 
 # endregion

@@ -259,9 +259,11 @@ test('the editor projects only public fields and ties review snapshots to the se
     const [server] = await handleToolConnections(http, 'toolConnections', { view: 'editor' })
     assert.equal(server.url, connection().url)
     assert.equal(server.authKind, 'header')
-    for (const field of ['headerName', 'headerValue', 'lastError', 'issuer', 'clientSecret', 'signIn']) {
+    for (const field of ['headerName', 'headerValue', 'lastError', 'issuer', 'clientSecret']) {
         assert.ok(!(field in server))
     }
+    assert.equal(server.signIn, 'needs_sign_in')
+    assert.equal(server.signInScope, 'per_user')
     const [item] = await handleToolConnections(http, 'connectionTools', { connection: ids.connection, view: 'editor' })
     assert.equal(item.change.definitionHash, tool().definitionHash)
     assert.equal(item.change.reviewed.title, 'Old')
@@ -278,7 +280,7 @@ test('create posts exactly the selected authentication fields, even with stale d
     }))
     for (const [registered, chosen] of [
         [true, { authKind: 'none' }],
-        [true, { authKind: 'header', ...header }],
+        [true, { authKind: 'header', signInScope: 'per_user', ...header }],
         [false, { authKind: 'oauth', signInScope: 'per_user' }],
         [true, { authKind: 'oauth', signInScope: 'space', ...fixed }],
     ]) {

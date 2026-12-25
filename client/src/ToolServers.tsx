@@ -80,7 +80,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     }, [])
 
     const all = discovered?.tools ?? catalog.data
-    const needsSignIn = server?.authKind === 'oauth' && server.signIn !== 'signed_in'
+    const needsSignIn = (server?.authKind === 'oauth' || server?.authKind === 'header') && server.signIn !== 'signed_in'
     const ready = server?.status === 'ready' && !discovered?.failed && !needsSignIn && !!all?.some(t => t.state === 'available')
     const showAccess = manage && !tool && editing !== 'header' && (editing === 'add' || ready)
     const access = useConnectionAccess(request, showAccess, server?.id, ready ? all : undefined)
@@ -185,7 +185,8 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return listenForToolReturn(connection, finish)
     }, [opened, connection, request])
 
-    if (editing && manage) {
+    const canKeepHeader = server?.authKind === 'header' && (manage || server.signInScope === 'per_user')
+    if (editing && (manage || (editing === 'header' && canKeepHeader))) {
         return (
             <ToolConnectionEditor
                 request={request}
@@ -220,6 +221,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         [item.name, item.title, item.description].some((part) => part?.toLowerCase().includes(term))) : tools
     const shared = server?.signInScope === 'space'
     const canSign = server?.authKind === 'oauth' && (manage || !shared)
+    const canHeader = server?.authKind === 'header' && (manage || !shared)
     const disabled = server?.status === 'disabled'
     const state = server && status(server)
     const header = (
@@ -456,13 +458,21 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                             <View style={[s.panel, { backgroundColor: c.panel }, columns && columns.server]}>
                                 <T kind="name" color={server.status === 'failed' ? c.error : c.live}>{state}</T>
                                 <T kind="mono" lines={columns ? 2 : 1} select>{server.url}</T>
-                                <T kind="sub">{server.authKind === 'header' ? 'Shared header' : !server.signIn
+                                <T kind="sub">{server.authKind === 'header'
+                                    ? server.signIn === 'signed_in'
+                                        ? shared ? 'Shared header' : 'Your key is saved'
+                                        : shared ? 'Shared header needed' : 'Your key is needed'
+                                    : !server.signIn
                                     ? 'No authentication' : server.signIn === 'signed_in'
                                     ? shared ? 'Signed in for everyone' : 'Signed in with your account'
                                     : shared ? 'Shared sign-in' : 'Personal sign-in'}</T>
                                 <T kind="sub">{protocols.find((p) => p.value === server.protocolMode)?.label} protocol, {server.trust}</T>
                                 {!!server.lastListedAt && <T kind="sub">Last discovery {new Date(server.lastListedAt).toLocaleString()}</T>}
-                                {needsSignIn && !disabled && <T>{!canSign ? 'Ask a space admin to sign in for everyone.'
+                                {needsSignIn && !disabled && <T>{server.authKind === 'header'
+                                    ? !canHeader ? 'Ask a space admin to add the shared key.'
+                                        : shared ? 'Bots will use this key for everyone in the space.'
+                                        : 'Add your own key to use these tools. Other people keep theirs.'
+                                    : !canSign ? 'Ask a space admin to sign in for everyone.'
                                     : shared ? 'Bots will use this account for everyone in the space.'
                                     : 'Sign in to use these tools with your own account.'}</T>}
                                 {!needsSignIn && server.status === 'failed' && !problem && (
@@ -471,6 +481,10 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                         : 'Check the server address and access, then try again.'}</T>
                                 )}
                                 {disabled && <T>Ask the server operator to enable this connection.</T>}
+                                {canHeader && needsSignIn && !disabled && (
+                                    <Button title={shared ? 'Add the shared key' : 'Add your key'} primary
+                                        press={() => leave(() => { clear(); edit('header') })} />
+                                )}
                                 {canSign && needsSignIn && !disabled && (
                                     <Button title={shared ? 'Sign in for everyone' : 'Sign in'} primary press={() =>
                                         run('Starting sign-in…', async () => {
@@ -486,10 +500,10 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                         disabled={discovering || locked} press={() => run(discoveryLabel, async () =>
                                             showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
                                 )}
-                                {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
+                                {(manage || (canSign && server.signIn !== 'needs_sign_in') || (canHeader && server.signIn === 'signed_in')) && (
                                     <View style={[s.row, { flexWrap: 'wrap' }]}>
-                                        {manage && server.authKind === 'header' && (
-                                            <Button title="Replace header" disabled={discovering || locked} press={() => leave(() => { clear(); edit('header') })} />
+                                        {canHeader && server.signIn === 'signed_in' && (
+                                            <Button title={shared ? 'Replace header' : 'Replace your key'} disabled={discovering || locked} press={() => leave(() => { clear(); edit('header') })} />
                                         )}
                                         {canSign && server.signIn !== 'needs_sign_in' && (
                                             <Button title="Remove sign-in" disabled={discovering || locked} press={() => leave(() => ask('signOut'))}>

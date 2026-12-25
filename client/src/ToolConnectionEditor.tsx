@@ -79,7 +79,7 @@ export default function ToolConnectionEditor({
             } else {
                 const result = await request<Discovery>('createToolConnection', {
                     name, url, authKind, trust, protocolMode,
-                    ...(authKind === 'header' && { headerName, headerValue }),
+                    ...(authKind === 'header' && { headerName, headerValue, signInScope }),
                     ...(authKind === 'oauth' && { signInScope, registered }),
                     ...(authKind === 'oauth' && registered && { clientId, issuer, clientSecret }),
                 })
@@ -139,7 +139,9 @@ export default function ToolConnectionEditor({
                     <>
                         <T kind="mono" select>{server.url}</T>
                         <T kind="sub">{replace
-                            ? 'This replaces the saved header for everyone in the space. Enter both parts again.'
+                            ? (server.signInScope === 'space'
+                                ? 'This replaces the saved header for everyone in the space. Enter both parts again.'
+                                : 'This replaces only your key. Other people keep theirs.')
                             : 'To change the name, address or authentication method, add a new connection.'}</T>
                     </>
                 ) : (
@@ -165,7 +167,18 @@ export default function ToolConnectionEditor({
                 )}
                 {(replace || authKind === 'header') && (
                     <>
-                        {!replace && <T kind="sub">The space shares this credential. Include any required prefix in the value.</T>}
+                        {!replace && (
+                            <>
+                                <Choices title="Whose key is this?" value={signInScope} choose={setScope} disabled={saving}
+                                    items={[{ value: 'per_user', label: 'Each person' }, { value: 'space', label: 'One shared key' }]} />
+                                <T kind="sub">{signInScope === 'space'
+                                    ? 'The space shares this credential. Include any required prefix in the value.'
+                                    : 'Each person adds their own key after you save. A shared space does not share one mailbox token.'}</T>
+                            </>
+                        )}
+                        {replace && <T kind="sub">{server?.signInScope === 'space'
+                            ? 'This replaces the saved header for everyone in the space. Enter both parts again.'
+                            : 'This replaces only your key. Other people keep theirs.'}</T>}
                         {field('Header name', headerName, setHeader)}
                         {field('Header value', headerValue, setValue, 'secret')}
                     </>

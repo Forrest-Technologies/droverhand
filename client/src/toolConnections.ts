@@ -139,7 +139,7 @@ export function readToolServer(value: unknown, expected?: string): ToolServer {
     if (expected && server.id !== expected) throw unreadable('connection')
     if (authKind !== 'none' && authKind !== 'header' && authKind !== 'oauth') throw unreadable('authentication')
     const result: ToolServer = { ...server, url: address(item.url, 'server address'), authKind }
-    if (authKind === 'oauth') {
+    if (authKind === 'oauth' || authKind === 'header') {
         if (signInScope !== 'per_user' && signInScope !== 'space') throw unreadable('sign-in scope')
         if (signIn !== 'signed_in' && signIn !== 'needs_sign_in' && signIn !== 'needs_reconnect') {
             throw unreadable('sign-in status')
@@ -241,11 +241,13 @@ export function createServerBody(fields: Fields) {
     const url = address(typeof fields.url === 'string' ? fields.url.trim() : '', 'server address')
     const common = { name: name.trim(), url, authKind, ...settingsBody(fields) }
     if (authKind === 'none') return common
-    if (authKind === 'header') return { ...common, ...headerBody(fields) }
-    if (authKind !== 'oauth') throw new ToolConnectionProblem('Choose an authentication method.')
-    if (signInScope !== 'space' && signInScope !== 'per_user') {
-        throw new ToolConnectionProblem('Choose who signs in.')
+    if (authKind === 'header' || authKind === 'oauth') {
+        if (signInScope !== 'space' && signInScope !== 'per_user') {
+            throw new ToolConnectionProblem(authKind === 'header' ? 'Choose whose key this is.' : 'Choose who signs in.')
+        }
     }
+    if (authKind === 'header') return { ...common, ...headerBody(fields), signInScope }
+    if (authKind !== 'oauth') throw new ToolConnectionProblem('Choose an authentication method.')
     if (!fields.registered) return { ...common, signInScope }
     if (!singleLine(clientId, 2048)) throw new ToolConnectionProblem('Enter the registered client ID.')
     const issuer = address(fields.issuer, 'issuer address')

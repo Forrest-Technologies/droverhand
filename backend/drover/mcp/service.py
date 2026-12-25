@@ -125,18 +125,20 @@ class McpConnections:
                 slug,
                 url,
                 auth_kind,
-                credential_scope if auth_kind == "oauth" else "space",
+                credential_scope if auth_kind in {"oauth", "header"} else "space",
                 json.dumps(oauth) if oauth is not None else None,
                 trust,
                 protocol_mode,
             )
             if auth_kind == "header":
+                audience = user if credential_scope == "per_user" else _SHARED
                 secret = await self._vault.store(
                     work,
                     space,
                     user,
                     "tool_header",
                     json.dumps({"name": body.headerName, "value": body.headerValue}),
+                    private=audience != _SHARED,
                 )
                 await work.connection.execute(
                     """INSERT INTO tool_connection_credentials
@@ -144,7 +146,7 @@ class McpConnections:
                        VALUES($1,$2,$3,$4,$5,'active')""",
                     uuid4(),
                     space,
-                    _SHARED,
+                    audience,
                     identifier,
                     secret,
                 )
@@ -428,6 +430,13 @@ class McpConnections:
         ):
             raise ValueError("Give the connection a safe header name and value.")
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            role = await work.connection.fetchval(
+                "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+                space,
+                user,
+            )
+            if role is None:
+                raise PermissionError("This membership is no longer available.")
             row = await work.connection.fetchrow(
                 """SELECT * FROM tool_connections
                     WHERE id=$1 AND auth_kind='header' AND status<>'disabled' FOR UPDATE""",
@@ -435,11 +444,14 @@ class McpConnections:
             )
             if row is None:
                 raise LookupError("Header connection not found.")
+            if row["credential_scope"] == "space" and role not in {"owner", "admin"}:
+                raise PermissionError("Only a space administrator can change shared credentials.")
+            audience = user if row["credential_scope"] == "per_user" else _SHARED
             old = await work.connection.fetchrow(
                 """SELECT id,secret_id FROM tool_connection_credentials
                     WHERE tool_connection_id=$1 AND audience_user_id=$2 FOR UPDATE""",
                 connection_id,
-                _SHARED,
+                audience,
             )
             secret = await self._vault.store(
                 work,
@@ -447,6 +459,7 @@ class McpConnections:
                 user,
                 "tool_header",
                 json.dumps({"name": name, "value": value}),
+                private=audience != _SHARED,
             )
             if old is None:
                 await work.connection.execute(
@@ -455,7 +468,7 @@ class McpConnections:
                        VALUES($1,$2,$3,$4,$5,'active')""",
                     uuid4(),
                     space,
-                    _SHARED,
+                    audience,
                     connection_id,
                     secret,
                 )
@@ -470,7 +483,7 @@ class McpConnections:
             await announce_change(work, connection_id)
             await work.commit()
         await forget_connection(connection_id)
-        return _connection_view(row)
+        return await self.get(space, user, connection_id)
 
     async def confirm_reviews(
         self, space: UUID, user: UUID, connection_id: UUID, versions: dict[UUID, str]
@@ -1327,7 +1340,7 @@ async def _sign_in_statuses(
     audiences = {
         row["id"]: _SHARED if row["credential_scope"] == "space" else user
         for row in connections
-        if row["auth_kind"] == "oauth"
+        if row["auth_kind"] in {"oauth", "header"}
     }
     if not audiences:
         return {}
@@ -1452,7 +1465,9 @@ def _connection_view(row: asyncpg.Record, sign_in: str | None = None) -> dict[st
         "lastListedAt": item["last_listed_at"],
         "lastError": item["last_error"],
         "signInScope": item["credential_scope"],
-        "signIn": (None if item["auth_kind"] != "oauth" else sign_in or "needs_sign_in"),
+        "signIn": (
+            None if item["auth_kind"] not in {"oauth", "header"} else sign_in or "needs_sign_in"
+        ),
         "issuer": oauth.get("issuer") if isinstance(oauth, dict) else None,
     }
 
