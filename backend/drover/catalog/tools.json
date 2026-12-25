@@ -458,6 +458,41 @@
     "topAsk": false
   },
   {
+    "name": "plan.look_again",
+    "title": "Look at something again",
+    "description": "Sets when you look again at one entry in loops or upcoming of the game plan. You get one planning pass then, not a routine. An entry holds one such moment, and a new one takes its place. What somebody owes the person is looked at by itself when it is due.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "when": {
+          "type": "string",
+          "description": "An ISO date and time, or a day such as tomorrow or friday 09:00. One that is too soon is moved later."
+        },
+        "reason": {
+          "type": "string",
+          "description": "What to look for then, in a few words."
+        }
+      },
+      "required": [
+        "entry_id",
+        "when",
+        "reason"
+      ]
+    },
+    "definitionHash": "4A4008CDBCB61D1C23841389ADF00EA236E9BF3FD723DB61916BA4CAFA39556B",
+    "alwaysAsks": false,
+    "isIdempotent": false,
+    "holdsForAPerson": false,
+    "risk": "Contained",
+    "sensitivity": "Write",
+    "defaultAllow": true,
+    "topAsk": false
+  },
+  {
     "name": "conversation.read",
     "title": "Read earlier messages",
     "description": "Returns earlier messages of this conversation, oldest first, from a position you choose.\nUse it when you need the exact words of something said before.",

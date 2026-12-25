@@ -38,6 +38,8 @@ _KINDS: Final = {
     "mail_new": "a mail thread is new, or an older one has a new message",
     "mail_changed": "a mail thread has a new message",
     "mail_sent": "the person sent a message in this mail thread",
+    "expected_not_seen": "this was expected by now and has not been seen",
+    "look_again": "you asked to look at this again",
 }
 
 

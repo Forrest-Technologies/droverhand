@@ -97,6 +97,7 @@ ENABLED = (
         "crew.list",
         "plan.read",
         "plan.update",
+        "plan.look_again",
         "tools.suggest_connection",
         "tools.propose_connection",
     }
@@ -447,6 +448,8 @@ class Governor:
             if tool.name.startswith("plan.") and not (
                 row["plans"] and self.policy.enabled("AllowInitiative")
             ):
+                continue
+            if tool.name == "plan.look_again" and not row["leads"]:
                 continue
             if (tool.name in ROUTINES or tool.name in RULE_TOOL_NAMES) and row["role"] not in {
                 "admin",

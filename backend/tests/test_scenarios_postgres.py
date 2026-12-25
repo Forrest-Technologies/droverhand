@@ -36,6 +36,10 @@ def _add(text: str, due: str, evidence: str = "", **more: Any) -> Use:
     )
 
 
+READ_MAIL = Use("search_threads")
+"""The pass reads the mailbox again before it says that something is missing."""
+
+
 def _expects(due: str) -> Use:
     return _add("The signed scope", due, f"mail:{SCOPE}", owed_by="Sample client")
 
@@ -116,7 +120,7 @@ async def test_one_mail_three_bots_one_matter_and_one_message(scenario: Scenario
 
     await scenario.until_due()
     late = raises("open_loop", "The signed scope has not arrived.", str(item["id"]))
-    await scenario.check(late)
+    await scenario.check(READ_MAIL, late)
     [told] = await scenario.told()
     assert told.startswith("The signed scope has not arrived.\n\nFrom your mail on ")
     assert told.endswith(f': "You\'ll have the signed scope {friday}".')
@@ -129,7 +133,7 @@ async def test_one_mail_three_bots_one_matter_and_one_message(scenario: Scenario
         raises("open_loop", "The scope is late. Shall I write to them?", str(item["id"]))
     )
     assert len(await scenario.told()) == 1
-    assert await scenario.reasons() == ["raised", "already_raised"]
+    assert await scenario.reasons() == ["looked", "raised", "already_raised"]
 
 
 async def test_a_sent_reply_closes_the_promise_and_nothing_is_raised(scenario: Scenario) -> None:
@@ -187,7 +191,7 @@ async def test_what_the_person_dismissed_stays_quiet_until_something_new_arrives
     await scenario.check(_expects("tomorrow"), NOTHING)
     item = await scenario.item()
     await scenario.until_due()
-    await scenario.check(raises("open_loop", "The scope is late.", str(item["id"])))
+    await scenario.check(READ_MAIL, raises("open_loop", "The scope is late.", str(item["id"])))
     said = await scenario.database.fetchrow(
         "SELECT id,thread_id FROM messages WHERE mark='initiative' ORDER BY created_at DESC LIMIT 1"
     )
@@ -218,7 +222,8 @@ async def test_an_overdue_matter_comes_with_a_draft_and_nothing_is_sent(scenario
     await scenario.check(_expects("tomorrow"), NOTHING)
     await scenario.until_due()
     await scenario.check(
-        Use("send_message", {"threadId": SCOPE, "body": "Hi, is the scope on its way?"})
+        READ_MAIL,
+        Use("send_message", {"threadId": SCOPE, "body": "Hi, is the scope on its way?"}),
     )
     [told] = await scenario.told()
     day = f"{datetime.now(UTC):%A} {datetime.now(UTC).day} {datetime.now(UTC):%B}"
@@ -227,7 +232,7 @@ async def test_an_overdue_matter_comes_with_a_draft_and_nothing_is_sent(scenario
     )
     assert told.endswith(': "You\'ll have the signed scope tomorrow".')
     assert (await scenario.item())["raised_at"] is not None
-    assert await scenario.reasons() == ["raised_with_draft"]
+    assert await scenario.reasons() == ["looked", "raised_with_draft"]
     assert (("person", "send_message")) not in scenario.sources.server.read
 
 

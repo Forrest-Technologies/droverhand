@@ -19,7 +19,7 @@ from uuid import UUID
 
 import asyncpg
 
-from drover.awareness import items, log
+from drover.awareness import checks, items, log
 from drover.awareness.evidence import CONVERSATION, MESSAGE
 from drover.awareness.sources import Kind
 from drover.catalog import stored_names
@@ -90,6 +90,7 @@ class _Matter:
     """One of the person's open matters, as it is now."""
 
     id: UUID
+    kind: str
     title: str
     state: str
     due_at: datetime | None
@@ -108,7 +109,7 @@ class _Matter:
         return self.raised_at is None or self.changed_at > self.raised_at
 
 
-_MATTER = """SELECT id,title,state,due_at,evidence::text AS evidence,tainted,changed_at,raised_at
+_MATTER = """SELECT id,kind,title,state,due_at,evidence::text AS evidence,tainted,changed_at,raised_at
   FROM awareness_items WHERE audience_user_id=$1"""
 
 
@@ -196,6 +197,10 @@ class Outreach:
             await self._archive(pass_thread, now)
             if status == "completed":
                 await self._receive(run, pass_thread, tainted, now, answer)
+            else:
+                await checks.pass_failed(
+                    self.db, self.user, run["id"], now + checks.gap(self.policy)
+                )
         return await self.settle(now)
 
     async def settle(self, now: datetime) -> Delivery | None:
@@ -349,9 +354,20 @@ class Outreach:
                 run["id"],
             )
             answer = _text(reply) if reply is not None else None
+        unread = await self._unread(await self._not_seen(run["id"]), run["id"], now)
+        for missing in unread:
+            await self._note("not_read", now, missing, run["id"])
+            await checks.look_later(self.db, self.user, missing.id, now + checks.gap(self.policy))
         for candidate in words.read_candidates(answer):
             matter = await self._matter(candidate.ref)
             quiet = self._stays_quiet(candidate, matter)
+            if quiet is None and (
+                # What names nothing may be about what was not read.
+                unread and not candidate.ref
+                if matter is None
+                else await self._unread([matter], run["id"], now)
+            ):
+                quiet = "not_read"
             if quiet is not None:
                 await self._note(quiet, now, matter, run["id"])
                 continue
@@ -392,6 +408,44 @@ class Outreach:
         if matter.state not in _OPEN:
             return "dismissed" if matter.state == "dismissed" else "closed"
         return None if matter.is_news else "already_raised"
+
+    async def _not_seen(self, run: UUID) -> list[_Matter]:
+        """What this pass was started for because it was expected and not seen, and is still open."""
+        rows = await self.db.fetch(
+            f"""{_MATTER} AND state=ANY($2::text[]) AND id::text IN (
+                  SELECT e.reference FROM awareness_events e
+                  WHERE e.audience_user_id=$1 AND e.run_id=$3 AND e.kind=$4)""",  # noqa: S608 - fixed text.
+            self.user,
+            list(_OPEN),
+            run,
+            checks.NOT_SEEN,
+        )
+        return [_Matter.of(row) for row in rows]
+
+    async def _unread(self, matters: Sequence[_Matter], run: UUID, now: datetime) -> list[_Matter]:
+        """Those that are late although this pass did not read where they would arrive. Nobody is
+        told that something is missing on such a guess."""
+        late = [
+            matter
+            for matter in matters
+            if matter.kind == "expectation" and matter.due_at is not None and matter.due_at <= now
+        ]
+        if not late:
+            return []
+        watched = await self.db.fetch(
+            "SELECT kind FROM watched_sources WHERE audience_user_id=$1 AND stopped_at IS NULL",
+            self.user,
+        )
+        read = await checks.sources_read(self.db, self.user, run)
+        return [
+            matter
+            for matter in late
+            if checks.needed(
+                [str(entry["source"]) for entry in matter.evidence if entry.get("source")],
+                [row["kind"] for row in watched],
+            )
+            - read
+        ]
 
     async def _matter(self, ref: str | None) -> _Matter | None:
         """The matter a pass named, by its id or by what shows it."""
@@ -508,7 +562,8 @@ class Outreach:
         due = [
             matter
             for row in await self.db.fetch(
-                f"""{_MATTER} AND kind IN ('promise','expectation') AND state=ANY($2::text[])
+                # What somebody else owes is raised by the look at its due time, once it is late.
+                f"""{_MATTER} AND kind='promise' AND state=ANY($2::text[])
                     AND due_at<=$3 ORDER BY due_at,id""",
                 self.user,
                 list(_OPEN),
@@ -601,6 +656,8 @@ class Outreach:
         for call in waiting:
             matter = _drafted_for(call["arguments"], matters, now)
             quiet = self._settled(matter) if matter else None
+            if quiet is None and matter and await self._unread([matter], run["id"], now):
+                quiet = "not_read"
             if quiet is not None:
                 await self._note(quiet, now, matter, run["id"])
                 continue

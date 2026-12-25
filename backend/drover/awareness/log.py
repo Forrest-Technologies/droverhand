@@ -17,6 +17,13 @@ type Reason = Literal[
     "muted",
     "kind_off",
     "no_evidence",
+    "not_read",
+    # What became of a look at an open matter (checks.py).
+    "looked",
+    "news_first",
+    "unreadable",
+    "left_alone",
+    "enough_today",
 ]
 
 

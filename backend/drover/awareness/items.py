@@ -57,6 +57,12 @@ def plan_sql(person: str, *, noticed_by: bool = False) -> str:
 _READ = f"""SELECT {plan_sql("$1")}::text AS content,
     (SELECT updated_at FROM person_plans WHERE audience_user_id=$1) AS updated_at"""  # noqa: S608 - fixed text.
 
+# Something that is owed to the person is looked at when it is due, unless the lead asked for an
+# earlier look. checks.py does the looking.
+_LOOKS_AT_DUE: Final = """(excluded.next_check_at IS DISTINCT FROM i.due_at OR i.kind<>'expectation'
+  OR i.state NOT IN ('open','waiting')) AND (i.check_reason IS NULL OR i.next_check_at IS NULL
+  OR excluded.next_check_at<=i.next_check_at)"""
+
 # A matter that is closed stays for a while with what showed it, so the same source cannot open it
 # again. What the person removed keeps no words, only the names of its sources.
 _SAVE = f"""WITH gone AS (
@@ -68,10 +74,11 @@ _SAVE = f"""WITH gone AS (
    WHERE audience_user_id=$2 AND id=ANY($5::uuid[])),
 written AS (
   INSERT INTO awareness_items AS i (id,space_id,audience_user_id,kind,title,owed_by,due_at,evidence,
-    noticed_by_bot_id,tainted,created_at,updated_at,changed_at)
+    noticed_by_bot_id,tainted,created_at,updated_at,changed_at,next_check_at)
   SELECT n.id,$1,$2,{_KIND_OF},n.text,n.owed_by,n.due,
     coalesce(n.evidence,jsonb_build_array(jsonb_build_object('source',n.source,'ref',n.source_ref))),
-    n.bot_id,coalesce(n.tainted,false),$4,n.updated_at,$4
+    n.bot_id,coalesce(n.tainted,false),$4,n.updated_at,$4,
+    CASE WHEN n.list='loops' AND n.owed_by IS NOT NULL THEN n.due END
   FROM jsonb_to_recordset($6::jsonb) AS n(id uuid,list text,text text,due timestamptz,source text,
     source_ref text,evidence jsonb,owed_by text,tainted boolean,bot_id uuid,updated_at timestamptz)
   ON CONFLICT (space_id,id) DO UPDATE SET
@@ -80,6 +87,8 @@ written AS (
     evidence=excluded.evidence,
     changed_at=CASE WHEN i.due_at IS DISTINCT FROM excluded.due_at OR i.evidence<>excluded.evidence
       THEN excluded.changed_at ELSE i.changed_at END,
+    next_check_at=CASE WHEN {_LOOKS_AT_DUE} THEN excluded.next_check_at ELSE i.next_check_at END,
+    check_reason=CASE WHEN {_LOOKS_AT_DUE} THEN NULL ELSE i.check_reason END,
     noticed_by_bot_id=excluded.noticed_by_bot_id,tainted=excluded.tainted,
     updated_at=excluded.updated_at)
 INSERT INTO person_plans (space_id,audience_user_id,content,updated_at) VALUES ($1,$2,$3::jsonb,$4)

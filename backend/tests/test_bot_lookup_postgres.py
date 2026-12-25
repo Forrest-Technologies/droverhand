@@ -861,11 +861,14 @@ def test_the_tool_only_reads_and_stays_inside_the_server() -> None:
 # --- the upgrade ----------------------------------------------------------------------------------
 
 
-MIGRATION = "20261225150000_AskBotToLookUp"
-
-
+@pytest.mark.parametrize(
+    ("migration", "tool_name"),
+    [("20261225150000_AskBotToLookUp", ASK), ("20261225210000_LookAgain", "plan.look_again")],
+)
 async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_later_choice(
     monkeypatch: pytest.MonkeyPatch,
+    migration: str,
+    tool_name: str,
 ) -> None:
     name = "drover_py_lookup_" + uuid4().hex
     admin = await connect_test_database("postgres")
@@ -875,7 +878,7 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
         try:
             await schema.configure_database(connection)
             with monkeypatch.context() as earlier:
-                cutoff = schema.PYTHON_MIGRATIONS.index(MIGRATION)
+                cutoff = schema.PYTHON_MIGRATIONS.index(migration)
                 earlier.setattr(schema, "_PYTHON_STEPS", schema._PYTHON_STEPS[:cutoff])
                 await _migrate(connection)
             seed = await _seed_execution(connection, Vault([b"x" * 32]))
@@ -887,11 +890,11 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
                 seed.space,
             )
             await _migrate(connection)
-            item = next(tool for tool in builtins() if tool.name == ASK)
+            item = next(tool for tool in builtins() if tool.name == tool_name)
             row = await connection.fetchrow(
                 """SELECT t.*,t.input_schema::text AS shape,g.effect,g.bot_id FROM tools t
                     JOIN tool_grants g ON g.tool_id=t.id WHERE t.name=$1""",
-                ASK,
+                tool_name,
             )
             assert row is not None
             assert (row["title"], row["description"], row["definition_hash"]) == (
@@ -904,7 +907,7 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
                 seed.space,
                 seed.bot,
                 "allow",
-                "read",
+                item.sensitivity.lower(),
             )
             forced = await connection.fetchval(
                 """SELECT count(*) FROM pg_class WHERE relforcerowsecurity
@@ -914,7 +917,7 @@ async def test_the_upgrade_gives_the_tool_to_the_bots_there_are_and_keeps_a_late
 
             # Taken away by an admin: the step can run again and does not give it back.
             await connection.execute("DELETE FROM tool_grants WHERE tool_id=$1", row["id"])
-            step = schema._PYTHON_STEPS[schema.PYTHON_MIGRATIONS.index(MIGRATION)]
+            step = schema._PYTHON_STEPS[schema.PYTHON_MIGRATIONS.index(migration)]
             await connection.execute(step.statements[0])
             left = await connection.fetchval(
                 "SELECT count(*) FROM tool_grants WHERE tool_id=$1", row["id"]
