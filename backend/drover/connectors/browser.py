@@ -10,6 +10,23 @@ from drover.connectors.clipboard_text import looks_secret
 _SCHEMA = next(tool.inputSchema for tool in builtins() if tool.name == "local.browser")
 
 
+def _placed(mark: Mapping[str, object]) -> bool:
+    """Whether a mark has one place. The add-on checks it again against the page."""
+    numbers = [mark[key] for key in ("x", "y", "toX", "toY") if key in mark]
+    if any(type(value) is not int or value > 2_147_483_647 for value in numbers):
+        return False
+    if ("x" in mark) != ("y" in mark) or ("toX" in mark) != ("toY" in mark):
+        return False
+    element = mark.get("element")
+    if ("x" in mark) == (element is not None):
+        return False
+    if isinstance(element, str) and not 0 < len(element) <= 256:
+        return False
+    if "toX" in mark and ("x" not in mark or mark.get("shape") not in ("circle", "box")):
+        return False
+    return mark.get("shape") != "label" or "text" in mark
+
+
 def valid_command(args: Mapping[str, object]) -> bool:
     if any(value is None for value in args.values()) or problem(_SCHEMA, args):
         return False
@@ -31,6 +48,8 @@ def valid_command(args: Mapping[str, object]) -> bool:
     if ("x" in args) != ("y" in args):
         return False
     if "text" in args and action not in ("type", "select"):
+        return False
+    if ("marks" in args or "seconds" in args) and action != "show":
         return False
     target = element is not None or "x" in args
     match action:
@@ -56,6 +75,9 @@ def valid_command(args: Mapping[str, object]) -> bool:
                 and "keys" not in args
                 and "url" not in args
             )
+        case "show":
+            marks = args.get("marks")
+            return isinstance(marks, list) and not target and all(_placed(mark) for mark in marks)
         case "click" | "doubleClick" | "move":
             return target
         case "drag":

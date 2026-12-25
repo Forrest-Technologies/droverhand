@@ -71,6 +71,16 @@ CHANGED_TEXT_SENTENCE: Final = (
     "The field did not take that text as it was, so it can hold only a part of it. Look at the "
     "window to see what the field holds before you type more."
 )
+NO_MARKS_SENTENCE: Final = "This computer cannot show marks on its screen."
+MARK_NOT_THERE_SENTENCE: Final = (
+    "This computer cannot tell where that is in the window now. Look at the window again, then give x "
+    "and y from its picture."
+)
+MARK_PASSWORD_SENTENCE: Final = "Bots cannot mark a password field."  # noqa: S105 - a sentence, not a value
+MARK_COVERED_SENTENCE: Final = (
+    "Another window covers that place, so the person would not see the mark there. Ask them to bring "
+    "the window to the front, then show the marks again."
+)
 CURSOR_STAYED_SENTENCE: Final = (
     "That text is in the field, but the cursor stayed in front of it. Press End before you type "
     "more there."

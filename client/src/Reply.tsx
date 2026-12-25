@@ -12,7 +12,7 @@ import { useTheme, type TypeFace } from './theme'
 import { readingHeading } from './appearanceSettings'
 import Copy from './Copy'
 import { Modal } from './Modal'
-import { drawnBlocks } from './replyBlocks'
+import { drawnBlocks, streamingReplyBlocks, type StreamBlockCache } from './replyBlocks'
 import { blockPart, textPart } from './findText'
 import { Marked, useCurrentMatch, useMatchPlace } from './findMarks'
 import { bringMark } from './findPlatform'
@@ -124,6 +124,8 @@ function Grid({ rows, block }: { rows: Span[][][]; block: number }) {
             <ScrollView
                 ref={scroll}
                 horizontal
+                directionalLockEnabled
+                nestedScrollEnabled
                 scrollEnabled={overflow}
                 {...(Platform.OS === 'web' && overflow ? { tabIndex: 0 as const } : {})}
                 accessibilityLabel="Reply table"
@@ -321,12 +323,14 @@ export default React.memo(function Reply({
     blocks: supplied,
     copy = false,
     format = true,
+    streaming = false,
     skills,
     openSkill,
 }: {
     skills?: SkillMark[]
     openSkill?: (id: string) => void
     format?: boolean
+    streaming?: boolean
     text: string
     blocks?: ReplyBlock[]
     copy?: boolean
@@ -334,11 +338,18 @@ export default React.memo(function Reply({
     const [source, show] = React.useState(false)
     const c = useTheme()
     const match = useCurrentMatch()
+    const streamCache = React.useRef<StreamBlockCache>({ prefix: '', prefixBlocks: [] })
     const plain = <Text ref={useMatchPlace(textPart, text.length)} selectable
         style={[s.body, face(c.type?.reading), { color: c.ink }]}>
         {skills && openSkill ? named(text, skills, openSkill) : <Marked part={textPart} text={text} />}
     </Text>
-    const blocks = React.useMemo(() => drawnBlocks(text, supplied, format), [supplied, format, text])
+    const blocks = React.useMemo(
+        () =>
+            streaming && !supplied?.length && format
+                ? streamingReplyBlocks(text, streamCache.current)
+                : drawnBlocks(text, supplied, format),
+        [supplied, format, streaming, text],
+    )
     if (!blocks.length) return plain
     const table = blocks.some((b) => b.rows?.length)
     // Find marks the formatted reply, so a match in a table shows it.

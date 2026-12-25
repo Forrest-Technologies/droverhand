@@ -15,6 +15,7 @@ import {
     ruleSuggestionStatuses,
 } from '../src/chatCards.ts'
 import { chatCardActions, handleChatCards } from '../src/chatCardHandlers.ts'
+import { placeSuggestions } from '../src/conversationDecisions.ts'
 import { activityOf, applyRunEvent, liveRun, projectHistory, projectMessage, projectThread } from '../src/view.ts'
 
 const ids = {
@@ -1215,4 +1216,53 @@ test('only an eligible approval event offers timed access and exposes device con
     assert.equal(click.canApproveFor15Minutes, true)
     assert.equal(click.consent, 'Screen access')
     assert.equal(other.canApproveFor15Minutes, undefined)
+})
+
+test('placeSuggestions puts rule suggestions below the turn reply or live footer instead of above it', () => {
+    const thread = projectThread(wireThread())
+    const userMsg = projectMessage(
+        wireMessage({
+            id: ids.message,
+            role: 'user',
+            authorUserId: ids.user,
+            suggestion: wireSuggestion({ messageId: ids.message }),
+        }),
+        ids.user,
+    )
+    const replyMsg = projectMessage(
+        wireMessage({ id: ids.otherMessage, role: 'assistant', position: 2 }),
+        ids.user,
+    )
+    const laterUser = projectMessage(
+        wireMessage({
+            id: '77777777-7777-4777-8777-777777777778',
+            role: 'user',
+            position: 3,
+            authorUserId: ids.user,
+        }),
+        ids.user,
+    )
+
+    // Completed turn: suggestion renders below the bot's reply.
+    const completed = placeSuggestions([userMsg, replyMsg], thread, undefined)
+    assert.equal(completed.end.length, 0)
+    assert.equal(completed.after.get(userMsg.id), undefined)
+    assert.equal(completed.after.get(replyMsg.id)?.[0].moved, true)
+    assert.equal(completed.after.get(replyMsg.id)?.[0].source.id, userMsg.id)
+
+    // Active run on this turn: suggestion renders in the live footer below the streaming reply.
+    const active = placeSuggestions([userMsg], thread, ids.run)
+    assert.equal(active.after.size, 0)
+    assert.equal(active.end.length, 1)
+    assert.equal(active.end[0].source.id, userMsg.id)
+
+    // Earlier turn while a newer turn has an active run: earlier suggestion stays below its own reply.
+    const earlier = placeSuggestions([userMsg, replyMsg, laterUser], thread, ids.run)
+    assert.equal(earlier.end.length, 0)
+    assert.equal(earlier.after.get(replyMsg.id)?.[0].source.id, userMsg.id)
+
+    // Standalone user message with no reply and no active run: stays on the user message.
+    const solo = placeSuggestions([userMsg], thread, undefined)
+    assert.equal(solo.end.length, 0)
+    assert.equal(solo.after.get(userMsg.id)?.[0].moved, false)
 })

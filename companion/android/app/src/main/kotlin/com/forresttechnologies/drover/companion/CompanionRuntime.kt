@@ -25,6 +25,7 @@ import com.forresttechnologies.drover.companion.core.OfferedFolder
 import com.forresttechnologies.drover.companion.core.PhoneSession
 import com.forresttechnologies.drover.companion.core.PhoneSettings
 import com.forresttechnologies.drover.companion.core.ScreenDriver
+import com.forresttechnologies.drover.companion.core.ScreenFrames
 import com.forresttechnologies.drover.companion.core.ScreenMemory
 import com.forresttechnologies.drover.companion.cellular.CellularCalls
 import com.forresttechnologies.drover.companion.core.PhoneGuide
@@ -49,6 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -278,6 +281,7 @@ object CompanionRuntime {
             screenSession.release()
             activeJob?.cancel()
             activeJob = null
+            ScreenService.current()?.overlay?.clear()
             if (::appContext.isInitialized) ScreenNotices.clearConsent(appContext)
         }
         val updated = _state.value.settings.copy(paused = paused)
@@ -509,6 +513,7 @@ object CompanionRuntime {
 
         val folderJobs = FolderTreeJobs(safTree)
         val memory = ScreenMemory()
+        var jobStartedAt = 0L
         val loop = ConnectorLoop(
             api = api,
             stateProvider = { stateRequest(currentScreen()) },
@@ -519,11 +524,15 @@ object CompanionRuntime {
             },
             executor = { job ->
                 val svc = ScreenService.current()
+                jobStartedAt = svc?.overlay?.now() ?: 0L
                 val generationStillCurrent = { generation == connectorGeneration }
                 val screenJob = job.kind.startsWith("screen_")
                 val conversation = if (screenJob) {
                     job.request?.jsonObject?.get("conversation")?.jsonPrimitive?.content.orEmpty()
                 } else ""
+                if (screenJob) {
+                    svc?.phoneScreen?.botName = (job.request?.jsonObject?.get("bot") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                }
                 val observed = svc?.phoneScreen?.let { driver ->
                     object : ScreenDriver by driver {
                         override suspend fun requestConversationConsent(
@@ -539,20 +548,25 @@ object CompanionRuntime {
                         }
                     }
                 }
+                fun holdScreen() {
+                    if (!generationStillCurrent() || isPaused()) throw CancellationException()
+                    if (screenSession.begin(conversation)) {
+                        svc?.phoneScreen?.clearTargets()
+                        memory.clear()
+                    }
+                }
                 val router = CompanionJobRouter(
                     screen = observed,
                     folderJobs = folderJobs,
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                     onControl = {
-                        if (!generationStillCurrent() || isPaused()) throw CancellationException()
-                        if (screenSession.begin(conversation)) {
-                            svc?.phoneScreen?.clearTargets()
-                            memory.clear()
-                        }
+                        holdScreen()
                         val label = "A bot is using this screen."
                         _state.update { it.copy(activeBotLabel = label) }
                         ScreenNotices.showStatus(appContext, isPaused(), label)
                     },
+                    // No label here: it is what makes a touch count as taking the screen back.
+                    onShow = { holdScreen() },
                     memory = memory,
                 )
                 if (!screenJob || observed == null) {
@@ -592,11 +606,25 @@ object CompanionRuntime {
                     }
                 }
             },
+            frame = { job ->
+                val phone = ScreenService.current()?.phoneScreen
+                val window = ScreenFrames.window(job)
+                val conversation = job.request?.jsonObject?.get("conversation")?.jsonPrimitive?.content.orEmpty()
+                val choices = _state.value.settings.toScreenChoices()
+                // Marks need no yes, but a picture of the person's app does not leave without one.
+                val allowed = ScreenNotices.decision(conversation) ?: !choices.askForEachApp
+                if (phone == null || window == null || !allowed || !screenSession.available(conversation)) {
+                    null
+                } else {
+                    phone.frame(window, choices, jobStartedAt)?.takeIf { generation == connectorGeneration && !isPaused() }
+                }
+            },
             onStatusChange = { status ->
                 _state.update { it.copy(connectionStatus = status) }
             },
             onRemoved = {
                 resetCellular()
+                ScreenService.current()?.overlay?.clear()
                 tokenStore.delete()
                 ScreenNotices.resetDecisions()
                 ScreenNotices.clearConsent(appContext)
@@ -635,6 +663,7 @@ object CompanionRuntime {
         activeJob = null
         loopJob?.cancel()
         loopJob = null
+        ScreenService.current()?.overlay?.clear()
         _state.update { it.copy(activeBotLabel = null, consentPending = false) }
         if (::appContext.isInitialized && ScreenService.current() != null) {
             ScreenNotices.showStatus(appContext, _state.value.paused, null)

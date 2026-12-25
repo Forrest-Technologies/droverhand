@@ -92,7 +92,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/uv"
           "$RUNNER_TEMP/uv/bin/pip" install --quiet --disable-pip-version-check uv==0.9.28
           "$RUNNER_TEMP/uv/bin/uv" sync --locked --no-build --python 3.13
-          .venv/bin/python -m pytest -q --tb=short tests/test_connector_cli_folder_guard.py tests/test_connector_cli_local_jobs.py tests/test_desktop_platform.py tests/test_desktop_programs.py tests/test_desktop_screen_driver.py tests/test_mac_screen.py tests/test_macos_spawn.py tests/test_posix_host.py
+          .venv/bin/python -m pytest -q --tb=short tests/test_connector_cli_folder_guard.py tests/test_connector_cli_local_jobs.py tests/test_desktop_feedback.py tests/test_desktop_platform.py tests/test_desktop_programs.py tests/test_desktop_screen_driver.py tests/test_desktop_screen_marks.py tests/test_mac_screen.py tests/test_macos_spawn.py tests/test_posix_host.py
 
   mac-screen:
     name: Use an app through the screen driver on a Mac
