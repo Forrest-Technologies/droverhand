@@ -46,9 +46,22 @@ function plainNote(note: Handoff) {
 }
 
 export function outgoing(args: unknown, result: unknown, outcome: string): Handoff | undefined {
-    const { task, bot_id } = record(decode(args))
+    const { task, bot_id, message_id } = record(decode(args))
     if (typeof task !== 'string' || !task.trim()) return
     const reply = decode(result)
+    // The stored result of a mention is quoted context for the next model turn.
+    // Display just the quoted answer in the card, as the live summary does.
+    if (typeof reply === 'string' && validId(message_id)) {
+        const bot = validId(bot_id) ? bot_id : undefined
+        if (reply.startsWith('[Bot mention did not run]')) {
+            const reason = decode(reply.split('\nReason: ').at(1))
+            return { task, outcome, bot, answer: typeof reason === 'string' ? reason : undefined }
+        }
+        const answer = /\nAnswer: ("(?:[^"\\]|\\.)*")( \(cut at the stored limit\))?$/.exec(reply)
+        if (!answer) return { task, outcome, bot }
+        return { task, outcome, bot,
+            ...(answer[2] && { cut: true }), answer: answer[1].slice(1, -1).replace(/\\(["\\])/g, '$1') }
+    }
     const error = record(reply).error
     return { task, outcome, bot: validId(bot_id) ? bot_id : undefined,
         answer: typeof reply === 'string' ? reply : typeof error === 'string' ? error : undefined }

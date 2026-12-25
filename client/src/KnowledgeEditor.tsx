@@ -7,6 +7,7 @@ import {
     type ChangedPage, type KnowledgePage, type PageListed,
 } from './knowledge'
 import { Heading, Sheet } from './KnowledgePieces'
+import { placeCaret } from './placeCaret'
 import Reply from './Reply'
 import { useServiceAction } from './ServiceScreen'
 import { knowledgeLayout, layout, useTheme } from './theme'
@@ -60,14 +61,8 @@ export default function KnowledgeEditor({ request, guard, page, path, pages, max
         const at = caret.current
         if (at === undefined) return
         caret.current = undefined
-        const field = text.current as unknown as {
-            focus: () => void
-            setSelection?: (start: number, end: number) => void
-            setSelectionRange?: (start: number, end: number) => void
-        } | null
-        field?.focus()
-        if (field?.setSelectionRange) field.setSelectionRange(at, at)
-        else field?.setSelection?.(at, at)
+        text.current?.focus()
+        placeCaret(text.current, draft.text, at)
     }, [draft.text])
 
     const gone = other === null

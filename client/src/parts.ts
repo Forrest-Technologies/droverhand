@@ -1,13 +1,13 @@
 import type { StoredFile } from './client'
-import { readMarks, type SkillMark } from './composerReferences.ts'
+import { readMarks, type ReferenceMark } from './composerReferences.ts'
 export type Attachment = Pick<StoredFile, 'id' | 'name' | 'size'> & Partial<StoredFile>
 export function previewOf(item: Attachment): StoredFile | undefined {
     if (typeof item.kind !== 'string' || typeof item.contentType !== 'string') return
     return { ...item, kind: item.kind, contentType: item.contentType }
 }
 export type Quoted = { id: string; text: string }
-/** What a draft holds beside its text. The skills are saved with it and kept in step with the text. */
-export type Parts = { files: Attachment[]; quote?: Quoted; skills?: SkillMark[] }
+/** What a draft holds beside its text. Chosen bots and skills are saved with it and kept in step with the text. */
+export type Parts = { files: Attachment[]; quote?: Quoted; skills?: ReferenceMark[] }
 
 export const empty: Parts = { files: [] }
 

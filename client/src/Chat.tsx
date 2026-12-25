@@ -64,6 +64,8 @@ import { empty, encode, type Parts } from './parts'
 import { anchorAt, isNearEnd, refreshOnReturn, remember, type LineBox, type ReadingPosition } from './reading'
 import { answerState } from './richHistory'
 import ShareFile from './ShareFile'
+import { mentionable, references } from './composerReferences'
+import { sameOwnedSend } from './conversationDraft'
 import { placeFixes } from './skillProposals'
 import { SpeechButton, useChatSpeech } from './SpeechBar'
 import { layout, useTheme } from './theme'
@@ -96,16 +98,9 @@ function shown(m: Message) {
 
 // History has no client request id. A new matching row warrants a review, never automatic deletion.
 function appearedInHistory(sent: UnconfirmedSend, rows: Message[]) {
-    return rows.some(
-        (row) =>
-            row.role === 'user' &&
-            row.owned &&
-            !sent.previous.has(row.id) &&
-            row.text === sent.text &&
-            row.quote?.id === sent.parts.quote?.id &&
-            row.files.length === sent.parts.files.length &&
-            row.files.every((file, index) => file.id === sent.parts.files[index].id),
-    )
+    const ids = sent.parts.files.map(file => file.id)
+    const refs = references(sent.parts.skills ?? [])
+    return rows.some(row => !sent.previous.has(row.id) && sameOwnedSend(row, sent.text, ids, sent.parts.quote?.id, refs))
 }
 
 function sameToolStructure(a: Activity['tools'], b: Activity['tools']) {
@@ -152,10 +147,14 @@ type Props = {
     focus?: string
     bot?: Bot
     bots: Bot[]
+    setBots: (bots: Bot[]) => void
     request: Request
     back: () => void
     botMenu: React.ReactNode
     updated: (t: Thread) => void
+    spaceId: string
+    openWaiting: () => void
+    openBot: (bot: Bot) => void
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
     openKeptPage?: (id: string) => void
@@ -187,11 +186,15 @@ export default function Chat({
     focus,
     bot,
     bots,
+    setBots,
     request,
     back,
     botMenu,
     updated,
     openSkill,
+    openBot,
+    openWaiting,
+    spaceId,
     openPage,
     openKeptPage,
     openMessage,
@@ -1013,6 +1016,7 @@ export default function Chat({
                     setError(status === 409 ? 'Connect a model first.' : failure(e))
                 } else if (status && status >= 400 && status < 500 && status !== 408) {
                     setError(failure(e))
+                    if (status === 400 && sent.marks.some(mark => mark.kind === 'bot')) reloadBots()
                     if (made.current) {
                         try {
                             await discardEmpty()
@@ -1023,7 +1027,7 @@ export default function Chat({
                 } else {
                     const uncertain = {
                         text: sent.text,
-                        parts: currentParts,
+                        parts: { ...currentParts, skills: sent.marks },
                         previous: new Set(messagesRef.current.map((row) => row.id)),
                     }
                     if (made.current && live.current) {
@@ -1467,6 +1471,7 @@ export default function Chat({
         quoteMessage: () => {},
         toggleReadAloud: () => {},
         openMessageActions: () => {},
+        openBot: () => {},
         openSkill: () => {},
         openPage: () => {},
         openMessage: () => {},
@@ -1498,6 +1503,7 @@ export default function Chat({
             dismissKeyboard()
             setActionId(messageId)
         },
+        openBot,
         openSkill: (skillId) => {
             dismissKeyboard()
             openSkill(skillId)
@@ -1547,6 +1553,7 @@ export default function Chat({
             toggleReadAloud: (m, readingAloud) =>
                 latestActions.current.toggleReadAloud(m, readingAloud),
             openMessageActions: (messageId) => latestActions.current.openMessageActions(messageId),
+            openBot: (bot) => latestActions.current.openBot(bot),
             openSkill: (skillId) => latestActions.current.openSkill(skillId),
             openPage: (place) => latestActions.current.openPage(place),
             openKeptPage: (id) => latestActions.current.openKeptPage?.(id),
@@ -2057,6 +2064,7 @@ export default function Chat({
                                     activity={activity}
                                     reconnecting={reconnecting}
                                     approval={approval}
+                                    openWaiting={openWaiting}
                                     working={working}
                                     paused={paused}
                                     pose={pose}
@@ -2240,6 +2248,8 @@ export default function Chat({
                     </View>
                 )}
                 <ChatComposer
+                    bots={mentionable(bots, thread.botId, spaceId)}
+                    setBots={setBots}
                     startChat={startChat}
                     discardEmpty={discardEmpty}
                     started={started}

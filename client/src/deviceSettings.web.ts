@@ -12,6 +12,9 @@ export function keyboardShortcuts() {
 
 export function syncShortcut(_shortcut: SendShortcut) {}
 
+// The field handles these keys directly.
+export function composerListKeys(_steer: (key: string) => void) {}
+
 // These are static artifacts alongside app.js, independent of the signed-in session.
 async function asset(path: string, type: string) {
     const options = { credentials: 'omit', redirect: 'error' } as const

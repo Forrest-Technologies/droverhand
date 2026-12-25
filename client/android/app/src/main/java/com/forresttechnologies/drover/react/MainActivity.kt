@@ -151,6 +151,18 @@ class MainActivity : ReactActivity() {
             (focused.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
         val isComposing = editable != null && BaseInputConnection.getComposingSpanStart(editable) >= 0
 
+        val module = DroverModule.current()
+        if (module?.composerListOpen == true && focused?.tag == "chat-composer" &&
+            !isComposing && event.hasNoModifiers()
+        ) {
+            val key = HardwareKeyboardDispatcher.choice(event.keyCode)
+            if (key != null) {
+                if (event.action == KeyEvent.ACTION_DOWN &&
+                    (event.repeatCount == 0 || key == "ArrowUp" || key == "ArrowDown")
+                ) module.emitComposerChoice(key)
+                return true
+            }
+        }
         val action = HardwareKeyboardDispatcher.classify(
             HardwareKeyInput(
                 isKeyDown = event.action == KeyEvent.ACTION_DOWN,

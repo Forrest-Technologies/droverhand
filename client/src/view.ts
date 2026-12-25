@@ -15,7 +15,7 @@ import {
     readRuleSuggestionNotice,
     type RuleSuggestionNotice,
 } from './chatCards.ts'
-import type { SkillMark } from './composerReferences.ts'
+import type { ReferenceMark } from './composerReferences.ts'
 import type { RunEnvelope } from './sse.ts'
 import type { WireSession } from './session.ts'
 import type { Sheet } from './poses.ts'
@@ -28,13 +28,14 @@ export type LiveRun = {
     text: string
     messageId?: string
     reconnecting: boolean
+    childCalls: Map<string, { run: string; tool: Activity['tools'][number] }>
     tools: Map<string, Activity['tools'][number]>
     ruleSuggestion?: RuleSuggestionNotice
     lastSeq: number
 }
 
 export function liveRun(): LiveRun {
-    return { status: 'queued', text: '', reconnecting: false, tools: new Map(), lastSeq: 0 }
+    return { status: 'queued', text: '', reconnecting: false, tools: new Map(), childCalls: new Map(), lastSeq: 0 }
 }
 
 export function activityOf(live: LiveRun): Activity {
@@ -53,7 +54,11 @@ export function activityOf(live: LiveRun): Activity {
 export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: string): 'duplicate' | 'cursor' | 'view' {
     if (event.seq <= live.lastSeq) return 'duplicate'
     live.lastSeq = event.seq
-    if (event.runId !== rootRunId) return 'cursor'
+    const child = event.runId !== rootRunId
+    const helperId = child && event.type.startsWith('tool.') ? [...live.tools.values()].find(
+        item => item.handoff?.target?.run === event.runId && item.handoff.outcome === 'running',
+    )?.handoff?.target?.bot : undefined
+    if (child && !helperId) return 'cursor'
     const data = payload(event)
     if (event.type === 'message.delta') {
         if (data.kind !== 'text' || typeof data.text !== 'string') return 'cursor'
@@ -84,24 +89,41 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     }
     if (event.type === 'tool.requested') {
         if (typeof data.toolCallId !== 'string') return 'cursor'
-        live.tools.set(data.toolCallId, {
+        const tool = {
             state: 'requested',
             toolName: typeof data.toolName === 'string' ? data.toolName : '',
             title: typeof data.title === 'string' ? data.title : '',
             arguments: typeof data.arguments === 'string' ? data.arguments : undefined,
             toolCallId: data.toolCallId,
             effect: typeof data.effect === 'string' ? data.effect : '',
-        })
+        }
+        if (child) {
+            // Only a question for the person crosses into the calling conversation.
+            live.childCalls.set(tool.toolCallId, { run: event.runId, tool: { ...tool, helperId } })
+            return 'cursor'
+        }
+        live.tools.set(tool.toolCallId, tool)
         return 'view'
     }
     const toolId = typeof data.toolCallId === 'string' ? data.toolCallId : ''
+    if (child) {
+        const pending = live.childCalls.get(toolId)
+        if (!pending || pending.run !== event.runId) return 'cursor'
+        if (event.type !== 'tool.approval_requested') {
+            if (!['tool.approved', 'tool.denied', 'tool.completed'].includes(event.type)) return 'cursor'
+            live.childCalls.delete(toolId)
+            return live.tools.delete(toolId) ? 'view' : 'cursor'
+        }
+        if (live.tools.has(toolId)) return 'cursor'
+        live.tools.set(toolId, pending.tool)
+    }
     const tool = toolId ? live.tools.get(toolId) : undefined
     if (!tool) return 'cursor'
     if (event.type === 'tool.approval_requested') {
         tool.state = 'awaiting_approval'
         tool.approvalRequestedAt = event.createdAt
         if (data.aboutYou) tool.noteApproval = noteApproval(tool.toolName, data.aboutYou)
-        if (data.canApproveFor15Minutes === true) tool.canApproveFor15Minutes = true
+        if (!child && data.canApproveFor15Minutes === true) tool.canApproveFor15Minutes = true
         const consent = Array.isArray(data.details) && data.details.find(item => item?.name === 'consent')
         if (typeof consent?.text === 'string') tool.consent = consent.text
     } else if (event.type === 'tool.started') tool.state = 'running'
@@ -179,7 +201,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     const record = recordOf(value, 'message')
     const parts = Array.isArray(record.parts) ? record.parts : []
     const text: string[] = []
-    const skills: SkillMark[] = []
+    const skills: ReferenceMark[] = []
     const files: StoredFile[] = []
     const tools: string[] = []
     const links: { title: string; site: string; address: string }[] = []
@@ -189,6 +211,13 @@ export function projectMessage(value: unknown, userId: string): Message {
         if (!part || typeof part !== 'object') continue
         const item = part as Record<string, unknown>
         if (item.kind === 'text' && typeof item.text === 'string') text.push(item.text)
+        if (item.kind === 'bot_mention') {
+            const bot = item.botMention as { botId?: unknown; botName?: unknown } | null
+            if (typeof bot?.botId === 'string' && typeof bot.botName === 'string') {
+                skills.push({ kind: 'bot', id: bot.botId, name: bot.botName, start: text.join('').length })
+                text.push('@' + bot.botName)
+            }
+        }
         if (item.kind === 'page_reference') {
             const page = item.pageReference as { pageId?: unknown; title?: unknown } | null
             if (typeof page?.pageId === 'string' && typeof page.title === 'string') {
@@ -458,6 +487,7 @@ function projectBot(value: unknown): Bot {
         status: required(record, 'status', 'bot'),
         model: required(record, 'model', 'bot'),
     }
+    if (typeof record.descriptionForBots === 'string' && record.descriptionForBots) bot.purpose = record.descriptionForBots
     if (typeof record.parentBotId === 'string') bot.parentBotId = record.parentBotId
     const character = readCharacter(avatar.character)
     if (character) bot.character = character

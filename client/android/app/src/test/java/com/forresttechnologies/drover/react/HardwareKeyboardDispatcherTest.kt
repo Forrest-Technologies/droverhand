@@ -1,9 +1,21 @@
 package com.forresttechnologies.drover.react
 
+import android.view.KeyEvent
 import org.testng.Assert.assertEquals
 import org.testng.annotations.Test
 
 class HardwareKeyboardDispatcherTest {
+
+    @Test
+    fun pickerUsesPlainNavigationKeysOnly() {
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_DPAD_DOWN), "ArrowDown")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_DPAD_UP), "ArrowUp")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_ENTER), "Enter")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_NUMPAD_ENTER), "Enter")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_TAB), "Tab")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_ESCAPE), "Escape")
+        assertEquals(HardwareKeyboardDispatcher.choice(KeyEvent.KEYCODE_SPACE), null)
+    }
 
     private fun baseInput() = HardwareKeyInput(
         isKeyDown = true,

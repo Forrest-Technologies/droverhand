@@ -1911,6 +1911,9 @@
               }
             ]
           },
+          "descriptionForBots": {
+            "type": "string"
+          },
           "handle": {
             "type": "string"
           },
@@ -1956,7 +1959,8 @@
           "instructions",
           "modelConnectionId",
           "model",
-          "status"
+          "status",
+          "descriptionForBots"
         ],
         "type": "object"
       },
@@ -2256,6 +2260,15 @@
       "ChangeMessageRequest": {
         "description": "Rewrites the words of a reply in place, with no new version and no new run. string? ChangeMessageRequest.Was is the text the\ncaller saw; when it is no longer the text, nothing changes (409), so two screens cannot overwrite each other.",
         "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/MessageReferenceRequest"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "text": {
             "type": [
               "null",
@@ -4186,6 +4199,15 @@
       "EditMessageRequest": {
         "description": "A new version of a person's message: string? EditMessageRequest.Text replaces its words, and any files sent with it go with it.\nThe message and everything after it are kept as the earlier version, and a new run answers the edit.",
         "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/MessageReferenceRequest"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "text": {
             "type": [
               "null",

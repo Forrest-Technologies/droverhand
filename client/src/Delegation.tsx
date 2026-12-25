@@ -72,6 +72,7 @@ export function Delegation({ item, index, bots, request, thread, open }: {
                 style={{ alignItems: 'stretch', paddingHorizontal: 0 }}
                 press={() => expanded ? expand(false) : showDetails()}>
                 <View style={s.row}>
+                    {!item.from && bot && <Face bot={bot} size={c.density?.control.pointer} />}
                     <View style={s.fill}><T kind="name">{title}</T></View>
                     <T kind="sub" color={workColor(c, item.outcome)}>{workLabel(item.outcome)}</T>
                     <Icon name={expanded ? 'Shrink' : 'Expand'} color={c.sub} />

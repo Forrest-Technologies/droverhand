@@ -14,6 +14,8 @@ extern "C" {
 #endif
 UITextView *DroverComposerField(UIView *root, BOOL focused);
 void DroverSendComposerReturn(NSString *text);
+BOOL DroverComposerList(void);
+void DroverComposerChoice(NSString *key);
 BOOL DroverSendModifier(UIKeyModifierFlags flags);
 BOOL DroverLineModifier(UIKeyModifierFlags flags);
 #ifdef __cplusplus
@@ -68,7 +70,15 @@ BOOL DroverLineModifier(UIKeyModifierFlags flags);
   }
 #endif
   if (DroverComposerField(self, YES)) {
+    if (DroverComposerList()) {
+      for (NSString *input in @[ UIKeyInputUpArrow, UIKeyInputDownArrow, UIKeyInputEscape, @"\t", @"\r" ]) {
+        UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:input modifierFlags:0 action:@selector(chooseReference:)];
+        key.wantsPriorityOverSystemBehavior = YES;
+        [keys addObject:key];
+      }
+    }
     for (NSNumber *modifier in @[ @0, @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+      if (DroverComposerList() && !modifier.unsignedIntegerValue) continue;
       BOOL line = DroverLineModifier(modifier.unsignedIntegerValue);
       if (!line && !DroverSendModifier(modifier.unsignedIntegerValue)) continue;
       UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
@@ -93,6 +103,13 @@ BOOL DroverLineModifier(UIKeyModifierFlags flags);
       [NSString stringWithFormat:@"Zoom %ld percent", (long)(100 + step * 10)]);
 }
 #endif
+- (void)chooseReference:(UIKeyCommand *)key {
+  if (!DroverComposerList() || !DroverComposerField(self, YES).editable) return;
+  NSDictionary *names = @{ UIKeyInputUpArrow: @"ArrowUp", UIKeyInputDownArrow: @"ArrowDown",
+                           UIKeyInputEscape: @"Escape", @"\t": @"Tab", @"\r": @"Enter" };
+  NSString *name = names[key.input];
+  if (name) DroverComposerChoice(name);
+}
 - (void)sendDraft:(UIKeyCommand *)key {
   UITextView *field = DroverComposerField(self, YES);
   if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||

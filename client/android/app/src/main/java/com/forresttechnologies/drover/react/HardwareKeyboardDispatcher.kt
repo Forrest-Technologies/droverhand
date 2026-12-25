@@ -1,5 +1,7 @@
 package com.forresttechnologies.drover.react
 
+import android.view.KeyEvent
+
 /**
  * Pure hardware keyboard decision rules matching client/src/typing.ts (`sendGesture`):
  * - Ctrl+Enter or Meta+Enter (non-composing, non-repeat, key-down, no Alt) triggers composer send.
@@ -26,6 +28,15 @@ data class HardwareKeyInput(
 )
 
 object HardwareKeyboardDispatcher {
+    fun choice(code: Int): String? = when (code) {
+        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
+        KeyEvent.KEYCODE_TAB -> "Tab"
+        KeyEvent.KEYCODE_ESCAPE -> "Escape"
+        else -> null
+    }
+
     fun classify(input: HardwareKeyInput): HardwareKeyAction {
         if (!input.isKeyDown || input.repeatCount > 0 || input.isComposing) {
             return HardwareKeyAction.NONE

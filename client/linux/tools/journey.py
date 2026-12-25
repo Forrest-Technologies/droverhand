@@ -235,9 +235,10 @@ class Journey:
         # Typing @ offers the bot's skills, and pressing one puts its name in the message.
         self.press("Message*", "text")
         xdotool("type", "@")
-        self.find("@trail-check*")
+        self.find("Skill trail-check,*")
         self.picture("05-skills")
-        self.press("@trail-check*")
+        xdotool("type", "tr")
+        self.press("Skill trail-check,*, 1 of 1")
         self.wait("the skill in the message", lambda: self.value("Message*").strip() == "@trail-check")
         self.press("Send", "button")
         self.wait_server("message names a skill")

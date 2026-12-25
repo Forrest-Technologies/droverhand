@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
+import { readActivity } from '../src/runDetail.ts'
 import { ApiError } from '../src/http.ts'
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { typingResult, WaitingResponseProblem } from '../src/waitingResponses.ts'
@@ -283,4 +284,19 @@ test('only a completed result for this secret call can confirm typing', () => {
     ]) {
         assert.equal(typingResult([{ ...step, ...change }], call), 'unknown')
     }
+})
+
+test('a helper thread confirms its own sandbox entry with the stored model name', () => {
+    const call = { id: ids.call, runId: ids.run, rootRunId: crypto.randomUUID(), toolName: 'computer_ask_secret' }
+    const data = { toolCallId: call.id, toolName: 'computer.ask_secret' }
+    const events = [
+        { runId: call.runId, seq: 1, type: 'tool.requested', data },
+        { runId: call.runId, seq: 2, type: 'tool.completed',
+            data: { ...data, outcome: 'completed', isError: false, preview: '{"typed":true}' } },
+    ]
+    assert.equal(typingResult(readActivity(events, call.rootRunId), call), 'unknown')
+    const tools = readActivity(events, call.runId)
+    assert.equal(typingResult(tools, call), 'typed')
+    assert.equal(typingResult(tools, { ...call, id: crypto.randomUUID() }), 'unknown')
+    assert.equal(typingResult(tools, { ...call, toolName: 'computer_handover' }), 'unknown')
 })

@@ -16,7 +16,9 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.facebook.react.uimanager.UIManagerHelper
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.util.concurrent.Executors
 
 @ReactModule(name = DroverModule.NAME)
@@ -287,6 +289,35 @@ class DroverModule(
     fun cancelShare() = shares.cancel()
 
     fun emitShare() = emitEvent("droverShare", null)
+
+    @Volatile
+    var composerListOpen = false
+        private set
+
+    @ReactMethod
+    fun setComposerList(open: Boolean) {
+        composerListOpen = open
+    }
+
+    private val watchedFields = WeakHashMap<EditText, Boolean>()
+
+    @ReactMethod
+    fun watchReferenceInput(tag: Int) {
+        UiThreadUtil.runOnUiThread {
+            val manager = UIManagerHelper.getUIManagerForReactTag(reactContext, tag)
+            val field = manager?.resolveView(tag) as? EditText ?: return@runOnUiThread
+            if (watchedFields.put(field, true) != null) return@runOnUiThread
+            field.addTextChangedListener(ReferenceWatcher { start, end ->
+                emitEvent("referenceReplaced", Arguments.createMap().apply {
+                    putInt("target", field.id)
+                    putInt("start", start)
+                    putInt("end", end)
+                })
+            })
+        }
+    }
+
+    fun emitComposerChoice(key: String) = emitEvent("composerChoice", key)
 
     fun emitComposerReturn(text: String) {
         emitEvent("composerReturn", text)

@@ -1,3 +1,6 @@
+import { typeText, references, sameMarks, selected, type Draft, type Selection } from './composerReferences'
+import { placeCaret } from './placeCaret'
+import { useReferenceInput } from './useReferenceInput'
 import { Inspector, WhenDrawn } from './ScreenNavigation'
 import { TimestampLabel } from './TimestampLabel'
 import { focusControl, FocusTarget, Pending } from './Feedback'
@@ -38,7 +41,21 @@ export default function MessagePanel({
     const c = useTheme(),
         [inspect, open] = useState(false)
     const [mode, setMode] = useState<Mode>()
-    const [text, setText] = useState(m.text)
+    const [draft, setDraft] = useState<Draft & { caret?: number }>({ text: m.text, marks: m.skills ?? [] })
+    const selection = React.useRef<Selection | undefined>(undefined)
+    const { text, marks } = draft
+    const field = React.useRef<React.ComponentRef<typeof Input>>(null)
+    React.useLayoutEffect(() => {
+        if (draft.caret === undefined) return
+        selection.current = { start: draft.caret, end: draft.caret }
+        placeCaret(field.current, draft.text, draft.caret)
+    }, [draft])
+    function revise(value: string) {
+        const range = selection.current
+        setDraft(previous => typeText(previous, value, [], false, [], range))
+        selection.current = undefined
+    }
+    const watchInput = useReferenceInput(field, selection, draft, revise)
     const [error, setError] = useState(''),
         [busy, setBusy] = useState(false)
     const back = React.useRef<React.ComponentRef<typeof View>>(null)
@@ -56,6 +73,7 @@ export default function MessagePanel({
         setBusy(true)
         setError('')
         const base = { thread, message: m.id }
+        const words = { ...base, text, ...(m.skills && { references: references(marks) }) }
         try {
             if (action === 'remove') {
                 removed(await request<Removed>('removeTurn', base))
@@ -69,12 +87,12 @@ export default function MessagePanel({
                 })
                 replace({ ...m, reactions })
             } else if (action === 'rewrite' || action === 'steerQueued') {
-                replace(await request<Message>(action, { ...base, text, run, was: m.text }))
+                replace(await request<Message>(action, { ...words, run, was: m.text }))
             } else if (action === 'showVersion') {
                 await request(action, { thread, message: target })
                 changed()
             } else {
-                const id = await request<string>(action, { ...base, text })
+                const id = await request<string>(action, words)
                 changed(id)
             }
         } catch (e) {
@@ -160,7 +178,16 @@ export default function MessagePanel({
                                 multiline
                                 autoFocus
                                 value={text}
-                                onChangeText={setText}
+                                onKeyPress={event => {
+                                    if (selection.current)
+                                        selection.current = { ...selection.current, backspace: event.nativeEvent.key === 'Backspace' }
+                                }}
+                                onSelectionChange={event => {
+                                    selection.current = selected(selection.current, event.nativeEvent.selection)
+                                }}
+                                ref={field}
+                                onFocus={watchInput}
+                                onChangeText={revise}
                                 style={{ minHeight: 110, maxHeight: 210, textAlignVertical: 'top' }}
                             />
                         )}
@@ -188,7 +215,7 @@ export default function MessagePanel({
                             disabled={
                                 busy ||
                                 !available[mode] ||
-                                (mode !== 'regenerate' && (!text.trim() || text === m.text))
+                                (mode !== 'regenerate' && (!text.trim() || (text === m.text && sameMarks(m.skills, marks))))
                             }
                             press={() => act(mode)}
                         />
