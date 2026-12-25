@@ -2,8 +2,8 @@
 
 Each device has a line of its own: one that does not answer delays no other, and each gets its
 pushes one at a time, in the order they were made. A line that is full drops its oldest push that
-is not being sent. Nothing is stored, so a push is lost when it is
-still unsent as a stop's time runs out, or when the process is killed.
+is not being sent. Nothing is stored, so a push is lost when it is still unsent as a stop's time
+runs out, or when the process is killed.
 """
 
 import asyncio
