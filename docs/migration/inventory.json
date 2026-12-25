@@ -6339,6 +6339,7 @@
       "sources": [
         "client/desktop/helper.py",
         "client/src/ThisComputer.tsx",
+        "client/src/ComputerSetup.tsx",
         "client/apple/Desktop/DroverDesktop.mm"
       ],
       "tests": [

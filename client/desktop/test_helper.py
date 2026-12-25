@@ -33,6 +33,7 @@ from drover.desktop_screen.checks import (
     ScreenFinding,
     ScreenFix,
     ScreenReadiness,
+    ScreenReport,
     ScreenState,
 )
 from drover.desktop_screen.models import ScreenAppAnswer
@@ -691,6 +692,65 @@ async def check_accessibility(home: Path) -> None:
         assert len(notice) <= 240
 
 
+async def check_setup(home: Path) -> None:
+    """The setup of a Mac follows each permission without a start of the screen."""
+    found = [ScreenFinding.ACCESSIBILITY_MISSING, ScreenFinding.SCREEN_RECORDING_MISSING]
+
+    async def report(_recording: object) -> ScreenReport:
+        return ScreenReport(tuple(ScreenCheck(ScreenCheckKind.MAC_BUILD, item) for item in found))
+
+    asked: list[ScreenFix] = []
+    ask = AsyncMock(side_effect=asked.append)
+    sent: list[dict] = []
+    with (
+        patch.object(helper.sys, "platform", "linux"),
+        patch.object(helper, "mac_report", AsyncMock()) as unused,
+    ):
+        other = helper.Desktop(home, lambda _text: None, "1.0.0")
+        other.do({"do": "check"})
+        other.do({"do": "allow", "permission": "recording"})
+        assert other.snapshot()["setup"] is None and not other.checks and not unused.called
+    with patch.object(helper.sys, "platform", "darwin"):
+        desktop = helper.Desktop(home, lambda text: sent.append(json.loads(text)), "1.0.0")
+    await desktop.load()
+    assert sent[-1]["setup"]["state"] == "checking"
+
+    async def settled(**command: object) -> dict:
+        desktop.do(command)
+        await asyncio.gather(*desktop.checks)
+        return sent[-1]["setup"]
+
+    with (
+        patch.object(helper, "mac_report", report),
+        patch.object(helper, "ask_mac_permission", ask),
+    ):
+        nothing = {"state": "open", "accessibility": False, "recording": False}
+        assert await settled(do="check") == nothing
+        count = len(sent)
+        desktop.do({"do": "check"})
+        desktop.do({"do": "check"})
+        assert len(desktop.checks) == 1
+        await asyncio.gather(*desktop.checks)
+        assert len(sent) == count
+        await settled(do="allow", permission="everything")
+        assert not asked
+        found.remove(ScreenFinding.ACCESSIBILITY_MISSING)
+        assert await settled(do="allow", permission="accessibility") == {
+            **nothing,
+            "accessibility": True,
+        }
+        found.clear()
+        desktop.notice = helper.PERMISSION_FIRST + " Then start sharing again."
+        assert (await settled(do="allow", permission="recording"))["recording"]
+        assert not desktop.notice
+        assert asked == [ScreenFix.ACCESSIBILITY_SETTINGS, ScreenFix.SCREEN_RECORDING_SETTINGS]
+        found.append(ScreenFinding.UNSIGNED_BUILD)
+        assert await settled(do="check") == {**nothing, "state": "unsigned"}
+        desktop.do({"do": "check"})
+        await desktop.close()
+        assert not desktop.checks
+
+
 def check_names() -> None:
     folders = helper.named(["/a/Work", "/b/work", "/a/Work", "/c/" + "n" * 80])
     assert [folder.name for folder in folders] == ["Work", "work 2", "n" * 64]
@@ -712,6 +772,7 @@ async def main() -> None:
         check_app_pairing,
         check_old_system,
         check_accessibility,
+        check_setup,
     ):
         with tempfile.TemporaryDirectory() as home:
             await check(Path(home))
