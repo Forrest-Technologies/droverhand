@@ -100,6 +100,8 @@ async function main() {
         // A closed server answers the setup probe with 404.
         if (response.url() === origin + '/api/setup' && response.status() === 404 &&
             response.request().method() === 'GET') return
+        // Only the server owner has memory models. This sample person is not that one.
+        if (response.url() === origin + '/api/memory-models' && response.status() === 404) return
         if (speechProof && response.url().includes('/voice/') && [400, 502].includes(response.status())) return
         if (speechProof && response.url().endsWith('/voice/speak') && response.status() === 402) return
         if (response.status() >= 400 && response.status() !== 401) {
@@ -112,6 +114,7 @@ async function main() {
         // Cold session and rejected sample sign-in both return 401.
         if (text.includes('401')) return
         if (message.location().url === origin + '/api/setup' && text.includes('404')) return
+        if (message.location().url === origin + '/api/memory-models' && text.includes('404')) return
         if (speechProof && message.location().url.includes('/voice/') && /400|502/.test(text)) return
         if (speechProof && message.location().url.endsWith('/voice/speak') && text.includes('402')) return
         failures.push(text)
