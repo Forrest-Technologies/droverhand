@@ -996,10 +996,10 @@ way a client searches: a client sends words and filters, and renders what comes 
 bounds a search is in [02-data-model.md](02-data-model.md); its limits are rules in
 [16-deployment-policies.md](16-deployment-policies.md).
 
-- **Sections.** The first page holds messages, projects by name and project files by file name. `projects` and
-  `projectFiles` hold at most ten each, with `projectTotal` and `projectFileTotal`; `more` with `skip` reads fifty more
-  of one of them. The four fields are left out of an answer that does not cover projects and files: a later page, or a
-  search with a filter that is about messages.
+- **Sections.** The first page holds messages, projects by name, conversation files by file name, and project files by file name. `projects`,
+  `conversationFiles` and `projectFiles` hold at most ten each, with `projectTotal`, `conversationFileTotal` and `projectFileTotal`; `more` with `skip` reads fifty more
+  of one of them. Project fields are left out of an answer that does not cover projects and files: a later page, or a
+  search with a filter that is about messages. Conversation file fields stay on the first page, including under a chat filter.
 - **Filters.** `mineOnly`, `botIds`, `projectId`, `threadId`, `since`, `until` and `from` (`Person` or `Bot`). Each only
   narrows. A bot, project or conversation the person cannot see finds nothing, the same as one that does not exist.
 - **Pages.** At most 30 messages, best match first. `older` is the cursor of the next page and a client sends it back

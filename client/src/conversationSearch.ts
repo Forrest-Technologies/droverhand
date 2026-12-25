@@ -3,7 +3,7 @@
 import { failure, type Request, type Thread } from './client.ts'
 import { ApiError } from './http.ts'
 import type {
-    Found, ProjectFileHit, ProjectHit, SearchArgs, SearchCursor, SearchHit, SearchResults, SearchSection,
+    ConversationFileHit, Found, ProjectFileHit, ProjectHit, SearchArgs, SearchCursor, SearchHit, SearchResults, SearchSection,
 } from './search.ts'
 import { recentShown, type RecentSearch } from './recentSearchHandlers.ts'
 import { filterArgs, noFilters, type SearchFilters } from './searchFilters.ts'
@@ -25,6 +25,7 @@ export type SearchView = {
     messages: MessagePages
     projects: FoundPages<ProjectHit>
     files: FoundPages<ProjectFileHit>
+    chatFiles: FoundPages<ConversationFileHit>
     /** Every recent search that is known. `shownRecents` says which ones are on the screen. */
     recent: RecentSearch[]
     recentAll: boolean
@@ -56,6 +57,7 @@ const nothing = {
     messages: { ...page, rows: [], indexed: true, looked: 0 } as MessagePages,
     projects: { ...page, rows: [], total: 0 } as FoundPages<ProjectHit>,
     files: { ...page, rows: [], total: 0 } as FoundPages<ProjectFileHit>,
+    chatFiles: { ...page, rows: [], total: 0 } as FoundPages<ConversationFileHit>,
     opening: undefined, openProblem: undefined, opened: undefined,
 }
 const start: SearchView = { ...nothing, open: false, panel: false, query: '', filters: noFilters, phase: 'idle',
@@ -64,6 +66,7 @@ const start: SearchView = { ...nothing, open: false, panel: false, query: '', fi
 export const messageKey = (hit: SearchHit) => 'message:' + hit.messageId
 export const projectKey = (hit: ProjectHit) => 'project:' + hit.projectId
 export const fileKey = (hit: ProjectFileHit) => 'file:' + hit.fileId
+export const chatFileKey = (hit: ConversationFileHit) => 'chat-file:' + hit.fileId
 export const recentKey = (row: RecentSearch) => 'recent:' + row.id
 
 const same = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase()
@@ -124,12 +127,13 @@ export function createConversationSearch({ request, changed, later, now }: Searc
         const question = args = { query: view.query.trim(), ...filterArgs(view.filters, now()) }
         inTurn(() => request<SearchResults>('search', question)).then(answer => {
             if (turn !== asked || !answer) return
-            const { hits, older, indexed, window, projects, files } = answer
+            const { hits, older, indexed, window, projects, files, chatFiles } = answer
             set({
                 phase: 'answered',
                 messages: { ...page, rows: hits, older, indexed, looked: window },
                 projects: { ...page, rows: [], total: 0, ...projects },
                 files: { ...page, rows: [], total: 0, ...files },
+                chatFiles: { ...page, rows: [], total: 0, ...chatFiles },
             })
             settled = later(() => record(question.query), settledAfter)
         }).catch(error => {
@@ -158,14 +162,17 @@ export function createConversationSearch({ request, changed, later, now }: Searc
     }
     const moreProjects = () => more('projects', 'projects', projectKey)
     const moreFiles = () => more('files', 'project-files', fileKey)
-    async function more<Part extends 'projects' | 'files'>(
+    const moreChatFiles = () => more('chatFiles', 'conversation-files', chatFileKey)
+    async function more<Part extends 'projects' | 'files' | 'chatFiles'>(
         part: Part, section: SearchSection, key: (row: SearchView[Part]['rows'][number]) => string,
     ) {
         type Row = SearchView[Part]['rows'][number]
         const held = view[part] as FoundPages<Row>
         if (!args || held.loading || held.rows.length >= held.total) return
         const turn = asked
-        const question = { query: args.query, project: args.project, more: section, skip: held.rows.length }
+        const question = section === 'conversation-files'
+            ? { ...args, before: undefined, more: section, skip: held.rows.length }
+            : { query: args.query, project: args.project, more: section, skip: held.rows.length }
         const show = (change: Partial<FoundPages<Row>>) => set({ [part]: { ...view[part], ...change } })
         show({ loading: true, problem: '' })
         try {
@@ -312,7 +319,7 @@ export function createConversationSearch({ request, changed, later, now }: Searc
         filter: (filters: SearchFilters) => ask(searchPause, { filters }),
         clearFilters: () => ask(0, { filters: noFilters }),
         retry: () => ask(0),
-        older, moreProjects, moreFiles, showAllRecents, removeRecent, clearRecents, openMessage,
+        older, moreProjects, moreFiles, moreChatFiles, showAllRecents, removeRecent, clearRecents, openMessage,
         /** A bot, a conversation, a project or a file was opened from the results. */
         chose(key: string) {
             opening++
