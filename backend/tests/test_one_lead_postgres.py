@@ -67,7 +67,8 @@ async def crew(database: asyncpg.Connection[Any], app_pool: DatabasePool) -> Cre
         await threads.send(UUID(str(thread)), "Hello", True)
     await database.execute("UPDATE runs SET status='completed'")
     await database.execute(
-        """UPDATE person_initiative SET quiet_hours='{"start":"00:00","end":"00:00","time_zone":"UTC"}'"""
+        """UPDATE person_initiative SET introduced_at=now(),
+           quiet_hours='{"start":"00:00","end":"00:00","time_zone":"UTC"}'"""
     )
     return access, bots
 

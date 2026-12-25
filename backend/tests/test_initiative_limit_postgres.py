@@ -42,8 +42,10 @@ async def person(database: asyncpg.Connection[Any]) -> Person:
     access, bot = await _seed(database)
     await _say(database, access.space_id, bot, access.user_id, "Hello.")
     await database.execute(
-        """INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,quiet_hours)
-           VALUES($1,$2,$3,'{"start":"00:00","end":"00:00","time_zone":"America/New_York"}')""",
+        """INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,quiet_hours,
+             zone_known,introduced_at)
+           VALUES($1,$2,$3,'{"start":"00:00","end":"00:00","time_zone":"America/New_York"}',
+             true,now())""",
         access.space_id,
         access.user_id,
         bot,

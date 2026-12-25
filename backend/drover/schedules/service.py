@@ -7,12 +7,11 @@ import itertools
 import json
 import secrets
 from collections.abc import Mapping
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import cast
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import asyncpg
 
@@ -47,7 +46,7 @@ from drover.schedules.contracts import (
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
-from drover.schedules.initiative import zone_of
+from drover.schedules.initiative import device_zone, first_brief, next_brief, zone_of
 from drover.vault import Vault
 
 EVERYONE = UUID(int=0)
@@ -1550,7 +1549,9 @@ class Initiative:
         plan = await db.fetchval(
             "SELECT content::text FROM person_plans WHERE audience_user_id=$1", user_id
         )
-        quiet = cast(dict[str, str], _json(row["quiet_text"], {})) if row else {}
+        quiet = (
+            cast(dict[str, str], _json(row["quiet_text"], {})) if row and row["zone_known"] else {}
+        )
         day = await budget.today(
             db,
             self.policy,
@@ -1584,7 +1585,10 @@ class Initiative:
             quiet = {
                 "start": raw_quiet.get("start", "21:00")[:5],
                 "end": raw_quiet.get("end", "07:00")[:5],
-                "timeZone": raw_quiet.get("time_zone", selected_zone),
+                # Until a device or the person gave a zone, the row holds only the default one.
+                "timeZone": raw_quiet.get("time_zone", selected_zone)
+                if row["zone_known"]
+                else selected_zone,
             }
             muted = cast(list[str], _json(row["muted_text"], []))
             stored_kinds = cast(dict[str, bool], _json(row["kinds_text"], {}))
@@ -1694,7 +1698,7 @@ class Initiative:
             if level == "off"
             else now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes"))
         )
-        next_brief = None if level == "off" else _next_brief(quiet.timeZone, brief, now)
+        brief_at = None if level == "off" else next_brief(brief, zone_of(quiet.timeZone), now)
         async with self._scope(access).begin() as work:
             db = work.connection
             if bot_id is not None and not await db.fetchval(
@@ -1710,14 +1714,16 @@ class Initiative:
             )
             await db.execute(
                 """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
-                   brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds)
+                   brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds,
+                   zone_known)
                    VALUES($1,(SELECT id FROM bots WHERE id=$2 AND status='active' AND initiative_allowed),
-                   $3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15::jsonb)
+                   $3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15::jsonb,true)
                    ON CONFLICT(space_id,audience_user_id) DO UPDATE SET level=excluded.level,
                    sources=excluded.sources,quiet_hours=excluded.quiet_hours,brief_time=excluded.brief_time,
                    daily_budget=excluded.daily_budget,next_check_at=excluded.next_check_at,next_brief_at=excluded.next_brief_at,
                    act_after_untrusted=excluded.act_after_untrusted,muted_topics=excluded.muted_topics,kinds=excluded.kinds,
-                   dream_apply=excluded.dream_apply,change_feeds=excluded.change_feeds,updated_at=now()""",
+                   dream_apply=excluded.dream_apply,change_feeds=excluded.change_feeds,zone_known=true,
+                   updated_at=now()""",
                 access.space_id,
                 bot_id,
                 access.user_id,
@@ -1727,7 +1733,7 @@ class Initiative:
                 brief,
                 _budget_json(body.dailyBudget),
                 next_check,
-                next_brief,
+                brief_at,
                 body.actAfterUntrusted,
                 json.dumps(muted),
                 json.dumps(
@@ -1778,6 +1784,7 @@ class Initiative:
                 datetime.now(UTC) + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
             )
             await leads.give(db, access.user_id, body.botId)
+            await _take_zone(db, access.user_id, body.timeZone)
             await work.commit()
         return await self.get_person(access, body.timeZone or "UTC")
 
@@ -1807,13 +1814,7 @@ class Initiative:
         time_zone: str | None,
     ) -> str:
         """Pauses until midnight or goes on again, and answers the zone that ends the day."""
-        quiet = existing.quietHours
-        selected = quiet.timeZone
-        # A row nobody saved settings over holds only the default zone, so the device's ends the day.
-        never_saved = existing.nextBriefAt is None and existing.level != "off" and selected == "UTC"
-        if never_saved and time_zone:
-            with suppress(CronProblem):
-                selected = zone(time_zone).key
+        selected = existing.quietHours.timeZone
         try:
             selected_zone = zone(selected)
         except CronProblem as error:
@@ -1830,9 +1831,9 @@ class Initiative:
         async with self._scope(access).begin() as work:
             await work.connection.execute(
                 """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,paused_until,
-                   quiet_hours,next_check_at)
+                   next_check_at)
                    VALUES($1,(SELECT id FROM bots WHERE id=$2 AND status='active' AND initiative_allowed),
-                   $3,$4,$5::jsonb,$6) ON CONFLICT(space_id,audience_user_id)
+                   $3,$4,$5) ON CONFLICT(space_id,audience_user_id)
                    DO UPDATE SET paused_until=excluded.paused_until,updated_at=now(),
                    next_check_at=CASE WHEN person_initiative.level <> 'off'
                        THEN coalesce(person_initiative.next_check_at,excluded.next_check_at)
@@ -1841,12 +1842,27 @@ class Initiative:
                 bot_id,
                 access.user_id,
                 paused_until,
-                # Kept only by a first row: the defaults the person was just shown, in their zone.
-                json.dumps({"start": quiet.start, "end": quiet.end, "time_zone": quiet.timeZone}),
                 now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
             )
+            await _take_zone(work.connection, access.user_id, time_zone)
             await work.commit()
         return selected
+
+
+async def _take_zone(
+    db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record], user_id: UUID, named: str | None
+) -> None:
+    """Keeps the device's zone, with the first brief in it, until a device or the person gave one."""
+    known = device_zone(named)
+    if known is not None:
+        await db.execute(
+            """UPDATE person_initiative SET zone_known=true,next_brief_at=$3,
+               quiet_hours=quiet_hours||jsonb_build_object('time_zone',$2::text)
+               WHERE audience_user_id=$1 AND NOT zone_known""",
+            user_id,
+            known,
+            first_brief(known, datetime.now(UTC)),
+        )
 
 
 def _budget_json(chosen: DailyBudgetBody) -> str:
@@ -1859,13 +1875,3 @@ def _budget_json(chosen: DailyBudgetBody) -> str:
 def _budget_body(limit: budget.DailyLimit) -> DailyBudgetBody:
     """What holds today. A limit in tokens is shown alone, also under a highest cost."""
     return DailyBudgetBody(cost=limit.cost if limit.tokens is None else None, tokens=limit.tokens)
-
-
-def _next_brief(time_zone: str, brief: time, after: datetime) -> datetime:
-    selected = ZoneInfo(time_zone)
-    day = after.astimezone(selected).date()
-    while True:
-        candidate = datetime.combine(day, brief, selected).astimezone(UTC)
-        if candidate > after and day.weekday() < 5:
-            return candidate
-        day += timedelta(days=1)

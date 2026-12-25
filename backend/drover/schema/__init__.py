@@ -62,6 +62,7 @@ _PYTHON = (
     ("20261225100000_ToolCatalogEntry", True),
     ("20261225120000_OpenApiTools", True),
     ("20261225130000_PersonInitiative", True),
+    ("20261225140000_FirstMorning", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

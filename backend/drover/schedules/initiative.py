@@ -10,6 +10,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from enum import IntFlag
 from typing import Any
 from uuid import UUID
@@ -27,6 +28,8 @@ _MOST_CALENDAR_LINES = 10
 _MOST_SUGGESTIONS = 3
 _BRIEF_REASON = "it is time for the person's brief"
 _GREETING = "Your morning brief."
+# The default of person_initiative.brief_time.
+_FIRST_BRIEF_TIME = time(8)
 
 
 class PassReasons(IntFlag):
@@ -57,6 +60,37 @@ def zone_of(name: object) -> ZoneInfo:
         return ZoneInfo(str(name))
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo("UTC")
+
+
+def introduction(level: str, brief: time | None, cost: Decimal | None, tokens: int | None) -> str:
+    """What a lead says once about itself, in the bot's voice."""
+    role = (
+        "I'm your lead bot. I check your chats, notes and plan, "
+        "and tell you when something needs your attention."
+    )
+    said = [role]
+    if brief is not None:
+        said.append(
+            f"On weekdays at {brief:%H:%M} I'll send a short brief if there's something to report."
+        )
+    if level == "draft":
+        said.append(
+            "I'll prepare drafts for you to check. "
+            "I can only send or change things through tools you've already allowed."
+        )
+    if tokens is not None:
+        said.append(f"This background work stops for the day at {tokens:,} tokens.")
+    elif cost is not None:
+        said.append(f"This background work can cost up to USD {cost:.2f} a day.")
+    return "\n\n".join(said)
+
+
+def device_zone(name: object) -> str | None:
+    """The zone a device named, or None when it named none or one this server does not know."""
+    try:
+        return ZoneInfo(str(name)).key if name else None
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
 
 
 def json_value(value: object, default: object) -> object:
@@ -93,6 +127,11 @@ def next_brief(brief_time: time, zone: ZoneInfo, after: datetime) -> datetime:
         if candidate > after:
             return candidate
     raise RuntimeError("A week always holds a weekday after now.")
+
+
+def first_brief(zone: str | None, after: datetime) -> datetime:
+    """The first brief of a person who chose no settings."""
+    return next_brief(_FIRST_BRIEF_TIME, zone_of(zone or "UTC"), after)
 
 
 def quiet_end(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -> datetime | None:

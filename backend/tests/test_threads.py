@@ -66,8 +66,12 @@ async def test_durable_send(
         thread = left.json()["id"]
         assert thread == right.json()["id"]
         path = f"{prefix}/threads/{thread}"
-        first = await client.post(path + "/messages", json={"text": "Hello"})
+        first = await client.post(
+            path + "/messages", json={"text": "Hello"}, headers={"time-zone": "Asia/Tokyo"}
+        )
         assert first.status_code == 202
+        zone = "SELECT quiet_hours->>'time_zone' FROM person_initiative"
+        assert await database.fetchval(zone) == "Asia/Tokyo"
         run = first.json()["run"]
         assert run["status"] == "queued" and run["lastEventSeq"] == 1
         assert (await client.get(first.headers["location"])).json() == run

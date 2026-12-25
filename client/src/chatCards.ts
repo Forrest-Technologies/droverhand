@@ -59,6 +59,8 @@ export type OutreachCard = {
     draftThreadId: string | null
     // Only message history includes draft approvals. Reload history after feedback or dismissal.
     approval: OutreachApproval | null
+    /** Set on the lead's one message about itself: whether initiative is on for this person. */
+    introduction: { on: boolean } | null
 }
 
 /** Safe projection of RuleSuggestionResponse on a message or answer response. */
@@ -195,12 +197,18 @@ export function readOutreachCard(value: unknown): OutreachCard {
         record.approval === undefined || record.approval === null
             ? null
             : readOutreachApproval(record.approval)
+    const introduction =
+        record.introduction === undefined || record.introduction === null
+            ? null
+            : objectOf(record.introduction, 'introduction')
+    if (introduction && typeof introduction.on !== 'boolean') throw unreadable('introduction')
     return {
         kind: kind as OutreachKind,
         state: state as OutreachState,
         feedback: feedback as OutreachFeedback | null,
         draftThreadId,
         approval,
+        introduction: introduction && { on: introduction.on as boolean },
     }
 }
 

@@ -12,6 +12,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from drover.memory.service import flatten
 from drover.policy import Policy
 from drover.runs.contracts import UserSignal
 from drover.runs.signals import USER_CHANNEL, user_signal_payload
+from drover.schedules import budget
 from drover.schedules import initiative as words
 from drover.schedules.lead import Handover
 
@@ -50,6 +52,7 @@ _LEFT_WORDS = {
     "paused": "is paused",
     "not_allowed": "had initiative turned off",
 }
+INTRODUCTION = "introduction"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +169,8 @@ class Outreach:
         earlier: tuple[UUID, UUID] | None = None
         push = False
         if await self._may_reach_out(now):
+            if self.settings["introduced_at"] is None:
+                await self._introduce_itself(now)
             for item in [i for i in self.items if i["state"] == "held" and i["send_at"] <= now]:
                 main = main or await self._main_thread(now)
                 await self._post(item, main, now)
@@ -232,6 +237,39 @@ class Outreach:
                  AND (state='held' OR state='sent' AND push_at IS NOT NULL))
                WHERE audience_user_id=$1""",
             self.user,
+        )
+
+    async def _introduce_itself(self, now: datetime) -> None:
+        """The first thing a person's lead says, once: what it does by itself. No push and no quiet
+        hours, because the person is in this conversation or finds it there."""
+        space = await self.db.fetchval(
+            """SELECT settings->'max_initiative_daily_cost_cents' FROM spaces
+               WHERE id=sys.current_space()"""
+        )
+        limit = budget.limit_of(
+            self.policy,
+            json.loads(self.settings["daily_budget"], parse_float=Decimal),
+            budget.most(self.policy, space),
+        )
+        text = words.introduction(
+            self.settings["level"],
+            self.settings["brief_time"]
+            if self.settings["next_brief_at"] and self.kinds.get("morning_brief", True)
+            else None,
+            limit.cost,
+            limit.tokens,
+        )
+        await self._hold(
+            _Saying("heads_up", text, INTRODUCTION, None, False, None, None),
+            say_fingerprint(text, INTRODUCTION),
+            now,
+            now,
+            None,
+        )
+        await self.db.execute(
+            "UPDATE person_initiative SET introduced_at=$2 WHERE audience_user_id=$1",
+            self.user,
+            now,
         )
 
     # --- what a pass said -----------------------------------------------------------------------
@@ -449,6 +487,22 @@ class Outreach:
         held_until = (
             words.quiet_end(self.quiet, self.zone, ready) if isinstance(self.quiet, dict) else None
         )
+        await self._hold(
+            saying,
+            fingerprint,
+            now,
+            (held_until or ready) if saying.kind in {"heads_up", "prep"} else ready,
+            held_until or ready,
+        )
+
+    async def _hold(
+        self,
+        saying: _Saying,
+        fingerprint: str,
+        now: datetime,
+        send_at: datetime,
+        push_at: datetime | None,
+    ) -> None:
         row = await self.db.fetchrow(
             """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,kind,text,ref,
                fingerprint,state,send_at,push_at,draft_thread_id,run_id,tainted,created_at)
@@ -461,8 +515,8 @@ class Outreach:
             saying.text[:4000],
             saying.ref[:400] if saying.ref is not None else None,
             fingerprint,
-            (held_until or ready) if saying.kind in {"heads_up", "prep"} else ready,
-            held_until or ready,
+            send_at,
+            push_at,
             saying.draft_thread_id,
             saying.run_id,
             saying.tainted,

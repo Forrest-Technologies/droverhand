@@ -23,10 +23,10 @@ class TypegenTests(unittest.TestCase):
         self.assertEqual("3.2.0", stats["openapi"])
         self.assertEqual(303, stats["path_count"])
         self.assertEqual(370, stats["operation_count"])
-        self.assertEqual(410, stats["schema_count"])
+        self.assertEqual(411, stats["schema_count"])
         self.assertGreater(stats["type_arrays"], 500)
         self.assertGreater(stats["numeric_string_unions"], 100)
-        self.assertEqual(85, stats["nullable_oneof_refs"])
+        self.assertEqual(86, stats["nullable_oneof_refs"])
         self.assertEqual(8, stats["ref_siblings"])
         self.assertEqual(1, stats["empty_schemas"])
 

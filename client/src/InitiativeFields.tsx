@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { View } from 'react-native'
 import { actions, Field, Pick } from './AutomationControls'
 import { useOptions } from './EditorChoices'
@@ -112,6 +112,7 @@ export function SettingsFields({
 }) {
     const c = useTheme()
     const zones = useOptions<TimeZoneChoice[]>(request, 'timeZones', {})
+    const [device] = useState(deviceZone)
     const hours = draft.quietHours
     const card = [s.panel, { backgroundColor: c.panel }]
     return (
@@ -189,6 +190,12 @@ export function SettingsFields({
                             onChangeText={timeZone => update({ quietHours: { ...hours, timeZone } })}
                         />
                     </>
+                )}
+                {device !== hours.timeZone && (
+                    <Button
+                        title={'Use this device’s time zone (' + device + ')'}
+                        press={() => update({ quietHours: { ...hours, timeZone: device } })}
+                    />
                 )}
                 <Toggle
                     label={kinds.morningBrief}

@@ -36,7 +36,11 @@ const approvalState = {
     pending: 'Review draft',
 }
 
-export function Outreach({ card, ...controls }: Controls & { card: OutreachCard }) {
+export function Outreach({
+    card,
+    settings,
+    ...controls
+}: Controls & { card: OutreachCard; settings?: React.ReactNode }) {
     const c = useTheme()
     const { disabled, choose } = controls
     const draft = card.kind === 'draft_ready' && card.approval
@@ -55,6 +59,26 @@ export function Outreach({ card, ...controls }: Controls & { card: OutreachCard 
         )
     }
     if (card.state === 'dismissed') return <T kind="sub">Reminder dismissed</T>
+    if (card.introduction)
+        return (
+            <View style={[s.panel, { backgroundColor: c.card }]}>
+                {!card.introduction.on && <T kind="sub">Background work is off.</T>}
+                <View style={row}>
+                    {settings}
+                    {card.introduction.on && (
+                        <Button
+                            title="Turn off background work"
+                            disabled={disabled}
+                            style={action}
+                            press={() => choose({ action: 'initiativeOff' })}
+                        >
+                            <T>Turn off</T>
+                        </Button>
+                    )}
+                </View>
+                <Response {...controls} />
+            </View>
+        )
     return (
         <View style={[s.panel, { backgroundColor: c.card }]}>
             {draft && (
