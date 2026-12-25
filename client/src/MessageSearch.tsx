@@ -6,7 +6,7 @@ import { activityTime } from './chatIndex'
 import type { Bot, Request, Thread } from './client'
 import { recentKey, type ConversationSearch as Search, type SearchView } from './conversationSearch'
 import { focusControl } from './Feedback'
-import { speak, tooltip } from './findPlatform'
+import { keepEscape, speak, tooltip } from './findPlatform'
 import { markedWords } from './knowledge'
 import { Heading } from './KnowledgePieces'
 import { bytes } from './project'
@@ -16,7 +16,7 @@ import { filterChips } from './searchFilters'
 import { FilterChips, FilterPanel } from './SearchPanel'
 import { recentRows, resultRows, searchState, type RecentRow, type ResultRow } from './searchResults'
 import { cardLayout, layout, searchLayout, useTheme } from './theme'
-import { Button, Face, Icon, Input, Problem, T, ringRoom, s } from './ui'
+import { Button, Face, Icon, Input, Problem, T, listKeys, ringRoom, s } from './ui'
 import { mayTakeFocus } from './searchPlatform'
 import { useSearchView, type SearchStore } from './useConversationSearch'
 import { useRowFocus } from './useRowFocus'
@@ -53,6 +53,8 @@ export default function MessageSearch(props: Props) {
     const filters = useRef<Node>(null)
     const wanted = useRef<'field' | 'opener'>(undefined)
     const leaving = useRef(false)
+    const toEnd = useRef(false)
+    const keeping = useRef<() => void>(undefined)
     const [typing, setTyping] = useState(false)
     const idle = view.phase === 'idle'
     const found = useMemo(() => idle ? [] : resultRows(view, bots, threads), [view, bots, threads, idle])
@@ -88,6 +90,12 @@ export default function MessageSearch(props: Props) {
     }
     useBackAction(view.open, close)
 
+    function keep(inside: boolean) {
+        keeping.current?.()
+        keeping.current = inside && view.open ? keepEscape() : undefined
+    }
+    useEffect(() => () => keeping.current?.(), [])
+
     function moveTo(at: number) {
         if (at < 0) field.current?.focus()
         else if (stops.length) land(stops[Math.min(at, stops.length - 1)].key)
@@ -104,8 +112,27 @@ export default function MessageSearch(props: Props) {
         else if (key.length === 1 && key !== ' ') {
             search.type(view.query + key)
             field.current?.focus()
+            toEnd.current = Platform.OS === 'windows'
         } else return
         event.preventDefault()
+    }
+    // Windows leaves the cursor before a letter that was typed on a row.
+    useEffect(() => {
+        if (!toEnd.current) return
+        toEnd.current = false
+        field.current?.setSelection(view.query.length, view.query.length)
+    }, [view.query])
+    function pressField(event: Press) {
+        const { key, isComposing } = event.nativeEvent
+        if (isComposing) return
+        if (key === 'ArrowDown' && taken && stops.length) {
+            event.preventDefault()
+            moveTo(0)
+        } else if (key === 'Enter' && Platform.OS === 'web') {
+            // Left alone, the field would give up the focus.
+            event.preventDefault()
+            search.submit()
+        } else if (key === 'Escape' && view.open) close()
     }
     function remove(row: RecentSearch) {
         const at = view.recent.indexOf(row)
@@ -180,13 +207,15 @@ export default function MessageSearch(props: Props) {
 
     const taken = view.open && (!idle || view.panel || !!rows.length || !!view.recentProblem || !!filterChips(view.filters).length)
     return (
-        <View ref={whole} style={[s.fill, { gap: layout.small }]} {...(Platform.OS === 'web' ? {
+        <View ref={whole} onFocus={() => keep(true)} onBlur={() => keep(false)} style={[s.fill, { gap: layout.small }]} {...(Platform.OS === 'web' ? {
             // A list that floats over the search closes on its own Escape.
             onKeyDown: (event: Press) => {
                 const { currentTarget, target } = event as unknown as { currentTarget: { contains: (node: unknown) => boolean }; target: unknown }
                 const inside = currentTarget.contains(target)
                 if (event.nativeEvent.key === 'Escape' && !event.nativeEvent.isComposing && view.open && inside) close()
             },
+        } : Platform.OS === 'windows' ? {
+            onKeyDown: (event: Press) => { if (event.nativeEvent.key === 'Escape' && view.open) close() },
         } : {})}>
             <View style={[s.row, { gap: layout.small, flexWrap: 'wrap' }]}>
                 {wide && !view.open ? <>
@@ -225,18 +254,10 @@ export default function MessageSearch(props: Props) {
                                 Keyboard.dismiss()
                                 search.submit()
                             }}
-                            onKeyPress={event => {
-                                const { key, isComposing } = event.nativeEvent as Press['nativeEvent']
-                                if (isComposing) return
-                                if (key === 'ArrowDown' && taken && stops.length) {
-                                    event.preventDefault()
-                                    moveTo(0)
-                                } else if (key === 'Enter' && Platform.OS === 'web') {
-                                    // Left alone, the field would give up the focus.
-                                    event.preventDefault()
-                                    search.submit()
-                                } else if (key === 'Escape' && view.open) close()
-                            }}
+                            onKeyPress={pressField}
+                            {...(Platform.OS === 'windows' ? {
+                                onKeyDown: pressField, keyDownEvents: view.open ? [{ code: 'ArrowDown' }, { code: 'Escape' }] : [],
+                            } : {})}
                         />
                         {/* Tab goes from the words to the filters. Escape closes the search from the keyboard. */}
                         {view.open && <Button title="Close search" icon="×" press={close} tabIndex={-1}
@@ -260,7 +281,10 @@ export default function MessageSearch(props: Props) {
                         </View>
                     }
                     renderItem={({ item }) => (
-                        <View {...(Platform.OS === 'web' && item.kind !== 'heading' ? { onKeyDown: (event: Press) => pressRow(event, item) } : {})}>
+                        <View {...((Platform.OS === 'web' || Platform.OS === 'windows') && item.kind !== 'heading' ? {
+                            onKeyDown: (event: Press) => pressRow(event, item),
+                            ...(Platform.OS === 'windows' ? { keyDownEvents: listKeys } : {}),
+                        } : {})}>
                             {draw(item)}
                         </View>
                     )} />

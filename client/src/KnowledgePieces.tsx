@@ -139,11 +139,10 @@ export type MenuItem = { title: string; mark: Mark; press: () => void; danger?: 
 
 const line = [s.row, { justifyContent: 'flex-start' as const, minHeight: layout.target, paddingHorizontal: layout.gap }]
 
-/** The actions behind the button with the three dots. */
-export function Menu({ title, items }: { title: string; items: MenuItem[] }) {
+export function Menu({ title, items, mark = 'More' }: { title: string; items: MenuItem[]; mark?: Mark }) {
     const c = useTheme()
     return (
-        <Floating title={title} button={<Icon name="More" color={c.sub} />}>
+        <Floating title={title} button={<Icon name={mark} color={c.sub} />}>
             {close => items.map(({ title, mark, press, danger, disabled }) => (
                 <View key={title} style={danger && items.length > 1 ? { borderTopWidth: layout.line, borderColor: c.line,
                     marginTop: layout.small, paddingTop: layout.small } : undefined}>

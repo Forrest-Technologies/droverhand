@@ -44,6 +44,7 @@ export function TextField({ ref, keyDownEvents, ...props }: TextInputProps & { r
         if (instance) {
             instance.clear = () => write('', 0, 0)
             instance.setSelection = (start, end) => commands.setTextAndSelection(instance, events.current, null, start, end)
+            Object.assign(instance, { select: () => instance.setSelection(0, text.current.length) })
         }
         if (typeof ref === 'function') ref(instance)
         else if (ref) ref.current = instance

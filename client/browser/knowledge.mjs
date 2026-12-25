@@ -189,7 +189,9 @@ async function writing({ page, narrow, origin, library, given, writes, open, go,
 
     // The link is written where the cursor is.
     await field('Text').fill('See . My own words.')
-    for (const key of ['Home', ...Array(4).fill('ArrowRight')]) await field('Text').press(key)
+    const lineStart = process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home'
+    for (const key of [lineStart, ...Array(4).fill('ArrowRight')]) await field('Text').press(key)
+    assert.deepEqual(await field('Text').evaluate(node => [node.selectionStart, node.selectionEnd]), [4, 4])
     await act('Add a link')
     await capture('knowledge-add-link')
     await page.getByRole('dialog').getByLabel('Search pages').fill('router')

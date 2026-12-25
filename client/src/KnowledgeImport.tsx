@@ -4,6 +4,7 @@ import { failure, type Request } from './client'
 import { importCounts, counted, type ImportKept, type ImportReview, type ReviewedPage } from './knowledge'
 import { chooseFolder } from './knowledgeFolder'
 import { Badge, Sheet } from './KnowledgePieces'
+import type { ChosenFolder } from './knowledgeHandlers'
 import { useServiceAction } from './ServiceScreen'
 import { layout, useTheme } from './theme'
 import { Button, Icon, Problem, SettingSwitch, T, s } from './ui'
@@ -21,7 +22,7 @@ const changed = 'This import is not what you reviewed. Review it again.'
 /** Brings in pages from outside: choose them, see all of them, then keep exactly what was seen. */
 export default function KnowledgeImport({ request, base, close, kept }: Props) {
     const c = useTheme()
-    const [found, show] = useState<{ base: string; review: ImportReview }>()
+    const [found, show] = useState<{ base: string; review: ImportReview; closed: number }>()
     const [replace, setReplace] = useState(false)
     const [problem, report] = useState('')
     const { busy, feedback, run } = useServiceAction()
@@ -32,7 +33,8 @@ export default function KnowledgeImport({ request, base, close, kept }: Props) {
             if (!more) return null
             const at = await base()
             const review = await request<ImportReview | null>('reviewKnowledgeImport', { base: at, ...more })
-            return review && { base: at, review }
+            const closed = 'folder' in more ? (more.folder as ChosenFolder).closed : more.again ? found?.closed : 0
+            return review && { base: at, review, closed: closed ?? 0 }
         }, answer => {
             if (!answer) return
             show(answer)
@@ -56,6 +58,8 @@ export default function KnowledgeImport({ request, base, close, kept }: Props) {
     const usable = review && !review.problem ? review : undefined
     const counts = usable && importCounts(usable, replace)
     const none = counts?.nothing
+    const closedFolders = !!found?.closed && <T kind="sub">{found.closed === 1 ? '1 folder could not be opened, so its pages are missing.'
+        : `${found.closed.toLocaleString()} folders could not be opened, so their pages are missing.`}</T>
     const choices = (
         <View style={[s.row, { flexWrap: 'wrap' }]}>
             <Button title="Choose archive" mark="File" disabled={busy} press={() => look()} />
@@ -89,8 +93,9 @@ export default function KnowledgeImport({ request, base, close, kept }: Props) {
                 <FlatList data={usable.pages} keyExtractor={(page, index) => index + page.path} style={s.fill}
                     contentContainerStyle={{ padding: layout.space }}
                     renderItem={({ item }) => <Reviewed page={item} />}
-                    ListFooterComponent={usable.otherFiles ? <View style={{ paddingTop: layout.inset }}>
-                        <T kind="sub">{usable.otherFiles === 1 ? '1 other file is left out.' : `${usable.otherFiles.toLocaleString()} other files are left out.`}</T>
+                    ListFooterComponent={usable.otherFiles || closedFolders ? <View style={{ paddingTop: layout.inset, gap: layout.tiny }}>
+                        {closedFolders}
+                        {!!usable.otherFiles && <T kind="sub">{usable.otherFiles === 1 ? '1 other file is left out.' : `${usable.otherFiles.toLocaleString()} other files are left out.`}</T>}
                     </View> : undefined} />
             ) : (
                 <View style={s.page}>
@@ -98,6 +103,7 @@ export default function KnowledgeImport({ request, base, close, kept }: Props) {
                     <T kind="sub">Nothing is kept until you have looked at it.</T>
                     {feedback}
                     {!!(problem || review?.problem) && <Problem text={problem || review!.problem!} />}
+                    {closedFolders}
                     {choices}
                 </View>
             )}

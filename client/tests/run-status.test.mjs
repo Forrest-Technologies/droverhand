@@ -656,3 +656,129 @@ test('an unavailable native port leaves the authorized watch unchanged', async (
         await server.close()
     }
 })
+
+test('an app with its own notifications asks their setting instead of a push registration', async () => {
+    const native = fakeNative()
+    let on = false
+    let changed
+    let finish
+    const server = await serveClient({
+        async route(req, res, url) {
+            if (url.pathname === `/api/spaces/space-a/runs/${runId}/events`) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                res.write(frame(1, 'run.started', { status: 'running' }))
+                finish = () => res.end(frame(2, 'run.completed', { status: 'completed' }))
+                return true
+            }
+            return false
+        },
+    })
+    try {
+        const client = await signedInClient(server, {
+            runStatus: native,
+            push: undefined,
+            ownAlerts: { on: () => on, changes: (listener) => { changed = listener } },
+        })
+        const seen = []
+        const pending = client.watchRun(runId, new AbortController().signal, (activity) => seen.push(activity))
+        await waitFor(() => seen.length > 0)
+        assert.equal(methods(native).includes('show'), false)
+
+        on = true
+        changed()
+        await waitFor(() => methods(native).includes('show'))
+        on = false
+        changed()
+        await waitFor(() => methods(native).at(-1) === 'clear')
+        on = true
+        changed()
+        await waitFor(() => methods(native).at(-1) === 'show')
+        finish()
+        await pending
+        assert.deepEqual(native.calls.at(-1), { method: 'end', args: [runId] })
+    } finally {
+        await server.close()
+    }
+})
+
+test('without push, inbox signals keep the status of a run whose chat was left true', async () => {
+    const native = fakeNative()
+    let signals
+    const server = await serveClient({
+        async route(req, res, url) {
+            const events = url.pathname.match(/^\/api\/spaces\/space-a\/runs\/([^/]+)\/events$/)
+            if (events) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                // Like the server, a resumed stream sends only what is new.
+                res.write(Number(req.headers['last-event-id']) ? ': open\n\n' : frame(1, 'run.started', { status: 'running' }, events[1]))
+                return true
+            }
+            if (url.pathname === `/api/spaces/space-a/runs/${otherRun}`) {
+                send(res, 200, { id: otherRun, botId, status: 'running', lastEventSeq: 1 })
+                return true
+            }
+            if (url.pathname === '/api/spaces/space-a/stream') {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                res.write(': open\n\n')
+                signals = res
+                return true
+            }
+            return false
+        },
+    })
+    const inbox = new AbortController()
+    try {
+        const client = await signedInClient(server, {
+            runStatus: native,
+            push: undefined,
+            ownAlerts: { on: () => true, changes: () => {} },
+        })
+        let heard = 0
+        const listening = client.watchSignals(inbox.signal, (signal) => { if (signal.runId) heard += 1 })
+        listening.catch(() => {})
+        const signal = async (kind, run) => {
+            const count = heard
+            signals.write(`data: ${JSON.stringify({ kind, threadId: '66666666-6666-4666-8666-666666666666', runId: run })}\n\n`)
+            await waitFor(() => heard > count)
+        }
+        const watch = (run) => {
+            const chat = new AbortController()
+            const pending = client.watchRun(run, chat.signal, () => {})
+            return async () => {
+                chat.abort()
+                await pending.catch(() => {})
+            }
+        }
+        const last = (method, ...args) => waitFor(() => {
+            const call = native.calls.at(-1)
+            return call?.method === method && JSON.stringify(call.args) === JSON.stringify(args)
+        })
+
+        const leave = watch(runId)
+        await last('show', runId, 'running')
+        await waitFor(() => signals)
+        // A watched run reports its own wait, so a late signal cannot bring back an old one.
+        await signal('approval.waiting', runId)
+        await leave()
+        await last('show', runId, 'running')
+        // The end of another run says nothing about this one.
+        await signal('run.finished', otherRun)
+        await signal('approval.waiting', runId)
+        await last('show', runId, 'waiting')
+
+        // The status follows the person to another run and back, and the end of the left one keeps it.
+        const leaveOther = watch(otherRun)
+        await last('show', otherRun, 'running')
+        await leaveOther()
+        const leaveAgain = watch(runId)
+        await last('show', runId, 'running')
+        await signal('run.finished', otherRun)
+        await leaveAgain()
+        await last('show', runId, 'running')
+        await signal('run.finished', runId)
+        await last('end', runId)
+    } finally {
+        inbox.abort()
+        await server.close()
+    }
+})

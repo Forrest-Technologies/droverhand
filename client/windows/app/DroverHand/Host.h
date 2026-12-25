@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <shobjidl.h>
 
 namespace drover {
 
@@ -36,6 +37,8 @@ struct HostEvents {
     /** A held or claimed key, as HoldKeys takes them, and text typed or pasted while keys are held. */
     std::function<void(int key)> key;
     std::function<void(std::string text)> text;
+    /** A key from WatchKeys. */
+    std::function<void(int key)> shortcut;
     /** Escape or Tab is about to arrive in a window of the app. Returns whether a lost focus was found again. */
     std::function<bool()> refocus;
     /** The person opened a notification. The chat is empty when several chats sent one. */
@@ -63,6 +66,8 @@ public:
     void HoldKeys(std::set<int> keys);
     /** Takes only these keys, and leaves all other keys and the text to the field. It replaces what HoldKeys took. */
     void ClaimKeys(std::set<int> keys);
+    /** Takes these keys, named as in HoldKeys, anywhere in the app's window. A dialog keeps its own keys, and so does a field that claims one. */
+    void WatchKeys(std::set<int> keys) { shortcuts_ = std::move(keys); }
     /** Whether the last thing the person used was the keyboard. A focus ring helps only then. */
     bool ByKeyboard() const;
     void SetLightTheme(bool light);
@@ -90,6 +95,7 @@ private:
     static LRESULT CALLBACK OnQueue(int code, WPARAM removed, LPARAM message);
     bool OnKey(WPARAM key, bool main);
     bool OnHeldKey(const MSG &message);
+    bool OnShortcut(const MSG &message);
     void Receive(const std::vector<std::wstring> &arguments);
     void Transfer(const std::vector<std::filesystem::path> &files);
     bool PasteFiles();
@@ -97,6 +103,7 @@ private:
     void Raise();
     void Hide();
     void ShowMenu();
+    void PaintRun();
     void RestorePlace();
     void SavePlace() const;
     void ReportState();
@@ -109,6 +116,9 @@ private:
 
     HWND window_ = nullptr;
     UINT taskbarCreated_ = 0;
+    UINT buttonCreated_ = 0;
+    /** What the button in the taskbar says about runs. */
+    TBPFLAG run_ = TBPF_NOPROGRESS;
     bool notice_ = false;
     bool measuring_ = false;
     bool sharing_ = false;
@@ -121,6 +131,7 @@ private:
     bool maximize_ = false;
     bool quitting_ = false;
     std::set<int> held_;
+    std::set<int> shortcuts_;
     /** Whether typed text is held too. */
     bool heldText_ = false;
     HWND heldIn_ = nullptr;

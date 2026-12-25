@@ -190,7 +190,7 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
         assert.equal(await button(title).count(), 0)
     }
     // The other sections stay in reach, in the same menu as everywhere else in Connections.
-    const sections = ['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Skills', 'Extensions']
+    const sections = ['Models', 'Tools', 'Decision model', 'Git', 'Phone', 'Extensions']
     for (const width of [360, 1280]) {
         await page.setViewportSize({ width, height: 800 })
         for (const section of sections) assert.ok(await button(section).isVisible(), `${section} at ${width}`)
@@ -203,6 +203,10 @@ export async function checkDecisionModel(context, origin, checkLayouts) {
             return wide ? menu.right <= content.left : menu.bottom <= content.top
         }, { button: await button('Decision model').elementHandle(), status: await text('Ready').elementHandle(),
             wide: width === 1280 }, { timeout: 5000 })
+        // The sidebar can update a frame after the section pane. Wait for its
+        // other desktop-only destination before counting Skills.
+        await button('Knowledge').waitFor({ state: width === 1280 ? 'visible' : 'detached' })
+        assert.equal(await button('Skills').count(), width === 1280 ? 1 : 0)
         const menu = await button('Decision model').boundingBox()
         const content = await text('Ready').boundingBox()
         assert.ok(width === 1280 ? menu.x + menu.width <= content.x : menu.y + menu.height <= content.y)

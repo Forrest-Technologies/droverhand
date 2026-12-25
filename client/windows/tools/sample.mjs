@@ -28,6 +28,25 @@ const messages = []
 messages.push(row('user', 'Can you check the trail reports for the weekend?'))
 messages.push(row('assistant', 'The **northern trail is closed** through Sunday after the recent storm.\n\n- The southern loop is open\n- The ranger log confirms it\n\n`trail status --all`'))
 
+// What bots wrote down. The last page came from outside, so its row says that nobody checked it.
+const pages = [
+    ['index', 'Sample guide', 'Start with [Northern trail](trails/north.md).'],
+    ['trails/north', 'Northern trail', 'Closed after the storm. Take the [Southern loop](south.md).'],
+    ['trails/south', 'Southern loop', 'Open all year.'],
+    ['trails/bridge', 'Old bridge', 'A visitor says that it is closed.'],
+].map(([path, title, text]) => ({ id: randomUUID(), path, title, text, tainted: path === 'trails/bridge', updatedAt: createdAt }))
+const pageLinks = [[0, 1], [1, 2]].map(([from, to]) => ({ from: pages[from].id, to: pages[to].id, path: pages[to].path }))
+const knowledge = randomUUID()
+const listed = ({ id, path, title, tainted, updatedAt }) => ({ id, path, title, tainted, updatedAt })
+const pageOf = (page) => ({
+    ...page, baseId: knowledge, source: null, createdAt,
+    links: pageLinks.filter((link) => link.from === page.id).map((link) => ({ path: link.path, id: link.to, title: pages.find((item) => item.id === link.to).title })),
+    linkedFrom: pageLinks.filter((link) => link.to === page.id).map((link) => {
+        const { id, path, title } = pages.find((item) => item.id === link.from)
+        return { id, path, title }
+    }),
+})
+
 // A bot waits for a person to take over the screen of its sandbox.
 const waitingRun = randomUUID()
 let handover = {
@@ -232,6 +251,48 @@ const server = http.createServer(async (request, response) => {
         }
         return reply({ id, threadId, botId, rootRunId: id, status: 'waiting', attempt: 1 })
     }
+    if (pathname === `${root}/threads/search`) {
+        const { query } = await read(request)
+        console.log(`searched ${JSON.stringify(query)}`)
+        return reply({
+            hits: messages.slice(0, 2).map((message) => ({
+                messageId: message.id, threadId: message.threadId, botId: bots[0].id, botName: bots[0].name, inMainConversation: true,
+                fromBot: message.role === 'assistant', sentAt: createdAt, snippet: message.parts[0].text.slice(0, 60), matches: [],
+            })),
+        })
+    }
+    if (pathname === `${root}/knowledge`) return reply({
+        bases: [{ id: knowledge, name: 'Sample trails', botId: null, bots: [], pages: pages.length, unchecked: 1, updatedAt: createdAt }],
+        pages: pages.length, maxPages: 1000, maxPageCharacters: 100_000,
+    })
+    if (pathname.startsWith(`${root}/knowledge/${knowledge}/`)) {
+        const place = pathname.slice(`${root}/knowledge/${knowledge}/`.length)
+        const page = pages.find((item) => place === `pages/${item.id}`)
+        if (page && request.method === 'PUT') {
+            const { path, title, text } = await read(request)
+            Object.assign(page, { path, title, text, updatedAt: new Date().toISOString() })
+            console.log(`page saved ${JSON.stringify(title)}`)
+            return reply({ page: pageOf(page), changeId: null })
+        }
+        if (page) return reply(pageOf(page))
+        if (place === 'pages') return reply(pages.map(listed))
+        if (place === 'graph') return reply({ pages: pages.map(listed), links: pageLinks })
+        if (place === 'changes') return reply({ changes: [], older: null })
+        if (place === 'import-file/review') {
+            const { files } = await read(request)
+            console.log(`reviewed ${JSON.stringify(files.map((file) => `${file.path}=${file.text}`).sort().join(' '))}`)
+            return reply({
+                reviewed: 'sample-review', otherFiles: 0, problem: null,
+                pages: files.map(({ path, text }) => ({ path: path.replace(/\.md$/, ''), title: text, text, cut: false, change: 'new', problem: null })),
+            })
+        }
+        if (place === 'import-file') {
+            if (searchParams.get('reviewed') !== 'sample-review') return reply({ detail: 'This import is not what you reviewed. Review it again.' }, 409)
+            const { files } = await read(request)
+            console.log(`imported ${files.length} pages`)
+            return reply({ created: files.length, replaced: 0, leftOut: 0, changeId: null })
+        }
+    }
     if (pathname.endsWith('/skills')) return reply({ skills: [skill], maxSkills: null })
     if (pathname === `${root}/threads`) return reply(threads)
     if (pathname.endsWith('/messages/page')) return reply({ messages: pathname.startsWith(chat) ? messages : [], hasEarlier: false })
@@ -268,7 +329,7 @@ const server = http.createServer(async (request, response) => {
         return
     }
     const run = pathname.match(/\/runs\/([^/]+)(\/events)?$/)
-    if (run) return run[2] ? answer(run[1], response) : reply({ id: run[1], status: runs.get(run[1]) ?? 'completed', lastEventSeq: 0 })
+    if (run) return run[2] ? answer(run[1], response) : reply({ id: run[1], botId: bots[0].id, status: runs.get(run[1]) ?? 'completed', lastEventSeq: 0 })
     for (const thread of threads) {
         if (pathname.endsWith(thread.id) || pathname.endsWith(`${thread.botId}/main-thread`)) return reply(thread)
     }

@@ -1055,7 +1055,7 @@ from the field, or from anywhere with Ctrl+Shift+F or Cmd+Shift+F, and takes the
 
 ### Find in a conversation
 
-This part describes the current React client, in the browser and in the Apple and Android apps.
+This part describes the current React client, in the browser and in the Apple, Android and Windows apps.
 
 The client draws only the messages near the screen, so a browser's own find bar would miss most of a conversation.
 **Find in conversation** in the conversation's header opens a bar that searches every message the client holds. The bar
@@ -1072,14 +1072,17 @@ stored, sent to the server or put in an address.
 | `seek.ts` | Moves the list to a place, and ignores late scroll events until the move has run |
 | `findShortcuts.ts` | Says which keys are find keys and where they go |
 | `findMarks.tsx`, `FindBar.tsx` | Draw the marks and the bar |
-| `findPlatform.ts`, `findPlatform.web.ts` | What only a browser can do: take keys, give the focus back, and ask the page where a match is |
+| `findPlatform.ts`, `findPlatform.web.ts`, `findPlatform.windows.ts` | What differs between platforms: taking keys, giving the focus back, and asking the page where a match is |
+| `findNative.ts` | What the apps share: speaking a result, and asking a drawn text for its place |
 
 A match is the intent color on the hover surface. The current match is the reverse of that and underlined, and its message
 has a ring, so its place does not depend on color. Stepping to a match opens the tool calls or delegated work that hold it,
 and scrolls a wide table sideways. Full-screen code opens at the current match in a browser.
 
 While the server holds earlier messages the count ends in "in loaded messages". **Search earlier messages** reads one more
-page, adds it above and keeps the current match. The browser client takes these keys. A dialog leaves them to the browser.
+page, adds it above and keeps the current match. The browser client and the Windows app take these keys. A dialog leaves
+them to the browser or to Windows. On Windows the host takes them before any control hears of them, anywhere in the main
+window, so a key without a use here does nothing.
 
 | Keys | In a conversation | Elsewhere |
 | --- | --- | --- |
@@ -1095,7 +1098,7 @@ Titles of sources and of pages a bot looked up are searched. A source's title is
 current match.
 
 Not searched: the preview of a quoted message, addresses, the text of looked-up pages, the arguments and output of tools, the choices
-inside a form, and cards and delegated work of a run that is still going. In the Apple and Android apps the place of a match
+inside a form, and cards and delegated work of a run that is still going. In the Apple, Android and Windows apps the place of a match
 in a long block is worked out from its share of the text, and full-screen code marks the matches without scrolling to them.
 
 #### What a refresh reads
@@ -1185,7 +1188,7 @@ This part describes the current React client. The words and states are in [docs/
 | `knowledgeHandlers.ts` | Sends the requests and reads the answers. Keeps the bytes of an import between its review and the import |
 | `KnowledgeScreen.tsx` | The screen: which base and page are open, the menus, and what the last action came to |
 | `KnowledgeTree.tsx`, `KnowledgePageView.tsx`, `KnowledgeEditor.tsx`, `KnowledgeHistory.tsx` | The tree, a page, its form, and the history with Undo |
-| `KnowledgeImport.tsx`, `knowledgeFolder.web.ts`, `knowledgeFiles.ts` | The import. Only a browser can open a folder |
+| `KnowledgeImport.tsx`, `knowledgeFolder.web.ts`, `knowledgeFiles.ts` | The import. A browser and the Windows app can open a folder (`knowledgeFolder.windows.ts`) |
 | `KnowledgeLinks.tsx`, `LinkDrawing.tsx`, `drawingInput.web.ts` | The links as a list and as a drawing |
 | `KnowledgeSharing.tsx`, `ProjectKnowledge.tsx` | Which bots may use a base, and the base of a project |
 | `lookups.ts`, `LookupCard.tsx` | The line in a conversation for `memory.search` and the knowledge tools, live and from the history |
@@ -1209,8 +1212,13 @@ This part describes the current React client. The words and states are in [docs/
 
 This part describes the current React client. The words and states are in [docs/ux/skills.md](../ux/skills.md).
 
+The space’s library lives at `/skills`. The old `/connections/skills` bookmark opens the library and replaces the address.
+The wide sidebar lists Skills. On phones the composer and Crew open the same library. When opened from a conversation,
+the library keeps its thread ID in memory so the person can return to that chat. The bot editor still owns per-bot choices.
+
 | Module in `client/src` | Does |
 | --- | --- |
+| `SkillScreens.tsx` | The library, editor, read-only view and bot assignments |
 | `skillHandlers.ts`, `skillAnswers.ts` | Send the skill requests and read the answers. A refusal keeps the server's sentence |
 | `skillImportFile.ts` | Keeps a chosen file between its review and its import, so both send the same bytes. A screen gets its name and never its bytes. Signing out drops it |
 | `SkillImport.tsx`, `SkillReview.tsx`, `importReview.ts` | The import: ask, choose, review, keep |

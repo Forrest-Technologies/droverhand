@@ -24,6 +24,11 @@ function list(codes: number[], held: number[]) {
 /** Windows opens Task Manager with Ctrl+Shift+Escape, so that never reaches an app. */
 export const leaveKey = named.F12 + ctrl + shift
 
+const [f, g] = ['F', 'G'].map((letter) => letter.charCodeAt(0))
+/** The keys of the find commands, which work anywhere in the window. */
+export const findKeys = [f + ctrl, f + ctrl + shift, named.F3, named.F3 + shift, g + ctrl, g + ctrl + shift]
+export const escapeKey = named.Escape
+
 // Ctrl+Alt with a letter types a character on many keyboards. The host answers Ctrl+V with the
 // text of the clipboard, and Ctrl+0 sets the zoom of the app. What Windows makes of Alt or Ctrl with
 // punctuation, such as Ctrl+\, the host sends as a character.

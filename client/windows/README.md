@@ -38,11 +38,11 @@ Each module follows the contract of the Apple host module of the same name, so s
 
 | Module | Job |
 | --- | --- |
-| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the keys of the sandbox keyboard and the message field |
+| `Drover` | Clipboard, secrets encrypted by Windows for this account, zoom keys, links, questions, notifications, the window's state and place, the icon beside the clock, the mouse wheel over a view, the find keys and Escape while find is open, and the keys of the sandbox keyboard and of text fields |
 | `DroverHttp`, `DroverSocket` | Streaming HTTP and WebSocket requests through WinHTTP |
 | `DroverFiles`, `DroverSharing` | File and folder dialogs, dropped and pasted files, files sent from Explorer, the Windows share panel |
 | `DroverMedia` | Microphone and speaker for calls, voice messages and speech |
-| `DroverRunStatus` | A quiet taskbar state while a run works or waits |
+| `DroverRunStatus` | A quiet taskbar state while a run works or waits, with notifications on |
 | `DroverDesktop` | Starts and ends desktop control |
 
 Set `DROVER_LOG` to a file path to record native and JavaScript warnings. It is off by default, because an error can hold conversation content.
@@ -73,7 +73,7 @@ It keeps the pairing in `%LOCALAPPDATA%\DroverHand\Companion`, where the earlier
 
 `tools/screen/check.ps1` uses a small window through the real screen driver, as a bot would: a click, typing, a list that opens, a slider, rows with keys held, a drag and menus. The window writes down what reached it.
 
-`tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, sending and starting a line with Enter, reading back during a reply, choosing, saving, pasting and dropping files, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
+`tools/features.ps1` checks what needs a real mouse, keyboard or second window: the time zone, zoom, announcements, questions, the message menu and actions, the find keys, moving through search results and knowledge pages with the arrow keys, the wheel on the drawing of links, importing a folder of pages, sending and starting a line with Enter, reading back during a reply, choosing, saving, pasting and dropping files, a file sent from Explorer, the encrypted sign-in, the version and notices, notifications with the window closed, the window's place, a sandbox screen, and a shared folder. `tools/voice.ps1` checks a call with a moving avatar, dictation and read aloud. Those computers have no sound device, so it starts the installed app with a bundle in which `voice-check.js` replaces the microphone and the speaker. Real sound still needs a check on a real computer.
 
 `features.ps1`, `voice.ps1` and the other scripts that open the app use the Windows account they run in, so they refuse to run unless `CI` is `1` or `true`. On GitHub's own computers they also change three settings of the whole computer, one of them the time zone.
 
@@ -87,7 +87,6 @@ The installer needs no administrator rights. It never replaces an open app, and 
 
 - The installers are not signed, so SmartScreen warns before the first start.
 - Notifications need the app to run, with or without its window. An inactive window can show a bundled portrait. Private hides bot details and Detailed allows short previews. No push channel for Windows exists yet.
-- An animated GIF or WebP picture shows its first frame.
 - The app sends to the Windows share panel but is not a target in it, because only a signed package can be one. Files arrive through **Send to** in Explorer, by dropping or by pasting.
 
 ## Workarounds for React Native for Windows 0.85

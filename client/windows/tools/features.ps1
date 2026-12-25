@@ -38,6 +38,16 @@ function Open-Chat {
     Find '*northern trail is closed*' | Out-Null
 }
 
+function Wait-Focus([string]$Name) {
+    Wait-For "'$Name' to have the focus" { $automation::FocusedElement.Current.Name -like $Name } | Out-Null
+}
+
+# How far apart two parts of a drawing are.
+function Measure-Distance($One, $Other) {
+    $a, $b = $One.Current.BoundingRectangle, $Other.Current.BoundingRectangle
+    [Math]::Sqrt([Math]::Pow($a.X - $b.X, 2) + [Math]::Pow($a.Y - $b.Y, 2))
+}
+
 # A Windows file dialog: the field takes a path, and button 1 accepts it. PowerShell cannot use the
 # controls of Windows' own dialogs through automation, so the path is pasted. A save dialog ignores
 # text that arrives in another way.
@@ -112,6 +122,186 @@ try {
         Find 'Close search' 'Button' | Out-Null
         Push-Keys 0x1B
         Wait-Gone 'Close search'
+    }
+
+    Check 'the find keys work anywhere in the window' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Enter 'Find in conversation*' 'trail'
+        function Read-Match { (Get-Elements | Where-Object { $_.Current.Name -match '^\d+ of \d+$' } | Select-Object -First 1).Current.Name }
+        $first = Wait-For 'the matches' { Read-Match }
+        $total = [int]($first -split ' ')[-1]
+        if ($total -lt 2) { throw "There are only $total matches." }
+        function Step-Match([byte[]]$Keys, [string]$Wanted) {
+            $before = Read-Match
+            Push-Keys $Keys
+            Wait-For "another match than $before" { $now = Read-Match; $now -and $now -ne $before -and (!$Wanted -or $now -eq $Wanted) } | Out-Null
+        }
+        # In the field: Enter, and Shift with it for the one before.
+        Step-Match 0x0D
+        Step-Match (0x10, 0x0D) $first
+        Save-Picture 'find'
+        # In the message field: F3, and Shift with it.
+        Click (Find 'Message*' 'Edit')
+        Step-Match 0x72
+        Step-Match (0x10, 0x72) $first
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        # From the field, closing gives the focus back to where the person was.
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        Wait-Focus 'Message*'
+        # Each of two open searches hears its own Escape, also from another field than the message field.
+        Push-Keys 0x11, 0x10, 0x46
+        Wait-Focus 'Search messages'
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close find'
+        Wait-Focus 'Search messages'
+        Push-Keys 0x11, 0x46
+        Wait-Focus 'Find in conversation*'
+        Click (Find 'Search messages' 'Edit')
+        Wait-Focus 'Search messages'
+        Push-Keys 0x1B
+        Wait-Gone 'Close search'
+        Press 'Close find' 'Button'
+        Wait-Gone 'Close find'
+    }
+
+    Check 'arrow keys move through what the search found' {
+        Open-Chat
+        Click (Find 'Message*' 'Edit')
+        Push-Keys 0x11, 0x10, 0x46
+        Wait-Focus 'Search messages'
+        Enter 'Search messages' 'trail'
+        Wait-Server 'searched "trail"'
+        Find '*: Can you check the trail*' 'Button' | Out-Null
+        Push-Keys 0x28
+        Wait-Focus '*: Can you check the trail*'
+        Push-Keys 0x28
+        Wait-Focus '*northern trail is closed*'
+        Push-Keys 0x26
+        Wait-Focus '*: Can you check the trail*'
+        # A letter goes on with the words.
+        Push-Keys 0x53
+        Wait-Focus 'Search messages'
+        Push-Keys 0x58
+        Wait-For 'both letters at the end' {
+            (Find 'Search messages' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value.Trim() -eq 'trailsx'
+        } | Out-Null
+        Find '*: Can you check the trail*' 'Button' | Out-Null
+        Push-Keys 0x28
+        Wait-Focus '*: Can you check the trail*'
+        Push-Keys 0x1B
+        Wait-Gone 'Close search'
+    }
+
+    Check 'knowledge pages work with the keyboard, the wheel and a folder' {
+        Set-Width 1024
+        # The pages and the open page stand side by side.
+        Press 'Collapse sidebar' 'Button'
+        try {
+            Press 'Knowledge' 'Button'
+            Find 'Edit page' 'Button' | Out-Null
+            (Find 'trails, 3 pages' 'Button').SetFocus()
+            Push-Keys 0x27
+            Find 'Old bridge, not checked' 'Button' | Out-Null
+            Push-Keys 0x28
+            Wait-Focus 'Northern trail'
+            Push-Keys 0x25
+            Wait-Focus 'trails, 3 pages'
+            Push-Keys 0x25
+            Wait-Gone 'Old bridge, not checked'
+            Push-Keys 0x26
+            Wait-Focus 'Sample guide'
+            Save-Picture 'knowledge'
+
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Sample guide again'
+            Click (Find 'Title' 'Edit')
+            Push-Keys 0x11, 0x0D
+            Wait-Server 'page saved "Sample guide again"'
+            Find 'Page saved.' | Out-Null
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Not kept'
+            Click (Find 'Title' 'Edit')
+            Push-Keys 0x1B
+            Find 'Leave without saving?' | Out-Null
+            Push-Keys 0x1B
+            Wait-Gone 'Leave without saving?'
+            Find 'Save page' 'Button' | Out-Null
+            Start-Sleep -Seconds 1
+            # The person stays, and the field still takes letters and the keys of the editor.
+            Push-Keys 0x58
+            Wait-For 'the letter in the title' {
+                (Find 'Title' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -match 'x'
+            } | Out-Null
+            Push-Keys 0x11, 0x0D
+            Wait-Server 'page saved ".*x.*"'
+            Find 'Page saved.' | Out-Null
+            Press 'Edit page' 'Button'
+            Enter 'Title' 'Not kept'
+            Click (Find 'Title' 'Edit')
+            Push-Keys 0x1B
+            Press 'Discard changes' 'Button'
+            Wait-Gone 'Save page'
+
+            # Without room beside the name it is in the menu.
+            if (!(Get-Elements | Where-Object { $_.Current.Name -eq 'Show links' })) { Press 'Knowledge base actions' 'Button' }
+            Press 'Show links' 'Button'
+            $north, $south = (Find 'Northern trail, links to 1 page*' 'Button'), (Find 'Southern loop, links to 0 pages*' 'Button')
+            Start-Sleep -Seconds 1
+            $apart = Measure-Distance $north $south
+            $a = $north.Current.BoundingRectangle
+            Move-Mouse (($a.X + $a.Right) / 2) (($a.Y + $a.Bottom) / 2)
+            Turn-Wheel 1
+            Wait-For 'the drawing to grow' { (Measure-Distance $north $south) -gt $apart * 1.2 } | Out-Null
+            $moved = [Math]::Max([Math]::Abs($north.Current.BoundingRectangle.X - $a.X), [Math]::Abs($north.Current.BoundingRectangle.Y - $a.Y))
+            if ($moved -gt 12) { throw "The page under the mouse moved by $moved." }
+            Save-Screen 'knowledge-links'
+            Turn-Wheel -1
+            Wait-For 'the drawing to shrink' { (Measure-Distance $north $south) -lt $apart * 1.1 } | Out-Null
+            # Each page is where it is drawn.
+            Click $north
+            Find 'Open page' 'Button' | Out-Null
+            Find 'Linked from 1 page' | Out-Null
+            $north.SetFocus()
+            Push-Keys 0x1B
+            Wait-Gone 'Zoom in'
+
+            $folder = New-Item (Join-Path $env:TEMP 'drover-pages\sub') -ItemType Directory -Force
+            [IO.File]::WriteAllText("$($folder.Parent.FullName)\first.md", 'First')
+            [IO.File]::WriteAllText("$($folder.Parent.FullName)\picture.png", 'not a page')
+            [IO.File]::WriteAllText("$folder\second.md", 'Second')
+            # Longer than Windows takes without a prefix.
+            $deep = "\\?\$folder\$('a' * 120)\$('b' * 120)"
+            [IO.Directory]::CreateDirectory($deep) | Out-Null
+            [IO.File]::WriteAllText("$deep\deep.md", 'Deep')
+            $closed = New-Item (Join-Path $folder.Parent.FullName 'closed') -ItemType Directory -Force
+            icacls $closed.FullName /deny '*S-1-1-0:(RX)' | Out-Null
+            Press 'Knowledge base actions' 'Button'
+            Press 'Import pages' 'Button'
+            Press 'Choose folder' 'Button'
+            Answer-Dialog '1152' $folder.Parent.FullName
+            Wait-Server 'reviewed .*first\.md=First .*deep\.md=Deep .*sub/second\.md=Second'
+            Find '1 folder could not be opened*' | Out-Null
+            Save-Screen 'knowledge-import'
+            Press 'Import 3 pages' 'Button'
+            Wait-Server 'imported 3 pages'
+            Find 'Imported 3 pages*' | Out-Null
+        } finally {
+            # A failure here must not hide the one before it.
+            try {
+                Press 'Show sidebar' 'Button'
+                # Its buttons are other ones than those of the closed sidebar.
+                Find 'Collapse sidebar' 'Button' | Out-Null
+            } catch { "The sidebar stayed closed: $_" }
+        }
     }
 
     Check 'the offered skill is announced' {
@@ -352,6 +542,58 @@ try {
         Press 'Remove dropped.txt' 'Button'
     }
 
+    Check 'a file sent from Explorer goes into a draft' {
+        $sent = Join-Path (New-Item (Join-Path $env:TEMP 'drover-files') -ItemType Directory -Force).FullName 'sent.txt'
+        [IO.File]::WriteAllText($sent, 'sent words')
+        # The shortcut in Send to starts the app with the file, and the open app takes it.
+        $again = Start-Process (Join-Path $Stage 'DroverHand.exe') "`"$sent`"" -PassThru
+        if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
+        Find 'sent.txt' | Out-Null
+        Press 'Sample Planner, planner' 'Button'
+        Save-Screen 'sent-file'
+        Press 'Add to draft' 'Button'
+        Wait-Server 'uploaded "sent.txt" "sent words"'
+        Press 'Remove sent.txt' 'Button'
+        Wait-Gone 'Remove sent.txt'
+    }
+
+    Check 'the sign-in is kept encrypted' {
+        $kept = @(Read-Secrets)
+        $signIn = @($kept | Where-Object { $_.Plain.StartsWith("drover.native.refresh:http://127.0.0.1:$Port/") })
+        if ($signIn.Count -ne 1) { throw "The app keeps $($signIn.Count) sign-ins." }
+        $token = $signIn[0].Plain.Split([char]0)[1]
+        if ($token.Length -lt 20) { throw 'The sign-in is empty.' }
+        foreach ($value in $kept) {
+            if ($value.Sealed -match 'drover\.|127\.0\.0\.1') { throw "$($value.Name) can be read without Windows." }
+        }
+        # Nothing else that the app writes holds it either.
+        foreach ($file in Get-ChildItem "$env:LOCALAPPDATA\DroverHand" -Recurse -File) {
+            $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+            $copy = [IO.MemoryStream]::new()
+            $stream.CopyTo($copy)
+            $stream.Dispose()
+            $bytes = $copy.ToArray()
+            if ([Text.Encoding]::Latin1.GetString($bytes).Contains($token) -or [Text.Encoding]::Unicode.GetString($bytes).Contains($token)) {
+                throw "$($file.Name) holds the sign-in as it is."
+            }
+        }
+    }
+
+    Check 'About names the version and opens the notices' {
+        Press 'Settings' 'Button'
+        Press 'About' 'Button'
+        Find (Get-Item (Join-Path $Stage 'DroverHand.exe')).VersionInfo.ProductVersion | Out-Null
+        $first = Get-Content (Join-Path $Stage 'THIRD-PARTY-NOTICES.txt') | Where-Object { $_.Trim() } | Select-Object -First 1
+        $shown = "*$([Management.Automation.WildcardPattern]::Escape($first.Trim()))*"
+        Press 'Read third-party notices' 'Button'
+        Find $shown | Out-Null
+        Save-Screen 'notices'
+        Push-Keys 0x1B
+        Wait-Gone $shown
+        if (Get-Elements | Where-Object { $_.Current.Name -eq 'Close About' }) { Press 'Close About' 'Button' }
+        Wait-Gone 'Close About'
+    }
+
     Check 'the window comes back where it was' {
         $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
         [Drover.Native]::MoveWindow($handle, 40, 30, 900, 640, $true) | Out-Null
@@ -405,6 +647,29 @@ try {
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
         Find '*northern trail is closed*' | Out-Null
+
+        # With notifications on, the button in the taskbar shows that a bot works. Only its pixels can tell.
+        $replies = @(Select-String -Path $serverLog -Pattern 'reply streamed').Count
+        Enter 'Message*' 'long'
+        # The first click can bring the window to the front, which changes its button too.
+        Click (Find 'Message*' 'Edit')
+        Start-Sleep -Seconds 1
+        $quiet = Read-Taskbar
+        Start-Sleep -Seconds 1
+        $idle = Measure-Change $quiet (Read-Taskbar)
+        Click (Find 'Send' 'Button')
+        Start-Sleep -Seconds 2
+        # The bar moves, so one moment can miss it.
+        $most = (1..4 | ForEach-Object { Measure-Change $quiet (Read-Taskbar); Start-Sleep -Milliseconds 300 } | Measure-Object -Maximum).Maximum
+        Save-Screen 'run-status'
+        Wait-For 'the reply to end' { @(Select-String -Path $serverLog -Pattern 'reply streamed').Count -gt $replies } | Out-Null
+        Start-Sleep -Seconds 1
+        $left = Measure-Change $quiet (Read-Taskbar)
+        Save-Screen 'run-status-ended'
+        "taskbar pixels changed: $idle before, $most while the bot worked, $left after it" | Out-Host
+        if ($idle -ge 8) { throw 'The taskbar changed before the bot worked.' }
+        if ($most -lt 8) { throw 'The taskbar did not show that a bot works.' }
+        if ($left -ge 8) { throw 'The taskbar still shows work after the reply.' }
     }
 
     Check 'the app starts and ends beside the clock' {
@@ -415,7 +680,8 @@ try {
         $again = Start-Process (Join-Path $Stage 'DroverHand.exe') -PassThru
         if (!$again.WaitForExit(20000)) { throw 'A second app stayed open.' }
         Wait-For 'the window to open' { [Drover.Native]::IsWindowVisible($handle) } | Out-Null
-        # The icon's menu.
+        # The icon's menu. The message field takes Enter for itself, but not from an open menu.
+        Click (Find 'Message*' 'Edit')
         [Drover.Native]::PostMessageW($handle, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B) | Out-Null
         Wait-For 'the menu' { [Drover.Native]::IsWindowVisible([Drover.Native]::FindWindowW('#32768', $null)) } | Out-Null
         Save-Screen 'menu'

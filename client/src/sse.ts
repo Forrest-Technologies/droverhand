@@ -47,7 +47,7 @@ export function readEnvelope(frame: SseFrame): RunEnvelope | null {
     return { seq, runId, type, data, createdAt }
 }
 
-export type LiveSignal = { kind: string; threadId?: string; messageId?: string }
+export type LiveSignal = { kind: string; threadId?: string; runId?: string; messageId?: string }
 
 /** A signal frame is one hint. Comments and malformed payloads are ignored. There is no replay cursor. */
 export function readSignal(frame: SseFrame): LiveSignal | null {
@@ -63,6 +63,7 @@ export function readSignal(frame: SseFrame): LiveSignal | null {
     if (!kind) return null
     const signal: LiveSignal = { kind }
     if (typeof record.threadId === 'string' && record.threadId) signal.threadId = record.threadId
+    if (typeof record.runId === 'string' && record.runId) signal.runId = record.runId
     if (typeof record.messageId === 'string' && record.messageId) signal.messageId = record.messageId
     return signal
 }

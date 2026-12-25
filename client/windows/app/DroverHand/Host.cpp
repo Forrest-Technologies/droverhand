@@ -49,6 +49,21 @@ constexpr int kTitleReach = 16;
 constexpr int kMinZoom = -2;
 constexpr int kMaxZoom = 5;
 
+int Down(int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; }
+
+/** Whether a menu of Windows is open. It sends its keys to the window that had the focus before. */
+bool InMenu() {
+    GUITHREADINFO state{sizeof(state)};
+    return GetGUIThreadInfo(GetCurrentThreadId(), &state) && (state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE));
+}
+
+/** The key of a message with the keys held beside it, as HoldKeys names them. */
+int KeyOf(const MSG &message) {
+    return static_cast<int>(message.wParam) | Down(VK_SHIFT, kShift) | Down(VK_CONTROL, kControl) | Down(VK_MENU, kAlt);
+}
+
+bool WindowsKey() { return GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0; }
+
 std::vector<std::wstring> Arguments() {
     int count = 0;
     std::vector<std::wstring> out;
@@ -186,6 +201,7 @@ void Host::Attach(HWND window) {
     window_ = window;
     SetPropW(window, kMarker, window);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    buttonCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
     SetWindowSubclass(window, OnMessage, 1, reinterpret_cast<DWORD_PTR>(this));
     // Keys go to the content island, so the window procedure never sees them.
     SetWindowsHookExW(WH_GETMESSAGE, OnQueue, nullptr, GetCurrentThreadId());
@@ -220,6 +236,8 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         host->notice_ = false;
         host->RetryIcon();
     }
+    // A window that opens again has a new button, which knows nothing of a run.
+    if (message == host->buttonCreated_ && host->run_ != TBPF_NOPROGRESS) host->PaintRun();
     switch (message) {
     case WM_ACTIVATE:
         // The person is here, so a waiting notice has done its job.
@@ -331,8 +349,12 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     const auto message = reinterpret_cast<MSG *>(data);
     if (code == HC_ACTION && removed == PM_REMOVE && message->message >= WM_KEYFIRST && message->message <= WM_KEYLAST) {
         Shared().lastKey_ = message->time;
+        if (InMenu()) {
+            if (message->wParam == VK_MENU) Shared().altUsed_ = false;
+            return CallNextHookEx(nullptr, code, removed, data);
+        }
     }
-    if (code == HC_ACTION && removed == PM_REMOVE && Shared().OnHeldKey(*message)) message->message = WM_NULL;
+    if (code == HC_ACTION && removed == PM_REMOVE && (Shared().OnHeldKey(*message) || Shared().OnShortcut(*message))) message->message = WM_NULL;
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN &&
         (message->wParam == VK_ESCAPE || message->wParam == VK_TAB)) {
         // A question of Windows keeps its focus.
@@ -390,11 +412,10 @@ bool Host::OnHeldKey(const MSG &message) {
         if (key & kAlt) altUsed_ = true;
         return true;
     };
-    const auto down = [](int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; };
-    const int key = static_cast<int>(message.wParam) | down(VK_SHIFT, kShift) | down(VK_CONTROL, kControl) | down(VK_MENU, kAlt);
+    const int key = KeyOf(message);
     if (!heldText_) {
         // An input method that is composing gets its keys as VK_PROCESSKEY, so they are never claimed.
-        if (message.message != WM_KEYDOWN || !held_.contains(key) || down(VK_LWIN, 1) || down(VK_RWIN, 1)) return false;
+        if (message.message != WM_KEYDOWN || !held_.contains(key) || WindowsKey()) return false;
         return send(key | (message.lParam & (1 << 30) ? kRepeat : 0));
     }
     if (message.message == WM_SYSCHAR) {
@@ -424,6 +445,14 @@ bool Host::OnHeldKey(const MSG &message) {
         return true;
     }
     return held_.contains(key) && send(key);
+}
+
+bool Host::OnShortcut(const MSG &message) {
+    if (message.message != WM_KEYDOWN || !shortcuts_.contains(KeyOf(message)) || WindowsKey() || GetAncestor(message.hwnd, GA_ROOT) != window_) return false;
+    const std::lock_guard lock(gate_);
+    if (!events_.shortcut) return false;
+    events_.shortcut(KeyOf(message));
+    return true;
 }
 
 bool Host::OnKey(WPARAM key, bool main) {
@@ -616,6 +645,7 @@ void Host::SetStays(bool stays) {
     }
     stays_ = stays;
     ClearNotice();
+    if (!stays) ShowRun(false, false);
 }
 
 void Host::SetLightTheme(bool light) {
@@ -701,10 +731,15 @@ void Host::ShowSharing(bool sharing) {
 void Host::ShowRun(bool active, bool waiting) {
     if (active) SetTimer(window_, kRunTimer, kRunLifetimeMs, nullptr);
     else KillTimer(window_, kRunTimer);
+    run_ = !active ? TBPF_NOPROGRESS : waiting ? TBPF_PAUSED : TBPF_INDETERMINATE;
+    PaintRun();
+}
+
+void Host::PaintRun() {
     winrt::com_ptr<ITaskbarList3> taskbar;
     if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar.put()))) || FAILED(taskbar->HrInit())) return;
-    if (waiting) taskbar->SetProgressValue(window_, 1, 1);
-    taskbar->SetProgressState(window_, !active ? TBPF_NOPROGRESS : waiting ? TBPF_PAUSED : TBPF_INDETERMINATE);
+    if (run_ == TBPF_PAUSED) taskbar->SetProgressValue(window_, 1, 1);
+    taskbar->SetProgressState(window_, run_);
 }
 
 } // namespace drover
