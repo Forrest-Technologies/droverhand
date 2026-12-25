@@ -84,6 +84,18 @@ def introduction(level: str, brief: time | None, cost: Decimal | None, tokens: i
     return "\n\n".join(said)
 
 
+def watching(kinds: Sequence[str]) -> str:
+    """What a lead says once when it begins to look at the person's calendar or mail."""
+    names = " and ".join(kinds)
+    said = [f"I'm now checking your {names} for changes."]
+    if "calendar" in kinds:
+        said.append("In your calendar I look at today and the next 7 days.")
+    if "mail" in kinds:
+        said.append("In your mail I look at threads from the last 7 days, sent and received.")
+    said.append("I only keep the titles and times.")
+    return " ".join(said)
+
+
 def device_zone(name: object) -> str | None:
     """The zone a device named, or None when it named none or one this server does not know."""
     try:

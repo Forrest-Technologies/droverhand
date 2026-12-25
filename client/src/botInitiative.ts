@@ -60,7 +60,13 @@ export type InitiativeSettings = {
 /** The one bot that thinks ahead for the person, or null when no bot does. */
 export type InitiativeLead = { botId: string; name: string }
 
+/** The person's calendar or mail, which the lead looks at for changes until they stop it. */
+export const watchedKinds = ['calendar', 'mail'] as const
+export type WatchedKind = (typeof watchedKinds)[number]
+export type WatchedSource = { kind: WatchedKind; on: boolean }
+
 export type BotInitiative = InitiativeSettings & {
+    watched: WatchedSource[]
     lead: InitiativeLead | null
     botAllowed: boolean
     deploymentAllowed: boolean
@@ -111,6 +117,14 @@ export function planEntryIdOf(args: Record<string, unknown>): string {
 /** The device's zone. Without it the server would write new quiet hours in UTC. */
 export function timeZoneOf(args: Record<string, unknown>): string {
     return argText(args.timeZone, 'Send this device’s time zone.')
+}
+
+export function watchedOf(args: Record<string, unknown>): WatchedSource {
+    const kind = watchedKinds.find((name) => name === args.kind)
+    if (!kind || typeof args.on !== 'boolean') {
+        throw new BotInitiativeProblem('Choose your calendar or mail, and whether to check it.')
+    }
+    return { kind, on: args.on }
 }
 
 export function pausedOf(args: Record<string, unknown>): boolean {
@@ -202,6 +216,7 @@ export function readBotInitiative(value: unknown): BotInitiative {
     const kinds = objectOf(record.kinds, 'initiative kinds')
     return {
         lead: readLead(record.lead),
+        watched: readWatched(record.watched),
         botAllowed: flagOf(record.botAllowed, 'bot permission'),
         deploymentAllowed: flagOf(record.deploymentAllowed, 'server permission'),
         level: choiceOf(record.level, initiativeLevels, 'initiative level'),
@@ -252,6 +267,15 @@ function readSpend(value: unknown): InitiativeSpend {
         unpriced: flagOf(record.hasUnpricedCalls, 'spend'),
         zeroCost: flagOf(record.hasZeroCostCalls ?? false, 'spend'),
     }
+}
+
+/** An older server sends none, and a kind this version cannot name is left out. */
+export function readWatched(value: unknown): WatchedSource[] {
+    return listOf(value ?? [], 'watched sources').flatMap((item) => {
+        const record = objectOf(item, 'watched source')
+        const kind = watchedKinds.find((name) => name === record.kind)
+        return kind ? [{ kind, on: flagOf(record.on, 'watched source') }] : []
+    })
 }
 
 function readLead(value: unknown): InitiativeLead | null {

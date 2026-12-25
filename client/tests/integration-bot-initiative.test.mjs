@@ -131,7 +131,7 @@ async function exercise(fault) {
 test('the initiative phase uses only sign-in and the person’s own initiative and plan routes', async () => {
     const seen = await exercise()
     const routes = seen.filter((route) => !/\/api\/(antiforgery|sign-in|sign-out|native\/session)$/.test(route))
-    assert.ok(routes.every((route) => /\/me\/(initiative(\/(pause|lead))?|plan(\/[^/]+)?)$/.test(route)))
+    assert.ok(routes.every((route) => /\/me\/(initiative(\/(pause|lead|watched\/mail))?|plan(\/[^/]+)?)$/.test(route)))
 })
 
 for (const [fault, failure] of [
@@ -148,7 +148,7 @@ for (const [fault, failure] of [
     })
 }
 
-test('the smoke runs all eight actions beside the paused imported copy', () => {
+test('the smoke runs all nine actions beside the paused imported copy', () => {
     const phase = fs.readFileSync(new URL('../integration/bot-initiative.mjs', import.meta.url), 'utf8')
     for (const action of botInitiativeActions) assert.match(phase, new RegExp(`'${action}'`))
     assert.match(phase, /level: 'off'/)

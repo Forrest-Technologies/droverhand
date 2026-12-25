@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "checkedOn": "2026-12-25",
+  "readers": [
+    {
+      "kind": "calendar",
+      "publisher": "Google",
+      "documentation": "https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/list_events",
+      "host": "calendarmcp.googleapis.com",
+      "tool": "list_events",
+      "arguments": {
+        "startTime": "{start}",
+        "endTime": "{end}",
+        "timeZone": "{zone}",
+        "orderBy": "startTime",
+        "pageSize": 250
+      },
+      "cursorArgument": "pageToken",
+      "nextCursor": "nextPageToken",
+      "pages": 4,
+      "daysBack": 0,
+      "daysAhead": 8,
+      "items": "events",
+      "id": "id",
+      "version": ["start.dateTime", "start.date", "end.dateTime", "end.date", "summary", "location"],
+      "time": ["start.dateTime", "start.date"],
+      "title": "summary",
+      "leftOut": { "status": "cancelled" }
+    },
+    {
+      "kind": "mail",
+      "publisher": "Google",
+      "documentation": "https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads",
+      "host": "gmailmcp.googleapis.com",
+      "tool": "search_threads",
+      "arguments": {
+        "query": "newer_than:7d -category:promotions -category:social",
+        "view": "THREAD_VIEW_SUMMARY",
+        "pageSize": 50
+      },
+      "cursorArgument": "pageToken",
+      "nextCursor": "nextPageToken",
+      "pages": 1,
+      "daysBack": 7,
+      "daysAhead": 0,
+      "items": "threads",
+      "id": "id",
+      "version": ["messages.-1.id"],
+      "time": ["messages.-1.date"],
+      "title": "messages.-1.subject",
+      "leftOut": {}
+    }
+  ]
+}

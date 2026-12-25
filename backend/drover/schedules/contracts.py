@@ -278,11 +278,23 @@ class InitiativeLeadBody(WireModel):
     name: str
 
 
+class WatchedSourceBody(WireModel):
+    kind: str
+    on: bool
+
+
 class PersonInitiativeResponse(BotInitiativeResponse):
     """What the person chose for all their bots. ``lead`` is null when no bot thinks ahead for them,
-    and ``botAllowed`` is about the lead."""
+    and ``botAllowed`` is about the lead. ``watched`` lists their calendar and mail when the lead looks
+    at them for changes, or did until the person stopped it."""
 
     lead: InitiativeLeadBody | None = None
+    watched: list[WatchedSourceBody] | None = None
+
+
+class WatchSourceRequest(WireModel):
+    on: bool
+    timeZone: str | None = None
 
 
 class SetInitiativeLeadRequest(WireModel):

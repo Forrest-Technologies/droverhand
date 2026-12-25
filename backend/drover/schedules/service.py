@@ -46,6 +46,8 @@ from drover.schedules.contracts import (
     SchedulePage,
     SetInitiativeLeadRequest,
     UpdateInitiativeRequest,
+    WatchedSourceBody,
+    WatchSourceRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
 from drover.schedules.initiative import device_zone, first_brief, next_brief, zone_of
@@ -1559,7 +1561,42 @@ class Initiative:
             lead=InitiativeLeadBody(botId=row["lead_bot_id"], name=row["lead_name"])
             if row and leads
             else None,
+            watched=[
+                WatchedSourceBody.model_validate(source)
+                for source in cast(list[object], _json(row["watched_text"] if row else None, []))
+            ],
         )
+
+    async def watch(
+        self, access: Access, kind: str, body: WatchSourceRequest
+    ) -> PersonInitiativeResponse | None:
+        """Stops looking at the person's calendar or mail for changes, or goes on. None when the lead
+        never looked at it. A stop forgets what the last read left and what no pass was given yet."""
+        async with self._scope(access).begin() as work:
+            db = work.connection
+            # A check that is under way writes behind the same lock, and reads the stop.
+            await db.execute(
+                "SELECT FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", access.user_id
+            )
+            known = await db.fetchval(
+                """UPDATE watched_sources SET seen=CASE WHEN $3 THEN seen ELSE '{}' END,
+                     stopped_at=CASE WHEN NOT $3 THEN coalesce(stopped_at,now()) END
+                   WHERE audience_user_id=$1 AND kind=$2 RETURNING true""",
+                access.user_id,
+                kind,
+                body.on,
+            )
+            if known is None:
+                return None
+            if not body.on:
+                await db.execute(
+                    """DELETE FROM awareness_events
+                       WHERE audience_user_id=$1 AND source=$2 AND handled_at IS NULL""",
+                    access.user_id,
+                    kind,
+                )
+            await work.commit()
+        return await self.get_person(access, body.timeZone or "UTC")
 
     async def _read(
         self,
@@ -1570,7 +1607,9 @@ class Initiative:
         row = await db.fetchrow(
             """SELECT i.*,i.sources::text sources_text,i.quiet_hours::text quiet_text,
                  i.daily_budget::text budget_text,i.muted_topics::text muted_text,i.kinds::text kinds_text,
-                 i.change_feeds::text feeds_text,b.name lead_name,b.initiative_allowed lead_allowed
+                 i.change_feeds::text feeds_text,
+                 (SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'on',w.stopped_at IS NULL) ORDER BY w.kind)
+                   FROM watched_sources w WHERE w.audience_user_id=$1)::text watched_text,b.name lead_name,b.initiative_allowed lead_allowed
                FROM person_initiative i LEFT JOIN bots b ON b.id=i.lead_bot_id AND b.status<>'removed'
                WHERE i.audience_user_id=$1""",
             user_id,
@@ -1741,7 +1780,8 @@ class Initiative:
             )
             await db.execute(
                 """WITH forgotten AS (
-                     DELETE FROM awareness_events WHERE audience_user_id=$3 AND $4='off')
+                     DELETE FROM awareness_events WHERE audience_user_id=$3 AND $4='off'),
+                   unseen AS (UPDATE watched_sources SET seen='{}' WHERE audience_user_id=$3 AND $4='off')
                    INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
                    brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds,
                    zone_known)

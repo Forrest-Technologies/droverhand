@@ -79,6 +79,32 @@ export function Outreach({
                 <Response {...controls} />
             </View>
         )
+    if (card.watching) {
+        if (!card.watching.length) return null
+        return (
+            <View style={[s.panel, { backgroundColor: c.card }]}>
+                {card.watching
+                    .filter(source => !source.on)
+                    .map(({ kind }) => (
+                        <T key={kind} kind="sub">
+                            Your {kind} isn’t being checked.
+                        </T>
+                    ))}
+                <View style={row}>
+                    {card.watching.map(({ kind, on }) => (
+                        <Button
+                            key={kind}
+                            title={on ? 'Stop checking my ' + kind : 'Check my ' + kind + ' again'}
+                            disabled={disabled}
+                            style={action}
+                            press={() => choose({ action: 'watch', kind, on: !on })}
+                        />
+                    ))}
+                </View>
+                <Response {...controls} />
+            </View>
+        )
+    }
     return (
         <View style={[s.panel, { backgroundColor: c.card }]}>
             {draft && (

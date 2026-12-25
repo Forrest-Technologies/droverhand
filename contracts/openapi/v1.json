@@ -7455,7 +7455,7 @@
         "type": "object"
       },
       "OutreachResponse": {
-        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind. OutreachIntroductionResponse?\nOutreachResponse.Introduction is set only on the lead's one message about itself.",
+        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind. OutreachIntroductionResponse?\nOutreachResponse.Introduction is set only on the lead's one message about itself. IReadOnlyList<WatchedSourceBody>?\nOutreachResponse.Watching is set only on the message that says a calendar or mail is looked at from now on.",
         "properties": {
           "approval": {
             "oneOf": [
@@ -7495,6 +7495,15 @@
           },
           "state": {
             "type": "string"
+          },
+          "watching": {
+            "items": {
+              "$ref": "#/components/schemas/WatchedSourceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
           }
         },
         "required": [
@@ -7946,6 +7955,15 @@
           },
           "spend": {
             "$ref": "#/components/schemas/InitiativeSpendBody"
+          },
+          "watched": {
+            "items": {
+              "$ref": "#/components/schemas/WatchedSourceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
           }
         },
         "required": [
@@ -14216,6 +14234,39 @@
         "required": [
           "calls",
           "next"
+        ],
+        "type": "object"
+      },
+      "WatchSourceRequest": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "timeZone": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "WatchedSourceBody": {
+        "description": "A person's calendar or mail that their lead looks at for changes. string WatchedSourceBody.Kind is calendar\nor mail. bool WatchedSourceBody.On is false once the person stopped it.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on"
         ],
         "type": "object"
       },
@@ -21234,6 +21285,49 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PauseInitiativeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/watched/{kind}": {
+      "put": {
+        "operationId": "WatchSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchSourceRequest"
               }
             }
           },

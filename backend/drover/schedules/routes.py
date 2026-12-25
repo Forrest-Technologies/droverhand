@@ -27,6 +27,7 @@ from drover.schedules.contracts import (
     SetInitiativeLeadRequest,
     SpaceRoutineCallLimitBody,
     UpdateInitiativeRequest,
+    WatchSourceRequest,
 )
 from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
 from drover.vault import Vault
@@ -444,6 +445,18 @@ def schedule_routes(
             found = await initiative.lead(await access(request, space_id), body)
         except ScheduleProblem as error:
             raise translate(error) from error
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put(
+        "/api/spaces/{space_id:uuid}/me/initiative/watched/{kind}",
+        response_model=PersonInitiativeResponse,
+    )
+    async def watch_source(
+        request: Request, space_id: UUID, kind: str, body: WatchSourceRequest
+    ) -> PersonInitiativeResponse:
+        found = await initiative.watch(await access(request, space_id), kind, body)
         if found is None:
             raise Problem(404)
         return found

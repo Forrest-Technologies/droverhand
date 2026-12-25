@@ -324,7 +324,7 @@ async def test_a_feed_is_an_event_only_when_two_answers_differ(
     app_pool: DatabasePool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    feed = _Feed(uuid4(), "sample.list", None, ())
+    feed = _Feed(uuid4(), "sample.list", None)
     await database.execute(
         "UPDATE person_initiative SET change_feeds=$1::jsonb", json.dumps([str(feed.tool_id)])
     )

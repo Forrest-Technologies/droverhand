@@ -1,0 +1,1085 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the output schema in mail_definition.json. No mailbox was read, so no real answer is recorded here.",
+  "answer": {
+    "threads": [
+      {
+        "id": "thread-00",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/0",
+        "messages": [
+          {
+            "id": "message-00-a",
+            "threadId": "thread-00",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 0",
+            "snippet": "SECRET BODY 0",
+            "date": "2026-12-28T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-01",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/1",
+        "messages": [
+          {
+            "id": "message-01-a",
+            "threadId": "thread-01",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 1",
+            "snippet": "SECRET BODY 1",
+            "date": "2026-12-28T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-02",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/2",
+        "messages": [
+          {
+            "id": "message-02-a",
+            "threadId": "thread-02",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 2",
+            "snippet": "SECRET BODY 2",
+            "date": "2026-12-28T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-03",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/3",
+        "messages": [
+          {
+            "id": "message-03-a",
+            "threadId": "thread-03",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 3",
+            "snippet": "SECRET BODY 3",
+            "date": "2026-12-28T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-04",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/4",
+        "messages": [
+          {
+            "id": "message-04-a",
+            "threadId": "thread-04",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 4",
+            "snippet": "SECRET BODY 4",
+            "date": "2026-12-28T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-05",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/5",
+        "messages": [
+          {
+            "id": "message-05-a",
+            "threadId": "thread-05",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 5",
+            "snippet": "SECRET BODY 5",
+            "date": "2026-12-27T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-06",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/6",
+        "messages": [
+          {
+            "id": "message-06-a",
+            "threadId": "thread-06",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 6",
+            "snippet": "SECRET BODY 6",
+            "date": "2026-12-27T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-07",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/7",
+        "messages": [
+          {
+            "id": "message-07-a",
+            "threadId": "thread-07",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 7",
+            "snippet": "SECRET BODY 7",
+            "date": "2026-12-27T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-08",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/8",
+        "messages": [
+          {
+            "id": "message-08-a",
+            "threadId": "thread-08",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 8",
+            "snippet": "SECRET BODY 8",
+            "date": "2026-12-27T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-09",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/9",
+        "messages": [
+          {
+            "id": "message-09-a",
+            "threadId": "thread-09",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 9",
+            "snippet": "SECRET BODY 9",
+            "date": "2026-12-27T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-10",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/10",
+        "messages": [
+          {
+            "id": "message-10-a",
+            "threadId": "thread-10",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 10",
+            "snippet": "SECRET BODY 10",
+            "date": "2026-12-27T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-11",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/11",
+        "messages": [
+          {
+            "id": "message-11-a",
+            "threadId": "thread-11",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 11",
+            "snippet": "SECRET BODY 11",
+            "date": "2026-12-27T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-12",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/12",
+        "messages": [
+          {
+            "id": "message-12-a",
+            "threadId": "thread-12",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 12",
+            "snippet": "SECRET BODY 12",
+            "date": "2026-12-27T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-13",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/13",
+        "messages": [
+          {
+            "id": "message-13-a",
+            "threadId": "thread-13",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 13",
+            "snippet": "SECRET BODY 13",
+            "date": "2026-12-26T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-14",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/14",
+        "messages": [
+          {
+            "id": "message-14-a",
+            "threadId": "thread-14",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 14",
+            "snippet": "SECRET BODY 14",
+            "date": "2026-12-26T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-15",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/15",
+        "messages": [
+          {
+            "id": "message-15-a",
+            "threadId": "thread-15",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 15",
+            "snippet": "SECRET BODY 15",
+            "date": "2026-12-26T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-16",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/16",
+        "messages": [
+          {
+            "id": "message-16-a",
+            "threadId": "thread-16",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 16",
+            "snippet": "SECRET BODY 16",
+            "date": "2026-12-26T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-17",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/17",
+        "messages": [
+          {
+            "id": "message-17-a",
+            "threadId": "thread-17",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 17",
+            "snippet": "SECRET BODY 17",
+            "date": "2026-12-26T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-18",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/18",
+        "messages": [
+          {
+            "id": "message-18-a",
+            "threadId": "thread-18",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 18",
+            "snippet": "SECRET BODY 18",
+            "date": "2026-12-26T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-19",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/19",
+        "messages": [
+          {
+            "id": "message-19-a",
+            "threadId": "thread-19",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 19",
+            "snippet": "SECRET BODY 19",
+            "date": "2026-12-26T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-20",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/20",
+        "messages": [
+          {
+            "id": "message-20-a",
+            "threadId": "thread-20",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 20",
+            "snippet": "SECRET BODY 20",
+            "date": "2026-12-26T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-21",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/21",
+        "messages": [
+          {
+            "id": "message-21-a",
+            "threadId": "thread-21",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 21",
+            "snippet": "SECRET BODY 21",
+            "date": "2026-12-25T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-22",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/22",
+        "messages": [
+          {
+            "id": "message-22-a",
+            "threadId": "thread-22",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 22",
+            "snippet": "SECRET BODY 22",
+            "date": "2026-12-25T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-23",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/23",
+        "messages": [
+          {
+            "id": "message-23-a",
+            "threadId": "thread-23",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 23",
+            "snippet": "SECRET BODY 23",
+            "date": "2026-12-25T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-24",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/24",
+        "messages": [
+          {
+            "id": "message-24-a",
+            "threadId": "thread-24",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 24",
+            "snippet": "SECRET BODY 24",
+            "date": "2026-12-25T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-25",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/25",
+        "messages": [
+          {
+            "id": "message-25-a",
+            "threadId": "thread-25",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 25",
+            "snippet": "SECRET BODY 25",
+            "date": "2026-12-25T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-26",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/26",
+        "messages": [
+          {
+            "id": "message-26-a",
+            "threadId": "thread-26",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 26",
+            "snippet": "SECRET BODY 26",
+            "date": "2026-12-25T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-27",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/27",
+        "messages": [
+          {
+            "id": "message-27-a",
+            "threadId": "thread-27",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 27",
+            "snippet": "SECRET BODY 27",
+            "date": "2026-12-25T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-28",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/28",
+        "messages": [
+          {
+            "id": "message-28-a",
+            "threadId": "thread-28",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 28",
+            "snippet": "SECRET BODY 28",
+            "date": "2026-12-25T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-29",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/29",
+        "messages": [
+          {
+            "id": "message-29-a",
+            "threadId": "thread-29",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 29",
+            "snippet": "SECRET BODY 29",
+            "date": "2026-12-24T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-30",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/30",
+        "messages": [
+          {
+            "id": "message-30-a",
+            "threadId": "thread-30",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 30",
+            "snippet": "SECRET BODY 30",
+            "date": "2026-12-24T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-31",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/31",
+        "messages": [
+          {
+            "id": "message-31-a",
+            "threadId": "thread-31",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 31",
+            "snippet": "SECRET BODY 31",
+            "date": "2026-12-24T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-32",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/32",
+        "messages": [
+          {
+            "id": "message-32-a",
+            "threadId": "thread-32",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 32",
+            "snippet": "SECRET BODY 32",
+            "date": "2026-12-24T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-33",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/33",
+        "messages": [
+          {
+            "id": "message-33-a",
+            "threadId": "thread-33",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 33",
+            "snippet": "SECRET BODY 33",
+            "date": "2026-12-24T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-34",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/34",
+        "messages": [
+          {
+            "id": "message-34-a",
+            "threadId": "thread-34",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 34",
+            "snippet": "SECRET BODY 34",
+            "date": "2026-12-24T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-35",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/35",
+        "messages": [
+          {
+            "id": "message-35-a",
+            "threadId": "thread-35",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 35",
+            "snippet": "SECRET BODY 35",
+            "date": "2026-12-24T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-36",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/36",
+        "messages": [
+          {
+            "id": "message-36-a",
+            "threadId": "thread-36",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 36",
+            "snippet": "SECRET BODY 36",
+            "date": "2026-12-24T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-37",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/37",
+        "messages": [
+          {
+            "id": "message-37-a",
+            "threadId": "thread-37",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 37",
+            "snippet": "SECRET BODY 37",
+            "date": "2026-12-23T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-38",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/38",
+        "messages": [
+          {
+            "id": "message-38-a",
+            "threadId": "thread-38",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 38",
+            "snippet": "SECRET BODY 38",
+            "date": "2026-12-23T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-39",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/39",
+        "messages": [
+          {
+            "id": "message-39-a",
+            "threadId": "thread-39",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 39",
+            "snippet": "SECRET BODY 39",
+            "date": "2026-12-23T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-40",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/40",
+        "messages": [
+          {
+            "id": "message-40-a",
+            "threadId": "thread-40",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 40",
+            "snippet": "SECRET BODY 40",
+            "date": "2026-12-23T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-41",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/41",
+        "messages": [
+          {
+            "id": "message-41-a",
+            "threadId": "thread-41",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 41",
+            "snippet": "SECRET BODY 41",
+            "date": "2026-12-23T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-42",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/42",
+        "messages": [
+          {
+            "id": "message-42-a",
+            "threadId": "thread-42",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 42",
+            "snippet": "SECRET BODY 42",
+            "date": "2026-12-23T08:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-43",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/43",
+        "messages": [
+          {
+            "id": "message-43-a",
+            "threadId": "thread-43",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 43",
+            "snippet": "SECRET BODY 43",
+            "date": "2026-12-23T05:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-44",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/44",
+        "messages": [
+          {
+            "id": "message-44-a",
+            "threadId": "thread-44",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 44",
+            "snippet": "SECRET BODY 44",
+            "date": "2026-12-23T02:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-45",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/45",
+        "messages": [
+          {
+            "id": "message-45-a",
+            "threadId": "thread-45",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 45",
+            "snippet": "SECRET BODY 45",
+            "date": "2026-12-22T23:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-46",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/46",
+        "messages": [
+          {
+            "id": "message-46-a",
+            "threadId": "thread-46",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 46",
+            "snippet": "SECRET BODY 46",
+            "date": "2026-12-22T20:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-47",
+        "messageCount": 3,
+        "viewUrl": "https://mail.example/47",
+        "messages": [
+          {
+            "id": "message-47-a",
+            "threadId": "thread-47",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 47",
+            "snippet": "SECRET BODY 47",
+            "date": "2026-12-22T17:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-48",
+        "messageCount": 1,
+        "viewUrl": "https://mail.example/48",
+        "messages": [
+          {
+            "id": "message-48-a",
+            "threadId": "thread-48",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 48",
+            "snippet": "SECRET BODY 48",
+            "date": "2026-12-22T14:00:00Z",
+            "labelIds": [
+              "INBOX"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "thread-49",
+        "messageCount": 2,
+        "viewUrl": "https://mail.example/49",
+        "messages": [
+          {
+            "id": "message-49-a",
+            "threadId": "thread-49",
+            "sender": "kim@farm.example",
+            "toRecipients": [
+              "person@farm.example"
+            ],
+            "subject": "Feed order 49",
+            "snippet": "SECRET BODY 49",
+            "date": "2026-12-22T11:00:00Z",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        ]
+      }
+    ],
+    "nextPageToken": "page-2",
+    "resultCountEstimate": "120"
+  }
+}

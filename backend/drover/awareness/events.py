@@ -32,6 +32,11 @@ _KINDS: Final = {
     "unanswered": "a request of yours still waits for the person's answer",
     "signed_call": "a signed call arrived",
     "feed_changed": "a read tool answers something different",
+    "calendar_new": "a calendar event was added, or moved into the next 7 days",
+    "calendar_changed": "a calendar event changed",
+    "calendar_gone": "a calendar event was cancelled, or moved out of the next 7 days",
+    "mail_new": "a mail thread is new, or an older one has a new message",
+    "mail_changed": "a mail thread has a new message",
 }
 
 

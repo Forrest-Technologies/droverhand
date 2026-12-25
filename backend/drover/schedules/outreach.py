@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -19,6 +20,7 @@ from uuid import UUID
 import asyncpg
 
 from drover.awareness import items
+from drover.awareness.sources import Kind
 from drover.catalog import stored_names
 from drover.ids import uuid7
 from drover.memory.service import flatten
@@ -54,6 +56,7 @@ _LEFT_WORDS = {
     "not_allowed": "had initiative turned off",
 }
 INTRODUCTION = "introduction"
+WATCHING = "watching:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +235,27 @@ class Outreach:
             ),
             now,
         )
+        await self._plan_delivery()
+
+    async def watching(self, kinds: Sequence[Kind], now: datetime) -> None:
+        """Fixed words, once for each source that begins to be looked at: what is read and what is kept.
+        No push, because there is nothing to do about it."""
+        text, ref = words.watching(kinds), WATCHING + ",".join(kinds)
+        fingerprint = say_fingerprint(text, ref)
+        if await self.db.fetchval(
+            """SELECT true FROM initiative_outreach
+               WHERE audience_user_id=$1 AND fingerprint=$2 AND created_at>=$3 LIMIT 1""",
+            self.user,
+            fingerprint,
+            now - _SAY_AGAIN_AFTER,
+        ):
+            return
+        await self._hold(
+            _Saying("heads_up", text, ref, None, False, None, None), fingerprint, now, now, None
+        )
+        await self._plan_delivery()
+
+    async def _plan_delivery(self) -> None:
         await self.db.execute(
             """UPDATE person_initiative SET next_outreach_at=(SELECT min(coalesce(send_at,push_at))
                  FROM initiative_outreach WHERE audience_user_id=$1
@@ -648,6 +672,15 @@ async def introduce(
     found = await Outreach.open(db, policy, user_id)
     if found is not None:
         await found.introduce(handover, now)
+
+
+async def watching(
+    db: Connection, policy: Policy, user_id: UUID, kinds: Sequence[Kind], now: datetime
+) -> None:
+    """Holds the lead's one message that these sources are looked at from now on."""
+    found = await Outreach.open(db, policy, user_id)
+    if found is not None:
+        await found.watching(kinds, now)
 
 
 async def accept_plan(db: Connection, user_id: UUID, now: datetime) -> None:

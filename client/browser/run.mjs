@@ -26,6 +26,7 @@ import { checkProjectRemoval } from './projectRemoval.mjs'
 import { checkFileExperience } from './fileExperience.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkLeadIntroduction } from './leadIntroduction.mjs'
+import { checkWatchedSources } from './watchedSources.mjs'
 import { checkSandboxManagement } from './sandboxManagement.mjs'
 import { checkDelegatedWork } from './delegatedWork.mjs'
 import { checkRichChat } from './richChat.mjs'
@@ -215,6 +216,7 @@ async function main() {
     await checkFileExperience(owned.browser, origin, await context.storageState())
     await checkConversationCards(owned.browser, origin, await context.storageState())
     await checkLeadIntroduction(owned.browser, origin, await context.storageState())
+    await checkWatchedSources(owned.browser, origin, await context.storageState())
     await checkSandboxManagement(owned.browser, origin, await context.storageState())
     const shots = process.env.DROVER_PROOF_DIR
     await checkRichChat(owned.browser, origin, await context.storageState(), shots

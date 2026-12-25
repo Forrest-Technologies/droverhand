@@ -1,4 +1,4 @@
-import type { BotInitiative } from './botInitiative.ts'
+import type { BotInitiative, WatchedSource } from './botInitiative.ts'
 import type { Message, Request, Thread } from './client.ts'
 import type { OutreachCard, OutreachFeedback, RuleSuggestion } from './chatCards.ts'
 import { deviceZone } from './routineSchedule.ts'
@@ -9,6 +9,7 @@ export type Decision =
     | { action: 'approve'; approve: boolean }
     | { action: 'open' }
     | { action: 'initiativeOff' }
+    | ({ action: 'watch' } & WatchedSource)
     | { action: 'decline' }
     | { action: 'add'; allBots: boolean }
 
@@ -39,6 +40,7 @@ const failures = {
     dismiss: 'Couldn’t dismiss this reminder. Try again.',
     open: 'Couldn’t open the side chat. Reload the conversation.',
     initiativeOff: 'Couldn’t turn off background work. Try again.',
+    watch: 'Couldn’t save your choice. Try again.',
     approve: 'Couldn’t confirm the decision. Check the draft before trying again.',
     add: 'Couldn’t add the rule. Review the suggestion and try again.',
     decline: 'Couldn’t decline the suggestion. Try again.',
@@ -104,6 +106,16 @@ export async function decide(
             changes: { level: 'off' },
         })
         return { outreach: { ...card, introduction: { on: saved.level !== 'off' } } }
+    }
+    if (intent.action === 'watch') {
+        if (!card.watching?.some(source => source.kind === intent.kind)) throw new Error(stale)
+        const { watched } = await request<BotInitiative>('watchSource', {
+            timeZone: deviceZone(),
+            kind: intent.kind,
+            on: intent.on,
+        })
+        const kinds = card.watching.map(source => source.kind)
+        return { outreach: { ...card, watching: watched.filter(source => kinds.includes(source.kind)) } }
     }
     if (intent.action === 'dismiss' && card.kind !== 'open_loop') throw new Error(stale)
     const target = { thread: thread.id, message: message.id }

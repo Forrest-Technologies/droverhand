@@ -1,4 +1,4 @@
-// Initiative and plan for the #1854 smoke: the eight shared actions for one person. The first write
+// Initiative and plan for the #1854 smoke: the nine shared actions for one person. The first write
 // turns the level off, so the server schedules no check or brief for it, and nothing here asks a
 // model for anything.
 import { isDeepStrictEqual } from 'node:util'
@@ -147,5 +147,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     await refuse(run('setInitiativeLead', { bot: missingBot }), 'missing bot refused as lead', { status: 404 })
     await refuse(run('setInitiativeLead', { bot }), 'paused bot refused as lead', { status: 400 })
     holds(await run('setInitiativeLead', { bot: sibling }), 'lead chosen again')
+    await refuse(run('watchSource', { kind: 'mail', on: false }), 'mail that was never checked refused', { status: 404 })
+    await reads('refused source')
     await request('logout')
 }
