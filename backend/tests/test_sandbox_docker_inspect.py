@@ -79,20 +79,23 @@ async def test_a_keystroke_does_not_ask_about_a_container_just_seen_running() ->
     engine, provider, handle = await _sandbox(now)
     now[0] = 4.0
     await provider.input(handle, _UP)
-    await provider.keep_alive(handle, 300)
     assert engine.inspections() == 0
     now[0] = 5.0
     await provider.input(handle, _UP)
     assert engine.inspections() == 1
 
 
+async def test_the_keep_alive_check_asks_the_engine_every_time() -> None:
+    engine, provider, handle = await _sandbox([0.0])
+    await provider.keep_alive(handle, 300)
+    assert engine.inspections() == 1
+
+
 async def test_another_token_is_refused_while_the_container_is_remembered() -> None:
     _, provider, handle = await _sandbox([0.0])
-    other = replace(handle, access_token="another")  # noqa: S106
+    other = replace(handle, access_token="another")  # noqa: S106 - a made-up token.
     with pytest.raises(DockerAdapterError):
         await provider.input(other, _UP)
-    with pytest.raises(DockerAdapterError):
-        await provider.keep_alive(other, 300)
 
 
 @pytest.mark.parametrize("change", ["pause", "restart", "destroy", "network"])
@@ -130,9 +133,7 @@ async def test_a_container_another_process_took_is_reported_as_it_is(by: str) ->
     assert isinstance(refused.value, SandboxGoneError) is (by == "removed")
     engine.requests.clear()
     with pytest.raises(DockerAdapterError):
-        await provider.keep_alive(handle, 300) if by == "removed" else await provider.input(
-            handle, _UP
-        )
+        await provider.input(handle, _UP)
     assert engine.inspections() == 1
 
 
@@ -152,7 +153,7 @@ async def test_an_answer_that_a_change_overtook_is_not_remembered() -> None:
     engine, provider, handle = await _sandbox(now)
     now[0] = 10.0
     late = engine.held = asyncio.Event()
-    typing = asyncio.create_task(provider.keep_alive(handle, 300))
+    typing = asyncio.create_task(provider.input(handle, _UP))
     await engine.asked.wait()
     await provider.restart(handle, 300)
     late.set()
@@ -163,7 +164,7 @@ async def test_an_answer_that_a_change_overtook_is_not_remembered() -> None:
 
 
 async def test_what_is_remembered_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(docker_adapter, "_SEEN_LIMIT", 1, raising=False)
+    monkeypatch.setattr(docker_adapter, "_SEEN_LIMIT", 1)
     engine, provider, handle = await _sandbox([0.0])
     second = replace(handle, provider_id="drover-" + uuid4().hex)
     # The fake engine holds one record, so the other name answers with the same one.

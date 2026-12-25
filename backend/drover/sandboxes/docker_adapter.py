@@ -1051,8 +1051,7 @@ class DockerSandboxProvider:
         """Only the check. Docker has no idle timer: the sandbox row holds the deadline, and the
         sweep stops a sandbox whose time has run out."""
         del idle_seconds
-        if not self._seen_running(handle):
-            await self._verified(handle)
+        await self._verified(handle)
 
     async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
         await self._verified(handle, running=True)
