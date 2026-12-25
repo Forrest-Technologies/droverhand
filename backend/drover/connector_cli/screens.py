@@ -29,6 +29,7 @@ SCREEN_JOB_KINDS: Final = frozenset(
         "screen_clipboard_read",
         "screen_clipboard_write",
         "screen_notifications",
+        "screen_show",
     }
 )
 

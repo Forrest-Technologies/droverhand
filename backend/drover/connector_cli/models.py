@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import cast
@@ -65,6 +66,10 @@ class JobOutcome:
     result: object
     is_error: bool
     picture: bytes | None = field(default=None, repr=False)
+    # Takes a picture for the person's conversation, after the bot has its answer.
+    frame: Callable[[], Awaitable[bytes | None]] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 def json_object(value: object) -> dict[str, object]:

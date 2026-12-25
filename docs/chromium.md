@@ -13,7 +13,7 @@ Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the
 - **Desktop Chromium 120 or later (Chrome and Edge first)**. Extract the ZIP into a folder you will keep at the same path. Open the browser's extensions page, turn on Developer mode and choose **Load unpacked**. Select the folder containing `manifest.json`. Pin DroverHand Browser so you can always reach Pause.
 - **Quetta for Android**. In a version that supports local extensions, open the extensions manager and use its ZIP import option. Select the original ZIP. See [Quetta's installation and troubleshooting guide](https://www.quetta.net/solutions/fix-browser-extension-not-working-quetta-android). Android can suspend background work. Open the browser again to let it reconnect.
 
-The current package is version 1.0.9. It pairs as the browser connector platform the Python server expects, scales fast-plan scroll steps by 100 CSS pixels per increment, accepts the key names the Python planner sends, and records a claimed job before acting so work interrupted by worker suspension or a browser restart fails closed instead of replaying input.
+The current package is version 1.0.10. It pairs as the browser connector platform the Python server expects, scales fast-plan scroll steps by 100 CSS pixels per increment, accepts the key names the Python planner sends, and records a claimed job before acting so work interrupted by worker suspension or a browser restart fails closed instead of replaying input.
 
 ## Pair and choose bots
 
@@ -59,6 +59,12 @@ Screenshots, clicks, typing and scrolling need a page the browser can draw. When
 Some mobile browsers expose page scripting without the debugger. On those browsers the extension requests HTTP and HTTPS page access to work on shared pages, uses the page structure for reading and simulates input. Some sites require native input. Console capture starts when the page is instrumented. History inspection, tab-specific screenshots and some keys require the debugger. Tab groups depend on a separate browser API. The touch test simulates these missing APIs in desktop Chromium. It does not certify a particular Quetta version.
 
 **Shared tabs use your signed-in web sessions.** A bot can submit forms and take actions as you. Page text, tab addresses, console messages and pictures may contain private information and can reach your model provider. Text results can remain in conversation history. The configured screen reader can answer a screenshot question for a text-only model. Otherwise the vision model sees the screenshot once. In a private conversation, open a screenshot step and choose **View screenshot** to fetch a recent image. Pinch, double-tap or use the zoom buttons, then pan or choose **Fit**. Previews are available in server memory for up to ten minutes and can disappear sooner after a restart or eviction. Pixels stay out of conversation history. Keep sensitive pages outside controlled tabs. Use a separate browser profile for narrower access. Incognito tabs, browser settings and the paired server origin are excluded.
+
+### What you see while it works
+
+The bot's pointer moves to each place it uses, with a few words beside it, such as "Sample scout: Click Export". With the `show` action the bot can also draw circles, boxes, arrows and labels on a page to point something out. The words go after a few seconds, and the pointer rests where it was as long as the bot controls the tab. Marks click nothing, follow the element they belong to, and go after at most 60 seconds.
+
+Your conversation shows a small picture of the tab after each step, also when the tab is in the background. Only you can load it, and the bot never gets it. When a step opens another page, the picture shows that page. No picture is sent of a page with a password field, a protected field or a visible embedded frame, or in a browser without the debugger. The words in the conversation still say what the bot did.
 
 ## Stop, recover and update
 

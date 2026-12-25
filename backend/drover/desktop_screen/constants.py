@@ -49,6 +49,7 @@ SCREEN_OPEN: Final = "screen_open"
 SCREEN_CLIPBOARD_READ: Final = "screen_clipboard_read"
 SCREEN_CLIPBOARD_WRITE: Final = "screen_clipboard_write"
 SCREEN_NOTIFICATIONS: Final = "screen_notifications"
+SCREEN_SHOW: Final = "screen_show"
 
 SCREEN_JOB_KINDS: Final[frozenset[str]] = frozenset(
     {
@@ -65,6 +66,7 @@ SCREEN_JOB_KINDS: Final[frozenset[str]] = frozenset(
         SCREEN_CLIPBOARD_READ,
         SCREEN_CLIPBOARD_WRITE,
         SCREEN_NOTIFICATIONS,
+        SCREEN_SHOW,
     }
 )
 

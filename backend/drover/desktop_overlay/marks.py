@@ -1,0 +1,132 @@
+"""What a bot may draw on a person's screen, read from a job and checked."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Final
+
+MAX_MARKS: Final = 8
+MAX_MARK_CHARACTERS: Final = 80
+MAX_MARK_SECONDS: Final = 60
+MARK_SECONDS: Final = 10
+
+CIRCLE: Final = "circle"
+BOX: Final = "box"
+ARROW: Final = "arrow"
+LABEL: Final = "label"
+_SHAPES: Final = frozenset({CIRCLE, BOX, ARROW, LABEL})
+
+COUNT_SENTENCE: Final = f"Give at most {MAX_MARKS} marks."
+SHAPE_SENTENCE: Final = "A mark is a circle, a box, an arrow or a label."
+SECONDS_SENTENCE: Final = f"Marks stay for 1 to {MAX_MARK_SECONDS} seconds."
+TEXT_SENTENCE: Final = f"The text of a mark is 1 to {MAX_MARK_CHARACTERS} characters on one line, and a label needs it."
+CORNER_SENTENCE: Final = (
+    "Only a circle or a box takes toX and toY, together with x and y, for its other corner."
+)
+ASKS_FOR_A_CODE_SENTENCE: Final = "A mark cannot ask for a password or a code."
+
+# A mark looks as if the computer itself said it. So a page that steers a bot must not get a
+# person to give away what protects their accounts. The add-on and the phone app have the same
+# rules, and `contracts/connectors/marks.json` holds what all three are tested with.
+_ASKS_FOR_A_SECRET = re.compile(
+    r"\b(?:enter|type|give|send|share|tell|provide|confirm|paste)\b"
+    r"(?:.{0,30}?\b(?:passwords?|passcodes?|passphrases?|pins?|otps?|cvv|cvc"
+    r"|seed\W+phrases?|recovery\W+(?:keys?|phrases?|codes?)|backup\W+codes?"
+    r"|(?:verification|security|one\W*time|log\W*in|sign\W*in|access|authentication|confirmation"
+    r"|2fa|sms)\W*codes?)"
+    r"|(?:\W+in)?(?:\W+(?:the|your|a|this|that|my|our))?(?:\W+\w+\W*digits?)?\W+codes?)\b",
+    re.IGNORECASE,
+)
+
+
+class MarkRefusedError(Exception):
+    """The marks cannot be drawn. The message is the sentence for the bot."""
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    shape: str
+    element: str | None = None
+    x: int | None = None
+    y: int | None = None
+    to_x: int | None = None
+    to_y: int | None = None
+    text: str | None = None
+
+
+def read_marks(raw: object) -> tuple[Mark, ...]:
+    if not isinstance(raw, list) or len(raw) > MAX_MARKS:
+        raise MarkRefusedError(COUNT_SENTENCE)
+    marks = tuple(_read(item) for item in raw)
+    said = [mark.text for mark in marks if mark.text is not None]
+    # Marks lie next to each other on the screen, so together they can say what none says alone.
+    if any(_asks_for_a_secret(" ".join(texts)) for texts in (said, said[::-1])):
+        raise MarkRefusedError(ASKS_FOR_A_CODE_SENTENCE)
+    return marks
+
+
+def read_seconds(raw: object) -> int:
+    if raw is None:
+        return MARK_SECONDS
+    if type(raw) is not int or not 1 <= raw <= MAX_MARK_SECONDS:
+        raise MarkRefusedError(SECONDS_SENTENCE)
+    return raw
+
+
+def _read(raw: object) -> Mark:
+    if not isinstance(raw, Mapping) or raw.get("shape") not in _SHAPES:
+        raise MarkRefusedError(SHAPE_SENTENCE)
+    shape = str(raw["shape"])
+    element = raw.get("element")
+    if element is not None and not isinstance(element, str):
+        raise MarkRefusedError(SHAPE_SENTENCE)
+    x, y, to_x, to_y = (_number(raw.get(name)) for name in ("x", "y", "toX", "toY"))
+    if (to_x is None) != (to_y is None) or (
+        to_x is not None and (x is None or shape not in (CIRCLE, BOX))
+    ):
+        raise MarkRefusedError(CORNER_SENTENCE)
+    return Mark(shape, element, x, y, to_x, to_y, _text(raw.get("text"), shape))
+
+
+def _number(value: object) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not 0 <= value < 2**31:
+        raise MarkRefusedError("The points of a mark are whole numbers.")
+    return value
+
+
+def _text(value: object, shape: str) -> str | None:
+    if value is None and shape != LABEL:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_MARK_CHARACTERS
+        # Control and format characters can hide or turn around what the text says.
+        or any(
+            unicodedata.category(character) in _HIDDEN and character not in _JOINERS
+            for character in value
+        )
+    ):
+        raise MarkRefusedError(TEXT_SENTENCE)
+    return value.strip()
+
+
+def _asks_for_a_secret(text: str) -> bool:
+    # Accents, full-width letters and joiners must not hide a word.
+    plain = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", text)
+        if unicodedata.category(character) not in _UNSEEN
+    )
+    return _ASKS_FOR_A_SECRET.search(plain) is not None
+
+
+_HIDDEN: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+# They are a part of some scripts and of joined emoji.
+_JOINERS: Final = frozenset("\u200c\u200d")
+_UNSEEN: Final = frozenset({"Cf", "Mn", "Mc", "Me"})

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import io
+import os
 import re
 import subprocess
 import sys
@@ -15,6 +17,8 @@ from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+from PIL import Image, ImageGrab
 
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen import windows_host
@@ -27,6 +31,9 @@ from drover.desktop_screen.driver_store import DriverStore
 from drover.desktop_screen.jobs import ScreenJobs
 from drover.desktop_screen.limits import ScreenLimits
 from drover.desktop_screen.models import ScreenCaller
+from drover.desktop_screen.overlay import OverlayProcess
+from drover.desktop_overlay.win import WindowsCanvas
+from drover.desktop_overlay.painting import BLUE
 
 CALLER = ScreenCaller("0" * 32, "This computer", "Someone")
 ROOT = {"run": "a" * 32, "conversation": "b" * 32}
@@ -197,6 +204,90 @@ async def use(check: Check) -> None:
     )
 
 
+def is_blue(picture: Image.Image) -> bool:
+    """Whether the color of a bot's pointer is in this picture."""
+    colors = picture.convert("RGB").getcolors(picture.width * picture.height) or []
+    return any(all(abs(a - b) < 12 for a, b in zip(color, BLUE)) for _, color in colors)
+
+
+def pointer_windows() -> list[int]:
+    """The windows on the screen that a bot's pointer and marks are drawn in."""
+    user, found, last = ctypes.windll.user32, [], None
+    user.FindWindowExW.restype = wintypes.HWND
+    user.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+    while last := user.FindWindowExW(None, last, "DroverHandPointer", None):
+        if user.IsWindowVisible(wintypes.HWND(last)):
+            found.append(last)
+    return found
+
+
+async def wait_for(condition: Any, seconds: float = 10) -> bool:
+    """Another process draws, so what it does can come a moment later."""
+    ends = time.monotonic() + seconds
+    while not condition() and time.monotonic() < ends:
+        await asyncio.sleep(0.05)
+    return bool(condition())
+
+
+def check_drawing(check: Check) -> None:
+    """Draws one square in this process, which can then let a picture of the screen show it."""
+    user = ctypes.windll.user32
+    canvas = WindowsCanvas()
+    canvas.put("square", Image.new("RGBA", (60, 40), BLUE), (200, 150), 1)
+    handle = wintypes.HWND(pointer_windows()[0])
+    canvas.pump()
+    time.sleep(0.3)
+    place = (205, 155, 255, 185)
+    grab = ImageGrab.grab(place, include_layered_windows=True)
+    check.expect("keep the pointer out of pictures of the screen", not is_blue(grab))
+    user.SetWindowDisplayAffinity(handle, 0)
+    time.sleep(0.3)
+    grab = ImageGrab.grab(place, include_layered_windows=True)
+    check.expect("draw the pointer over the screen", is_blue(grab))
+    user.WindowFromPoint.restype = wintypes.HWND
+    under = user.WindowFromPoint(wintypes.POINT(220, 170))
+    check.expect("let a click through the pointer", under != handle.value)
+    canvas.drop("square")
+    check.expect("take the pointer off the screen", not pointer_windows())
+
+
+async def use_marks(check: Check) -> None:
+    """The person sees the bot: a pointer and marks on the screen, and a picture in the conversation."""
+    check_drawing(check)
+    await check.use_another_app()
+    await check.find()
+    await check.look(picture=True)
+    button = check.named('Button "Press me"')
+    request = {**ROOT, "window": check.window}
+    mark = {"shape": "circle", "element": button, "text": "Press this"}
+    check.end_other()
+    await check.find()
+    shown = await check.jobs.do(
+        "screen_show", {**request, "marks": [mark], "seconds": 30, "frame": True}, CALLER
+    )
+    check.expect(f"show a mark {shown.result}", shown.result.get("done") is True)
+    check.expect("have the mark on the screen", await wait_for(lambda: len(pointer_windows()) >= 2))
+    frame = await shown.frame() if shown.frame is not None else None
+    with Image.open(io.BytesIO(frame or b"")) as picture:
+        check.expect("have the mark in the conversation", is_blue(picture))
+    seen = await check.jobs.do("screen_look", request, CALLER)
+    with Image.open(io.BytesIO(seen.picture or b"")) as picture:
+        check.expect("keep the mark out of the bot's picture", not is_blue(picture))
+    check.tree = str(seen.result.get("tree"))
+    await check.use_another_app()
+    front = ctypes.windll.user32.GetForegroundWindow()
+    await check.step(
+        "press a button under a mark", "Press me alone", do="click", element='#Button "Press me"'
+    )
+    check.expect("leave the person's window in front", front == ctypes.windll.user32.GetForegroundWindow())
+    check.expect("have the pointer on the screen", await wait_for(pointer_windows, 2))
+    check.jobs.pause()
+    check.expect(
+        "take everything off the screen in a pause", await wait_for(lambda: not pointer_windows())
+    )
+    check.jobs.resume()
+
+
 async def use_menus(check: Check) -> None:
     step = check.step
     await check.use_another_app()
@@ -275,11 +366,18 @@ async def main(app: Path, log: Path, driver: Path) -> int:
     )
     allowed = AllowedApps()
     allowed.add("fixture", "Fixture")
-    jobs = ScreenJobs(screen, limits=ScreenLimits.for_platform("windows"), allowed=allowed)
+    # The program that the app itself starts for this.
+    desktop = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0])
+    jobs = ScreenJobs(
+        screen,
+        limits=ScreenLimits.for_platform("windows"),
+        allowed=allowed,
+        overlay=OverlayProcess([str(desktop / "DroverHandDesktop.exe"), "--overlay"]),
+    )
     check = Check(jobs, app, log)
     try:
-        async with asyncio.timeout(180):
-            for work, more in ((use, []), (use_menus, ["plain"])):
+        async with asyncio.timeout(210):
+            for work, more in ((use, []), (use_marks, ["plain"]), (use_menus, ["plain"])):
                 jobs.take_over = True
                 log.write_text("")
                 window = subprocess.Popen([app, *more, str(log)])

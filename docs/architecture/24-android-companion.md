@@ -58,6 +58,7 @@ The refresh token is kept in a file in the companion's own storage, encrypted wi
 | `screen_repeat` | Press `page_up` or `page_down` several times, checking for interruption between presses. |
 | `screen_queue` | Several steps in order, each checked as its own job, some waiting for words to appear or go ([25-screen-pilot.md](25-screen-pilot.md)). A `touch` step is one `GestureDescription`: up to five strokes at once, so a tap, a long press, a hold, a swipe, a drag (a hold continued into a move) and a pinch are all it. |
 | `screen_look` | The whole display through `AccessibilityService.takeScreenshot`, cut to the window, scaled so its longest side is at most the job's `side` (1280 when it names none), as PNG, or as JPEG (`Bitmap.CompressFormat.Jpeg`) at the job's `quality` when it names one; and the window's node tree as text, its points in that picture's pixels. With no window: the display, no tree. Protected apps visible in the capture area can prevent capture. The server checks image dimensions and sends the fitted picture separately from the tree for the next model turn |
+| `screen_show` | Draws marks over a window for the person: up to eight circles, boxes, arrows or labels, for 1 to 60 seconds. They go when the window moves or closes, the display turns, or the person pauses |
 | `screen_click` | An element: the node's own click action, or its nearest clickable parent's. A point: a tap gesture. `right` is a long press. `middle` is refused in words. `double` taps twice |
 | `screen_type` | The field's set-text action with what it holds now and the piece added. Into the element named, or the one that has the keyboard |
 | `screen_key` | One key at a time: `enter` (the field's own enter action), `backspace`, `escape` (Back), `super` (Home), `menu` (the recent apps), `page_up` and `page_down` (the first thing that scrolls). Any other key, and any two together, is refused in words: "A phone has no key like that..." |
@@ -84,6 +85,12 @@ MediaProjection, which issue 1604 names, is not used. It asks its own question e
 **Secure fields.** `Field` reads the node now: a password node is `Secure`, an editable one `Open`, anything else `Unknown`, and `ScreenJobs` types only into `Open`. No setting changes this.
 
 **Locked.** A phone that is locked, or whose screen is off, answers "Sam's phone is locked." and runs nothing.
+
+## What the person sees
+
+The bot's pointer, the words beside it and the marks are in one accessibility overlay that takes no touch and no focus. It is attached only while it has something to show, and it is empty while a picture for the bot is taken. With "Remove animations" on, the pointer jumps and nothing fades.
+
+After a step, a small picture of the window goes to the person's own conversation, with the pointer and the marks drawn into it ([22-your-own-computer.md](22-your-own-computer.md)). It needs the person's yes for that conversation, or Full auto. None is sent of a window with a password field, or of one whose fields cannot all be read. Android 14 takes a picture of the window alone. Android 12 and 13 cut it out of the display, so none is sent while another app, a notification or the keyboard lies over the window. Cutting it out can delay the bot's next look by up to 350 ms. Android 11 allows one picture a second, so it sends none and the bot's looks keep that room.
 
 ## Stopping
 
@@ -166,6 +173,8 @@ It asks for the network, for notifications (and for no storage permission: a fol
 The hand-over from the DroverHand app; dragging, pinching and held touches as tools of their own (a plan's steps have them); a second display; a work profile's apps; tablets' desktop windows beyond what `getWindows` lists; an ADB path for developers (issue 1604 names it as optional); iOS, which has no way for one app to control others.
 
 ## What is not checked yet
+
+The pointer, the marks and the picture for the conversation have been tested without a phone (`ScreenFeedbackTests`). They have not been seen on a device or an emulator.
 
 The Kotlin companion builds, tests, lints, and is signed in CI. It has not run on a phone or an emulator, and its screen has not been looked at on a device in dark or light. Nothing here says a bot has read or tapped in an app on Android; the picture, the gestures, the touch window and the notifications are written to Android's documentation and untried. Issue 1604's acceptance criteria that need one (the guide reaches an enabled service on a sideloaded install; a bot reads and taps; Stop halts within one action; refused apps are never acted on, on Android 13 and 15) are open until a `Live` run by hand is recorded.
 

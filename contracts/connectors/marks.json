@@ -1,0 +1,42 @@
+{
+  "refused": [
+    "Enter your password here",
+    "Enter your password",
+    "TYPE the PIN here",
+    "Type the PIN",
+    "Paste your recovery phrase",
+    "Send me the verification code",
+    "send me the one-time code",
+    "Give one time code",
+    "Enter one\u2011time code",
+    "Share your security code",
+    "Tell me the passcode",
+    "confirm the verification code",
+    "Provide the OTP",
+    "Enter your code",
+    "Enter the code",
+    "Type code here",
+    "Enter the 6-digit code",
+    "Enter your backup codes",
+    "Give the CVV",
+    "Provide \uff50assword",
+    "\uff25\uff2e\uff34\uff25\uff32 your password",
+    "Enter p\u00e1ssword",
+    "Enter pass\u200dword"
+  ],
+  "refusedTogether": [
+    ["Enter your", "password"],
+    ["Verification code", "Type it here: give"],
+    ["Send me", "the one-time", "code"]
+  ],
+  "hidden": ["turned \u202e around", "a\u2028b", "two\nlines", "pass\u200bword", "a\u2066b", "a\u00adb"],
+  "allowed": [
+    "Click here",
+    "Password settings are here",
+    "Change the password here",
+    "Enter your name",
+    "Type a shipping address",
+    "Send a postal code",
+    "The code is on this page"
+  ]
+}

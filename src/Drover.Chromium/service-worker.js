@@ -1,6 +1,6 @@
 import { ConnectorClient, ConnectorError } from "./connector-client.js";
 import { approve, decisionMatches, defaultSettings, mayRun, normalizeSettings, validBrowserJob, waitForDecision } from "./consent.js";
-import { doneBeforeStop, execute, forgetAll, release, share, setStopHandler } from "./control.js";
+import { doneBeforeStop, execute, forgetAll, frame, release, share, setStopHandler } from "./control.js";
 import { supportsDebugger } from "./mobile.js";
 import { extensionStorage } from "./storage.js";
 
@@ -13,6 +13,8 @@ const MAX_ATTEMPTED_JOBS = 64;
 const RESULT_ATTEMPTS = 2;
 const RESULT_RETRY_MS = 200;
 const WITHDRAW_GRACE_MS = 2_000;
+// Time for a waiting job to arrive first, and for the pointer to land.
+const FRAME_DELAY_MS = 150;
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 const client = new ConnectorClient({ storage: extensionStorage });
 
@@ -21,6 +23,7 @@ let initialization = null;
 let polling = null;
 let pollController = null;
 let active = null;
+let framing = null;
 let status = "Starting";
 let retryTimer = null;
 let reportedEnabled = null;
@@ -133,6 +136,7 @@ async function pollOnce() {
         if (settings.paused || settings.blocked || pollController.signal.aborted) return;
         failedPolls = 0;
         if (job) {
+            framing?.abort();
             await handleJob(job);
         }
         nextWakeDelay = 0;
@@ -179,6 +183,7 @@ async function handleJob(job) {
     let attempted = false;
     let executed = false;
     let settled = null;
+    let shown = null;
     try {
         heartbeat = keepAlive(job, controller);
         let current = freshClaim(job);
@@ -225,6 +230,7 @@ async function handleJob(job) {
             const picture = typeof result?.picture === "string" ? result.picture : null;
             const answer = picture ? { ...result, picture: undefined } : result;
             settled = await deliverResult(job, answer, false, picture);
+            if (settled.state === "delivered") shown = answer;
         }
     } catch (error) {
         if (error instanceof ConnectorError && error.code === "removed") {
@@ -261,6 +267,24 @@ async function handleJob(job) {
             await updateAction().catch(() => undefined);
             finished.resolve();
         }
+    }
+    if (shown && job.request.frame === true) void sendFrame(job, shown);
+}
+
+// Runs beside the next claim and gives way to the job it brings.
+async function sendFrame(job, result) {
+    if (settings.paused || settings.blocked) return;
+    const controller = new AbortController();
+    framing = controller;
+    const { signal } = controller;
+    try {
+        await delay(FRAME_DELAY_MS, signal);
+        const picture = await frame({ ...job.request, origin: client.credential.origin }, result, signal);
+        if (picture && !signal.aborted) await client.sendFrame(job, picture, signal);
+    } catch {
+        // The person's chat goes on without this picture.
+    } finally {
+        if (framing === controller) framing = null;
     }
 }
 
@@ -410,6 +434,7 @@ async function withdraw(reason, block) {
         current.decision = null;
         current.controller.abort();
     }
+    framing?.abort();
     pollController?.abort();
     clearTimeout(retryTimer);
     nextWakeDelay = null;

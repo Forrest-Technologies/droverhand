@@ -1,4 +1,6 @@
-import { mobileAction, mobileCall, releaseMobile, supportsDebugger } from "./mobile.js";
+import {
+    markLayer, mobileAction, mobileCall, releaseMobile, requestedMarks, stepWords, supportsDebugger,
+} from "./mobile.js";
 
 const ProtocolVersion = "1.3";
 const StateKey = "drover.chromium.control.v1";
@@ -20,6 +22,13 @@ const MaxPilotMs = 90_000;
 const MaxPilotTree = 16_000;
 const MaxPageTree = 8_000;
 const PictureQuality = 85;
+// The picture of a step that goes to the person's own chat. The bot never gets it.
+const FrameSize = { side: 960, quality: 70 };
+const FrameLimitMs = 3_000;
+const MaxFrameBytes = 512 * 1024;
+const NoFrame = new Set(["tabs", "handoff", "console", "close"]);
+const MarkColors = { line: "#c6613f", edge: "#faf9f5", label: "#b95837" };
+const MaxStepName = 40;
 // How long a page may take to answer an action before it is read: never changed, still changing, gone quiet.
 const SettleLimitMs = 500;
 const SettleBusyMs = 250;
@@ -40,6 +49,8 @@ const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", 
 // Actions that can bring the page they lead to back with their own answer.
 const OpensPage = new Set(["navigate", "back", "forward", "reload"]);
 const PageActions = new Set(["activate", "type", "key", "click", "doubleClick", "move", "drag", "scroll", "select", ...OpensPage]);
+// Steps that leave the pointer where it is. Its label must not go on naming the step before.
+const Quiet = new Set(["read", "screenshot", "network", "activate", "show"]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
 const SensitiveLabel = /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i;
 const SensitiveFill = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i;
@@ -81,6 +92,8 @@ const controlContexts = new Map();
 // The newest world of the add-on in each tab, also before the page has said that the overlay is in it.
 const overlayWorlds = new Map();
 const mainFrames = new Map();
+// Per tab, what the last read called each control. The label beside the pointer uses it without asking the page.
+const controlNames = new Map();
 // Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
 let session = new AbortController();
 let activeSignal;
@@ -180,6 +193,7 @@ function registerListeners() {
         controlContexts.delete(tabId);
         overlayWorlds.delete(tabId);
         stopTokens.delete(tabId);
+        controlNames.delete(tabId);
         consoleEntries.delete(tabId);
         if (privateMarks.delete(tabId)) void savePrivate().catch(() => {});
         void save();
@@ -306,6 +320,7 @@ async function forget(tabId) {
     owners.delete(tabId);
     shared.delete(tabId);
     consoleEntries.delete(tabId);
+    controlNames.delete(tabId);
     stopTokens.delete(tabId);
     if (attached.delete(tabId)) {
         await detach(tabId);
@@ -545,7 +560,7 @@ async function command(tabId, method, parameters = {}, { deadline = CommandDeadl
         }
         return result;
     } catch (error) {
-        if (/could not find node|no node with given id|could not compute box model|node is detached/i.test(error.message)) {
+        if (/could not find node|no node with given id|could not compute box model|node is detached|does not have a layout object|does not belong to the document/i.test(error.message)) {
             throw new Error("The element is no longer available. Read the page again for a fresh reference.");
         }
         throw error;
@@ -658,7 +673,7 @@ function overlaySource(bot, stopToken) {
         const fixedStyle = host.getAttribute("style");
         const shadow = host.attachShadow({mode:"closed"});
         const style = document.createElement("style");
-        style.textContent = ":host{all:initial}:host([data-captured]){opacity:0!important;transition:none!important}.p{position:fixed;display:none;width:30px;height:38px;transition:left 140ms ease-out,top 140ms ease-out;transform:translate3d(-2px,-2px,0) rotate(var(--lean,0deg));transform-origin:3px 2px;filter:drop-shadow(0 0 4px rgba(217,119,87,.9)) drop-shadow(0 0 10px rgba(217,119,87,.45)) drop-shadow(0 0 12px #8f7cff);will-change:left,top,transform}.p.rest{transform:translate3d(-2px,-2px,0) rotate(0deg) scale(.8);opacity:.7}.p svg{position:absolute;inset:0;width:30px;height:38px;overflow:visible}.p .under{fill:#111;stroke:#fff;stroke-width:5}.p .over{fill:#c6613f;stroke:#faf9f5;stroke-width:1.5}.n{position:fixed;display:none;max-width:240px;overflow:hidden;padding:3px 8px;border-radius:3px 10px 10px 10px;background:#b95837;color:#fff;box-shadow:0 1px 3px #0003;font:600 12px/16px system-ui,sans-serif;text-overflow:ellipsis;white-space:nowrap}.n.flip{border-radius:10px 3px 10px 10px}.r{position:fixed;width:28px;height:28px;border:3px solid #c6613f;border-radius:50%;background:#c6613f4d;pointer-events:none;animation:ring 650ms ease-out forwards}.s{position:fixed;left:50%;top:0;display:flex;align-items:center;gap:10px;min-height:30px;padding:7px 10px 8px 12px;border-radius:0 0 14px 14px;background:#b95837;color:#fff;box-shadow:0 3px 12px #0006;font:600 13px system-ui,sans-serif;pointer-events:auto;transform:translateX(-50%)}.s{max-width:calc(100vw - 32px)}.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s button{flex-shrink:0;min-height:32px;border:1px solid #fff;border-radius:7px;padding:5px 10px;background:#2b1711;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer}.s button:focus-visible{outline:3px solid #fff;outline-offset:2px}.c{display:none;background:#fff!important;color:#2b1711!important}.live{position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)}@keyframes ring{from{opacity:.95;transform:translate(-50%,-50%) scale(.22)}to{opacity:0;transform:translate(-50%,-50%) scale(1)}}@media(prefers-reduced-motion:reduce){.p{transition:none}.r{animation-name:ring-fade}@keyframes ring-fade{from{opacity:.95}to{opacity:0}}}@media(pointer:coarse){.s button{min-height:44px}}@media(forced-colors:active){.p{filter:none}.n,.s{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.s button{background:ButtonFace;color:ButtonText}}@media(print){:host{display:none!important}}";
+        style.textContent = ":host{all:initial}:host([data-captured]){opacity:0!important;transition:none!important}.p{position:fixed;display:none;width:30px;height:38px;transition:left 140ms ease-out,top 140ms ease-out;transform:translate3d(-2px,-2px,0) rotate(var(--lean,0deg));transform-origin:3px 2px;filter:drop-shadow(0 0 4px rgba(217,119,87,.9)) drop-shadow(0 0 10px rgba(217,119,87,.45)) drop-shadow(0 0 12px #8f7cff);will-change:left,top,transform}.p.rest{transform:translate3d(-2px,-2px,0) rotate(0deg) scale(.8);opacity:.7}.p svg{position:absolute;inset:0;width:30px;height:38px;overflow:visible}.p .under{fill:#111;stroke:#fff;stroke-width:5}.p .over{fill:#c6613f;stroke:#faf9f5;stroke-width:1.5}.n{position:fixed;display:none;max-width:240px;overflow:hidden;padding:3px 8px;border-radius:3px 10px 10px 10px;background:#b95837;color:#fff;box-shadow:0 1px 3px #0003;font:600 12px/16px system-ui,sans-serif;text-overflow:ellipsis;white-space:nowrap}.n.flip{border-radius:10px 3px 10px 10px}.r{position:fixed;width:28px;height:28px;border:3px solid #c6613f;border-radius:50%;background:#c6613f4d;pointer-events:none;animation:ring 650ms ease-out forwards}.s{position:fixed;left:50%;top:0;display:flex;align-items:center;gap:10px;min-height:30px;padding:7px 10px 8px 12px;border-radius:0 0 14px 14px;background:#b95837;color:#fff;box-shadow:0 3px 12px #0006;font:600 13px system-ui,sans-serif;pointer-events:auto;transform:translateX(-50%)}.s{max-width:calc(100vw - 32px)}.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s button{flex-shrink:0;min-height:32px;border:1px solid #fff;border-radius:7px;padding:5px 10px;background:#2b1711;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer}.s button:focus-visible{outline:3px solid #fff;outline-offset:2px}.c{display:none;background:#fff!important;color:#2b1711!important}.live{position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)}@keyframes ring{from{opacity:.95;transform:translate(-50%,-50%) scale(.22)}to{opacity:0;transform:translate(-50%,-50%) scale(1)}}.p.framed{transition:none;transform:translate3d(-2px,-2px,0);opacity:1}.n.framed{display:block!important}.s.framed{opacity:0}@media(prefers-reduced-motion:reduce){.p{transition:none}.r{display:none}}@media(pointer:coarse){.s button{min-height:44px}}@media(forced-colors:active){.p{filter:none}.n,.s{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.s button{background:ButtonFace;color:ButtonText}}@media(print){:host{display:none!important}}";
         const pointer = document.createElement("div"); pointer.className = "p rest"; pointer.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true"><path class="under" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke="#352768" stroke-linejoin="round"/></svg><svg viewBox="0 0 30 38" aria-hidden="true"><path class="over" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke-linejoin="round"/></svg>';
         const name = document.createElement("div"); name.className = "n";
         const status = document.createElement("div"); status.className = "s";
@@ -668,7 +683,7 @@ function overlaySource(bot, stopToken) {
         const stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Stop"; stop.setAttribute("aria-label", "Stop browser control");
         const continueButton = document.createElement("button"); continueButton.type = "button"; continueButton.textContent = "Continue"; continueButton.className = "c"; continueButton.setAttribute("aria-label", "Continue browser control after sensitive input");
         const live = document.createElement("div"); live.className = "live"; live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite");
-        let finishHandoff, handoffTimer, restTimer, announceTimer, captureTimer, captureUntil=0;
+        let finishHandoff, handoffTimer, restTimer, announceTimer, captureTimer, frameTimer, captureUntil=0;
         const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape")) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
         const containControl = event => { if (event.type === "mousedown") event.preventDefault(); event.stopPropagation(); };
         for (const type of ["pointerdown","mousedown","touchstart","click","dblclick","auxclick","contextmenu"]) status.addEventListener(type, containControl);
@@ -676,6 +691,7 @@ function overlaySource(bot, stopToken) {
         document.addEventListener("keydown", stopControl, true);
         continueButton.addEventListener("click", event => { if (event.isTrusted && finishHandoff) { event.preventDefault(); event.stopImmediatePropagation(); const finish = finishHandoff; finishHandoff = null; clearTimeout(handoffTimer); continueButton.style.display = "none"; statusName.textContent = ${JSON.stringify(bot)}+" controls this tab"; finish(true); } });
         status.append(statusName, continueButton, stop); shadow.append(style, pointer, name, status, live);
+        const marks = (${markLayer})(shadow, ${JSON.stringify(MarkColors)});
         const mount = () => {
             const root = document.documentElement;
             if (!root) return;
@@ -692,21 +708,39 @@ function overlaySource(bot, stopToken) {
         mount();
         const announce = text => { clearTimeout(announceTimer); announceTimer=setTimeout(()=>{live.textContent="";requestAnimationFrame(()=>{live.textContent=text;});},300); };
         const ring = (x,y) => { const element=document.createElement("div"); element.className="r"; element.style.left=x+"px"; element.style.top=y+"px"; shadow.append(element); element.addEventListener("animationend",()=>element.remove(),{once:true}); setTimeout(()=>element.remove(),700); };
-        globalThis.__droverPointer = (x,y,label,show,action,lean) => { clearTimeout(restTimer); pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.setProperty("--lean",Math.max(-9,Math.min(9,Number(lean)||0))+"deg"); pointer.style.display=show?"block":"none"; pointer.classList.toggle("rest",!show); name.textContent=label; name.style.display=show&&label?"block":"none"; name.classList.toggle("flip",x>innerWidth-280); const left=x>innerWidth-280?Math.max(8,x-name.offsetWidth-12):Math.min(x+32,innerWidth-name.offsetWidth-8); name.style.left=Math.max(8,left)+"px"; name.style.top=Math.max(8,Math.min(y+20,innerHeight-name.offsetHeight-8))+"px"; statusName.textContent=label+" controls this tab"; if(action==="press") ring(x,y); if(show){restTimer=setTimeout(()=>{pointer.classList.add("rest");name.style.display="none";},1000);} };
-        globalThis.__droverHandoff = (x,y) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display="block"; name.style.display="none"; statusName.textContent="Your turn · enter sensitive information"; continueButton.style.display="block"; return new Promise(resolve => { finishHandoff = resolve; handoffTimer=setTimeout(()=>{if(finishHandoff===resolve){finishHandoff=null;continueButton.style.display="none";statusName.textContent=${JSON.stringify(bot)}+" controls this tab";resolve(false);}},${HandoffTimeoutMs}); }); };
+        let at = { x: 0, y: 0 };
+        const label = text => { const {x,y}=at; const shown=pointer.style.display==="block"; name.textContent=text; name.style.display=shown&&text?"block":"none"; name.classList.toggle("flip",x>innerWidth-280); const left=x>innerWidth-280?Math.max(8,x-name.offsetWidth-12):Math.min(x+32,innerWidth-name.offsetWidth-8); name.style.left=Math.max(8,left)+"px"; name.style.top=Math.max(8,Math.min(y+20,innerHeight-name.offsetHeight-8))+"px"; clearTimeout(restTimer); if(shown) restTimer=setTimeout(()=>{pointer.classList.add("rest");name.style.display="none";},1000); };
+        globalThis.__droverPointer = (x,y,bot,show,action,lean,does) => { at={x,y}; pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.setProperty("--lean",Math.max(-9,Math.min(9,Number(lean)||0))+"deg"); pointer.style.display=show?"block":"none"; pointer.classList.toggle("rest",!show); label(does?bot+": "+does:bot); statusName.textContent=bot+" controls this tab"; if(action==="press") ring(x,y); };
+        globalThis.__droverSay = does => { if(!finishHandoff) label(does ? ${JSON.stringify(bot)}+": "+does : ""); };
+        globalThis.__droverMarks = marks;
+        globalThis.__droverFrame = on => { clearTimeout(frameTimer); const shown=on===true&&pointer.style.display==="block"; pointer.classList.toggle("framed",shown); name.classList.toggle("framed",shown&&name.textContent!==""); status.classList.toggle("framed",on===true); if(on===true) frameTimer=setTimeout(()=>globalThis.__droverFrame?.(false),1500); };
+        globalThis.__droverHandoff = (x,y) => { marks.clear(); pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display="block"; name.style.display="none"; statusName.textContent="Your turn · enter sensitive information"; continueButton.style.display="block"; return new Promise(resolve => { finishHandoff = resolve; handoffTimer=setTimeout(()=>{if(finishHandoff===resolve){finishHandoff=null;continueButton.style.display="none";statusName.textContent=${JSON.stringify(bot)}+" controls this tab";resolve(false);}},${HandoffTimeoutMs}); }); };
         globalThis.__droverCapture = hidden => { clearTimeout(captureTimer); if(hidden===true){captureUntil=Date.now()+1500;host.setAttribute("data-captured","");captureTimer=setTimeout(()=>{captureUntil=0;host.removeAttribute("data-captured");},1500);}else{captureUntil=0;host.removeAttribute("data-captured");} };
         globalThis.__droverHost = host;
         const lifeTimer=setInterval(mount,5000);
         let removed = false;
-        const remove = () => { removed = true; finishHandoff?.(false); finishHandoff=null; clearTimeout(handoffTimer); clearTimeout(restTimer); clearTimeout(announceTimer); clearTimeout(captureTimer); clearInterval(lifeTimer); observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); for(const key of ["__droverPointer","__droverHandoff","__droverCapture","__droverHost","__droverRemove"]) delete globalThis[key]; };
+        const remove = () => { removed = true; finishHandoff?.(false); finishHandoff=null; clearTimeout(handoffTimer); clearTimeout(restTimer); clearTimeout(announceTimer); clearTimeout(captureTimer); clearTimeout(frameTimer); marks.clear(); clearInterval(lifeTimer); observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); for(const key of ["__droverPointer","__droverHandoff","__droverSay","__droverMarks","__droverFrame","__droverCapture","__droverHost","__droverRemove"]) delete globalThis[key]; };
         addEventListener("pagehide",event=>{if(!event.persisted)remove();}); addEventListener("pageshow",()=>{if(removed)return;globalThis.__droverCapture?.(false);mount();});
         globalThis.__droverRemove = remove;
         announce(${JSON.stringify(bot)}+" started controlling this tab");
     })()`;
 }
 
-async function showPointer(tabId, x, y, bot, show = true, action = "move", lean = 0) {
-    const expression = `globalThis.__droverPointer(${JSON.stringify(x)},${JSON.stringify(y)},${JSON.stringify(bot)},${show},${JSON.stringify(action)},${JSON.stringify(lean)})`;
+// The words beside the pointer. A name comes from the last read, so that no step waits for it.
+function pointerLabel(tabId, request, owner) {
+    const { alone, named } = stepWords(request);
+    const name = named ? controlNames.get(tabId)?.get(request.element) : "";
+    return { bot: owner.bot, does: name ? `${named} ${name}` : alone };
+}
+
+// For a step that does not move the pointer. Nothing waits for it, and a page that cannot show it changes nothing.
+function say(tabId, request) {
+    void evaluateControl(tabId, `globalThis.__droverSay?.(${JSON.stringify(stepWords(request).alone)})`).catch(() => {});
+}
+
+async function showPointer(tabId, x, y, label, show = true, action = "move", lean = 0) {
+    const values = [x, y, label.bot, show, action, lean, label.does].map(value => JSON.stringify(value));
+    const expression = `globalThis.__droverPointer(${values.join(",")})`;
     const result = await evaluateControl(tabId, expression);
     if (result.exceptionDetails) throw new Error("The visible pointer is unavailable. Read the page again.");
 }
@@ -1058,12 +1092,15 @@ async function read(tabId, request, owner, generation, wordless = false, held = 
     const find = typeof request.find === "string" ? request.find.trim().toLocaleLowerCase() : "";
     const offset = Number.isInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
     const entries = [];
+    const names = new Map();
+    controlNames.set(tabId, names);
     for (const node of nodes) {
         if (sensitive.has(node)) {
             continue;
         }
         const role = node.role?.value ?? "";
         const name = clean(node.name?.value);
+        if (name && node.backendDOMNodeId && interactive(role)) names.set(`e${node.backendDOMNodeId}`, stepName(name));
         const raw = node.value?.value;
         const value = role === "spinbutton" && Number.isFinite(raw) ? String(raw) : clean(raw);
         if (!name && !value && !interactive(role)) {
@@ -1106,6 +1143,10 @@ async function read(tabId, request, owner, generation, wordless = false, held = 
         nextOffset: next < entries.length ? next : null,
         capabilities: capabilities(),
     };
+}
+
+function stepName(name) {
+    return [...name.replace(/\s+/gu, " ").replace(/\p{C}/gu, "")].slice(0, MaxStepName).join("").trim();
 }
 
 function pilotText(value) {
@@ -1430,9 +1471,40 @@ async function pagePicture(tab, owner, page) {
     }
 }
 
+// A picture of the page with the pointer and the marks, for the person's own chat. Null when there is none to send.
+// It never waits in the queue of actions, so it never holds one up. The caller ends it when another job comes.
+export async function frame(request, result, caller) {
+    // `open` answers with the new tab.
+    const tabId = result?.tab ?? request.tab;
+    if (NoFrame.has(request.action) || !attached.has(tabId) || result?.done === false || result?.stop === "refused") return null;
+    const signal = AbortSignal.any([caller, session.signal, AbortSignal.timeout(FrameLimitMs)]);
+    try {
+        return await orAbort(takeFrame(tabId, ownerOf(request), signal), signal);
+    } catch {
+        return null;
+    }
+}
+
+// It shows the page that the step led to, so a link that was clicked can have opened another one by now. That page is
+// checked like any other, before and after the picture.
+async function takeFrame(tabId, owner, signal) {
+    const generation = generations.get(tabId) ?? 0;
+    await ensureAccess(tabId, owner);
+    await ensureDrawn(tabId);
+    if (await showsSecret(tabId, true)) return null;
+    checkAbort(signal);
+    const { picture } = await screenshot(tabId, FrameSize, "__droverFrame", signal);
+    checkAbort(signal);
+    // A field can have come up while the picture was taken.
+    if (await showsSecret(tabId, true)) return null;
+    checkAbort(signal);
+    await ensureAccess(tabId, owner, generation);
+    return picture.length * 3 / 4 <= MaxFrameBytes ? picture : null;
+}
+
 // Asks the document itself, because what `read` goes by leaves out all that is behind a dialog. A script cannot look
 // into a closed shadow root, so the browser hands over what is in one.
-async function showsSecret(tabId) {
+async function showsSecret(tabId, evenEmpty = false) {
     const contextId = controlContexts.get(tabId);
     if (!contextId) return true;
     const objectGroup = `drover-picture-${crypto.randomUUID()}`;
@@ -1449,7 +1521,7 @@ async function showsSecret(tabId) {
             command(tabId, "DOM.resolveNode", { backendNodeId: ids[node], executionContextId: contextId, objectGroup })));
         const { result } = await command(tabId, "Runtime.callFunctionOn", {
             executionContextId: contextId, functionDeclaration: String(holdsSecret), returnByValue: true,
-            arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source },
+            arguments: [{ value: SensitiveLabel.source }, { value: SensitiveFill.source }, { value: evenEmpty },
                 ...found.map(({ object }) => ({ objectId: object.objectId }))],
         });
         return result?.value !== false;
@@ -1458,8 +1530,8 @@ async function showsSecret(tabId) {
     }
 }
 
-// Whether the page shows a filled protected field, or a frame that may hold one.
-function holdsSecret(labels, fills, ...inShadow) {
+// Whether the page shows a filled protected field, or a frame that may hold one. An empty one can count as well.
+function holdsSecret(labels, fills, evenEmpty, ...inShadow) {
     const label = new RegExp(labels, "iu");
     const fill = new RegExp(fills, "iu");
     const names = field => [
@@ -1468,7 +1540,7 @@ function holdsSecret(labels, fills, ...inShadow) {
         ...(field.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(Boolean)
             .map(id => field.getRootNode().getElementById(id)?.textContent),
     ];
-    const secret = field => Boolean((field.value ?? field.textContent)?.trim()) && field.type !== "hidden"
+    const secret = field => (evenEmpty || Boolean((field.value ?? field.textContent)?.trim())) && field.type !== "hidden"
         && (field.type === "password" || fill.test(field.getAttribute("autocomplete") ?? "")
             || names(field).some(name => label.test(name ?? "")));
     // Smaller than a letter, or out of view, a frame shows nothing. What is inside one is not looked into: it can
@@ -1683,9 +1755,9 @@ function backendId(reference) {
     return Number(match[1]);
 }
 
-async function center(tabId, reference) {
+async function center(tabId, reference, mayScroll = true) {
     const backendNodeId = backendId(reference);
-    await command(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId });
+    if (mayScroll) await command(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId });
     const box = await command(tabId, "DOM.getBoxModel", { backendNodeId });
     const quad = box.model?.content ?? box.model?.border;
     if (!quad || quad.length !== 8) {
@@ -1694,11 +1766,11 @@ async function center(tabId, reference) {
     return { x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4 };
 }
 
-async function point(tabId, request) {
+async function point(tabId, request, mayScroll = true) {
     const metrics = await command(tabId, "Page.getLayoutMetrics");
     const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
     const value = request.element
-        ? await center(tabId, request.element)
+        ? await center(tabId, request.element, mayScroll)
         : Number.isFinite(request.x) && Number.isFinite(request.y)
             ? { x: request.x, y: request.y }
             : { x: viewport?.clientWidth / 2, y: viewport?.clientHeight / 2 };
@@ -1727,12 +1799,12 @@ async function waitForFrame(signal) {
     });
 }
 
-async function moveTo(tabId, to, bot) {
-    await showPointer(tabId, to.x, to.y, bot);
+async function moveTo(tabId, to, label) {
+    await showPointer(tabId, to.x, to.y, label);
     await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y, button: "none" });
 }
 
-async function dragTo(tabId, from, to, bot, button, signal, generation) {
+async function dragTo(tabId, from, to, label, button, signal, generation) {
     const motion = await evaluateControl(tabId, "globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true");
     const reduced = motion.result?.value === true || !(await chromeApi().tabs.get(tabId)).active;
     const deltaX = to.x - from.x;
@@ -1756,7 +1828,7 @@ async function dragTo(tabId, from, to, bot, button, signal, generation) {
         const y = from.y + deltaY * eased + perpendicularY * curve + (distance > 0 ? deltaY / distance * overshoot : 0);
         const heading = Math.atan2(y - previous.y, x - previous.x) * 180 / Math.PI;
         const lean = reduced ? 0 : Math.tanh((heading - 45) / 45) * 9;
-        await showPointer(tabId, x, y, bot, true, "move", lean);
+        await showPointer(tabId, x, y, label, true, "move", lean);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button });
         previous = { x, y };
         if (!reduced && index < steps) {
@@ -1766,6 +1838,7 @@ async function dragTo(tabId, from, to, bot, button, signal, generation) {
 }
 
 async function mouse(tabId, request, owner, signal, generation) {
+    const label = pointerLabel(tabId, request, owner);
     const to = await point(tabId, request);
     const button = request.button ?? "left";
     if (!AllowedButtons.has(button)) {
@@ -1778,7 +1851,7 @@ async function mouse(tabId, request, owner, signal, generation) {
         await waitForFrame(signal);
         await ensureDrawn(tabId);
         await evaluateControl(tabId, "globalThis.__droverWatch?.reset()");
-        await moveTo(tabId, to, owner.bot);
+        await moveTo(tabId, to, label);
         return { done: true };
     }
     // Avoid hovering an already protected link. Check again at press time in
@@ -1789,24 +1862,24 @@ async function mouse(tabId, request, owner, signal, generation) {
         if (!Number.isFinite(end.x) || !Number.isFinite(end.y)) {
             throw new Error("drag needs finite toX and toY coordinates.");
         }
-        await moveTo(tabId, to, owner.bot);
+        await moveTo(tabId, to, label);
         await ensureAccess(tabId, owner, generation);
         const landing = await point(tabId, request);
         if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
-            await moveTo(tabId, landing, owner.bot);
+            await moveTo(tabId, landing, label);
         }
-        await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        await showPointer(tabId, landing.x, landing.y, label, true, "press");
         const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount: 1 });
-        await dragTo(tabId, landing, end, owner.bot, button, signal, generation);
+        await dragTo(tabId, landing, end, label, button, signal, generation);
         const over = await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
         return over ? { done: true } : { done: true, note: LetGoNote };
     }
-    await moveTo(tabId, to, owner.bot);
+    await moveTo(tabId, to, label);
     await ensureAccess(tabId, owner, generation);
     const landing = await point(tabId, request);
     if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
-        await moveTo(tabId, landing, owner.bot);
+        await moveTo(tabId, landing, label);
     }
     const count = request.action === "doubleClick" ? 2 : 1;
     for (let clickCount = 1; clickCount <= count; clickCount++) {
@@ -1814,7 +1887,7 @@ async function mouse(tabId, request, owner, signal, generation) {
             return { done: true, note: "The first click changed the page, so the second was not sent." };
         }
         await ensureAccess(tabId, owner, generation);
-        await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        await showPointer(tabId, landing.x, landing.y, label, true, "press");
         const world = controlContexts.get(tabId);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount });
         if (!await letGo(tabId, world, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount })) {
@@ -1848,7 +1921,7 @@ async function type(tabId, request, owner, generation) {
     const text = requiredInput(request.text, "text", 20_000);
     const position = await center(tabId, request.element);
     await ensureAccess(tabId, owner, generation);
-    await showPointer(tabId, position.x, position.y, owner.bot);
+    await showPointer(tabId, position.x, position.y, pointerLabel(tabId, request, owner));
     await command(tabId, "DOM.focus", { backendNodeId });
     const executionContextId = controlContexts.get(tabId);
     if (!executionContextId) {
@@ -2071,6 +2144,7 @@ async function pressKeys(tabId, request) {
         if (keys.some(value => !value)) {
             throw new Error("A printable key needs control, alt, meta, or shift. Use type for text.");
         }
+        say(tabId, request);
         let over = true;
         for (const key of keys) {
             if (key.key === "ArrowDown" || key.key === "ArrowUp") {
@@ -2102,6 +2176,7 @@ async function pressKeys(tabId, request) {
     if (["c", "v", "x"].includes(ordinary[0])) {
         throw new Error("That chord is not allowed. Clipboard actions use a separately protected tool.");
     }
+    say(tabId, request);
     let bits = 0;
     const held = modifiers.map(name => ModifierKeys.get(name));
     for (const modifier of held) {
@@ -2131,7 +2206,7 @@ async function scroll(tabId, request, owner, generation) {
         throw new Error("direction must be up, down, left, or right.");
     }
     await ensureAccess(tabId, owner, generation);
-    await showPointer(tabId, at.x, at.y, owner.bot);
+    await showPointer(tabId, at.x, at.y, pointerLabel(tabId, request, owner));
     await command(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", ...at, deltaX: delta[0], deltaY: delta[1] });
     return { done: true };
 }
@@ -2140,7 +2215,7 @@ async function select(tabId, request, owner, generation) {
     const backendNodeId = backendId(request.element);
     const text = requiredText(request.text, "text", 512);
     const position = await point(tabId, request);
-    await showPointer(tabId, position.x, position.y, owner.bot);
+    await showPointer(tabId, position.x, position.y, pointerLabel(tabId, request, owner));
     const executionContextId = controlContexts.get(tabId);
     if (!executionContextId) throw new Error("The page changed. Read the list again.");
     const resolved = await command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId });
@@ -2174,7 +2249,42 @@ async function select(tabId, request, owner, generation) {
     return { done: true };
 }
 
-async function screenshot(tabId, options) {
+// Draws beside the pointer, in the same closed root. It sends nothing to the page.
+async function show(tabId, { marks, seconds }, owner, generation) {
+    const executionContextId = controlContexts.get(tabId);
+    if (!executionContextId) throw new Error("The page control is not ready. Try the action again.");
+    const objectGroup = `drover-marks-${crypto.randomUUID()}`;
+    // A point was chosen on the page as it stands, so nothing scrolls when one is given.
+    const mayScroll = marks.every(mark => mark.element);
+    const elements = marks.map(() => ({ value: null }));
+    try {
+        // The first one is brought into view last, so it is the one that stays there.
+        for (let index = marks.length - 1; index >= 0; index--) {
+            const mark = marks[index];
+            await point(tabId, mark, mayScroll);
+            if (mark.toX !== undefined) await point(tabId, { x: mark.toX, y: mark.toY });
+            if (!mark.element) continue;
+            const { object } = await command(tabId, "DOM.resolveNode", {
+                backendNodeId: backendId(mark.element), executionContextId, objectGroup,
+            });
+            if (!object?.objectId) throw new Error("That element is no longer available. Read the page again.");
+            elements[index] = { objectId: object.objectId };
+        }
+        await ensureAccess(tabId, owner, generation);
+        const drawn = await command(tabId, "Runtime.callFunctionOn", {
+            executionContextId, returnByValue: true,
+            functionDeclaration: "function(marks, seconds, ...elements) { return globalThis.__droverMarks.show(marks, seconds, elements); }",
+            arguments: [{ value: marks }, { value: seconds }, ...elements],
+        });
+        if (drawn.result?.value !== true) throw new Error("That element is no longer available. Read the page again.");
+    } finally {
+        await command(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+    return { done: true };
+}
+
+// `hide` names what the overlay does meanwhile: it goes away for the bot, and only its bar does for the person's chat.
+async function screenshot(tabId, options, hide = "__droverCapture", signal) {
     const metrics = await command(tabId, "Page.getLayoutMetrics");
     const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
     const density = await evaluateControl(
@@ -2196,8 +2306,20 @@ async function screenshot(tabId, options) {
     const outputScale = reduced ? Math.min(1, side / Math.max(cssWidth, cssHeight)) : 1;
     const contextId = controlContexts.get(tabId);
     let captured;
+    const restore = async () => {
+        if (contextId && contextId === controlContexts.get(tabId)) {
+            await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+                contextId, expression: `globalThis.${hide}(false)`,
+            });
+        }
+    };
+    // The next step must not wait for the picture until the page looks as usual again.
+    const stopped = () => void restore().catch(() => {});
     try {
-        await evaluateControl(tabId, "globalThis.__droverCapture(true)");
+        checkAbort(signal);
+        signal?.addEventListener("abort", stopped, { once: true });
+        await evaluateControl(tabId, `globalThis.${hide}(true)`);
+        checkAbort(signal);
         captured = await command(tabId, "Page.captureScreenshot", {
             format: "jpeg",
             quality,
@@ -2212,11 +2334,8 @@ async function screenshot(tabId, options) {
             },
         });
     } finally {
-        if (contextId && contextId === controlContexts.get(tabId)) {
-            await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
-                contextId, expression: "globalThis.__droverCapture(false)",
-            });
-        }
+        signal?.removeEventListener("abort", stopped);
+        if (!signal?.aborted) await restore();
     }
     const padding = captured.data.endsWith("==") ? 2 : captured.data.endsWith("=") ? 1 : 0;
     const bytes = Math.floor(captured.data.length * 3 / 4) - padding;
@@ -2289,6 +2408,9 @@ async function act(tab, request, owner, signal, generation) {
     if (request.action === "key") {
         request = { ...request, keys: normalizedKeys(request.keys) };
     }
+    if (request.action === "show") {
+        request = { ...request, ...requestedMarks(request) };
+    }
     if (request.action === "pilot" && supportsDebugger()) {
         inputTarget = { owner, generation, origin: new URL(tab.url).origin, sent: 0, held: new Set() };
     }
@@ -2305,7 +2427,7 @@ async function act(tab, request, owner, signal, generation) {
         }
     }
     if (!supportsDebugger() && (InputActions.has(request.action)
-        || ["read", "console", "network", "handoff", "screenshot"].includes(request.action))) {
+        || ["read", "console", "network", "handoff", "screenshot", "show"].includes(request.action))) {
         await ensureAccess(tab.id, owner, generation);
         const result = await mobileAction(tab, request, owner, signal);
         if (result?.error) {
@@ -2327,6 +2449,7 @@ async function act(tab, request, owner, signal, generation) {
     if (request.action === "screenshot" || InputActions.has(request.action)) {
         await ensureDrawn(tab.id);
     }
+    if (supportsDebugger() && Quiet.has(request.action)) say(tab.id, request);
     switch (request.action) {
         case "navigate": return await navigate(tab.id, request, owner);
         case "back":
@@ -2365,6 +2488,7 @@ async function act(tab, request, owner, signal, generation) {
         case "key": await ensureAccess(tab.id, owner, generation); return await pressKeys(tab.id, request);
         case "scroll": return await scroll(tab.id, request, owner, generation);
         case "select": return await select(tab.id, request, owner, generation);
+        case "show": return await show(tab.id, request, owner, generation);
         case "pilot": return await pilot(tab, request, owner, signal, generation);
         default: throw new Error("Unknown browser action.");
     }
@@ -2445,6 +2569,7 @@ export async function release() {
     // Pending attaches see the cancellation before Page.enable and detach in their catch block.
     await pending;
     consoleEntries.clear();
+    controlNames.clear();
     stopTokens.clear();
     await save();
 }

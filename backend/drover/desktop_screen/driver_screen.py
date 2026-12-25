@@ -23,6 +23,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Protocol
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen.constants import (
     MAX_CLIPBOARD_CHARACTERS,
@@ -40,7 +41,6 @@ from drover.desktop_screen.errors import (
 )
 from drover.desktop_screen.mac_window import (
     PLACE,
-    Box,
     FilledLine,
     MacWindow,
     Place,
@@ -95,6 +95,8 @@ STALE_ELEMENT_CODE = "stale_element"
 # The driver keeps only the newest read of a window, and an element's number belongs to one
 # read. This label keeps the password check's reads apart from the ones a bot looks at.
 FIELD_CHECK_SESSION = "field-check"
+# The pictures for the person's conversation, so that they never renumber what a bot was told.
+CHAT_PICTURE_SESSION = "chat-picture"
 MAX_RESOLVED = 16
 MAX_WINDOWS = 400
 MAX_PROGRAM_WINDOWS = 16
@@ -195,6 +197,19 @@ _LINUX_TEXT_ROLES = frozenset(
         "entry",
         "spin button",
         "terminal",
+    }
+)
+# What takes text on any system. A driver can name such a field after what is in it.
+_FIELD_ROLES = frozenset(
+    {
+        *_LINUX_TEXT_ROLES,
+        "axcombobox",
+        "axsearchfield",
+        "axtextarea",
+        "axtextfield",
+        "combobox",
+        "document",
+        "edit",
     }
 )
 _LEFT_OUT = "(left out: this computer cannot tell that the screen shows these words)"
@@ -353,6 +368,7 @@ class _Listed:
     app: str
     title: str | None
     front: int | None
+    bounds: Box | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,6 +393,14 @@ class _Seen:
 
 
 @dataclass(frozen=True, slots=True)
+class _Spot:
+    # From the corner of the window. None when the program does not say where it is.
+    area: Box | None
+    name: str | None
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Look:
     """The read of a window that a bot's element numbers belong to."""
 
@@ -391,6 +415,8 @@ class _Look:
     far: set[int]
     # The rows that the driver opens when it is asked to click them once.
     opens: frozenset[int] = frozenset()
+    # Where the elements are from the corner of the window, for the person to see.
+    spots: Mapping[str, _Spot] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -457,6 +483,9 @@ class CuaDriverScreen(ScreenBase):
         # The longest side of the last picture of a window, which the driver's points go by.
         self._sides: dict[str, int] = {}
         self._resolved: dict[str, DesktopProgram] = {}
+        # The windows of the last list, and the program whose windows are not among them.
+        self._stack: list[_Listed] = []
+        self._overlooked: Callable[[], int | None] = lambda: None
         self._closed = False
         self._on_end_called = False
 
@@ -509,6 +538,107 @@ class CuaDriverScreen(ScreenBase):
             return self._pictured(None, display, None, wanted)
         answer, tree = await self._window_state(window, side)
         return self._pictured(window, answer, tree, wanted)
+
+    def overlook(self, process: Callable[[], int | None]) -> None:
+        self._overlooked = process
+
+    def bounds(self, window: str) -> Box | None:
+        with self._gate:
+            return next((item.bounds for item in self._stack if item.id == window), None)
+
+    def covered(self, window: str, point: tuple[float, float]) -> bool:
+        with self._gate:
+            stack = list(self._stack)
+        own = next((item.front for item in stack if item.id == window), None)
+        return own is not None and any(
+            item.front is not None
+            and item.front > own
+            and item.bounds is not None
+            and item.bounds.holds(point)
+            for item in stack
+        )
+
+    def overlapped(self, window: str) -> bool:
+        with self._gate:
+            stack = list(self._stack)
+        own = next((item for item in stack if item.id == window), None)
+        if own is None or own.front is None or own.bounds is None:
+            return True
+        return any(
+            item.id != window
+            and (item.front is None or item.front > own.front)
+            and (item.bounds is None or item.bounds.meets(own.bounds))
+            for item in stack
+        )
+
+    def place(
+        self, window: str, target: ScreenTarget, picture: ScreenSize | None
+    ) -> tuple[Box | None, str | None]:
+        bounds = self.bounds(window)
+        if target.element is None:
+            if bounds is None or picture is None or target.x is None or target.y is None:
+                return None, None
+            x = bounds.x + target.x * bounds.width / picture.width
+            y = bounds.y + target.y * bounds.height / picture.height
+            return Box(x, y, 0, 0), None
+        with self._gate:
+            look = self._looks.get(window)
+        spot = None if look is None else look.spots.get(_spot_name(target.element))
+        if spot is None:
+            return None, None
+        area = spot.area
+        if bounds is None or area is None:
+            return None, spot.name
+        there = Box(bounds.x + area.x, bounds.y + area.y, area.width, area.height)
+        return there, spot.name
+
+    async def find_again(self, window: str) -> None:
+        with self._gate:
+            look = self._looks.get(window)
+        corner = self.bounds(window)
+        if look is None or corner is None:
+            return
+        read = await self._read_fields(self._target(window), look.limits)
+        now: dict[str, _Spot] = {}
+        if read is not None:
+            mac = read_window(read.data, None)[0] if self._on_mac else MacWindow()
+            now = _spots(read.data, corner, mac)
+        # What could not be read again has no place, or a mark could lie on something else.
+        kept = {
+            name: spot
+            for name, spot in now.items()
+            if (was := look.spots.get(name)) is not None
+            and (was.name, was.kind) == (spot.name, spot.kind)
+        }
+        with self._gate:
+            if self._looks.get(window) is look:
+                self._looks[window] = replace(look, spots=kept)
+
+    async def glance(self, window: str) -> bytes | None:
+        limits = WHOLE_READ if self._on_mac or self._on_windows else {}
+        target = self._target(window)
+        arguments: dict[str, object] = {**target.arguments(), **limits}
+        arguments["include_screenshot"] = True
+        arguments["include_accessibility_tree"] = True
+        arguments["tree_format"] = "elements"
+        # The driver may go by the size of its last picture, so it stays the one a bot has.
+        with self._gate:
+            arguments["max_image_dimension"] = self._sides.get(window, MAX_PICTURE_SIDE)
+        arguments["session"] = CHAT_PICTURE_SESSION
+        answer = await self._call(WINDOW_STATE_TOOL, arguments, LOOK_LIMIT_SECONDS)
+        read = await self._fields_of(target, answer)
+        # What is not known to be free of passwords stays on the computer.
+        if (
+            read is None
+            or not read.rows
+            or not read.whole
+            or read.hide
+            or any(map(_is_password, _all_rows(read.data)))
+            or (self._on_linux and any(map(_is_unreadable, read.rows)))
+            or read.of(read.rows) is not ScreenField.OPEN
+        ):
+            return None
+        return answer.picture
 
     async def read_tree(self, window: str) -> str | None:
         _, tree = await self._window_state(window, None)
@@ -598,6 +728,9 @@ class CuaDriverScreen(ScreenBase):
         arguments["tree_format"] = "elements"
         arguments["session"] = FIELD_CHECK_SESSION
         answer = await self._call(WINDOW_STATE_TOOL, arguments, CALL_LIMIT_SECONDS)
+        return await self._fields_of(target, answer)
+
+    async def _fields_of(self, target: _WindowTarget, answer: DriverAnswer) -> _Fields | None:
         data = answer.data()
         if answer.is_error or data is None or not isinstance(data.get("elements"), list):
             return None
@@ -1171,6 +1304,7 @@ class CuaDriverScreen(ScreenBase):
                 or pid <= 0
                 or pid > 2_147_483_647
                 or DriverAnswer.flag(window, "minimized") is True
+                or pid == self._overlooked()
             ):
                 continue
             app = _bounded(DriverAnswer.text(window, "app_name") or "", MAX_NAME_CHARACTERS)
@@ -1187,8 +1321,11 @@ class CuaDriverScreen(ScreenBase):
                     app,
                     title,
                     DriverAnswer.number(window, "z_index"),
+                    box(window, "bounds"),
                 )
             )
+        with self._gate:
+            self._stack = listed
         return listed
 
     async def _window_state(
@@ -1237,11 +1374,15 @@ class CuaDriverScreen(ScreenBase):
         cut = DriverAnswer.flag(data, "truncated") is True
         tree = None if tree is None else without_notes(tree)
         seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
+        corner = box(data, "window_bounds") or self.bounds(window)
+        spots = {} if data is None or corner is None else _spots(data, corner, mac)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
-                self._looks[window] = _Look(snapshot, seen, limits, mac, values, set(), opens)
+                self._looks[window] = _Look(
+                    snapshot, seen, limits, mac, values, set(), opens, spots
+                )
             else:
                 self._looks.pop(window, None)
             if side is not None:
@@ -1578,6 +1719,38 @@ def _opens(row: object) -> bool:
     # The driver clicks what a page shows as a mouse does.
     page = DriverAnswer.flag(row, "in_web_content") is True
     return not page and _can(row, "select") and _can(row, "invoke")
+
+
+def _spots(data: dict[str, object], corner: Box, mac: MacWindow) -> dict[str, _Spot]:
+    spots: dict[str, _Spot] = {}
+    for row in _rows(data.get("elements"))[:MAX_ELEMENTS]:
+        index, frame = _index(row), box(row, "frame")
+        if index is not None and frame is not None:
+            area = Box(frame.x - corner.x, frame.y - corner.y, frame.width, frame.height)
+            inside = (DriverAnswer.number(row, "depth") or 0) > 0
+            # GTK 4 puts everything it has in the corner of the window.
+            unknown = inside and (area.x, area.y) == (0, 0)
+            # A password field has no place, so that nothing points at one.
+            unknown = unknown or _is_password(row)
+            spots[str(index)] = _Spot(None if unknown else area, _spoken_name(row), _role(row))
+    for name, place in mac.places.items():
+        if name.startswith(PLACE):
+            left, top = place.x - place.width / 2, place.y - place.height / 2
+            spots[name] = _Spot(Box(left, top, place.width, place.height), place.words, place.kind)
+    return spots
+
+
+def _spoken_name(row: object) -> str | None:
+    """The name of an element for the person's screen. A driver can name a field after what a
+    person wrote in it, so a field for text has none."""
+    label = DriverAnswer.text(row, "label")
+    is_field = _is_password(row) or _role(row) in _FIELD_ROLES
+    return None if is_field or label == DriverAnswer.text(row, "value") else label
+
+
+def _spot_name(element: str) -> str:
+    name, index = _place_name(element), element_index(element)
+    return name if name.startswith(PLACE) or index is None else str(index)
 
 
 def _is_shown_at(row: object, point: tuple[float, float]) -> bool:

@@ -19,10 +19,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from unittest.mock import AsyncMock
 
 import pytest
 from test_desktop_screen_fakes import FakeStopKey, png_header
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen.checks import ScreenFacts
 from drover.desktop_screen.driver_pin import DriverPin
 from drover.desktop_screen.driver_process import (
@@ -405,7 +407,13 @@ def test_the_pin_in_this_build_is_whole() -> None:
     assert arguments == ("mcp", "--direct", "--embedded")
     assert switches["CUA_DRIVER_EMBEDDED"] == "1"
     assert switches["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
-    assert pin.launch(pin.for_system("windows-x64")) == (("mcp",), dict(pin.environment))
+    assert pin.launch(pin.for_system("macos"))[0].count("--no-overlay") == 0
+    # DroverHand draws the one pointer that a person sees, so the driver's own stays away.
+    for system in ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64"):
+        assert pin.launch(pin.for_system(system)) == (
+            ("mcp", "--no-overlay"),
+            dict(pin.environment),
+        )
     assert not any("BYPASS" in key.upper() for key in pin.environment)
     assert pin.environment["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
     assert pin.environment["CUA_DRIVER_DISABLE_RUN_SCRIPT"] == "1"
@@ -1885,3 +1893,160 @@ async def test_driver_fetch_requires_public_https() -> None:
         await anext(https_fetch("http://example.org/package", 1024))
     with pytest.raises(OutboundBlockedError):
         await anext(https_fetch("https://127.0.0.1/package", 1024))
+
+
+def _placed_windows(**mail: object) -> dict[str, object]:
+    """A mail window at 100, 50, half covered by a window in front of it."""
+
+    def window(number: int, pid: int, front: int, x: int, width: int) -> dict[str, object]:
+        return {
+            "window_id": number,
+            "pid": pid,
+            "app_name": f"Sample {number}",
+            "title": "Sample",
+            "z_index": front,
+            "bounds": {"x": x, "y": 50, "width": width, "height": 600},
+        }
+
+    return {"windows": [window(77, 4242, 1, 100, 800) | mail, window(9, 5151, 4, 500, 400)]}
+
+
+def _frame(x: int, y: int, width: int, height: int) -> dict[str, int]:
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+async def test_the_person_sees_elements_and_points_where_they_are(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(LIST_WINDOWS_TOOL, _placed_windows())
+    rows: list[dict[str, Any]] = [
+        {"element_index": 1, "role": "button", "label": "Reply", "frame": _frame(300, 200, 80, 30)},
+        # What a person wrote is not the name of the field.
+        {
+            "element_index": 2,
+            "role": "text box",
+            "label": "hunter2",
+            "value": "hunter2",
+            "frame": _frame(300, 300, 80, 30),
+        },
+        # GTK 4 says of all it has that it is in the corner of the window.
+        {
+            "element_index": 3,
+            "role": "button",
+            "label": "Send",
+            "depth": 2,
+            "frame": _frame(100, 50, 80, 30),
+        },
+    ]
+    fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s1", "elements": rows})
+    screen = await fake.start()
+    try:
+        await screen.windows()
+        await screen.read_tree(WINDOW)
+        assert screen.bounds(WINDOW) == Box(100, 50, 800, 600)
+        assert screen.place(WINDOW, ScreenTarget("1"), None) == (Box(300, 200, 80, 30), "Reply")
+        assert screen.place(WINDOW, ScreenTarget("2"), None) == (Box(300, 300, 80, 30), None)
+        assert screen.place(WINDOW, ScreenTarget("3"), None) == (None, "Send")
+        assert screen.place(WINDOW, ScreenTarget("4"), None) == (None, None)
+        point = ScreenTarget(None, 200, 150)
+        assert screen.place(WINDOW, point, ScreenSize(400, 300)) == (Box(500, 350, 0, 0), None)
+        assert screen.place(WINDOW, point, None) == (None, None)
+
+        # The window in front has the right half.
+        assert screen.overlapped(WINDOW) and screen.overlapped("not listed")
+        assert not screen.covered(WINDOW, (300, 200)) and screen.covered(WINDOW, (600, 200))
+
+        # Elements go along with their window, and one that became another is not marked.
+        fake.answers(LIST_WINDOWS_TOOL, _placed_windows(bounds=_frame(140, 50, 800, 600)))
+        await screen.windows()
+        assert screen.place(WINDOW, ScreenTarget("1"), None)[0] == Box(340, 200, 80, 30)
+        rows[0] = {**rows[0], "label": "Delete", "frame": _frame(340, 200, 80, 30)}
+        rows[1] = {**rows[1], "frame": _frame(340, 420, 80, 30)}
+        fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s2", "elements": rows})
+        await screen.find_again(WINDOW)
+        assert screen.place(WINDOW, ScreenTarget("1"), None) == (None, None)
+        assert screen.place(WINDOW, ScreenTarget("2"), None)[0] == Box(340, 420, 80, 30)
+
+        # When the window cannot be read again, nobody knows where anything is.
+        fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s3"})
+        await screen.find_again(WINDOW)
+        assert screen.place(WINDOW, ScreenTarget("2"), None) == (None, None)
+    finally:
+        await screen.aclose()
+
+
+async def test_fields_have_no_name_and_password_fields_no_place(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(LIST_WINDOWS_TOOL, _placed_windows())
+    at = _frame(300, 200, 80, 30)
+    rows = [
+        # The driver can name a field after what is in it, without a value.
+        {"element_index": 1, "role": "entry", "label": "my diary", "frame": at},
+        {"element_index": 2, "role": "password text", "label": "hunter2", "frame": at},
+        {"element_index": 3, "role": "AXTextField", "is_password": True, "frame": at},
+    ]
+    fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s1", "elements": rows})
+    screen = await fake.start()
+    try:
+        await screen.windows()
+        await screen.read_tree(WINDOW)
+        assert screen.place(WINDOW, ScreenTarget("1"), None) == (Box(300, 200, 80, 30), None)
+        for field in ("2", "3"):
+            assert screen.place(WINDOW, ScreenTarget(field), None) == (None, None)
+    finally:
+        await screen.aclose()
+
+
+async def test_the_windows_that_a_bot_draws_with_are_no_windows_for_it(tmp_path: Path) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(LIST_WINDOWS_TOOL, _placed_windows())
+    screen = await fake.start()
+    try:
+        screen.overlook(lambda: 5151)
+        assert [window.id for window in await screen.windows()] == [WINDOW]
+        assert not screen.covered(WINDOW, (600, 200)) and not screen.overlapped(WINDOW)
+    finally:
+        await screen.aclose()
+
+
+@pytest.mark.parametrize("on_linux", [False, True])
+async def test_the_chat_picture_keeps_the_bots_numbers_and_shows_no_password(
+    tmp_path: Path, on_linux: bool
+) -> None:
+    fake = FakeDriver(tmp_path)
+    button: dict[str, Any] = {"element_index": 1, "role": "button", "label": "Reply"}
+    fake.answers(
+        WINDOW_STATE_TOOL,
+        {"snapshot_id": "s1", "elements": [button], "observations": []},
+        png_header(400, 300),
+    )
+    screen = await fake.start(
+        replace(plain_system(), field_texts=AsyncMock(return_value=None)) if on_linux else None
+    )
+    try:
+        await screen.read_tree(WINDOW)
+        assert await screen.glance(WINDOW) == png_header(400, 300)
+        assert fake.calls()[-1][1]["session"] == "chat-picture"
+        secret = {"element_index": 2, "role": "password text", "label": "Password"}
+        unread = {"element_index": 2, "role": "", "label": "Password"}
+        unsafe: tuple[dict[str, object], ...] = (
+            {"elements": [button, secret]},
+            {"snapshot_id": "s2"},
+            {"elements": []},
+            {"elements": [button], "truncated": True},
+            {"elements": [button], "elements_complete": False},
+            {"elements": [button], "degraded": True},
+            {"elements": [button], "observations": [secret]},
+        )
+        if on_linux:
+            unsafe += (
+                {"elements": [button, unread]},
+                {"elements": [button], "observations_truncated": True},
+            )
+        for answer in unsafe:
+            fake.answers(WINDOW_STATE_TOOL, {"observations": [], **answer}, png_header(400, 300))
+            assert await screen.glance(WINDOW) is None
+        fake.answers(CLICK_TOOL, {"effect": "confirmed"})
+        await screen.click(WINDOW, ScreenTarget("1"), ScreenButton.LEFT, False, False)
+        assert ("element_token", "s1:1") in fake.calls()[-1][1].items()
+    finally:
+        await screen.aclose()

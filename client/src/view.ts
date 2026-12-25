@@ -1,5 +1,6 @@
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
 import { attachSkillAnswers } from './skillProposals.ts'
+import { screenStep } from './screenSteps.ts'
 import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readCard, validId } from './agentCards.ts'
 import { readCharacter } from './character.ts'
@@ -225,9 +226,10 @@ export function projectMessage(value: unknown, userId: string): Message {
     return message
 }
 
-// A skill the bot read is named, as the live run names it. Every other tool keeps its own name.
+// A skill the bot read is named, as the live run names it, and a step on a screen is said in words.
+// Every other tool keeps its own name.
 function toolLabel(name: string, given: unknown) {
-    if (name !== 'skill_load') return name
+    if (name !== 'skill_load') return screenStep(name, given) ?? name
     try {
         const skill = JSON.parse(String(given))?.name
         if (typeof skill === 'string') return `Read the skill "${skill.trim().replace(/^@/, '')}"`

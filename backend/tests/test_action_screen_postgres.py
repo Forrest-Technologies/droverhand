@@ -239,6 +239,8 @@ async def test_a_bot_cannot_put_a_queue_or_another_conversation_into_an_ordinary
             "run": phone.seed.run.hex,
             "conversation": phone.seed.thread.hex,
             "bot": "Helper",
+            # Asks for the picture that only the person sees.
+            "frame": True,
         }
     _, jobs = await phone.run(
         phone.call("local.click", smuggled, shows_screen=False),

@@ -19,6 +19,37 @@ export async function mobileCall(tabId, func, args) {
     return await inject(tabId, func, args);
 }
 
+const KeyWords = new RegExp("^(?:control|alt|meta|shift|backspace|tab|enter|escape|space|delete|home|end|insert"
+    + "|page_(?:up|down)|arrow_(?:up|down|left|right)|[a-z0-9])$", "u");
+
+// What the label beside the pointer says of a step: alone, and before the name of the control. Never the typed text.
+export function stepWords({ action, button, direction, keys }) {
+    const press = { right: "Right-click", middle: "Middle-click" }[button] ?? "Click";
+    switch (action) {
+        case "click": return { alone: press, named: press };
+        case "doubleClick": return { alone: "Double-click", named: "Double-click" };
+        case "move": return { alone: "Point", named: "Point at" };
+        case "select": return { alone: "Choose", named: "Choose" };
+        case "drag": return { alone: "Drag" };
+        case "type": return { alone: "Type" };
+        case "scroll": return { alone: `Scroll ${["up", "left", "right"].includes(direction) ? direction : "down"}` };
+        case "key": {
+            const known = Array.isArray(keys) && keys.length > 0 && keys.length <= 20
+                && keys.every(key => typeof key === "string" && KeyWords.test(key));
+            // One letter alone, or with Shift, can be a part of a password that is typed key by key.
+            const typed = known && keys.some(key => key.length === 1)
+                && !keys.some(key => ["control", "alt", "meta"].includes(key));
+            if (!known || typed) return { alone: "Press a key" };
+            const names = keys.map(key => key === "control" ? "ctrl" : key.replace("_", " "));
+            const chord = ["control", "alt", "meta", "shift"].includes(keys[0]);
+            return { alone: `Press ${names.join(chord ? "+" : ", ")}` };
+        }
+        case "read": return { alone: "Read the page" };
+        case "screenshot": return { alone: "Look at the page" };
+        default: return { alone: "" };
+    }
+}
+
 export async function mobileAction(tab, request, owner, signal) {
     signal?.throwIfAborted();
     const origin = new URL(tab.url).origin;
@@ -30,9 +61,10 @@ export async function mobileAction(tab, request, owner, signal) {
         throw new Error("This browser lacks tab-specific screenshots. Use read for text and element references.");
     }
 
-    const { action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset } = request;
+    const { action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, marks, seconds } = request;
     const input = Object.fromEntries(Object.entries({
-        action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, server: owner.origin,
+        action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, marks, seconds,
+        does: stepWords(request), server: owner.origin,
     }).filter(([, value]) => value !== undefined));
     if (["watch", "read", "console"].includes(action)) {
         const messages = await inject(tab.id, pageConsole, [origin, action], "MAIN").catch(error => {
@@ -57,6 +89,7 @@ export async function mobileAction(tab, request, owner, signal) {
         if (privateEntry) {
             closedBefore = (await inject(tab.id, pageConsole, [origin, "pause"], "MAIN")).closedBefore;
         }
+        if (action === "show") await inject(tab.id, markLayer, []);
         signal?.throwIfAborted();
         let result = await inject(tab.id, webPage, [origin, owner.bot, input]);
         if (action === "read" && !find && !offset) {
@@ -204,13 +237,33 @@ async function webPage(origin, bot, input) {
         button.style.position = continueButton.style.position = "static";
         continueButton.style.flexShrink = "0";
         actions.append(continueButton, button);
-        shadow.append(actions, status, cursor);
+        const words = document.createElement("span");
+        words.style.cssText = "position:fixed;display:none;max-width:240px;box-sizing:border-box;padding:3px 8px;border-radius:8px;"
+            + "background:#191b24;color:white;font:600 12px/16px system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        shadow.append(actions, status, cursor, words);
+        let marks;
+        let wordsTimer;
         document.documentElement.append(host);
         guard.observe(document.documentElement, { childList: true });
         guard.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert"] });
         state = globalThis.__droverHandTab = {
             host, cursor, refs: new Map(), reverseRefs: new WeakMap(), counter: crypto.getRandomValues(new Uint32Array(1))[0],
+            show(...values) {
+                marks ??= globalThis.__droverMarkLayer(shadow, { line: "#352768", edge: "#fff", label: "#352768" });
+                return marks.show(...values);
+            },
+            say(does, left, top) {
+                clearTimeout(wordsTimer);
+                words.textContent = `${bot}: ${does}`;
+                words.style.display = "block";
+                const over = left > innerWidth - 280 ? left - words.offsetWidth - 12 : left + 32;
+                words.style.left = `${Math.max(8, Math.min(over, innerWidth - words.offsetWidth - 8))}px`;
+                words.style.top = `${Math.max(8, Math.min(top + 20, innerHeight - words.offsetHeight - 8))}px`;
+                wordsTimer = setTimeout(() => { words.style.display = "none"; }, 1_000);
+            },
             handoff() {
+                marks?.clear();
+                words.style.display = "none";
                 button.textContent = "Stop";
                 status.textContent = "Your turn · enter sensitive information";
                 continueButton.style.display = "block";
@@ -230,6 +283,8 @@ async function webPage(origin, bot, input) {
             remove() {
                 finishHandoff?.(false);
                 clearTimeout(handoffTimer);
+                clearTimeout(wordsTimer);
+                marks?.clear();
                 guard.disconnect();
                 window.removeEventListener("keydown", stop, true);
                 host.remove();
@@ -392,6 +447,26 @@ async function webPage(origin, bot, input) {
         return continued ? { done: true, userEntered: true } : fail("Sensitive input handoff was stopped.");
     }
 
+    if (input.action === "show") {
+        const nodes = input.marks.map(mark => mark.element ? state.refs.get(mark.element)?.deref() : null);
+        // A point was chosen on the page as it stands, so nothing scrolls when one is given.
+        const mayScroll = input.marks.every(mark => mark.element);
+        const outside = (left, top) => left < 0 || top < 0 || left >= innerWidth || top >= innerHeight;
+        // The first one is brought into view last, so it is the one that stays there.
+        for (let index = nodes.length - 1; index >= 0; index--) {
+            const { element, x, y, toX, toY } = input.marks[index];
+            const node = nodes[index];
+            if (element && !node?.isConnected) return fail("Read this page again for current element references.");
+            if (element && sensitive(node)) return fail("That target is protected or unavailable.");
+            if (element && mayScroll) node.scrollIntoView({ block: "nearest", inline: "nearest" });
+            const box = node?.getBoundingClientRect();
+            if (box && !box.width && !box.height) return fail("That element is no longer visible. Read the page again.");
+            if (box ? outside(box.left + box.width / 2, box.top + box.height / 2)
+                : outside(x, y) || toX !== undefined && outside(toX, toY)) return fail("The point is outside the visible page.");
+        }
+        return state.show(input.marks, input.seconds, nodes) ? done : fail("Read this page again for current element references.");
+    }
+
     const node = input.element ? state.refs.get(input.element)?.deref() : null;
     if (input.element && !node?.isConnected) return fail("Read this page again for current element references.");
     const from = node?.getBoundingClientRect();
@@ -403,7 +478,12 @@ async function webPage(origin, bot, input) {
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
     const target = node ?? (input.action === "key" ? focused : document.elementFromPoint(x, y));
     if (!target || target === state.host || sensitive(target)) return fail("That target is protected or unavailable.");
+    // Never what a person or a bot wrote into a field.
+    const written = !node || node.isContentEditable || node instanceof HTMLTextAreaElement;
+    const name = written ? "" : [...accessibleName(node).replace(/\p{C}/gu, "")].slice(0, 40).join("");
+    const does = name && input.does.named ? `${input.does.named} ${name}` : input.does.alone;
     const move = async (left, top) => {
+        state.say(does, left, top);
         const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
         state.cursor.style.display = "block";
         state.cursor.style.transition = reduced ? "none" : "transform 160ms ease-out";
@@ -559,4 +639,282 @@ async function webPage(origin, bot, input) {
         default: return fail("This action needs browser debugger support.");
     }
     return done;
+}
+
+const MaxMarks = 8;
+const MaxMarkText = 80;
+const DefaultMarkSeconds = 10;
+const Shapes = new Set(["circle", "box", "arrow", "label"]);
+const AreaShapes = new Set(["circle", "box"]);
+// Joiners are part of some scripts and of joined emoji. Every other invisible character is refused.
+const Unprintable = /[\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{C}/u;
+// The desktop apps and the phone app have the same rules. contracts/connectors/marks.json holds what all are tested with.
+const AsksForSecret = new RegExp("\\b(?:enter|type|give|send|share|tell|provide|confirm|paste)\\b"
+    + "(?:.{0,30}?\\b(?:passwords?|passcodes?|passphrases?|pins?|otps?|cvv|cvc"
+    + "|seed\\W+phrases?|recovery\\W+(?:keys?|phrases?|codes?)|backup\\W+codes?"
+    + "|(?:verification|security|one\\W*time|log\\W*in|sign\\W*in|access|authentication|confirmation|2fa|sms)\\W*codes?)"
+    + "|(?:\\W+in)?(?:\\W+(?:the|your|a|this|that|my|our))?(?:\\W+\\w+\\W*digits?)?\\W+codes?)\\b", "iu");
+
+function markText(value) {
+    if (typeof value !== "string" || !value.trim() || [...value].length > MaxMarkText || Unprintable.test(value)) {
+        throw new Error(`The text of a mark must be one line of 1 to ${MaxMarkText} printable characters.`);
+    }
+    return value.trim();
+}
+
+// Marks lie next to each other on the page, so together they can say what none says alone.
+function refuseSecrets(marks) {
+    const said = marks.map(mark => mark.text).filter(Boolean);
+    for (const texts of [said, said.toReversed()]) {
+        // Accents, full-width letters and joiners must not hide a word from this check.
+        const plain = texts.join(" ").normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
+        if (AsksForSecret.test(plain)) throw new Error("A mark cannot ask for a password or a code.");
+    }
+}
+
+function requestedMark(value) {
+    if (!value || typeof value !== "object" || !Shapes.has(value.shape)) {
+        throw new Error("Each mark must be a circle, box, arrow, or label.");
+    }
+    const { shape } = value;
+    const given = Object.fromEntries(["element", "x", "y", "toX", "toY", "text"]
+        .filter(name => value[name] !== undefined && value[name] !== null).map(name => [name, value[name]]));
+    const { element, x, y, toX, toY, text } = given;
+    const has = name => name in given;
+    if (has("element") && (typeof element !== "string" || !element)) {
+        throw new Error("element must be a ref returned by read.");
+    }
+    if (has("element") && ["x", "y", "toX", "toY"].some(has)) {
+        throw new Error("Give a mark an element ref or x and y coordinates, not both.");
+    }
+    if (!has("element") && !(Number.isInteger(x) && Number.isInteger(y))) {
+        throw new Error("Give a mark an element ref or whole x and y coordinates.");
+    }
+    if (has("toX") || has("toY")) {
+        if (!AreaShapes.has(shape)) throw new Error("Only a circle or a box can have toX and toY.");
+        if (!Number.isInteger(toX) || !Number.isInteger(toY)) {
+            throw new Error("A mark's area needs whole toX and toY coordinates.");
+        }
+    }
+    if (shape === "label" && !has("text")) throw new Error("A label needs text.");
+    return { shape, ...given, ...(has("text") ? { text: markText(text) } : {}) };
+}
+
+export function requestedMarks(request) {
+    if (!Array.isArray(request.marks) || request.marks.length > MaxMarks) {
+        throw new Error(`marks must hold from 0 to ${MaxMarks} marks.`);
+    }
+    const seconds = request.seconds ?? DefaultMarkSeconds;
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) {
+        throw new Error("seconds must be a whole number from 1 to 60.");
+    }
+    const marks = request.marks.map(requestedMark);
+    refuseSecrets(marks);
+    return { marks, seconds };
+}
+
+// Runs in the add-on's own world of the page and must not use anything outside itself. Draws in the closed shadow root
+// that also holds the pointer. Without one it only leaves itself there, for the script that owns the root.
+export function markLayer(shadow, colors) {
+    if (!shadow) {
+        globalThis.__droverMarkLayer = markLayer;
+        return { done: true };
+    }
+    const room = 6;
+    const pointSize = 56;
+    const shaft = 64;
+    const edge = 8;
+    const fadeMs = 300;
+    // Things on a page also move without a scroll.
+    const followMs = 250;
+    const style = document.createElement("style");
+    style.textContent = `.marks{position:fixed;inset:0;pointer-events:none;transition:opacity ${fadeMs}ms linear}.marks.fade{opacity:0}
+        .marks svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+        .marks path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+        .marks .edge{stroke:${colors.edge};stroke-width:6}.marks .line{stroke:${colors.line};stroke-width:3}
+        .marks .text{position:absolute;box-sizing:border-box;width:max-content;max-width:min(280px,calc(100vw - 16px));padding:3px 8px;
+            border-radius:8px;background:${colors.label};color:#fff;box-shadow:0 1px 3px #0003;font:600 13px/18px system-ui,sans-serif;
+            overflow-wrap:anywhere;unicode-bidi:isolate}
+        @media(prefers-reduced-motion:reduce){.marks{transition:none}}
+        @media(forced-colors:active){.marks .edge{stroke:Canvas}.marks .line{stroke:CanvasText}
+            .marks .text{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}}
+        @media print{.marks{display:none}}`;
+    const layer = document.createElement("div");
+    layer.className = "marks";
+    layer.setAttribute("role", "status");
+    layer.setAttribute("aria-live", "polite");
+    shadow.prepend(style, layer);
+
+    let shown = [];
+    let from = {};
+    let fadeTimer;
+    let followTimer;
+    let frame;
+    const view = () => ({ address: location.href, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight });
+
+    const drop = item => {
+        item.drawing.remove();
+        item.words?.remove();
+    };
+    const keep = wanted => {
+        shown.filter(item => !wanted(item)).forEach(drop);
+        shown = shown.filter(wanted);
+        if (!shown.length) clear();
+    };
+    const parentOf = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
+    const apart = (one, other) => one.right <= other.left || one.left >= other.right
+        || one.bottom <= other.top || one.top >= other.bottom;
+
+    // Null while the element cannot be seen, as when it is scrolled out of its list.
+    const boxOf = element => {
+        const box = element.getBoundingClientRect();
+        if (!box.width && !box.height || apart(box, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) return null;
+        for (let node = element; node && node !== document.body; node = parentOf(node)) {
+            const { overflow, position } = getComputedStyle(node);
+            if (node !== element && overflow !== "visible" && apart(box, node.getBoundingClientRect())) return null;
+            if (position === "fixed") break;
+        }
+        return box;
+    };
+    const areaOf = ({ mark, element }) => {
+        if (element) return boxOf(element);
+        const { x, y, toX, toY, shape } = mark;
+        if (toX !== undefined) {
+            return { left: Math.min(x, toX), top: Math.min(y, toY), right: Math.max(x, toX), bottom: Math.max(y, toY) };
+        }
+        const half = shape === "circle" || shape === "box" ? pointSize / 2 : 0;
+        return { left: x - half, top: y - half, right: x + half, bottom: y + half };
+    };
+    // Leaves room around an element, and keeps a line in view where the element's own side is.
+    const around = (area, isElement, isCircle) => {
+        if (!isElement) return area;
+        // A circle goes around the corners as well.
+        const grow = isCircle ? (Math.SQRT2 - 1) / 2 : 0;
+        const sideways = (area.right - area.left) * grow + room;
+        const upright = (area.bottom - area.top) * grow + room;
+        const low = (side, by) => side >= 0 ? Math.max(3, side - by) : side - by;
+        const high = (side, by, end) => side <= end ? Math.min(end - 3, side + by) : side + by;
+        return {
+            left: low(area.left, sideways), top: low(area.top, upright),
+            right: high(area.right, sideways, innerWidth), bottom: high(area.bottom, upright, innerHeight),
+        };
+    };
+    // Comes from the side with room, at the edge that is nearest to where the arrow starts.
+    const arrowTo = area => {
+        const middle = { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+        const arrows = [[0, 1, middle.x, area.bottom], [0, -1, middle.x, area.top], [1, 0, area.right, middle.y], [-1, 0, area.left, middle.y]]
+            .map(([dx, dy, x, y]) => ({ dx, dy, x, y, startX: x + dx * shaft, startY: y + dy * shaft }));
+        const fits = arrows.filter(({ startX, startY }) => startX > 0 && startX < innerWidth && startY > 0 && startY < innerHeight);
+        const far = ({ startX, startY }) => Math.hypot(startX - innerWidth / 2, startY - innerHeight / 2);
+        return (fits.length ? fits : arrows).sort((one, other) => far(one) - far(other))[0];
+    };
+    const pathOf = (shape, { left, top, right, bottom }, arrow) => {
+        if (shape === "box") return `M${left} ${top}H${right}V${bottom}H${left}Z`;
+        if (shape === "circle") {
+            const wide = right - left;
+            const curve = `a${wide / 2} ${(bottom - top) / 2} 0 1 0 `;
+            return `M${left} ${(top + bottom) / 2}${curve}${wide} 0${curve}${-wide} 0`;
+        }
+        const { dx, dy, x, y, startX, startY } = arrow;
+        const wing = side => `${x + dx * 14 + dy * 10 * side} ${y + dy * 14 + dx * 10 * side}`;
+        return `M${startX} ${startY}L${x} ${y}M${wing(1)}L${x} ${y}L${wing(-1)}`;
+    };
+    const wordsAt = (shape, area, arrow, wide, tall) => {
+        const middle = (area.top + area.bottom) / 2;
+        if (shape === "arrow") {
+            const { dx, dy, startX, startY } = arrow;
+            return [startX + dx * edge - (1 - dx) * wide / 2, startY + dy * edge - (1 - dy) * tall / 2];
+        }
+        const under = area.bottom + edge;
+        const over = area.top - tall - edge;
+        const free = under + tall + edge <= innerHeight || over < edge ? under : over;
+        if (shape !== "label") return [area.left, free];
+        if (area.right + 2 * edge + wide <= innerWidth) return [area.right + edge, middle - tall / 2];
+        if (area.left - 2 * edge - wide >= 0) return [area.left - edge - wide, middle - tall / 2];
+        return [area.left, free];
+    };
+    const draw = item => {
+        const { mark: { shape }, element, drawing, words } = item;
+        const place = areaOf(item);
+        for (const part of [drawing, words]) part?.style.setProperty("display", place ? "block" : "none");
+        if (!place) return;
+        const area = shape === "circle" || shape === "box" ? around(place, Boolean(element), shape === "circle") : place;
+        const arrow = shape === "arrow" ? arrowTo(area) : null;
+        if (shape !== "label") for (const path of drawing.children) path.setAttribute("d", pathOf(shape, area, arrow));
+        if (!words) return;
+        const { offsetWidth: wide, offsetHeight: tall } = words;
+        const [left, top] = wordsAt(shape, area, arrow, wide, tall);
+        words.style.left = `${Math.max(edge, Math.min(left, innerWidth - wide - edge))}px`;
+        words.style.top = `${Math.max(edge, Math.min(top, innerHeight - tall - edge))}px`;
+    };
+    const follow = () => {
+        const now = view();
+        if (now.address !== from.address) return clear();
+        // A point belongs to the picture it was chosen on.
+        const moved = ["x", "y", "width", "height"].some(name => now[name] !== from[name]);
+        keep(item => item.element ? item.element.isConnected : !moved);
+        shown.forEach(draw);
+    };
+    const soon = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(follow);
+    };
+    const scrolled = event => {
+        if (event.target instanceof Element) {
+            const { left, top, right, bottom } = event.target.getBoundingClientRect();
+            keep(({ element, mark: { x, y } }) => element || x < left || x > right || y < top || y > bottom);
+        }
+        soon();
+    };
+    function clear() {
+        clearTimeout(fadeTimer);
+        clearInterval(followTimer);
+        cancelAnimationFrame(frame);
+        removeEventListener("scroll", scrolled, { capture: true });
+        removeEventListener("resize", soon);
+        removeEventListener("pagehide", clear);
+        shown = [];
+        layer.replaceChildren();
+        layer.classList.remove("fade");
+    }
+    const svg = name => document.createElementNS("http://www.w3.org/2000/svg", name);
+    const create = (mark, element) => {
+        const drawing = svg("svg");
+        drawing.setAttribute("aria-hidden", "true");
+        if (mark.shape !== "label") {
+            for (const kind of ["edge", "line"]) {
+                const path = svg("path");
+                path.setAttribute("class", kind);
+                drawing.append(path);
+            }
+        }
+        let words = null;
+        if (mark.text) {
+            words = document.createElement("div");
+            words.className = "text";
+            words.dir = "auto";
+            words.textContent = mark.text;
+        }
+        layer.append(drawing, ...(words ? [words] : []));
+        return { mark, element, drawing, words };
+    };
+    // False when an element went away. What was shown before is gone in either case.
+    const show = (marks, seconds, elements) => {
+        clear();
+        if (marks.some((mark, index) => mark.element && !(elements[index] instanceof Element && elements[index].isConnected))) return false;
+        if (!marks.length) return true;
+        from = view();
+        shown = marks.map((mark, index) => create(mark, mark.element ? elements[index] : null));
+        shown.forEach(draw);
+        addEventListener("scroll", scrolled, { capture: true, passive: true });
+        addEventListener("resize", soon);
+        addEventListener("pagehide", clear);
+        followTimer = setInterval(follow, followMs);
+        fadeTimer = setTimeout(() => {
+            layer.classList.add("fade");
+            fadeTimer = setTimeout(clear, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : fadeMs);
+        }, seconds * 1_000);
+        return true;
+    };
+    return { show, clear };
 }

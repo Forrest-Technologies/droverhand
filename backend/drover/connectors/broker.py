@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import posixpath
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,6 +17,7 @@ from drover.connectors import consent
 from drover.connectors.auth import ConnectorIdentity
 from drover.connectors.contracts import (
     ConnectorJobAssignment,
+    ConnectorJobFrameRequest,
     ConnectorJobOutputRequest,
     ConnectorJobResultRequest,
 )
@@ -32,6 +33,10 @@ from drover.policy import DEFAULT, Policy
 MAX_ACTIVE_JOBS = 8
 MAX_OUTPUT_BODY_BYTES = 256 * 1024
 MAX_RESULT_BYTES = 2 * 1024 * 1024
+MAX_FRAME_BYTES = 512 * 1024
+# How long after its answer a computer may still send the picture for the conversation.
+FRAME_SECONDS = 20.0
+_MAX_FRAMES_AWAITED = 1024
 CLAIM_SECONDS = 25.0
 LEASE = timedelta(seconds=45)
 _MAX_CAPTURED_OUTPUT = 1024 * 1024
@@ -203,6 +208,26 @@ def _folder_allowed(
     return False
 
 
+def _did_something(answer: ConnectorJobResultRequest) -> bool:
+    """A step that was refused has nothing new to show, and may have been refused for a reason."""
+    if answer.isError:
+        return False
+    value = answer.result if isinstance(answer.result, dict) else {}
+    return value.get("done") is not False and value.get("stop") != "refused"
+
+
+@dataclass(frozen=True, slots=True)
+class _AwaitedFrame:
+    """An answered job whose computer may send one picture for the person's own conversation."""
+
+    connector_id: UUID
+    claim_id: UUID
+    space_id: UUID
+    user_id: UUID
+    tool_call_id: UUID
+    until: float
+
+
 @dataclass(frozen=True, slots=True)
 class JobResult:
     result: object
@@ -229,6 +254,8 @@ class ConnectorBroker:
         self._truncated: set[UUID] = set()
         self._output_total_bytes = 0
         self._output_total_entries = 0
+        # The answer's row is gone once a run has read it, so this is kept here, oldest first.
+        self._frames: OrderedDict[UUID, _AwaitedFrame] = OrderedDict()
 
     def _scope(self, space_id: UUID, user_id: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
@@ -504,8 +531,69 @@ class ConnectorBroker:
                     request.picture,
                     job=job_id,
                 )
+        self._forget_frames(identity, job["tool_call_id"])
+        if self._asks_for_frame(job) and _did_something(request):
+            self._await_frame(
+                job_id,
+                _AwaitedFrame(
+                    identity.connector_id,
+                    request.claimId,
+                    identity.space_id,
+                    identity.user_id,
+                    job["tool_call_id"],
+                    monotonic() + FRAME_SECONDS,
+                ),
+            )
         self._clear_output(job_id)
         self._wakes.wake(job_id)
+
+    @staticmethod
+    def _asks_for_frame(job: asyncpg.Record) -> bool:
+        return (job["kind"] == "browser" or job["kind"] in _SCREEN_KINDS) and _json_object(
+            job["request"]
+        ).get("frame") is True
+
+    def _forget_frames(self, identity: ConnectorIdentity, call_id: UUID) -> None:
+        """A call can have many jobs. The picture of an earlier one must not follow a later one."""
+        for job_id, awaited in list(self._frames.items()):
+            if awaited.tool_call_id == call_id and awaited.space_id == identity.space_id:
+                del self._frames[job_id]
+
+    def _await_frame(self, job_id: UUID, awaited: _AwaitedFrame) -> None:
+        now = monotonic()
+        while self._frames:
+            oldest = next(iter(self._frames.values()))
+            if oldest.until > now and len(self._frames) < _MAX_FRAMES_AWAITED:
+                break
+            self._frames.popitem(last=False)
+        self._frames[job_id] = awaited
+
+    def frame(
+        self, identity: ConnectorIdentity, job_id: UUID, request: ConnectorJobFrameRequest
+    ) -> None:
+        """Keeps the picture of a step for the conversation. Only its own person can load it, and
+        no run ever gets it."""
+        awaited = self._frames.get(job_id)
+        if (
+            awaited is None
+            or awaited.connector_id != identity.connector_id
+            or awaited.claim_id != request.claimId
+        ):
+            raise Problem(410)
+        del self._frames[job_id]
+        if awaited.until <= monotonic():
+            raise Problem(410)
+        if len(request.picture) > MAX_FRAME_BYTES:
+            raise Problem(413, "This picture must be at most 512 KiB.")
+        if not self._picture_type(request.picture):
+            raise Problem(400, "A picture must be a PNG or a JPEG.")
+        self._previews.keep(
+            awaited.space_id,
+            awaited.user_id,
+            awaited.tool_call_id,
+            request.picture,
+            shown=True,
+        )
 
     async def wait_result(
         self,
@@ -848,6 +936,9 @@ class ConnectorBroker:
             and isinstance(request.get("action"), str)
         ):
             return "browser"
+        # Marks are kept as a look, because they change nothing in an app either.
+        if kind == "screen_look" and isinstance(request, dict) and "marks" in request:
+            return "screen_show"
         if kind == "screen_look" and isinstance(request, dict) and request.get("treeOnly") is True:
             return "screen_tree"
         if kind == "screen_click" and isinstance(request, dict) and "steps" in request:
