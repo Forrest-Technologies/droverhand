@@ -16,6 +16,7 @@ import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
 import { connectorActions } from '../src/connectorHandlers.ts'
 import { botNotifyActions } from '../src/botNotifyHandlers.ts'
 import { skillActions } from '../src/skillHandlers.ts'
+import { starterTemplateActions } from '../src/starterTemplateHandlers.ts'
 import { knowledgeActions } from '../src/knowledgeHandlers.ts'
 import { sharedMemoryActions } from '../src/sharedMemoryHandlers.ts'
 import { dreamActions } from '../src/dreamHandlers.ts'
@@ -497,6 +498,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         'saveAttachment', 'openHtmlPreview',
         'checkServer', 'setupStatus', 'createFirstAccount', 'registrationStatus', 'register', 'resetPassword', 'changePassword',
         ...toolConnectionWrites, 'toolCatalog', 'listApiOperations',
+        ...starterTemplateActions,
         ...modelConnectionActions,
         ...decisionModelActions,
         ...botDefaultsActions,

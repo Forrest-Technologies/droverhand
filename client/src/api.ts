@@ -41,6 +41,7 @@ import { handleRecentSearches } from './recentSearchHandlers.ts'
 import { exportConversation } from './conversationExport.ts'
 import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleToolConnections } from './toolConnectionHandlers.ts'
+import { handleStarterTemplates } from './starterTemplateHandlers.ts'
 import { handleGitConnections } from './gitConnectionHandlers.ts'
 import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
@@ -440,6 +441,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async toolConnections(action: string, args: Record<string, unknown> = {}) {
             return handleToolConnections(scopedHttp(), action, args)
+        },
+        async starterTemplates(action: string, args: Record<string, unknown> = {}) {
+            return handleStarterTemplates(scopedHttp(), action, args)
         },
         async gitConnections(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation

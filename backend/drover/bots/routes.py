@@ -11,13 +11,19 @@ from drover.bots.contracts import (
     BotSummary,
     BotToolEntry,
     CreateBotRequest,
+    CreateFromTemplate,
+    CreateFromTemplateResult,
     MoveBotRequest,
     SetToolGrantRequest,
     SetToolGrantsRequest,
+    StarterListing,
+    StarterPreview,
     ToolGrantChange,
     UpdateBotRequest,
 )
 from drover.bots.service import Access, BotProblem, Bots
+from drover.bots.templates import BotTemplates, listing
+from drover.bots.templates import preview as read_template
 from drover.bots.transfer import BotFile, FileText, choose, read, show_hidden
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
@@ -25,6 +31,7 @@ from drover.http import Problem
 from drover.limits import Limits
 from drover.policy import DEFAULT, UNLIMITED, Policy
 from drover.sandboxes.protocol import SandboxProvider
+from drover.schedules.service import ScheduleProblem
 
 
 def bot_routes(
@@ -34,8 +41,11 @@ def bot_routes(
     files: FileSettings | None = None,
     sandbox: SandboxProvider | None = None,
 ) -> APIRouter:
+    root = APIRouter()
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
+    templates = APIRouter(prefix="/api/spaces/{space_id:uuid}/bot-templates")
     bots = Bots(pool, policy, files, sandbox)
+    starters = BotTemplates(pool, policy, bots)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:
         identity, role = await auth.require_member(request, space_id)
@@ -267,4 +277,51 @@ def bot_routes(
             raise Problem(404)
         return found[0]
 
-    return router
+    @templates.get("", response_model=list[StarterListing])
+    async def list_templates(request: Request, space_id: UUID) -> list[StarterListing]:
+        await access(request, space_id, admin=True)
+        return listing()
+
+    @templates.get("/{template_id}", response_model=StarterPreview)
+    async def preview_template(
+        request: Request, space_id: UUID, template_id: str
+    ) -> StarterPreview:
+        await access(request, space_id, admin=True)
+        try:
+            return read_template(template_id)
+        except LookupError as failure:
+            raise Problem(404, str(failure)) from failure
+
+    @templates.post("/{template_id}", response_model=CreateFromTemplateResult, status_code=201)
+    async def create_from_template(
+        request: Request,
+        response: Response,
+        space_id: UUID,
+        template_id: str,
+        body: CreateFromTemplate,
+    ) -> CreateFromTemplateResult:
+        try:
+            created = await starters.create(
+                await access(request, space_id, admin=True),
+                template_id,
+                name=body.name or "",
+                model_connection_id=body.modelConnectionId,
+                model=body.model,
+                time_zone=body.timeZone,
+                parent_bot_id=body.parentBotId,
+                request_id=body.requestId,
+            )
+        except LookupError as failure:
+            raise Problem(404, str(failure)) from failure
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        except ScheduleProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        except Problem:
+            raise
+        response.headers["Location"] = f"/api/spaces/{space_id}/bots/{created.bot.id}"
+        return created
+
+    root.include_router(router)
+    root.include_router(templates)
+    return root

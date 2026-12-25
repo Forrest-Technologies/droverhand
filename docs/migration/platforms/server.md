@@ -59,7 +59,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | 3 | Implemented |
 | [See the crew and its tree](../capabilities.md#botslist) | 2 | Implemented |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | 2 | Implemented |
-| [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 6 | Implemented |
+| [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 9 | Implemented |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | 3 | Implemented |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | 1 | Implemented |
 | [Bot character, picture and emoji](../capabilities.md#botslook) | 4 | Implemented |
@@ -93,7 +93,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
-| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 10 | Partial |
+| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 16 | Partial |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Implemented |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | 2 | Implemented |

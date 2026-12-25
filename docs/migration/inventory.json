@@ -2810,7 +2810,10 @@
         "ResumeBot",
         "MoveBot",
         "DuplicateBot",
-        "RemoveBot"
+        "RemoveBot",
+        "ListBotTemplates",
+        "PreviewBotTemplate",
+        "CreateBotFromTemplate"
       ],
       "actions": [
         "makeBot",
@@ -2819,17 +2822,25 @@
         "moveBot",
         "duplicateBot",
         "removeBot",
-        "newBot"
+        "newBot",
+        "botTemplates",
+        "botTemplate",
+        "createBotFromTemplate"
       ],
       "legacyRoutes": [
         "/bots/new"
       ],
       "sources": [
         "client/src/Crew.tsx",
-        "client/src/RemoveBot.tsx"
+        "client/src/RemoveBot.tsx",
+        "client/src/starterTemplates.ts",
+        "client/src/starterTemplateHandlers.ts"
       ],
       "tests": [
-        "client/tests/bot-lifecycle.test.mjs"
+        "client/tests/bot-lifecycle.test.mjs",
+        "client/tests/starter-templates.test.mjs",
+        "backend/tests/test_bot_templates.py",
+        "backend/tests/test_bot_templates_postgres.py"
       ],
       "evidence": [
         "audit-sample"
@@ -4849,7 +4860,13 @@
         "RemoveToolSignIn",
         "BeginToolSignIn",
         "ListConnectionTools",
-        "FinishToolSignIn"
+        "FinishToolSignIn",
+        "ListToolCatalog",
+        "ConnectToolCatalog",
+        "PreviewApiDocument",
+        "CreateApiDocument",
+        "ListApiOperations",
+        "UpdateApiOperations"
       ],
       "actions": [
         "toolConnections",
@@ -4863,7 +4880,13 @@
         "finishToolSignIn",
         "removeToolSignIn",
         "reviewConnectionTool",
-        "reviewConnectionTools"
+        "reviewConnectionTools",
+        "toolCatalog",
+        "connectToolCatalog",
+        "previewApiDocument",
+        "createApiDocument",
+        "listApiOperations",
+        "updateApiOperations"
       ],
       "legacyRoutes": [
         "/tools"
@@ -4883,13 +4906,19 @@
         "client/src/toolReturn.ts",
         "client/src/toolReturn.ios.ts",
         "client/src/toolReturn.web.ts",
+        "client/src/ConnectCard.tsx",
+        "client/src/ProposeCard.tsx",
+        "client/src/OpenApiAdd.tsx",
+        "client/src/toolCatalog.ts",
         "client/apple/Networking/DroverToolSignIn.mm"
       ],
       "tests": [
         "client/browser/toolServers.mjs",
         "client/browser/connectionAccess.mjs",
         "client/tests/tool-connections.test.mjs",
-        "backend/tests/test_mcp_postgres.py"
+        "backend/tests/test_mcp_postgres.py",
+        "backend/tests/test_tool_catalog_postgres.py",
+        "backend/tests/test_openapi_tools_postgres.py"
       ],
       "issues": [
         {
