@@ -127,6 +127,14 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   shortcut choice is hidden and Enter still breaks the line.
 - **Message timestamps** and **Show conversation status bar** remain device choices.
 
+### Bringing in a bot
+
+On each new `@` the shared composer checks the current roster and offers active peers from the space's bot summaries, which include `descriptionForBots`. The personal chat host never appears. Personal chats need no skill request. A choice has a kind and position for assistive technology. The field identifies the active row on the web and native lists announce it while focus stays in the field. The Apple and Android hosts forward unmodified arrows, Enter, Tab and Escape to the focused composer only while the list is open. A refused mention refreshes the roster before a retry.
+
+Linux uses a persistent live region because its native announcement method does nothing. GTK counts code points in a text field. Convert its selection to UTF-16 before editing and convert back before positioning the caret. Windows and Linux expose a sent link as its own focusable control because a native paragraph cannot give each name a keyboard stop.
+
+The draft's existing `skills` array can now hold bot marks with `kind: "bot"`. A missing kind still means a skill. The client sends UTF-16 offsets with the message. A paste supplies plain text. When the pasted text is identical to the selection, the web input event and Android text watcher report the replacement that the usual change event omits. The Android host passes only the field ID and offsets. Backspace removes a chosen name and editing inside it drops the mark. A failed send puts both kinds of marks back. When editing a message the client sends the remaining marks as `references`. The server accepts only original IDs, kinds and names and checks that mentioned bots are still active. Without explicit marks a legacy edit can retain skills but cannot invoke a bot. Recovery distinguishes identical text addressed to different bots. The server resolves references by ID and the client uses the stored names for display. A bot's answer uses the existing handoff card. The root stream surfaces questions from the corresponding child run without mixing its reply deltas into the main reply. Screen handovers and requests for a secret open Waiting for me, which has the dedicated controls for each.
+
 ### Following delegated work
 
 The shared client opens a read-only history from the handoff. While the latest page is visible and the parent reports work in progress, it reads the authorized child history once a second, with at most one request at a time. Child threads have no root active run. The parent handoff supplies the outcome and triggers one final read. The primary conversation keeps its own event stream and draft.

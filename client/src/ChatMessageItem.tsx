@@ -62,6 +62,7 @@ export type MessageItemActions = {
     quoteMessage: (quote: NonNullable<ReturnType<typeof quoteDraft>>) => void
     toggleReadAloud: (message: Message, readingAloud: boolean) => void
     openMessageActions: (id: string) => void
+    openBot: (bot: Bot) => void
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
     openKeptPage?: (id: string) => void
@@ -533,6 +534,8 @@ function SingleMessage({
                             text={m.text}
                             blocks={m.blocks}
                             skills={m.skills}
+                            bots={m.skills && bots}
+                            openBot={m.skills && actions.openBot}
                             openSkill={m.skills && actions.openSkill}
                         />
                     )}

@@ -1,5 +1,6 @@
 import React from 'react'
 import { NativeEventEmitter, TextInput, type TextInputProps } from 'react-native'
+import { gtkSelection } from './gtkOffsets'
 import { windowsModule } from './windowsNative'
 
 type Press = { field: number; key: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean; repeat: boolean }
@@ -20,6 +21,11 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
     const [filled, setFilled] = React.useState(!!props.defaultValue)
     // GTK gives the placeholder the color of the text.
     const hint = !(props.value ?? filled) && props.placeholderTextColor
+    // Selection can arrive before React renders the new controlled value.
+    const text = React.useRef('')
+    React.useLayoutEffect(() => {
+        if (props.onSelectionChange && props.value !== undefined) text.current = props.value
+    }, [props.value, props.onSelectionChange])
     const receive = React.useRef(onKeyDown)
     React.useLayoutEffect(() => { receive.current = onKeyDown })
     const held = (keyDownEvents ?? []).map((key) =>
@@ -44,9 +50,16 @@ export function TextField({ keyDownEvents, onKeyDown, ...props }: TextInputProps
             role="group"
             {...props}
             style={hint ? [props.style, { color: hint }] : props.style}
-            onChangeText={(text) => {
-                if (props.value === undefined) setFilled(!!text)
-                props.onChangeText?.(text)
+            onSelectionChange={props.onSelectionChange && (event => {
+                const { nativeEvent } = event
+                props.onSelectionChange?.({ ...event, nativeEvent: {
+                    ...nativeEvent, selection: gtkSelection(text.current, nativeEvent.selection),
+                } })
+            })}
+            onChangeText={(value) => {
+                if (props.onSelectionChange) text.current = value
+                if (props.value === undefined) setFilled(!!value)
+                props.onChangeText?.(value)
             }}
             onFocus={(event) => {
                 setField(event.nativeEvent.target)

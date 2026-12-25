@@ -3,7 +3,7 @@
 
 import { empty, encode, type Attachment, type Parts, type Quoted } from './parts.ts'
 import type { Message } from './client.ts'
-import { readMarks } from './composerReferences.ts'
+import { readMarks, references } from './composerReferences.ts'
 import type { LocalScope } from './localScope.ts'
 
 export const draftKind = 'draft'
@@ -92,13 +92,15 @@ export function createConversationDraft(store: DraftStore) {
         fileIds: string[],
         quoteId?: string,
         stamp?: number,
+        refs?: References,
     ): Promise<void> {
         await locked(scope, async () => {
             const draft = await store.read(scope, draftKind, stamp)
             const parts = safeParts(await store.read(scope, partsKind, stamp))
-            if (draft === text) await store.write(scope, draftKind, '', stamp)
+            const same = draft === text && identity(references(parts.skills ?? [])) === identity(refs)
+            if (same) await store.write(scope, draftKind, '', stamp)
             const kept = remainingParts(parts, fileIds, quoteId)
-            if (draft !== text && parts.skills) kept.skills = parts.skills
+            if (!same && parts.skills) kept.skills = parts.skills
             await store.write(scope, partsKind, encode(kept), stamp)
             await store.write(scope, sendKind, '', stamp)
         })
@@ -163,7 +165,14 @@ export function requireParts(raw: string): Parts {
     return parts
 }
 
-export function sendDigest(text: string, fileIds: string[], quoteId?: string): string {
+type References = ReturnType<typeof references>
+
+function identity(refs: References = []) {
+    return refs.map(ref => [ref.kind, ref.id, ref.start, ref.length].join(':')).join(',')
+}
+
+export function sendDigest(text: string, fileIds: string[], quoteId?: string, refs?: References): string {
+    if (refs?.length) text = content(text, refs)
     return `${fileIds.join(',')}\n${quoteId ?? ''}\n${text.length}\n${hash(text)}`
 }
 
@@ -173,11 +182,12 @@ export function matchingSend(
     text: string,
     fileIds: string[],
     quoteId?: string,
+    refs?: References,
 ): Message | undefined {
-    if (mark.digest !== sendDigest(text, fileIds, quoteId)) return undefined
+    if (mark.digest !== sendDigest(text, fileIds, quoteId, refs)) return undefined
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index]
-        if (!sameOwnedSend(message, text, fileIds, quoteId)) continue
+        if (!sameOwnedSend(message, text, fileIds, quoteId, refs)) continue
         const created = Date.parse(message.createdAt)
         if (!Number.isFinite(created) || created < mark.startedAt) continue
         return message
@@ -192,10 +202,11 @@ export function uncertainSend(
     text: string,
     fileIds: string[],
     quoteId?: string,
+    refs?: References,
 ): boolean {
-    if (mark.digest !== sendDigest(text, fileIds, quoteId)) return false
+    if (mark.digest !== sendDigest(text, fileIds, quoteId, refs)) return false
     for (const message of messages) {
-        if (!sameOwnedSend(message, text, fileIds, quoteId)) continue
+        if (!sameOwnedSend(message, text, fileIds, quoteId, refs)) continue
         const created = Date.parse(message.createdAt)
         if (!Number.isFinite(created)) return true
         if (created >= mark.startedAt && !message.runId) return true
@@ -210,9 +221,22 @@ function remainingParts(parts: Parts, fileIds: string[], quoteId?: string): Part
     return next
 }
 
-function sameOwnedSend(message: Message, text: string, fileIds: string[], quoteId?: string): boolean {
+// The server resolves the current label by id. A rename can change every later offset.
+function content(text: string, refs: References = []) {
+    if (!refs.length) return text
+    let cursor = 0
+    const pieces = refs.map(ref => {
+        const before = text.slice(cursor, ref.start)
+        cursor = ref.start + ref.length
+        return [before, ref.kind, ref.id]
+    })
+    return JSON.stringify([pieces, text.slice(cursor)])
+}
+
+export function sameOwnedSend(message: Message, text: string, fileIds: string[], quoteId?: string, refs?: References): boolean {
     if (!message.owned || message.role !== 'user') return false
-    if (message.text !== text) return false
+    if ((message.skills?.length ?? 0) !== (refs?.length ?? 0)) return false
+    if (content(message.text, references(message.skills ?? [])) !== content(text, refs)) return false
     const wanted = [...fileIds].sort().join(',')
     if (message.files.map((file) => file.id).sort().join(',') !== wanted) return false
     return (message.quote?.id ?? '') === (quoteId ?? '')

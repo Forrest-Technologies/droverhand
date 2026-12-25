@@ -30,10 +30,11 @@ export async function handleTurnActions(
     args: Record<string, unknown> = {},
     userId = '',
 ) {
+    const marks = Array.isArray(args.references) ? { references: args.references } : {}
     if (action === 'rewrite') {
         const threadId = threadIdOf(args)
         const messageId = messageIdOf(args)
-        const body: { text: string; was?: string } = { text: textOf(args) }
+        const body: { text: string; was?: string } = { text: textOf(args), ...marks }
         const was = wasOf(args)
         if (was !== undefined) body.was = was
         return readRewrittenMessage(
@@ -45,7 +46,7 @@ export async function handleTurnActions(
         const threadId = threadIdOf(args)
         const messageId = messageIdOf(args)
         return readStartedRun(
-            await call(http, 'POST', messagePath(http, threadId, messageId, '/edit'), { text: textOf(args) }),
+            await call(http, 'POST', messagePath(http, threadId, messageId, '/edit'), { text: textOf(args), ...marks }),
         )
     }
     if (action === 'regenerate') {

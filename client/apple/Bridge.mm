@@ -14,7 +14,7 @@ static __weak DroverModule *module;
 @implementation DroverModule
 RCT_EXPORT_MODULE(Drover)
 + (BOOL)requiresMainQueueSetup { return NO; }
-- (NSArray *)supportedEvents { return @[ @"composerReturn" ]; }
+- (NSArray *)supportedEvents { return @[ @"composerReturn", @"composerChoice" ]; }
 - (void)startObserving { module = self; }
 - (void)stopObserving { module = nil; }
 
@@ -33,6 +33,16 @@ RCT_REMAP_METHOD(thirdPartyNotices, thirdPartyNoticesWithResolver:(RCTPromiseRes
   NSString *text = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] : nil;
   if (text.length) resolve(text);
   else reject(@"notices", @"Couldn’t read the bundled notices.", nil);
+}
+
+static BOOL composerList;
+
+RCT_EXPORT_METHOD(setComposerList:(BOOL)open)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    composerList = open;
+    [UIMenuSystem.mainSystem setNeedsRebuild];
+  });
 }
 
 #if TARGET_OS_MACCATALYST
@@ -161,6 +171,14 @@ static UITextView *ComposerField(UIView *root, BOOL focused) {
     if (field) return field;
   }
   return nil;
+}
+
+extern "C" BOOL DroverComposerList(void) {
+  return composerList && module != nil;
+}
+
+extern "C" void DroverComposerChoice(NSString *key) {
+  [module sendEventWithName:@"composerChoice" body:key];
 }
 
 extern "C" void DroverSendComposerReturn(NSString *text) {

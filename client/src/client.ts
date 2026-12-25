@@ -68,8 +68,8 @@ export type Message = {
     links?: import('./ReplyLinks').ReplyLink[]
     excerpt?: string
     quote?: { id: string; author?: string; text?: string }
-    /** Where the text names a skill the person chose with @. */
-    skills?: import('./composerReferences').SkillMark[]
+    /** Where the text names a bot or skill the person chose with @. */
+    skills?: import('./composerReferences').ReferenceMark[]
     runId?: string
     text: string
     files: StoredFile[]
@@ -140,6 +140,7 @@ export type Activity = {
         connectOffer?: import('./toolCatalog').ConnectOffer
         proposedConnection?: string
         approvalRequestedAt?: string
+        helperId?: string
         noteApproval?: import('./chatNotes').NoteApproval
         chatNote?: import('./chatNotes').ChatNote
         canApproveFor15Minutes?: boolean

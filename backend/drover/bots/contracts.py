@@ -146,6 +146,7 @@ class BotFields(WireModel):
 
 
 class BotSummary(BotFields):
+    descriptionForBots: str
     madeByBotId: WireUuid | None = None
 
 

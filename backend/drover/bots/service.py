@@ -147,6 +147,7 @@ def _summary(row: asyncpg.Record) -> BotSummary:
         status=row["status"],
         parentBotId=row["parent_bot_id"],
         madeByBotId=row["created_by_bot_id"],
+        descriptionForBots=row["description_for_bots"],
         avatar=BotAvatarBody.model_validate(
             _avatar(row["avatar_text"]), strict=False, extra="ignore"
         ),
@@ -160,7 +161,6 @@ def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None)
         simliFaceId=UUID(str(face["simli_face_id"])) if face.get("simli_face_id") else None,
         talkingAvatarId=str(face["talking_avatar_id"]) if face.get("talking_avatar_id") else None,
         **summary.model_dump(exclude={"madeByBotId"}),
-        descriptionForBots=row["description_for_bots"],
         modelSettings=ModelSettingsBody.model_validate(
             _api_json(
                 row["model_settings_text"],
@@ -259,9 +259,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID], memory_service: str | None)
     )
 
 
-# What `_summary` reads. The settings and descriptions of every bot stay out of a list.
+# What `_summary` reads. Include the short description for mentions, leaving settings out of lists.
 _SUMMARY_COLUMNS = """
-    b.id, b.name, b.handle, b.instructions, b.model_connection_id, b.model, b.status,
+    b.id, b.name, b.handle, b.description_for_bots, b.instructions, b.model_connection_id, b.model, b.status,
     b.parent_bot_id, b.created_by_bot_id, b.avatar::text AS avatar_text
 """
 _BOT_COLUMNS = """

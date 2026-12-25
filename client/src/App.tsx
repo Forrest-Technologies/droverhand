@@ -37,6 +37,7 @@ import WorkspaceSetting from './WorkspaceSettings'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
+import Runs from './Runs'
 import { Menu, type MenuItem } from './KnowledgePieces'
 import { officeLooks } from './character'
 import { charactersFor } from './poses'
@@ -970,6 +971,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     useEffect(() => watchFindKeys(shortcuts), [shortcuts])
     useEffect(() => guide ? undefined : shortcuts.search(() => findChats()), [shortcuts, guide])
     const [jump, setJump] = useState(false)
+    const [waiting, setWaiting] = useState(false)
     const history = React.useRef<string[]>([])
     const here = tab === 'Settings' && panel ? 'setting:' + panel
         : tab === 'Connections' ? 'connection:' + section
@@ -1339,6 +1341,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         <Characters.Provider value={characters}>
             <Pictures.Provider value={pictures}>
                 {shared.dialog}
+                {waiting && <Runs spaceId={space.id} role={space.role} request={request} bots={bots}
+                    startWaiting close={() => setWaiting(false)} show={thread => navigate(() => show(thread))} />}
                 {jump && <Jump request={request} manage={canManage} recent={history.current}
                     close={() => setJump(false)} choose={go} messages={searchMessages} />}
                 <View
@@ -1507,7 +1511,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         places={places}
                                         scope={person.account + space.id}
                                         key={thread.id + (focus || '')}
-                                        {...{ thread, bot, bots, request, focus, updated, shortcuts, wanted }}
+                                        {...{ thread, bot, bots, setBots, request, focus, updated, shortcuts, wanted }}
                                         took={() => want(undefined)}
                                         manage={canManage}
                                         memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {
@@ -1517,6 +1521,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         back={() => load('Chats')}
                                         botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}
+                                        openBot={open}
+                                        openWaiting={() => setWaiting(true)}
+                                        spaceId={space.id}
                                         openPage={openKnowledge}
                                         openKeptPage={id => navigate(() => {
                                             load('Pages', { tab: 'Pages', page: id }, pagesPath(id))

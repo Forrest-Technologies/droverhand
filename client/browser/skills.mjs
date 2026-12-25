@@ -19,6 +19,7 @@ export async function checkSkills(browser, out) {
 
 async function exercise(page, size) {
     const { width } = size
+    let peers
     const skills = []
     const on = new Map()
     const loading = Promise.withResolvers()
@@ -58,6 +59,7 @@ async function exercise(page, size) {
         }
     }
     const host = await skillHost(page, size, async ({ endpoint, method, body }) => {
+        if (endpoint === '/bots' && peers) return [[bot, ...peers]]
         if (endpoint === '/skills' && method === 'GET' && failing) {
             await loading.promise
             failing = false
@@ -285,13 +287,17 @@ async function exercise(page, size) {
         const options = page.getByRole('option')
         await composer.click()
         await composer.pressSequentially('Please @')
-        await page.waitForFunction(() => document.querySelectorAll('[role=option]').length === 2)
+        await page.waitForFunction(() => document.querySelectorAll('[role=option]').length === 3)
         await capture('composer-list')
         const active = () => composer.evaluate(node =>
             document.getElementById(node.getAttribute('aria-activedescendant'))?.getAttribute('aria-label')?.split(',')[0])
-        assert.equal(await active(), '@export-report')
+        assert.equal(await active(), 'Bot ' + other.name)
+        for (let index = 0; index < 3; index++)
+            assert.ok((await options.nth(index).getAttribute('aria-label')).endsWith((index + 1) + ' of 3'))
         await composer.press('ArrowDown')
-        assert.equal(await active(), '@triage-new-issues')
+        assert.equal(await active(), 'Skill export-report')
+        await composer.press('ArrowDown')
+        assert.equal(await active(), 'Skill triage-new-issues')
         await composer.press('ArrowUp')
         await composer.press('Escape')
         assert.equal(await options.count(), 0)
@@ -344,10 +350,21 @@ async function exercise(page, size) {
         assert.deepEqual(last().body, { text: words, references: expected })
         await capture('sent-message')
 
-        // Pasted text never selects a name.
+        // Deleting a reference in a sent message leaves the caret where the name was.
         messages.at(-1).runId = undefined
         await page.reload()
         await link.waitFor()
+        await page.getByRole('button', { name: /^Message actions, your message/ }).last().press('Enter')
+        await key('Edit and resend')
+        const edited = field('Message text')
+        await edited.evaluate((node, end) => node.setSelectionRange(end, end), words.indexOf(' then'))
+        await edited.press('Backspace')
+        await edited.pressSequentially('this')
+        assert.equal(await edited.inputValue(), words.replace('@export-report', 'this'))
+        await key('Back to message')
+        await key('Close message')
+
+        // Pasted text never selects a name.
         await composer.click()
         await composer.evaluate(node => {
             node.focus()
@@ -394,6 +411,45 @@ async function exercise(page, size) {
         await page.goto(origin + '/crew/' + bot.id + '/skills')
         await text('This bot has no skills yet.').waitFor()
         await capture('member-bot-skills-empty')
+
+        // Filtering moves a previously distant bot to the second row.
+        peers = Array.from({ length: 30 }, (_, index) => ({
+            ...other, id: randomUUID(), name: 'Sample ' + index, handle: 'sample-' + index,
+        }))
+        await page.goto(chat)
+        await composer.fill('')
+        await composer.pressSequentially('@sample ')
+        await page.getByRole('option').nth(29).waitFor()
+        await composer.press('1')
+        await page.getByRole('option', { name: /Bot Sample 10, .*2 of 11/ }).waitFor()
+        await composer.press('ArrowDown')
+        await page.waitForFunction(() => {
+            const list = document.querySelector('[role=listbox]')?.getBoundingClientRect()
+            const row = document.querySelector('[role=option][aria-selected=true]')?.getBoundingClientRect()
+            return list && row && list.top <= row.top && row.bottom <= list.bottom
+        })
+        await composer.press('Tab')
+        assert.equal(await composer.inputValue(), '@Sample 10 ')
+
+        // Pasting the very same characters over a selection still replaces the mark.
+        await composer.pressSequentially('please')
+        await composer.evaluate(node => node.setSelectionRange(0, '@Sample 10'.length))
+        await composer.evaluate(() => document.execCommand('insertText', false, '@Sample 10'))
+        await composer.press('End')
+        await composer.pressSequentially(' check')
+        refuse = 'The message could not be sent.'
+        await act('Send')
+        await page.getByText(refuse).waitFor()
+        assert.equal(last().body.text, '@Sample 10 please check')
+        assert.deepEqual(last().body.references ?? [], [])
+
+        // The roster may change in another session between two picks.
+        peers[10].status = 'paused'
+        peers[1].status = 'removed'
+        await composer.fill('')
+        await composer.pressSequentially('@sample 1')
+        await page.getByRole('option', { name: /Bot Sample 11, .*1 of 9/ }).waitFor()
+        assert.equal(await options.count(), 9)
         assert.deepEqual(errors, [])
     } catch (error) {
         await host.failed(error)

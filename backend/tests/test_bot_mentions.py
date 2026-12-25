@@ -436,3 +436,134 @@ async def test_a_mention_in_a_message_that_started_a_routine_run_runs_too(world:
 
     assert _answered(await world.mentions(world.runner()).run()) == 1
     assert len(world.children) == 1
+
+
+@pytest.mark.parametrize("ask", [False, True])
+async def test_personal_chat_mentions_a_bot_with_its_own_tool(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    ask: bool,
+) -> None:
+    from aiohttp import web
+    from test_run_shaping_postgres import _chunks, _events, _world
+
+    from drover.accounts.preferences import units
+    from drover.threads.parts import Reference, rewritten, written_text
+    from drover.worker.runtime import Runtime
+
+    async with _world(database, app_pool) as w:
+        name = "Café 🌱 Scout"
+        await database.execute(
+            "UPDATE bots SET name=$2,description_for_bots='Checks trail reports.' WHERE id=$1",
+            UUID(w.bot),
+            name,
+        )
+        thread = (await w.client.post(w.prefix + "/chats")).json()["id"]
+        [bot] = (await w.client.get(w.prefix + "/bots")).json()
+        assert bot["descriptionForBots"] == "Checks trail reports."
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+               SELECT space_id,$1,id,'allow','current' FROM tools WHERE name='time.now'
+               ON CONFLICT DO NOTHING""",
+            UUID(w.bot),
+        )
+        if ask:
+            await database.execute(
+                """INSERT INTO bot_rules(id,space_id,name,enabled,position,checkpoint,effect,conditions)
+               VALUES($1,$2,'Ask about time',true,0,'before_tool','ask',
+               '[{"kind":"tool_is","tools":["time.now"]}]')""",
+                uuid4(),
+                w.space,
+            )
+
+        def answer(body: dict[str, Any]) -> web.Response:
+            if len(w.called) == 1:
+                assert any(t["function"]["name"] == "time_now" for t in body["tools"])
+                return _chunks(
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": str(uuid4()),
+                                "type": "function",
+                                "function": {"name": "time_now", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    "tool_calls",
+                )
+            return _chunks(
+                {"role": "assistant", "content": ANSWER if len(w.called) == 2 else "Thanks."},
+                "stop",
+            )
+
+        w.reply[0] = answer
+        start = "🌻 Ask "
+        text = f"{start}@{name} please."
+        url = f"{w.prefix}/threads/{thread}/messages"
+        data = {
+            "text": text,
+            "references": [
+                {"kind": "bot", "id": w.bot, "start": units(start), "length": units("@" + name)}
+            ],
+        }
+        sent = await w.client.post(url, json=data)
+        assert sent.status_code == 202, sent.text
+        run = UUID(sent.headers["location"].rsplit("/", 1)[1])
+        runner = Runner(w.pool, Runtime(w.pool, w.vault).execute)
+        assert await runner.run_one()
+        child = await database.fetchval(
+            "SELECT id FROM runs WHERE parent_run_id=$1 AND bot_id=$2", run, UUID(w.bot)
+        )
+        assert child is not None
+        if ask:
+            assert (await w.status(run))["status"] == "waiting"
+            [question] = await _events(database, child, "tool.approval_requested")
+            assert (
+                await w.client.post(
+                    f"{w.prefix}/tool-calls/{question['toolCallId']}/decision",
+                    json={"approved": True},
+                )
+            ).status_code == 200
+            assert await runner.run_one()
+        assert (await w.status(run))["status"] == "completed"
+        assert (await w.status(child))["status"] == "completed"
+        assert await database.fetchval(
+            "SELECT true FROM tool_calls WHERE run_id=$1 AND tool_name='time_now' AND status='completed'",
+            child,
+        )
+        page = (await w.client.get(url + "/page")).json()["messages"]
+        assert page[0]["parts"][1]["botMention"] == {"botId": w.bot, "botName": name}
+        assert any(ANSWER in (part.get("result") or "") for m in page for part in m["parts"])
+        parts = json.loads(
+            await database.fetchval("SELECT parts FROM messages WHERE id=$1", UUID(page[0]["id"]))
+        )
+        assert written_text(parts) == text
+        ref = Reference(
+            kind="bot", id=UUID(w.bot), start=units("Now " + start), length=units("@" + name)
+        )
+        assert rewritten(parts, "Now " + text, [ref])[1] == parts[1]
+        repeated = [*parts, {"type": "text", "text": "Read this example: @" + name}]
+        assert rewritten(repeated, "Read this example: @" + name, []) == [
+            {"type": "text", "text": "Read this example: @" + name}
+        ]
+        edit = f"{url}/{page[0]['id']}/edit"
+        assert (
+            await w.client.post(edit, json={"text": "Plain", "references": data["references"]})
+        ).status_code == 400
+        assert rewritten(parts, "Ask @Cafe please.") == [
+            {"type": "text", "text": "Ask @Cafe please."}
+        ]
+        for status in ("paused", "removed"):
+            await database.execute("UPDATE bots SET status=$1 WHERE id=$2", status, UUID(w.bot))
+            assert (await w.client.post(url, json=data)).status_code == 400
+            assert (await w.client.post(edit, json=data)).status_code == 409
+        await database.execute("UPDATE bots SET status='active' WHERE id=$1", UUID(w.bot))
+        edited = await w.client.post(
+            edit, json={"text": "Now " + text, "references": [ref.model_dump(mode="json")]}
+        )
+        assert edited.status_code == 202
+        assert (await w.client.get(url + "/page")).json()["messages"][0]["parts"][1]["botMention"][
+            "botId"
+        ] == w.bot

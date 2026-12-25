@@ -68,6 +68,7 @@ type Tool = {
     outcome?: string
 }
 type Journal = {
+    startWaiting?: boolean
     spaceId: string
     role: string
     bots: Bot[]
@@ -83,9 +84,9 @@ type Details = {
     retried?: (id: string) => void
 }
 const controls = { flexDirection: 'row', flexWrap: 'wrap', gap: 5 } as const
-export default function Runs({ spaceId, role, request, show, bots, close }: Journal) {
+export default function Runs({ startWaiting, spaceId, role, request, show, bots, close }: Journal) {
     const c = useTheme()
-    const [filter, change] = useState<Filter>('All'),
+    const [filter, change] = useState<Filter>(startWaiting ? 'Waiting for me' : 'All'),
         [selected, inspect] = useState<string>()
     const [pages, stack] = useState<string[]>([]),
         [page, loaded] = useState<Page>(),

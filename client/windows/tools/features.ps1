@@ -308,7 +308,9 @@ try {
         Open-Chat
         Click (Find 'Message*' 'Edit')
         Enter 'Message*' '@'
-        Wait-Announced '@trail-check, Read the latest trail reports, 1 of 1'
+        Wait-Announced 'Bot Sample Scout, scout, 1 of 3'
+        Enter 'Message*' '@tr'
+        Wait-Announced 'Skill trail-check, Read the latest trail reports, 1 of 1'
         Enter 'Message*' ''
     }
 

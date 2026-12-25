@@ -12,7 +12,7 @@ export type DraftSaverHost = {
 }
 
 /**
- * Ensures at most one draft write and one parts write are in flight at a time,
+ * While editing, keeps at most one draft write and one parts write in flight,
  * coalescing rapid edits and allowing `send()` to cancel unsent timers immediately.
  */
 export function createDraftSaver(host: DraftSaverHost) {
@@ -132,12 +132,13 @@ export function createDraftSaver(host: DraftSaverHost) {
         },
 
         dispose() {
-            this.flush()
+            if (disposed) return
             disposed = true
-            cancelTextTimer?.()
-            cancelTextTimer = undefined
-            cancelPartsTimer?.()
-            cancelPartsTimer = undefined
+            // The host serializes storage for this chat. Enqueue the last edit before a
+            // reopened chat can read an earlier write that is still in flight.
+            if (textDirty) void host.saveText(textValue).catch(() => {})
+            if (partsDirty) void host.saveParts(partsValue).catch(() => {})
+            this.cancelPending()
         },
     }
 }
