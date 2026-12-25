@@ -23,7 +23,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
 from drover.schedules import initiative as words
 from drover.schedules import outreach
-from drover.schedules.dispatch import NEWEST_MESSAGE, InitiativeDispatcher, _Feed, feed_raw_text
+from drover.schedules.dispatch import InitiativeDispatcher, _Feed, feed_raw_text
 from drover.schedules.initiative import PassReasons
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
@@ -117,10 +117,10 @@ def test_the_instructions_tell_the_pass_what_its_level_lets_it_do(
 def test_a_pass_starts_with_a_fixed_message_that_says_only_what_started_it() -> None:
     brief = words.start_text(PassReasons.BRIEF_TIME)
     assert "brief" in brief and "changed" not in brief
-    changed = words.start_text(PassReasons.INPUTS | PassReasons.PLAN)
-    assert "changed" in changed and "game plan" in changed
+    changed = words.start_text(PassReasons.EVENTS | PassReasons.PLAN)
+    assert "something happened" in changed and "game plan" in changed
     assert words.is_brief_start(brief) and not words.is_brief_start(
-        words.start_text(PassReasons.INPUTS)
+        words.start_text(PassReasons.EVENTS)
     )
 
 
@@ -220,22 +220,6 @@ def test_a_deadline_advances_the_plan_version_once() -> None:
     assert words.plan_version(None, content, due) is None
 
 
-def test_the_fingerprint_counts_dotnet_ticks_and_orders_feeds() -> None:
-    moment = datetime(2026, 12, 4, 8, 0, 0, 123456, tzinfo=UTC)
-    first, second = UUID(int=2), UUID(int=1)
-    one = words.fingerprint(moment, {first: "A", second: "B"})
-    assert one == words.fingerprint(moment, {second: "B", first: "A"})
-    assert one != words.fingerprint(moment, {first: "A", second: "C"})
-    # 2026-12-04T08:00:00.123456Z in .NET ticks.
-    expected = (
-        __import__("hashlib")
-        .sha256(f"639319680001234560|{second}=B|{first}=A".encode())
-        .hexdigest()
-        .upper()
-    )
-    assert one == expected
-
-
 # --- The change check (InitiativePassTests) -------------------------------------------------------
 
 
@@ -303,7 +287,7 @@ async def test_change_check_with_no_change_makes_no_pass_and_a_change_starts_one
     space, bot, user = await _person(database)
     await _say(database, space, bot, user, "Look at the budget.")
     assert await _check(database, app_pool, bot) == 0, "the first check only records what is there"
-    assert await database.fetchval("SELECT fingerprint FROM person_initiative") is not None
+    assert await database.fetchval("SELECT events_seen_at FROM person_initiative") is not None
     assert await _check(database, app_pool, bot) == 0, "nothing changed"
     await _say(database, space, bot, user, "And the flights.")
     assert await _check(database, app_pool, bot) == 1
@@ -313,7 +297,7 @@ async def test_change_check_with_no_change_makes_no_pass_and_a_change_starts_one
     start = await database.fetchval(
         "SELECT parts->0->>'text' FROM messages WHERE thread_id=$1", thread["id"]
     )
-    assert start == words.start_text(PassReasons.INPUTS)
+    assert start == words.start_text(PassReasons.EVENTS)
 
 
 async def test_two_changes_within_the_pass_interval_start_one_pass(
@@ -458,7 +442,7 @@ async def _pass(
         user,
         bot,
     )
-    reasons = PassReasons.BRIEF_TIME if brief else PassReasons.INPUTS
+    reasons = PassReasons.BRIEF_TIME if brief else PassReasons.EVENTS
     await database.execute(
         """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
            VALUES($1,$2,$3,$4,1,'user',$3,$5::jsonb)""",
@@ -946,56 +930,6 @@ async def test_an_ordinary_routine_is_not_quiet(
     )
 
 
-async def _newest(database: asyncpg.Connection[Any], bot: UUID, user: UUID) -> object:
-    return await database.fetchval(f"SELECT {NEWEST_MESSAGE}", bot, user)
-
-
-async def _dotnet_newest(database: asyncpg.Connection[Any], bot: UUID, user: UUID) -> object:
-    # InitiativeRepository.FindNewestMessageAt as EF Core writes it: a join and a max.
-    return await database.fetchval(
-        """SELECT max(m.created_at) FROM messages m JOIN threads t ON t.id=m.thread_id
-           WHERE m.position IS NOT NULL AND m.deleted_at IS NULL AND t.bot_id=$1
-           AND t.audience_user_id=$2 AND t.origin<>'initiative' AND t.origin<>'delegation'""",
-        bot,
-        user,
-    )
-
-
-async def test_the_newest_message_counts_a_shelved_version_as_dotnet_does(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "First version.")
-    await _say(database, space, bot, user, "Second version.")
-    # The person switches back to the first version: the newer message is shelved, not deleted.
-    await database.execute(
-        """UPDATE messages SET created_at=now()-interval '1 hour' WHERE parts->0->>'text'='First version.';
-           UPDATE messages SET shelved_at=now() WHERE parts->0->>'text'='Second version.'"""
-    )
-    expected = await _dotnet_newest(database, bot, user)
-    assert expected == await database.fetchval(
-        "SELECT created_at FROM messages WHERE parts->0->>'text'='Second version.'"
-    )
-    assert await _newest(database, bot, user) == expected
-
-
-async def test_the_newest_message_is_by_creation_time_when_positions_disagree(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "Committed later, started first.")
-    await _say(database, space, bot, user, "Committed first.")
-    await database.execute(
-        """UPDATE messages SET created_at=now()-interval '1 hour'
-           WHERE parts->0->>'text'='Committed first.'"""
-    )
-    expected = await _dotnet_newest(database, bot, user)
-    assert expected == await database.fetchval(
-        "SELECT created_at FROM messages WHERE parts->0->>'text'='Committed later, started first.'"
-    )
-    assert await _newest(database, bot, user) == expected
-
-
 def test_a_feed_answer_is_hashed_as_dotnets_raw_result_text() -> None:
     # McpToolSource.ToJson then GetRawText: structured content as System.Text.Json writes it ...
     structured = {
@@ -1022,19 +956,3 @@ async def test_a_feed_that_cannot_be_reached_is_the_word_and_not_its_hash(
     # InitiativeRunner.ReadFeed returns Unavailable itself when there is no endpoint or the call throws.
     feed = _Feed(uuid4(), "feed.read", None, ())
     assert await InitiativeDispatcher(app_pool)._read_feed(feed) == "unavailable"
-
-
-async def test_the_newest_message_is_read_through_its_index(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "Hello.")
-    await database.execute("SET enable_seqscan=off")
-    try:
-        plan = "\n".join(
-            row[0]
-            for row in await database.fetch(f"EXPLAIN ANALYZE SELECT {NEWEST_MESSAGE}", bot, user)
-        )
-    finally:
-        await database.execute("RESET enable_seqscan")
-    assert "ix_messages_space_id_thread_id_created_at" in plan

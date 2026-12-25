@@ -127,9 +127,15 @@ async def _connection(
 
 
 async def _pass_starts(database: asyncpg.Connection[Any], pool: DatabasePool) -> bool:
-    """Whether a change starts a planning pass now. The first check only records what is there."""
+    """Whether something that happened starts a planning pass now."""
+    await database.execute("DELETE FROM awareness_events")
     await database.execute(
-        """UPDATE person_initiative SET next_check_at=now()-interval '1 minute',fingerprint='before'"""
+        """INSERT INTO awareness_events(id,space_id,audience_user_id,source,kind,dedupe_key,occurred_at)
+           SELECT gen_random_uuid(),space_id,audience_user_id,'test','signed_call',gen_random_uuid()::text,now()
+           FROM person_initiative"""
+    )
+    await database.execute(
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 minute',events_seen_at=now()"
     )
     return await InitiativeDispatcher(pool).run_due() == 1
 

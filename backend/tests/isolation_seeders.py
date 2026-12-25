@@ -553,6 +553,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "kind": "changed",
             "dedupe_key": str(uuid7()),
             "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
             "occurred_at": datetime.now(UTC),
         },
         one_person=True,

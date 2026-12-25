@@ -17,6 +17,7 @@ import asyncpg
 
 from drover import audit
 from drover.awareness import items
+from drover.awareness.events import SUMMARY_CHARACTERS, Event, record_event
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.service import MemoryPlans
@@ -410,6 +411,29 @@ def _at_pointer(value: object, pointer: str | None) -> object:
 def _matches_value(value: object, expected: list[object]) -> bool:
     values = value if isinstance(value, list) else [value]
     return any(str(item) in {str(choice) for choice in expected} for item in values)
+
+
+def _call_event(
+    schedule: asyncpg.Record, verified: VerifiedCall, body: bytes, now: datetime
+) -> Event:
+    """An accepted call as something that happened to the routine's owner. Its words are the caller's."""
+    said = " ".join(
+        part
+        for part in (
+            verified.event_kind,
+            body[: SUMMARY_CHARACTERS * 4].decode("utf-8", "replace"),
+        )
+        if part
+    )
+    return Event(
+        source=f"call:{schedule['id']}",
+        kind="signed_call",
+        key=hashlib.sha256(verified.delivery_id.encode()).hexdigest(),
+        occurred_at=now,
+        reference=f"routine:{schedule['id']}",
+        summary=said,
+        bot=schedule["bot_id"],
+    )
 
 
 def _event_matches(
@@ -1318,6 +1342,10 @@ class Schedules:
                     verified.event_kind,
                     signed_body_hash,
                 )
+                if self.policy.enabled("AllowInitiative"):
+                    await record_event(
+                        db, space_id, owner, _call_event(schedule, verified, body, now)
+                    )
                 accepted = True
             await work.commit()
         return accepted
@@ -1712,7 +1740,9 @@ class Initiative:
                 ),
             )
             await db.execute(
-                """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
+                """WITH forgotten AS (
+                     DELETE FROM awareness_events WHERE audience_user_id=$3 AND $4='off')
+                   INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
                    brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds,
                    zone_known)
                    VALUES($1,(SELECT id FROM bots WHERE id=$2 AND status='active' AND initiative_allowed),
@@ -1722,6 +1752,7 @@ class Initiative:
                    daily_budget=excluded.daily_budget,next_check_at=excluded.next_check_at,next_brief_at=excluded.next_brief_at,
                    act_after_untrusted=excluded.act_after_untrusted,muted_topics=excluded.muted_topics,kinds=excluded.kinds,
                    dream_apply=excluded.dream_apply,change_feeds=excluded.change_feeds,zone_known=true,
+                   events_seen_at=CASE WHEN excluded.level<>'off' THEN person_initiative.events_seen_at END,
                    updated_at=now()""",
                 access.space_id,
                 bot_id,

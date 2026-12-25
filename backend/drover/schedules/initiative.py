@@ -5,7 +5,6 @@ wrote is ever put into the words.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -35,7 +34,7 @@ _FIRST_BRIEF_TIME = time(8)
 class PassReasons(IntFlag):
     NONE = 0
     BRIEF_TIME = 1
-    INPUTS = 2
+    EVENTS = 2
     PLAN = 4
     DEADLINE = 8
 
@@ -197,35 +196,12 @@ def plan_version(
     return version
 
 
-def compare(
-    fingerprint_seen: str | None,
-    plan_seen: datetime | None,
-    fingerprint: str,
-    plan_at: datetime | None,
-    brief_due: bool,
-) -> PassReasons:
-    """What changed since the last pass. A person's first check changes nothing."""
+def compare(*, first_check: bool, events: bool, plan_changed: bool, brief_due: bool) -> PassReasons:
+    """Why a pass may start now. On a person's first check the plan is only noted."""
     reasons = PassReasons.BRIEF_TIME if brief_due else PassReasons.NONE
-    if fingerprint_seen is None:
-        return reasons
-    if fingerprint_seen != fingerprint:
-        reasons |= PassReasons.INPUTS
-    return reasons | PassReasons.PLAN if plan_at != plan_seen else reasons
-
-
-_EPOCH_TICKS = 621_355_968_000_000_000
-
-
-def fingerprint(newest_message_at: datetime | None, feed_hashes: Mapping[UUID, str]) -> str:
-    """A hash of what the checks compare (InitiativeChecks.Fingerprint), with .NET UTC ticks."""
-    text = ""
-    if newest_message_at is not None:
-        delta = newest_message_at.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
-        ticks = _EPOCH_TICKS + (delta.days * 86_400 + delta.seconds) * 10_000_000
-        text = str(ticks + delta.microseconds * 10)
-    for tool_id, value in sorted(feed_hashes.items(), key=lambda pair: str(pair[0])):
-        text += f"|{tool_id}={value}"
-    return hashlib.sha256(text.encode()).hexdigest().upper()
+    if events:
+        reasons |= PassReasons.EVENTS
+    return reasons | PassReasons.PLAN if plan_changed and not first_check else reasons
 
 
 def is_current_brief(
@@ -250,10 +226,8 @@ def start_text(reasons: PassReasons) -> str:
     started: list[str] = []
     if reasons & PassReasons.BRIEF_TIME:
         started.append(_BRIEF_REASON)
-    if reasons & PassReasons.INPUTS:
-        started.append(
-            "their conversations with you or what one of your read tools reports changed"
-        )
+    if reasons & PassReasons.EVENTS:
+        started.append("something happened that you have not looked at yet")
     if reasons & PassReasons.DEADLINE:
         started.append("an upcoming item or open loop is due")
     elif reasons & PassReasons.PLAN:
@@ -286,7 +260,7 @@ def instructions(level: str, feedback: str | None = None) -> str:
     return f"""This is a planning pass. Nobody asked for it: you are thinking ahead for this person, on your own, because
 something changed or because it is time for their brief. Nobody reads this conversation.
 Work in this order.
-First, check the supplied plan and notes. Use plan_read if needed for
+First, check what happened, the plan and the notes you were given. Use plan_read if needed for
 missing entries or edits. Read only the sources needed to check what changed or whether due work is still open.
 Second, update the game plan with plan_update: add what is coming up, what has
 been promised and is still open, and ideas worth raising; change or remove entries that are done or wrong. Keep

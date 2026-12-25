@@ -389,9 +389,14 @@ async def test_initiative_defaults_settings_pause_and_dispatch(
     assert paused is not None and paused.pausedUntil is not None
     await service.pause(access, bot_id, False, None)
     await database.execute(
-        """UPDATE person_initiative SET next_check_at=now()-interval '1 minute',next_brief_at=NULL,
-           fingerprint='OLD' WHERE lead_bot_id=$1""",
+        """UPDATE person_initiative SET next_check_at=now()-interval '1 minute',next_brief_at=NULL
+           WHERE lead_bot_id=$1""",
         bot_id,
+    )
+    await database.execute(
+        """INSERT INTO awareness_events(id,space_id,audience_user_id,source,kind,dedupe_key,occurred_at)
+           SELECT gen_random_uuid(),space_id,audience_user_id,'test','signed_call',gen_random_uuid()::text,now()
+           FROM person_initiative"""
     )
     dispatcher = InitiativeDispatcher(app_pool)
     assert await dispatcher.run_due() == 1

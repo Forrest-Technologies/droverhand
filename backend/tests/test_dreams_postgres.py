@@ -98,7 +98,7 @@ async def check(world: _World) -> list[UUID]:
     """The next check of the initiative loop, and the runs that wait after it. The check is the
     person's first, so no planning pass starts beside the dream."""
     await world.database.execute(
-        "UPDATE person_initiative SET next_check_at=now()-interval '1 minute',fingerprint=NULL"
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 minute',events_seen_at=NULL"
     )
     await InitiativeDispatcher(world.pool).run_due()
     return [
@@ -495,7 +495,7 @@ async def test_dream_never_touches_rules_routines_grants_or_settings(
         )
         await database.execute("UPDATE person_initiative SET dream_apply='auto'")
         may_change = {
-            "agent_sessions", "person_initiative", "person_plans", "awareness_items", "dreams", "memories",
+            "agent_sessions", "person_initiative", "person_plans", "awareness_events", "awareness_items", "dreams", "memories",
             "memory_vectors", "messages", "runs", "search_entries", "threads", "thread_reads",
             "usage_records", "worker_status",
         }  # fmt: skip
@@ -518,7 +518,7 @@ async def test_dream_never_touches_rules_routines_grants_or_settings(
                 if name not in may_change and not name.startswith("run_events")
             }
             found["initiative"] = await database.fetchval(
-                """SELECT (to_jsonb(i)-'{fingerprint,plan_seen_at,next_check_at}'::text[])::text
+                """SELECT (to_jsonb(i)-'{events_seen_at,plan_seen_at,next_check_at}'::text[])::text
                    FROM person_initiative i"""
             )
             return found

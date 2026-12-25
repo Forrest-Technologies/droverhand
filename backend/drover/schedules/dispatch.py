@@ -12,6 +12,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import events
 from drover.awareness.items import plan_sql
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
@@ -30,21 +31,6 @@ from drover.vault import Vault
 from drover.worker.ledger import Claim
 
 _LOG = logging.getLogger(__name__)
-
-
-# When the newest stored message of the person's own conversations with the bot was written
-# (InitiativeRepository.FindNewestMessageAt): every positioned, undeleted message, shelved versions
-# included, by creation time. Ordering by position instead is not the same answer: a version switch
-# shelves a newer message, and positions need not follow creation times. Measured at 42,000 messages
-# in 41 conversations: .NET's join and max 35.0 ms, this 20.8 ms; 0.25 ms with an index on
-# messages (space_id, thread_id, created_at DESC) WHERE position IS NOT NULL AND deleted_at IS NULL,
-# which needs a schema migration shared with .NET.
-NEWEST_MESSAGE = """(SELECT max(x.created_at) FROM threads t CROSS JOIN LATERAL
-    (SELECT m.created_at FROM messages m WHERE m.space_id=t.space_id AND m.thread_id=t.id
-     AND m.position IS NOT NULL AND m.deleted_at IS NULL
-     ORDER BY m.created_at DESC LIMIT 1) x
-    WHERE t.bot_id=$1 AND t.audience_user_id=$2
-    AND t.origin NOT IN ('initiative','delegation'))"""
 
 
 class ScheduleDispatcher:
@@ -492,18 +478,20 @@ class InitiativeDispatcher:
             now = self.clock()
             if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return False
-            sources = words.json_value(settings["sources"], [])
-            # One round trip for the newest message, the plan and whether a pass is under way.
+            seen_at = settings["events_seen_at"]
+            await self._notice(db, pending, settings, hashes, now)
+            # One round trip for the events, the plan and whether a pass is under way.
             facts = await db.fetchrow(
                 f"""SELECT
-                   CASE WHEN $3 THEN {NEWEST_MESSAGE} END newest,
-                   p.updated_at plan_at,{plan_sql("$2")}::text plan,
-                   EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$2
-                     AND r.trigger='initiative' AND r.status IN ('queued','running','waiting')) underway
-                   FROM (SELECT 1) seed LEFT JOIN person_plans p ON p.audience_user_id=$2""",  # noqa: S608 - joins a module constant; every value is a parameter
-                bot_id,
+                   EXISTS(SELECT FROM awareness_events e
+                     WHERE e.audience_user_id=$1 AND e.handled_at IS NULL) events,
+                   p.updated_at plan_at,{plan_sql("$1")}::text plan,
+                   EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$1 AND r.trigger='initiative'
+                     AND (r.status IN ('queued','running')
+                       OR r.status='waiting' AND coalesce(r.waiting_since>$2,true))) underway
+                   FROM (SELECT 1) seed LEFT JOIN person_plans p ON p.audience_user_id=$1""",  # noqa: S608 - joins a module constant; every value is a parameter
                 user_id,
-                isinstance(sources, list) and "conversations" in sources,
+                now - events.UNANSWERED,
             )
             if facts is None:
                 return False
@@ -511,13 +499,11 @@ class InitiativeDispatcher:
             plan_at = words.plan_version(
                 plan_updated, json.loads(facts["plan"]) if facts["plan"] else None, now
             )
-            fingerprint = words.fingerprint(facts["newest"], hashes)
             reasons = words.compare(
-                settings["fingerprint"],
-                settings["plan_seen_at"],
-                fingerprint,
-                plan_at,
-                pending.brief_due,
+                first_check=seen_at is None,
+                events=facts["events"],
+                plan_changed=plan_at != settings["plan_seen_at"],
+                brief_due=pending.brief_due,
             )
             if (
                 reasons & words.PassReasons.PLAN
@@ -526,36 +512,83 @@ class InitiativeDispatcher:
                 and plan_at > plan_updated
             ):
                 reasons |= words.PassReasons.DEADLINE
-            if reasons == words.PassReasons.NONE or facts["underway"]:
-                if settings["fingerprint"] is None:
-                    await db.execute(
-                        """UPDATE person_initiative SET fingerprint=$2,plan_seen_at=$3
-                           WHERE audience_user_id=$1""",
-                        user_id,
-                        fingerprint,
-                        plan_at,
-                    )
-                    await work.commit()
-                return False
             last = settings["last_pass_at"]
-            if (
+            too_soon = (
                 not pending.brief_due
                 and last is not None
                 and now - last < timedelta(minutes=self.policy.limit("InitiativePassMinutes"))
-            ):
-                return False
-            await db.execute(
-                """UPDATE person_initiative SET fingerprint=$2,plan_seen_at=$3,last_pass_at=$4
-                   WHERE audience_user_id=$1""",
-                user_id,
-                fingerprint,
-                plan_at,
-                now,
             )
-            _LOG.info("A planning pass starts for bot %s because of %s", bot_id, reasons)
-            await _start_pass(db, pending.space_id, bot_id, user_id, reasons, now)
+            starts = reasons != words.PassReasons.NONE and not facts["underway"] and not too_soon
+            if starts or seen_at is None:
+                await db.execute(
+                    """UPDATE person_initiative SET plan_seen_at=$2,
+                       last_pass_at=CASE WHEN $4 THEN $3 ELSE last_pass_at END
+                       WHERE audience_user_id=$1""",
+                    user_id,
+                    plan_at,
+                    now,
+                    starts,
+                )
+            if starts:
+                _LOG.info("A planning pass starts for bot %s because of %s", bot_id, reasons)
+                run = await _start_pass(db, pending.space_id, bot_id, user_id, reasons, now)
+                await events.hand_over(db, user_id, run, now)
             await work.commit()
-            return True
+            return starts
+
+    async def _notice(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        pending: _Pending,
+        settings: asyncpg.Record,
+        hashes: dict[UUID, str],
+        now: datetime,
+    ) -> None:
+        """Notes what happened since the last check: in the person's own conversations and runs, and at
+        the feeds they marked. The first look, at the person or at a feed, only notes where it began."""
+        user_id = pending.user_id
+        sources = words.json_value(settings["sources"], [])
+        await events.notice_activity(
+            db,
+            user_id,
+            settings["events_seen_at"],
+            now,
+            conversations=isinstance(sources, list) and "conversations" in sources,
+        )
+        before = words.json_value(settings["feeds_seen"], {})
+        marked = words.json_value(settings["change_feeds"], [])
+        seen = (
+            {key: value for key, value in before.items() if key in marked}
+            if isinstance(before, dict) and isinstance(marked, list)
+            else {}
+        )
+        for feed in pending.feeds:
+            key, answer = str(feed.tool_id), hashes[feed.tool_id]
+            if answer == _UNAVAILABLE:
+                continue
+            if key in seen and seen[key] != answer:
+                await events.record_event(
+                    db,
+                    pending.space_id,
+                    user_id,
+                    events.Event(
+                        source=f"feed:{key}",
+                        kind="feed_changed",
+                        key=f"{now.isoformat()} {answer}",
+                        occurred_at=now,
+                        reference=f"tool:{key}",
+                        summary=feed.tool_name,
+                        bot=pending.bot_id,
+                    ),
+                )
+            seen[key] = answer
+        await db.execute(
+            """UPDATE person_initiative SET events_seen_at=$2,feeds_seen=$3::jsonb
+               WHERE audience_user_id=$1""",
+            user_id,
+            now,
+            json.dumps(seen),
+        )
 
     async def _review_skills(self, pending: _Pending) -> None:
         """Starts one review of each conversation that went quiet after its bot used tools or skills.
@@ -677,8 +710,7 @@ class InitiativeDispatcher:
     async def _read_feed(self, feed: _Feed) -> str:
         """What a feed answers now, as a hash (InitiativeRunner.ReadFeed).
 
-        As .NET: a feed that cannot be reached is the word itself, an error answer is the word's hash,
-        and an answer is the hash of the raw JSON the MCP adapter would store for it.
+        A feed that cannot be reached, or answers with an error, says nothing about what it watches.
         """
         if feed.endpoint is None:
             return _UNAVAILABLE
@@ -689,7 +721,7 @@ class InitiativeDispatcher:
             _LOG.info("A change feed could not be read: %s", type(failure).__name__)
             return _UNAVAILABLE
         if value.get("isError") is True:
-            return _hash(_UNAVAILABLE)
+            return _UNAVAILABLE
         # Rust candidate: none; one SHA-256 over a bounded tool answer (MaxToolResponseBytes).
         return _hash(feed_raw_text(value))
 
