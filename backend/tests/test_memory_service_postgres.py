@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import secrets
+import sys
 from datetime import timedelta
 from uuid import uuid4
 
@@ -13,10 +16,12 @@ from fixed_authentication import FixedAuthentication
 from test_image_tool import _seed
 from test_memory_feed import Recording, _feed
 
+from drover import __main__ as entry
 from drover.accounts.credentials import Identity
 from drover.bots import bot_routes
 from drover.data import DatabasePool
-from drover.memory.honcho import MemoryRefused, service_name
+from drover.memory.provider import MemoryLimits, MemoryRefused
+from drover.memory.registry import load_memory, service_name
 from drover.policy import DEFAULT, Policy
 from drover.worker.feed import MemoryFeed
 from drover.worker.ledger import Claim
@@ -189,3 +194,44 @@ def test_a_server_without_a_memory_service_names_none(monkeypatch: pytest.Monkey
     assert service_name(DEFAULT) is None
     monkeypatch.setenv("Drover__Memory__Provider", "Honcho")
     assert service_name(DEFAULT) == "Honcho"
+
+
+async def test_the_setting_chooses_the_service_and_an_empty_one_means_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("Drover__Memory__Provider", "")
+    assert load_memory(DEFAULT) is None
+    monkeypatch.setenv("Drover__Memory__Provider", " Honcho ")
+    monkeypatch.setenv("Drover__Memory__Honcho__BaseUrl", "https://memory.example.invalid")
+    monkeypatch.setenv("Drover__Memory__RememberTimeoutSeconds", "7")
+    monkeypatch.setenv("Drover__Memory__RecallTimeoutSeconds", "3")
+    monkeypatch.setenv("Drover__Memory__RecallMaxCharacters", "900")
+    assert load_memory(Policy.resolve(overrides={"AllowMemoryService": "false"})) is None
+    service = load_memory(DEFAULT)
+    assert service is not None
+    await service.aclose()
+    assert (service.kind, service.name) == ("honcho", "Honcho")
+    assert service.limits == MemoryLimits(7, 3, 900)
+    monkeypatch.setenv("Drover__Memory__RecallTimeoutSeconds", "0")
+    with pytest.raises(ValueError, match="Invalid memory service limits"):
+        load_memory(DEFAULT)
+
+
+@pytest.mark.parametrize("arguments", [[], ["--worker"]], ids=["api", "worker"])
+def test_an_unknown_memory_service_stops_the_start_and_lists_the_known_ones(
+    arguments: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    environment = {
+        "Database__Host": "database.example.invalid",
+        "Database__AppPassword": secrets.token_urlsafe(24),
+        "Drover__Memory__Provider": "elsewhere",
+    }
+    monkeypatch.setattr(os, "environ", environment)
+    monkeypatch.setattr(sys, "argv", ["drover", *arguments])
+    assert entry.main() == 1
+    said = capsys.readouterr().err
+    assert (
+        "Drover__Memory__Provider names a memory service this server does not know. "
+        "Set it to one of: honcho. Leave it empty for no memory service.\n"
+    ) in said
+    assert "elsewhere" not in said
