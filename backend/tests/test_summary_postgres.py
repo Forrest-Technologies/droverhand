@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Self, cast
 from uuid import UUID, uuid4
 
@@ -12,7 +13,12 @@ from test_image_tool import _seed
 from drover.agents.summary import SummaryAnswer
 from drover.data import DatabasePool
 from drover.limits import Selection
-from drover.providers import ProviderClientFactory, ProviderConfig
+from drover.providers import (
+    ConversationConnections,
+    OutboundConnections,
+    ProviderClientFactory,
+    ProviderConfig,
+)
 from drover.vault import Vault
 from drover.worker import summaries
 from drover.worker.summaries import ConversationSummarizer, SummaryPlan
@@ -161,10 +167,21 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
         async def __aexit__(self, *_: object) -> None:
             return None
 
-    async def signed_in(*_: object, revealed: Callable[[str], None] | None = None) -> _Client:
+    borrowed: list[ConversationConnections | None] = []
+
+    async def signed_in(
+        *_: object,
+        revealed: Callable[[str], None] | None = None,
+        connections: ConversationConnections | None = None,
+    ) -> _Client:
+        borrowed.append(connections)
         if revealed is not None:
             revealed(key)
             told.append(revealed)
+        return _Client()
+
+    def create(_: ProviderConfig, connections: ConversationConnections | None) -> _Client:
+        borrowed.append(connections)
         return _Client()
 
     async def asked(_: object, __: str, prompt: str, ___: int) -> SummaryAnswer:
@@ -175,7 +192,7 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
 
     monkeypatch.setattr(summaries, "load_signed_in_provider", signed_in)
     monkeypatch.setattr(summaries, "summarize", asked)
-    monkeypatch.setattr(ProviderClientFactory, "create", lambda _: _Client())
+    monkeypatch.setattr(ProviderClientFactory, "create", create)
     pending = summaries._Pending(
         cast("SummaryPlan", None),
         None if sign_in else ProviderConfig("openai", "m", "https://example.invalid", key),
@@ -186,9 +203,26 @@ async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens
         None,
         uuid4(),
         uuid4(),
+        uuid4(),
+        uuid4(),
     )
-    summarizer = ConversationSummarizer(cast("DatabasePool", None), Vault([b"x" * 32]))
-    answer = await summarizer._ask(pending, f"<conversation>\nPerson: my key {key}", uuid4())
+    connections = OutboundConnections()
+    summarizer = ConversationSummarizer(
+        cast("DatabasePool", None), Vault([b"x" * 32]), connections=connections
+    )
+    person = uuid4()
+    answer = await summarizer._ask(pending, f"<conversation>\nPerson: my key {key}", person)
     assert sent == ["<conversation>\nPerson: my key [redacted]"]
     expected = "[redacted]" if sign_in else renewed
     assert answer.text == f"  It used [redacted] and {expected}.  "
+    of = connections.of(
+        pending.space,
+        pending.thread,
+        pending.connection,
+        person=person,
+        bot=pending.bot,
+        use="summary",
+    )
+    assert borrowed == [of], "a summary uses its own connections, apart from the bot's replies"
+    reply = replace(of, use="reply")
+    assert of != reply, "a summary never borrows a connection a reply is using"

@@ -64,7 +64,9 @@ def worker_pool_size(workers: int) -> int:
 
     A run tree writes one transaction at a time and may read in a second one (history, files,
     a child run) meanwhile: two per run. Eight more cover the claim, the shared listener and
-    the maintenance loops (schedules, initiative, push, renewals, cleanup, sandbox sweep).
+    the maintenance loops (schedules, initiative, push, renewals, cleanup, sandbox sweep). The memory
+    writes and summaries that follow ended runs have none of their own: they hold no connection while
+    they wait for a service or a model, and take turns with the rest for their short transactions.
     """
     return 2 * workers + 8
 

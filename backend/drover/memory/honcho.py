@@ -151,6 +151,9 @@ class Honcho:
             address,
             allow_private_network=policy.enabled("AllowPrivateAddresses"),
             timeout_seconds=request_timeout,
+            # It serves every space. A recall that read a late answer to another call would hand one
+            # person's facts to another's bot.
+            reuse=False,
         )
         return cls(transport, token, limit, timeout, recall_timeout, maximum)
 

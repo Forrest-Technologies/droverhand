@@ -13,6 +13,7 @@ from drover.meaning.indexer import MeaningIndexer
 from drover.memory.honcho import Honcho
 from drover.memory.retry import ForgetRetry
 from drover.models.embeddings import EmbeddingOptions, EmbeddingService
+from drover.providers import OutboundConnections
 from drover.push.channel import Channel
 from drover.push.expo_channel import ExpoPushChannel
 from drover.push.expo_service import ExpoPushReceipts
@@ -92,13 +93,20 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         stopping = asyncio.Event()
         _stop_on_sigterm(stopping)
     runtime.options = RunOptions.load(os.environ)
-    runtime.summaries = ConversationSummarizer(
-        runtime.pool, runtime.vault, runtime.policy, options=runtime.options
-    )
     # A malformed search address stops the worker here, as it stops the other server at start.
     web_search_configured()
     cleanup = UploadCleanup(runtime.pool, FileSettings.from_environment())
     async with AsyncExitStack() as resources, asyncio.TaskGroup() as group:
+        # Closed after every loop has ended: a run may use them until it does.
+        runtime.connections = OutboundConnections()
+        resources.push_async_callback(runtime.connections.aclose)
+        runtime.summaries = ConversationSummarizer(
+            runtime.pool,
+            runtime.vault,
+            runtime.policy,
+            options=runtime.options,
+            connections=runtime.connections,
+        )
         tasks = _Loops(group)
         provider = await resources.enter_async_context(
             sandbox_host(runtime.pool, runtime.policy, listen=False)

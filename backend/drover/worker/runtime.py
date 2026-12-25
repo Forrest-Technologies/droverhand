@@ -29,6 +29,7 @@ from drover.agents.history import _parts_json
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
+from drover.files.prepared import PreparedFiles
 from drover.files.settings import FileSettings
 from drover.knowledge.recall import LISTED as KNOWLEDGE
 from drover.knowledge.recall import knowledge_reference
@@ -39,7 +40,7 @@ from drover.models.catalog import project
 from drover.models.connections import SIGN_IN_KINDS, uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
-from drover.providers import ProviderClientFactory
+from drover.providers import OutboundConnections, ProviderClientFactory
 from drover.providers.openai_compatible import ProviderTooLong
 from drover.push.jobs import PushQueue
 from drover.redaction import Secrets, redact_json
@@ -281,6 +282,11 @@ class Runtime:
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
         self.options = RunOptions()
+        # The model calls of a conversation's runs take turns on these. Without them each run opens
+        # its own.
+        self.connections: OutboundConnections | None = None
+        # The attachments of a conversation are read once for its runs, not once for each.
+        self.prepared = PreparedFiles()
         self.suggestions = RuleSuggestions(pool, policy, vault)
         self.summaries = ConversationSummarizer(pool, vault, policy)
 
@@ -508,6 +514,7 @@ class Runtime:
             user=claim.user,
             thread=claim.thread,
             image_budget=budget,
+            prepared=self.prepared,
         )
         messages.extend(_noted(text) for text in planned.messages)
         hydrated = await hydrate_user_images(
@@ -520,6 +527,7 @@ class Runtime:
             thread_id=claim.thread,
             model_reads_images=model_reads_images,
             budget=budget,
+            prepared=self.prepared,
         )
         if facts:
             # Beside the message they were looked up for. They differ on every turn, so ahead of the
@@ -558,6 +566,7 @@ class Runtime:
                 user=claim.user,
                 thread=claim.thread,
                 image_budget=budget,
+                prepared=self.prepared,
             )
             opened = await hydrate_user_images(
                 self.pool,
@@ -569,6 +578,7 @@ class Runtime:
                 thread_id=claim.thread,
                 model_reads_images=model_reads_images,
                 budget=budget,
+                prepared=self.prepared,
             )
             file_checks.add(
                 documents,
@@ -657,8 +667,20 @@ class Runtime:
         lookups = LookupCalls(
             self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets
         )
+        connections = (
+            self.connections.of(
+                claim.space,
+                claim.thread,
+                row["id"],
+                person=claim.user,
+                bot=claim.bot,
+                use="reply",
+            )
+            if self.connections
+            else None
+        )
         provider = (
-            ProviderClientFactory.create(config)
+            ProviderClientFactory.create(config, connections)
             if config
             else await signed_in(
                 load_signed_in_provider(
@@ -670,6 +692,7 @@ class Runtime:
                     row["id"],
                     row["chosen_model"],
                     revealed=secrets.remember,
+                    connections=connections,
                 ),
                 row["name"],
             )
