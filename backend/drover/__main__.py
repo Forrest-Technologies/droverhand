@@ -31,6 +31,7 @@ from drover.data.pool import (
     pool_size,
     worker_pool_size,
 )
+from drover.memory.relay import RelaySettings, serve_relay
 from drover.models.embeddings import EmbeddingOptions
 from drover.policy import PolicyError
 from drover.proxies import ProxySettingError, TrustedProxies
@@ -163,6 +164,7 @@ async def run() -> int:
         # A malformed entry stops the server here, before it listens.
         proxies = TrustedProxies.load(os.environ)
         web_search_configured()
+        relay = RelaySettings.load(os.environ, policy)
         if not proxies:
             sys.stderr.write(
                 "No reverse proxy is trusted. Behind one, set Drover__Proxy__TrustedAddresses__0 "
@@ -184,14 +186,15 @@ async def run() -> int:
                 proxies=proxies,
                 limits=RateLimits.load(os.environ),
                 max_streams=connections // 2,
+                memory_relay=relay is not None,
             )
             settings = server_config(app, os.environ, connections)
             settings.load()
             # Ahead of everything, the trusted proxies included: a connection that arrived on a
             # sandbox network address is dropped by its socket's own address, before it is read.
+            sandboxes = guarded_range(os.environ, has_provider=provider is not None)
             settings.http_protocol_class = guard_connections(
-                settings.http_protocol_class,
-                guarded_range(os.environ, has_provider=provider is not None),
+                settings.http_protocol_class, sandboxes
             )
 
             def announce(listening: list[tuple[str, int]]) -> None:
@@ -200,7 +203,9 @@ async def run() -> int:
                     sys.stderr.write(setup_announcement(setup, addresses))
 
             server = ListeningServer(settings, announce, stopping=app.state.stopping)
-            await server.serve()
+            options = EmbeddingOptions.load(os.environ)
+            async with serve_relay(relay, pool, vault, policy, options, sandboxes):
+                await server.serve()
             return 0 if server.started else 1
     finally:
         await pool.close()

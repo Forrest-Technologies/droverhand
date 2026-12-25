@@ -689,7 +689,7 @@
       "rule": "AllowMemoryService",
       "setting": "false",
       "isEnforced": true,
-      "enforcedBy": "Memory service registration at server start, MemoryFeed, and RunExecutor"
+      "enforcedBy": "Memory service registration and the private model address for it at server start, MemoryFeed, and RunExecutor"
     },
     {
       "rule": "AllowMemorySearch",

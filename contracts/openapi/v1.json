@@ -3665,7 +3665,7 @@
         "type": "object"
       },
       "CrewUsage": {
-        "description": "What the crew used in a period that began at DateTimeOffset CrewUsage.Since, in the viewer's time zone. string CrewUsage.Currency\nis the one the catalog's prices are in. IReadOnlyList&lt;UsageNode&gt; CrewUsage.Crew holds the bots at the top, each with the bots beneath\nit that used anything; it is empty when nothing ran.",
+        "description": "What the crew used in a period that began at DateTimeOffset CrewUsage.Since, in the viewer's time zone. string CrewUsage.Currency\nis the one the catalog's prices are in. IReadOnlyList&lt;UsageNode&gt; CrewUsage.Crew holds the bots at the top, each with the bots beneath\nit that used anything; it is empty when nothing ran. UsageFigure? CrewUsage.Memory is\nwhat a memory service used through this space's connections, which no bot and no run did. It is null when there is\nnone, and for a member, who sees only their own runs.",
         "properties": {
           "crew": {
             "items": {
@@ -3675,6 +3675,16 @@
           },
           "currency": {
             "type": "string"
+          },
+          "memory": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UsageFigure"
+              }
+            ]
           },
           "period": {
             "type": "string"
@@ -3688,7 +3698,8 @@
           "period",
           "since",
           "currency",
-          "crew"
+          "crew",
+          "memory"
         ],
         "type": "object"
       },
@@ -5620,6 +5631,117 @@
         "required": [
           "available",
           "connected"
+        ],
+        "type": "object"
+      },
+      "MemoryModel": {
+        "description": "The model a memory service uses for one purpose. The space's and the connection's names and the connection's id are null when the server owner no longer administers the space, and the connection is null too once it was removed or the choice was turned off. Dimensions is how many numbers an embedding model's vectors have, and null for a chat model. Ready is false when memory cannot use the model now.",
+        "properties": {
+          "connectionId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "connectionName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "dimensions": {
+            "format": "int32",
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "spaceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "spaceName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "spaceId",
+          "spaceName",
+          "connectionId",
+          "connectionName",
+          "model",
+          "dimensions",
+          "ready"
+        ],
+        "type": "object"
+      },
+      "MemoryModelChoice": {
+        "description": "A model of a connection with an API key, in a space the server owner administers. Confirm agrees that what the memory service recalls is built again, which another embedding model makes necessary.",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "connectionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "spaceId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spaceId",
+          "connectionId",
+          "model"
+        ],
+        "type": "object"
+      },
+      "MemoryModels": {
+        "description": "The two models a memory service reaches through this server, each null until one is chosen. Listening says whether this server has a private address for the memory service to call.",
+        "properties": {
+          "chat": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryModel"
+              }
+            ]
+          },
+          "embedding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemoryModel"
+              }
+            ]
+          },
+          "listening": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listening",
+          "chat",
+          "embedding"
         ],
         "type": "object"
       },
@@ -14498,6 +14620,112 @@
         },
         "tags": [
           "ConnectorEndpoints"
+        ]
+      }
+    },
+    "/api/memory-models": {
+      "get": {
+        "operationId": "GetMemoryModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryModels"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "The chat and the embedding model a memory service uses. Only the server owner gets an answer; for anyone else, and where the deployment forbids a memory service, it is not found.",
+        "tags": [
+          "MemoryModelEndpoints"
+        ]
+      }
+    },
+    "/api/memory-models/{use}": {
+      "delete": {
+        "operationId": "TurnOffMemoryModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "use",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Stops memory from using the model chosen for chat or embedding.",
+        "tags": [
+          "MemoryModelEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "ChooseMemoryModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "use",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryModelChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryModels"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "summary": "Chooses the model memory uses for chat or embedding. Another embedding model needs confirm, and is answered 409 without it.",
+        "tags": [
+          "MemoryModelEndpoints"
         ]
       }
     },

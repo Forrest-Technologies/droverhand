@@ -75,6 +75,8 @@ On a server reachable from the internet, an empty instance could be claimed by w
 
 `GET /api/setup` answers 200 while setup is open (and says the code is required), and `POST /api/setup` creates the account and signs the owner in. Two requests at once take turns on a PostgreSQL advisory lock and count users again after getting it, so exactly one account is created.
 
+The same transaction records that account in `server_owner`. Only it may choose the models a memory service uses, since that choice covers private conversations of every space ([15-model-providers.md](15-model-providers.md#models-for-a-memory-service)). Everyone else gets a 404. It is not a role: it gives no access to a space, a person or a setting.
+
 ### Registration
 
 Other people join through `POST /api/register` only where the deployment policy opens it (the `OpenRegistration` rule, off in both presets). The endpoints answer 404 while the policy leaves registration closed and until the first account exists. Where `RequireTermsAcceptance` is on, `GET /api/register` names the version of the terms (`Drover:Policy:TermsVersion`), the request must carry that version, and `users.terms_version` and `users.terms_accepted_at` record what was accepted. Where `RequireEmailVerification` is on, registration answers 501 until the server can send the email. A new account gets a personal space, as the first account does. Registration shares the sign-in rate limit.
@@ -143,6 +145,12 @@ The redactor is a seatbelt, not a guarantee: a tool that returns a secret in a t
 A space's decision model key ([15-model-providers.md](15-model-providers.md#a-spaces-decision-model)) is a secret of kind `decision_key`, stored by `DecisionConnectionService` and named by the plain column `decision_connections.key_secret_id`. It arrives in `SetDecisionModelRequest` or `ReplaceDecisionKeyRequest` (inbound forms of the contract test, which print nothing from `ToString`); replacing it stores a new secret and deletes the old one, and disconnecting deletes it. It is revealed only to build a client: for a test, and before each rule check of a run, in a short scope that is closed before the provider is asked. The adapter puts it in the request's header and nowhere else, so it is never in a run's text, an event, a usage record, or an audit entry; a test greps the responses and audit entries for it.
 
 A space's phone caller key is a secret of kind `phone_caller_key`, stored by `PhoneConnectionService` and named by the plain column `phone_connections.key_secret_id`. It arrives in `SetPhoneConnectionRequest` or `ReplacePhoneKeyRequest` (inbound forms of the contract test, which print nothing from `ToString`); replacing it stores a new secret and deletes the old one, and disconnecting deletes it. It is revealed only to build a client: for the connection test or an approved or allowed `phone.call`, in a short scope that is closed before the provider is asked. The call immediately registers the value with the run's redactor. The adapter puts it in the `authorization` header and nowhere else, so it is never in a run's text, an event, a usage record, or an audit entry; tests grep results, errors, events, responses, and audit entries for it.
+
+### The memory relay secret
+
+A memory service calls the server's private model address with one secret, `Drover__Memory__Relay__Secret` or a file named by `Drover__Memory__Relay__SecretFile`. It belongs to the whole server, so it is configuration and not a row in the vault. Docker Compose makes it at first start on a volume that only the API mounts. A secret shorter than 32 characters stops the start.
+
+It is compared in constant time and opens two operations on a port of their own, one for chat and one for embeddings. It is not a session, a device token or a tool secret, so it opens nothing on the public port, and nothing else opens the private one. A wrong or missing secret is an empty 401 for every address there, so the answer does not say which addresses exist. The provider's key stays in the vault: it is revealed in a short scope for each call, closed before the provider is asked, and is in no answer, no log line and no error the memory service gets.
 
 ### Git tokens
 
