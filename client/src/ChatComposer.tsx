@@ -398,7 +398,10 @@ export default React.memo(function ChatComposer({
         })
     }, [delivery, id, draftReady, fileBusy, sending])
 
-    const transfer = React.useEffectEvent((ticket?: number, problem?: string) => {
+    // React 19.2.x (Windows) can retain stale closures in React.useEffectEvent inside React.memo;
+    // keep the latest handlers in refs so native transfer and hardware-return listeners always read fresh state.
+    const transferRef = useRef<(ticket?: number, problem?: string) => void>(() => {})
+    transferRef.current = (ticket?: number, problem?: string) => {
         if (problem) {
             fileProblem(problem)
             return
@@ -417,11 +420,11 @@ export default React.memo(function ChatComposer({
             return
         }
         if (ticket !== undefined) void attach(undefined, ticket)
-    })
+    }
 
     useEffect(() => {
         if (modalOpen) return
-        return composerTransfers((ticket, problem) => transfer(ticket, problem), composer.current)
+        return composerTransfers((ticket, problem) => transferRef.current(ticket, problem), composer.current)
     }, [modalOpen, id])
 
     const preferred = prefs.busy
@@ -502,7 +505,8 @@ export default React.memo(function ChatComposer({
         return true
     }
 
-    const onHardwareReturn = React.useEffectEvent((text: string) => {
+    const hardwareReturnRef = useRef<(text: string) => void>(() => {})
+    hardwareReturnRef.current = (text: string) => {
         if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
         if (
             composer.current?.isFocused() &&
@@ -514,9 +518,9 @@ export default React.memo(function ChatComposer({
             !modalOpen
         )
             void submit(run ? preferred : undefined, true)
-    })
+    }
 
-    useEffect(() => composerReturn((text) => onHardwareReturn(text)), [])
+    useEffect(() => composerReturn((text) => hardwareReturnRef.current(text)), [])
 
     const { state: audio, controls, options: voices } = speech
 

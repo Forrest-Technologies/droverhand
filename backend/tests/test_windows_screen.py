@@ -453,6 +453,7 @@ class Menus:
         self.open: list[str] = []
         self.did: list[tuple[str, str]] = []
         self.reads = 0
+        self.delay_items = 0
         self.nested = False
         self.draws_with_windows = True
         self._driver = screen._call
@@ -460,7 +461,11 @@ class Menus:
 
     def shown(self) -> list[dict[str, Any]]:
         bar = [EDIT_MENU, PAGE_MENU, FILE_MENU]
-        opened = [item for name in reversed(self.open) for item in self.below[name]]
+        opened = (
+            []
+            if self.delay_items > 0
+            else [item for name in reversed(self.open) for item in self.below[name]]
+        )
         rows = [{**row, "element_index": index} for index, row in enumerate([*opened, *bar])]
         if self.nested:
             number = {row["label"]: row["element_index"] for row in rows}
@@ -476,6 +481,8 @@ class Menus:
         data: dict[str, Any] = {"effect": "unverifiable"}
         if tool == WINDOW_STATE_TOOL:
             self.reads += 1
+            if self.open and self.delay_items > 0:
+                self.delay_items -= 1
             if self.reads == self.waits_at_read:
                 self.waiting.set()
                 await asyncio.Event().wait()
@@ -520,6 +527,14 @@ async def test_a_menu_opens_step_by_step(
     assert await windows[1].choose_menu(WINDOW, path, False) is ScreenAct.DONE
     assert [name.partition("\t")[0] for _, name in menus.did] == path
     assert {delivery for delivery, _ in menus.did} == {"background"}
+
+
+async def test_a_slow_opening_menu_waits_beyond_six_reads(
+    windows: tuple[Windows, CuaDriverScreen], menus: Menus
+) -> None:
+    menus.delay_items = 8
+    assert await windows[1].choose_menu(WINDOW, ["File", "Save Copy"], False) is ScreenAct.DONE
+    assert menus.did == [("background", "File"), ("background", "Save Copy")]
 
 
 async def test_a_menu_never_brings_a_window_forward_unasked(
