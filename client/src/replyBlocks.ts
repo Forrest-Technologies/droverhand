@@ -44,7 +44,23 @@ function row(cells: Tokens.TableCell[]) {
     return cells.map(cell => inline(cell.tokens))
 }
 
-export function replyBlocks(text: string): ReplyBlock[] {
+const blockCache = new Map<string, ReplyBlock[]>()
+const blockCacheLimit = 128
+
+function cachedBlocks(text: string): ReplyBlock[] {
+    const hit = blockCache.get(text)
+    if (hit) {
+        blockCache.delete(text)
+        blockCache.set(text, hit)
+        return hit
+    }
+    const parsed = parseBlocks(text)
+    if (blockCache.size >= blockCacheLimit) blockCache.delete(blockCache.keys().next().value!)
+    blockCache.set(text, parsed)
+    return parsed
+}
+
+function parseBlocks(text: string): ReplyBlock[] {
     const blocks: ReplyBlock[] = []
     function append(tokens: Token[], depth = 0, quoted = false) {
         for (const token of tokens as MarkedToken[]) {
@@ -94,6 +110,93 @@ export function replyBlocks(text: string): ReplyBlock[] {
         // A parser failure (for example, excessive nesting) must leave the reply readable.
         return []
     }
+}
+
+export function replyBlocks(text: string): ReplyBlock[] {
+    if (!text) return []
+    return cachedBlocks(text)
+}
+
+export type StreamBlockCache = {
+    prefix: string
+    prefixBlocks: ReplyBlock[]
+}
+
+const referenceDef = /^[ ]{0,3}\[[^\]]+\]:/m
+const fenceLine = /^[ ]{0,3}(`{3,}|~{3,})/
+const specialContinuation = /^[ \t]|^(?:>|[-+*]\s|\d+[.)]\s|\||={2,}|-{2,})/
+const listLine = /^[ ]{0,3}(?:[-+*]\s|\d+[.)]\s)/
+
+/**
+ * Finds the last safe paragraph boundary (`\n\n`) outside code fences and lists/tables/quotes
+ * where the prefix can be lexed independently without changing the resulting AST.
+ */
+function safeSplitIndex(text: string): number {
+    if (text.length < 256 || referenceDef.test(text)) return -1
+    let fence: { char: string; len: number } | undefined
+    let split = -1
+    let lineStart = 0
+    let prevBlank = false
+    let prevWasList = false
+    for (let i = 0; i <= text.length; i++) {
+        if (i < text.length && text[i] !== '\n') continue
+        const line = text.slice(lineStart, i).replace(/\r$/, '')
+        const blank = line.trim().length === 0
+        if (fence) {
+            const close = line.match(fenceLine)
+            if (close && close[1][0] === fence.char && close[1].length >= fence.len && line.slice(close[0].length).trim() === '') {
+                fence = undefined
+            }
+        } else {
+            const open = line.match(fenceLine)
+            if (open) {
+                fence = { char: open[1][0], len: open[1].length }
+                prevWasList = false
+            } else if (blank && !prevBlank && lineStart > 0 && i < text.length) {
+                const rest = text.slice(i + 1)
+                if (rest.length > 0 && !prevWasList && !specialContinuation.test(rest)) {
+                    split = i + 1
+                }
+            } else if (!blank) {
+                prevWasList = listLine.test(line)
+            }
+        }
+        prevBlank = blank
+        lineStart = i + 1
+    }
+    return fence ? -1 : split
+}
+
+/**
+ * Incremental parser for streaming replies: caches parsed blocks for completed paragraphs and
+ * only re-lexes the active tail block. Falls back to full parse whenever structure could span blocks.
+ */
+export function streamingReplyBlocks(text: string, cache: StreamBlockCache): ReplyBlock[] {
+    if (!text) {
+        cache.prefix = ''
+        cache.prefixBlocks = []
+        return []
+    }
+    const split = safeSplitIndex(text)
+    if (split <= 0) {
+        cache.prefix = ''
+        cache.prefixBlocks = []
+        return parseBlocks(text)
+    }
+    const prefix = text.slice(0, split)
+    const tail = text.slice(split)
+    if (prefix !== cache.prefix) {
+        if (cache.prefix && prefix.startsWith(cache.prefix)) {
+            const delta = prefix.slice(cache.prefix.length)
+            cache.prefix = prefix
+            cache.prefixBlocks = [...cache.prefixBlocks, ...parseBlocks(delta)]
+        } else {
+            cache.prefix = prefix
+            cache.prefixBlocks = parseBlocks(prefix)
+        }
+    }
+    const tailBlocks = tail ? parseBlocks(tail) : []
+    return tailBlocks.length ? [...cache.prefixBlocks, ...tailBlocks] : cache.prefixBlocks
 }
 
 /** The blocks a message is drawn from. Without any, its text is drawn as it is. */

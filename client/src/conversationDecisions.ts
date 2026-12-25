@@ -116,6 +116,49 @@ export function applyDecision(current: Message, source: Message, result: Decisio
     return current
 }
 
+export type PlacedSuggestion = {
+    source: Message
+    rule: RuleSuggestion
+    /** True when the card sits below the bot's reply rather than touching the user message directly. */
+    moved: boolean
+}
+
+/**
+ * Places each rule suggestion below the bot's reply to that turn (or in the live footer while
+ * the turn is still streaming) so cards never sit awkwardly above the bot's latest message.
+ */
+export function placeSuggestions(rows: Message[], thread: Thread, activeRun?: string) {
+    const after = new Map<string, PlacedSuggestion[]>()
+    const end: PlacedSuggestion[] = []
+    for (let i = 0; i < rows.length; i++) {
+        const source = rows[i]
+        const rule = suggestionFor(source, thread)
+        if (!rule) continue
+        let lastReply: Message | undefined
+        let hasLaterUser = false
+        for (let j = i + 1; j < rows.length; j++) {
+            const candidate = rows[j]
+            if (candidate.role === 'user') {
+                hasLaterUser = true
+                break
+            }
+            if (candidate.role === 'assistant') lastReply = candidate
+        }
+        if (activeRun && !hasLaterUser) {
+            end.push({ source, rule, moved: true })
+        } else if (lastReply) {
+            const list = after.get(lastReply.id) ?? []
+            list.push({ source, rule, moved: true })
+            after.set(lastReply.id, list)
+        } else {
+            const list = after.get(source.id) ?? []
+            list.push({ source, rule, moved: false })
+            after.set(source.id, list)
+        }
+    }
+    return { after, end }
+}
+
 // A notice contains ids only. Keep cards only when the current history still authorizes them.
 export function refreshDecisions(rows: Message[], history: Message[]) {
     const byId = new Map(history.map((message) => [message.id, message]))

@@ -62,6 +62,20 @@ export function answerId(parts: unknown[]) {
         return call
 }
 
+function cardTarget(messages: Message[], index: number): Message {
+    const source = messages[index]
+    if (!validId(source.runId)) return source
+    let target = source
+    for (let next = index + 1; next < messages.length; next++) {
+        const candidate = messages[next]
+        if (candidate.role === 'user') break
+        if (candidate.role !== 'assistant' || candidate.runId !== source.runId) continue
+        if (candidate.withheld || candidate.pending) continue
+        if (candidate.text || candidate.files.length || candidate.links?.length) target = candidate
+    }
+    return target
+}
+
 export function attachCards(thread: Thread, messages: Message[], raw: unknown[]) {
     const results = new Map<string, { run?: string; index: number; part: Record<string, unknown> }>()
     const seen = new Set<string>()
@@ -107,8 +121,9 @@ export function attachCards(thread: Thread, messages: Message[], raw: unknown[])
                 if (!result) continue
                 const card = result.part.isError === false ? readCard(toolCallId, result.part.result) :
                     { toolCallId, title: 'The bot couldn’t show this card.', content: { kind: 'fallback' as const } }
-                message.cards ??= []
-                message.cards.push(card)
+                const target = cardTarget(messages, index)
+                target.cards ??= []
+                target.cards.push(card)
             } else {
                 if (!validId(message.runId)) continue
                 const outcome = result ? result.part.isError ? 'failed' : 'done' :

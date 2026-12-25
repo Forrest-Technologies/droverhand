@@ -1432,11 +1432,16 @@
       ],
       "sources": [
         "client/src/Chat.tsx",
+        "client/src/ChatComposer.tsx",
+        "client/src/ChatLiveFooter.tsx",
+        "client/src/ChatMessageItem.tsx",
+        "client/src/chatScroll.ts",
         "client/src/App.tsx",
         "client/src/TimestampLabel.tsx",
         "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/chat-scroll.test.mjs",
         "client/tests/timestamp.test.mjs",
         "client/tests/conversation.test.mjs",
         "client/tests/daily-chat.test.mjs",
@@ -1481,10 +1486,13 @@
         "saveDraft"
       ],
       "sources": [
-        "client/src/Chat.tsx"
+        "client/src/Chat.tsx",
+        "client/src/ChatComposer.tsx",
+        "client/src/chatDraft.ts"
       ],
       "tests": [
-        "client/tests/conversation.test.mjs"
+        "client/tests/conversation.test.mjs",
+        "client/tests/chat-draft.test.mjs"
       ]
     },
     {
