@@ -171,7 +171,7 @@ class _Http:
                     self._allow_private,
                     limit=self._limit,
                     limit_per_host=self._limit_per_host,
-                    keepalive_seconds=self._keepalive_seconds,
+                    keepalive_timeout=self._keepalive_seconds,
                 ),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),

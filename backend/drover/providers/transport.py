@@ -218,7 +218,7 @@ def guarded_connector(
     limit: int = 100,
     limit_per_host: int = 0,
     ttl_dns_cache: int = 10,
-    keepalive_seconds: float = 15,
+    keepalive_timeout: float = 15,
 ) -> aiohttp.TCPConnector:
     """Build the one connector every outbound client uses.
 
@@ -234,7 +234,7 @@ def guarded_connector(
         socket_factory=None if allow_private_network else _checked_socket,
         use_dns_cache=True,
         ttl_dns_cache=ttl_dns_cache,
-        keepalive_timeout=keepalive_seconds,
+        keepalive_timeout=keepalive_timeout,
         limit=limit,
         limit_per_host=limit_per_host,
     )
