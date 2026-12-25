@@ -19,6 +19,7 @@ import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
 import { projectRemovalActions } from './projectRemovalHandlers.ts'
 import { toolConnectionActions, toolConnectionWrites } from './toolConnectionHandlers.ts'
+import { starterTemplateActions, starterTemplateWrites } from './starterTemplateHandlers.ts'
 import { gitConnectionActions, gitConnectionSpaceBound } from './gitConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
 import { catalogSettingsActions } from './catalogSettingsHandlers.ts'
@@ -83,6 +84,7 @@ export const implementedActions = [
     ...projectActions,
     ...projectRemovalActions,
     ...toolConnectionActions,
+    ...starterTemplateActions,
     ...gitConnectionActions,
     ...catalogRefreshActions,
     ...catalogSettingsActions,
@@ -236,6 +238,7 @@ async function dispatch(
     const spaceBound = [
         ...chatAttachmentActions,
         ...toolConnectionWrites,
+        ...starterTemplateWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,
         ...gitConnectionSpaceBound,
@@ -310,6 +313,7 @@ async function dispatch(
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
     if (projectRemovalActions.some((name) => name === action)) return client.projectRemoval(action, args)
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
+    if (starterTemplateActions.some((name) => name === action)) return client.starterTemplates(action, args)
     if (gitConnectionActions.some((name) => name === action)) return client.gitConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
     if (catalogSettingsActions.some((name) => name === action)) return client.catalogSettings(action, args)

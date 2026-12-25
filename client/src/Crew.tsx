@@ -58,6 +58,8 @@ import { sections, type Section } from './editorSections'
 import ReplyStyle from './ReplyStyle'
 import LookEditor, { type LookDraft } from './LookEditor'
 import { characterHue, characterName, officeLooks, sameCharacter } from './character'
+import type { StarterListing, StarterPreview } from './starterTemplates'
+import { deviceZone } from './routineSchedule'
 
 type Props = {
     beforeLeave: Guard
@@ -421,6 +423,9 @@ function Profile({
     const [fallbackEdits, setFallbackEdits] = useState<DefinitionEdits>({})
     const [providers, setProviders] = useState<Connection[]>([]),
         [key, setKey] = useState('')
+    const [starter, setStarter] = useState<string>()
+    const [preview, setPreview] = useState<StarterPreview>()
+    const starters = useOptions<StarterListing[]>(request, 'botTemplates', !bot ? {} : null)
     const [generating, generate] = useState(false)
     const [draft, setDraft] = useState<LookDraft>({ symbol: '' })
     const { picture, symbol, character } = draft
@@ -658,7 +663,8 @@ function Profile({
                 !!model.trim() &&
                 !!connection &&
                 (hasGrants || Object.keys(change).length > 0))
-        : !!key && !!name.trim() && !!connection && !!model.trim() && !!instructions.trim()
+        : !!key && !!name.trim() && !!connection && !!model.trim()
+          && (starter && starter !== 'blank' ? !!preview : !!instructions.trim())
     const initial = providers.length === 1 ? providers[0] : undefined
     const dirty = move
         ? parent !== (original?.parentBotId ?? bot?.parentBotId ?? '')
@@ -726,7 +732,17 @@ function Profile({
         setSaving(true)
         setError('')
         try {
-            if (!bot)
+            if (!bot && starter && starter !== 'blank')
+                await request('createBotFromTemplate', {
+                    template: starter,
+                    name: name.trim(),
+                    connection,
+                    model: model.trim(),
+                    parent: parent || null,
+                    key,
+                    timeZone: deviceZone(),
+                })
+            else if (!bot)
                 await request('makeBot', {
                     name: name.trim(),
                     key,
@@ -1638,11 +1654,69 @@ function Profile({
                                 </T>
                             </View>
                         </View>
+                    ) : !bot && !starter ? (
+                        <View style={s.group}>
+                            <T kind="name">Start from</T>
+                            <Row title="Start blank" detail="Write the instructions yourself." press={() => setStarter('blank')} />
+                            {starters.loading && <Pending>Loading starter templates…</Pending>}
+                            {starters.notice}
+                            {(starters.data ?? []).map((item) => (
+                                <Row
+                                    key={item.id}
+                                    title={item.name}
+                                    detail={item.purpose}
+                                    wrap
+                                    press={() => {
+                                        setStarter(item.id)
+                                        setName(item.name)
+                                        setPreview(undefined)
+                                        setError('')
+                                        void request<StarterPreview>('botTemplate', { template: item.id })
+                                            .then((body) => {
+                                                setPreview(body)
+                                                setInstructions(body.instructions)
+                                            })
+                                            .catch((error) => {
+                                                setError(failure(error))
+                                                setStarter(undefined)
+                                                setPreview(undefined)
+                                            })
+                                    }}
+                                />
+                            ))}
+                        </View>
                     ) : (
                         <>
                             {naming}
-                            <T kind="name">Instructions</T>
-                            {writing}
+                            {starter && starter !== 'blank' ? (
+                                preview ? (
+                                    <View style={s.group}>
+                                        <T kind="name">Instructions</T>
+                                        <T>{preview.instructions}</T>
+                                        <T kind="name">Skill</T>
+                                        <T one>{preview.skill.name}</T>
+                                        <T>{preview.skill.description}</T>
+                                        <T>{preview.skill.steps}</T>
+                                        <T kind="name">Paused routine</T>
+                                        <T>{preview.routine.prompt}</T>
+                                        <T kind="sub">This routine stays paused until you turn it on. Nothing connects a tool server.</T>
+                                        <Button
+                                            title="Choose another start"
+                                            press={() => {
+                                                setStarter(undefined)
+                                                setPreview(undefined)
+                                            }}
+                                        />
+                                    </View>
+                                ) : (
+                                    <Pending>Loading this starter template…</Pending>
+                                )
+                            ) : (
+                                <>
+                                    <T kind="name">Instructions</T>
+                                    {writing}
+                                </>
+                            )}
                             {models}
                         </>
                     )}

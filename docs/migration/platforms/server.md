@@ -59,7 +59,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | 3 | Implemented |
 | [See the crew and its tree](../capabilities.md#botslist) | 2 | Implemented |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | 2 | Implemented |
-| [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 6 | Implemented |
+| [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | 9 | Implemented |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | 3 | Implemented |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | 1 | Implemented |
 | [Bot character, picture and emoji](../capabilities.md#botslook) | 4 | Implemented |

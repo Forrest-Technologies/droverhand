@@ -2824,7 +2824,10 @@
         "ResumeBot",
         "MoveBot",
         "DuplicateBot",
-        "RemoveBot"
+        "RemoveBot",
+        "ListBotTemplates",
+        "PreviewBotTemplate",
+        "CreateBotFromTemplate"
       ],
       "actions": [
         "makeBot",
@@ -2833,17 +2836,25 @@
         "moveBot",
         "duplicateBot",
         "removeBot",
-        "newBot"
+        "newBot",
+        "botTemplates",
+        "botTemplate",
+        "createBotFromTemplate"
       ],
       "legacyRoutes": [
         "/bots/new"
       ],
       "sources": [
         "client/src/Crew.tsx",
-        "client/src/RemoveBot.tsx"
+        "client/src/RemoveBot.tsx",
+        "client/src/starterTemplates.ts",
+        "client/src/starterTemplateHandlers.ts"
       ],
       "tests": [
-        "client/tests/bot-lifecycle.test.mjs"
+        "client/tests/bot-lifecycle.test.mjs",
+        "client/tests/starter-templates.test.mjs",
+        "backend/tests/test_bot_templates.py",
+        "backend/tests/test_bot_templates_postgres.py"
       ],
       "evidence": [
         "audit-sample"
@@ -4920,7 +4931,8 @@
         "client/browser/connectionAccess.mjs",
         "client/tests/tool-connections.test.mjs",
         "backend/tests/test_mcp_postgres.py",
-        "backend/tests/test_tool_catalog_postgres.py"
+        "backend/tests/test_tool_catalog_postgres.py",
+        "backend/tests/test_openapi_tools_postgres.py"
       ],
       "issues": [
         {

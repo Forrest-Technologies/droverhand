@@ -3324,6 +3324,78 @@
         ],
         "type": "object"
       },
+      "CreateFromTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "modelConnectionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "parentBotId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "modelConnectionId",
+          "model"
+        ],
+        "type": "object"
+      },
+      "CreateFromTemplateResult": {
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/BotSummary"
+          },
+          "scheduleEnabled": {
+            "type": "boolean"
+          },
+          "scheduleId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "skillId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot",
+          "skillId",
+          "scheduleId",
+          "scheduleEnabled"
+        ],
+        "type": "object"
+      },
       "CreateKnowledgePage": {
         "properties": {
           "path": {
@@ -12201,6 +12273,102 @@
         ],
         "type": "object"
       },
+      "StarterListing": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "purpose"
+        ],
+        "type": "object"
+      },
+      "StarterPreview": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "routine": {
+            "$ref": "#/components/schemas/StarterRoutine"
+          },
+          "skill": {
+            "$ref": "#/components/schemas/StarterSkill"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "instructions",
+          "skill",
+          "routine"
+        ],
+        "type": "object"
+      },
+      "StarterRoutine": {
+        "properties": {
+          "cron": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "threadMode": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cron",
+          "timeZone",
+          "prompt",
+          "threadMode",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "StarterSkill": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "steps"
+        ],
+        "type": "object"
+      },
       "StatusReport": {
         "description": "What a space's owner or admin sees on the status page. bool StatusReport.ServerRowsShown is false where the deployment\nkeeps the server's own rows for its operator; the space's rows are always there.",
         "properties": {
@@ -15362,6 +15530,129 @@
         "summary": "Lists every bot saving these defaults would bring down to a locked default, with what it would become.",
         "tags": [
           "BotDefaultsEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bot-templates": {
+      "get": {
+        "operationId": "ListBotTemplates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StarterListing"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Lists the starter templates a person can pick when making a bot.",
+        "tags": [
+          "BotEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bot-templates/{templateId}": {
+      "get": {
+        "operationId": "PreviewBotTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarterPreview"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Shows a starter template without creating a bot.",
+        "tags": [
+          "BotEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "CreateBotFromTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFromTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateFromTemplateResult"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Creates a bot from a starter template, with its skill and a paused routine.",
+        "tags": [
+          "BotEndpoints"
         ]
       }
     },

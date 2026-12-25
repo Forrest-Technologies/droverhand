@@ -242,3 +242,45 @@ class BotToolEntry(WireModel):
     definitionHash: str = ""
     reviewed: ToolDefinitionSnapshot | None = None
     setup: str | None = None
+
+
+class StarterListing(WireModel):
+    id: str
+    name: str
+    purpose: str
+
+
+class StarterSkill(WireModel):
+    name: str
+    description: str
+    steps: str
+
+
+class StarterRoutine(WireModel):
+    cron: str
+    timeZone: str
+    prompt: str
+    threadMode: str
+    enabled: bool
+
+
+class StarterPreview(StarterListing):
+    instructions: str
+    skill: StarterSkill
+    routine: StarterRoutine
+
+
+class CreateFromTemplate(WireModel):
+    name: str | None = None
+    modelConnectionId: WireUuid = UUID(int=0)
+    model: str | None = None
+    timeZone: str | None = None
+    parentBotId: WireUuid | None = None
+    requestId: WireUuid | None = None
+
+
+class CreateFromTemplateResult(WireModel):
+    bot: BotSummary
+    skillId: WireUuid
+    scheduleId: WireUuid
+    scheduleEnabled: bool
