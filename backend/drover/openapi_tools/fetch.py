@@ -35,6 +35,12 @@ async def fetch_document(url: str, *, limit: int, private: bool) -> str:
             trust_env=False,
         ) as session:
             for _ in range(4):
+                try:
+                    outbound_host(current, allow_private_network=private)
+                except (ValueError, OutboundBlockedError) as failure:
+                    raise DocumentProblem(
+                        "This address is not one this server will use."
+                    ) from failure
                 async with session.get(current, allow_redirects=False) as response:
                     target = response.headers.get("Location")
                     if response.status in {301, 302, 303, 307, 308} and target:

@@ -359,6 +359,10 @@ async def call_operation(
         if lowered in blocked or lowered.startswith("x-forwarded-"):
             raise ValueError("This call cannot set that header.")
     target = _url(base_url, path, arguments)
+    try:
+        outbound_host(target, allow_private_network=private)
+    except (ValueError, OutboundBlockedError) as failure:
+        raise ValueError("This host is not one this server will use.") from failure
     raw_query = arguments.get("query")
     query: dict[object, object] = raw_query if isinstance(raw_query, dict) else {}
     body = arguments.get("body")
