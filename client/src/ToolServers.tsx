@@ -14,7 +14,9 @@ import { useOptions } from './EditorChoices'
 import { feedback as layout, useTheme } from './theme'
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
-import type { CatalogTool, Discovery, SignInStart, ToolServer } from './toolConnections'
+import { readSignInStart, type CatalogTool, type Discovery, type SignInStart, type ToolServer } from './toolConnections'
+import ConnectCard from './ConnectCard'
+import { readCatalog, type CatalogEntry } from './toolCatalog'
 import { listenForToolReturn, openToolSignIn } from './toolReturn'
 
 type Props = {
@@ -63,6 +65,12 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     const [botQuery, findBot] = useState('')
     const crew = useOptions<Bot[]>(request, 'bots', choosing && manage ? {} : null)
     const [query, search] = useState('')
+    const [browse, setBrowse] = useState<boolean>()
+    const [catalogQuery, findCatalog] = useState('')
+    const [connecting, setConnecting] = useState<string>()
+    const [browseBusy, setBrowseBusy] = useState('')
+    const readyCatalog = useOptions<CatalogEntry[]>(request, 'toolCatalog', !server ? { q: catalogQuery } : null)
+    const showBrowse = browse ?? (!list.loading && !list.data?.length)
     const [problem, report] = useState('')
     const [message, notify] = useState('')
     const [confirm, ask] = useState<Confirm>()
@@ -126,6 +134,32 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
             report('Couldn’t discover tools. Check the address and authentication, then try again.')
         } else if (!result.failed && result.tools.length) {
             notify('Tools updated.')
+        }
+    }
+
+    async function connectReady(entry: CatalogEntry) {
+        if (entry.auth === 'header') {
+            setConnecting(entry.id)
+            return
+        }
+        if (browseBusy) return
+        setBrowseBusy(entry.host ? `Connecting to ${entry.host}.` : 'Connecting…')
+        report('')
+        try {
+            const result = await request<Discovery>('connectToolCatalog', { entry: entry.id })
+            if (result.connection.authKind === 'oauth') {
+                const start = readSignInStart(await request<SignInStart>('beginToolSignIn', {
+                    connection: result.connection.id,
+                    native: Platform.OS !== 'web',
+                }))
+                if (start.step === 'redirect') await openToolSignIn(start.url)
+            }
+            list.refresh()
+            readyCatalog.refresh()
+        } catch (error) {
+            report(failure(error))
+        } finally {
+            setBrowseBusy('')
         }
     }
 
@@ -252,7 +286,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                 {header}
                 <SectionPane tabs={tabs}>
                     {list.loading && !list.previous ? <View style={s.inset}><Pending>Loading tool connections…</Pending></View> : (!list.previous && list.notice) || (
-                        <FlatList data={list.data ?? list.previous} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
+                        <FlatList data={showBrowse ? [] : list.data ?? list.previous} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
                             ListHeaderComponent={
                                 <View style={s.group}>
                                     {(!!problem || !!message) && feedback}
@@ -264,9 +298,42 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                                 : 'Ask a space owner or admin to add a tool server.'}</T>
                                         </>
                                     )}
-                                    {manage && !list.loading && (
+                                    {manage && !list.loading && !showBrowse && (
                                         <Button title="Add tool server" mark="Plus" primary style={s.listAction}
                                             press={() => { clear(); edit('add') }} />
+                                    )}
+                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                        <Button title="Connected" active={!showBrowse} press={() => setBrowse(false)} />
+                                        <Button title="Browse" active={!!showBrowse} press={() => setBrowse(true)} />
+                                    </View>
+                                    {showBrowse && (
+                                        <View style={s.group}>
+                                            <T kind="name">Ready tool servers</T>
+                                            <Input label="Search tool servers" value={catalogQuery} onChangeText={findCatalog} />
+                                            {!manage && <T>An owner or admin of this space can connect this tool server.</T>}
+                                            {readyCatalog.loading && <Pending>Loading tool servers.</Pending>}
+                                            {!!browseBusy && <Pending>{browseBusy}</Pending>}
+                                            {readyCatalog.notice}
+                                            {(readyCatalog.data ?? []).map((entry) => (
+                                                <View key={entry.id} style={s.group} accessibilityLabel={`${entry.name}, ${entry.purpose}`}>
+                                                    <T kind="name">{entry.name}</T>
+                                                    <T>{entry.purpose}</T>
+                                                    <T kind="sub">{entry.publisher}</T>
+                                                    {entry.source === 'operator' && <T kind="sub">Added by this server</T>}
+                                                    {entry.connected ? <T color={c.success}>Connected</T>
+                                                        : manage && connecting === entry.id
+                                                            ? <ConnectCard offer={entry} request={request} manage
+                                                                connected={() => { setConnecting(undefined); list.refresh(); readyCatalog.refresh() }} />
+                                                            : manage ? <Button title="Connect" disabled={!!browseBusy}
+                                                                press={() => void connectReady(entry)} />
+                                                            : null}
+                                                </View>
+                                            ))}
+                                            {!readyCatalog.loading && catalogQuery && !(readyCatalog.data ?? []).length && (
+                                                <Button title={`No tool server matches "${catalogQuery}". Clear search`}
+                                                    press={() => findCatalog('')} />
+                                            )}
+                                        </View>
                                     )}
                                 </View>
                             }

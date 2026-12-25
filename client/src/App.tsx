@@ -1471,6 +1471,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         key={thread.id + (focus || '')}
                                         {...{ thread, bot, bots, request, focus, updated, shortcuts, wanted }}
                                         took={() => want(undefined)}
+                                        manage={canManage}
                                         memory={bot && (canManage ? { title: 'Memory settings for ' + bot.name, open: () => {
                                             load('Crew')
                                             configure({ view: 'edit', bot, behavior: true })

@@ -6,20 +6,32 @@ import {
     readListedConnectionTools, readSignInFinish, readSignInStart, readToolConnections,
     readToolServer, settingsBody, ToolConnectionProblem, toolScheme,
 } from './toolConnections.ts'
+import { readCatalog } from './toolCatalog.ts'
 
 export const toolConnectionActions = [
     'toolConnections', 'connectionTools', 'createToolConnection', 'updateToolConnection',
     'replaceToolHeader', 'refreshToolConnection', 'removeToolConnection', 'beginToolSignIn',
     'finishToolSignIn', 'removeToolSignIn', 'reviewConnectionTool', 'reviewConnectionTools',
+    'toolCatalog', 'connectToolCatalog',
 ] as const
 
 export const toolConnectionWrites = toolConnectionActions.filter(
-    (action) => action !== 'toolConnections' && action !== 'connectionTools',
+    (action) => action !== 'toolConnections' && action !== 'connectionTools' && action !== 'toolCatalog',
 )
 
 export async function handleToolConnections(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (!http.spaceId) throw new Error('Choose a space first.')
     const root = `/api/spaces/${encodeURIComponent(http.spaceId)}/tool-connections`
+    if (action === 'toolCatalog') {
+        const query = typeof args.q === 'string' && args.q.trim() ? '?q=' + encodeURIComponent(args.q.trim()) : ''
+        return readCatalog(await call(http, 'GET', `/api/spaces/${encodeURIComponent(http.spaceId)}/tool-catalog` + query))
+    }
+    if (action === 'connectToolCatalog') {
+        const entry = typeof args.entry === 'string' ? args.entry : ''
+        if (!/^[a-z][a-z0-9-]{1,62}$/.test(entry)) throw new ToolConnectionProblem('Choose a tool server from the catalog.')
+        const body = typeof args.headerValue === 'string' ? { headerValue: args.headerValue } : {}
+        return readDiscovery(await call(http, 'POST', `/api/spaces/${encodeURIComponent(http.spaceId)}/tool-catalog/${encodeURIComponent(entry)}/connect`, body))
+    }
     if (action === 'toolConnections') {
         const value = await call(http, 'GET', root)
         return args.view === 'editor' && Array.isArray(value)

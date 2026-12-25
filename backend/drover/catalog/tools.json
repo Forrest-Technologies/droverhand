@@ -3000,5 +3000,34 @@
     "sensitivity": "Write",
     "defaultAllow": true,
     "topAsk": false
+  },
+  {
+    "name": "tools.suggest_connection",
+    "title": "Ask to connect a tool server",
+    "description": "Shows a card that asks the person to connect a ready tool server. Pass entry_id from the catalog and a short reason. This connects nothing and contacts nothing. The person decides. Do not ask the person to type a server address. If they ask to watch an inbox or use a service that is not in the catalog, say a person can connect a tool server from Connections.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "description": "The id of a catalog entry."
+        },
+        "reason": {
+          "type": "string",
+          "description": "One sentence on what you would use it for."
+        }
+      },
+      "required": [
+        "entry_id"
+      ]
+    },
+    "definitionHash": "0FCDDEF56799F1DDDB95F39C97F8F106DC17B3F6D2845C7EEDA73E0C2252821E",
+    "alwaysAsks": false,
+    "isIdempotent": true,
+    "holdsForAPerson": false,
+    "risk": "Contained",
+    "sensitivity": "Read",
+    "defaultAllow": true,
+    "topAsk": false
   }
 ]

@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
 import type { Activity, Bot, Message, Request, StoredFile, Thread } from './client'
+import ConnectCard from './ConnectCard'
 import { Outreach, SuggestedRule } from './ConversationCard'
 import { outreachFor, type Decision, type PlacedSuggestion } from './conversationDecisions'
 import type { Marks } from './conversationFind'
@@ -102,6 +103,7 @@ export type ChatMessageItemProps = {
     bots: Bot[]
     name: string
     request: Request
+    manage: boolean
     width: number
     document: boolean
     quiet: boolean
@@ -266,6 +268,7 @@ function SingleMessage({
     bots,
     name,
     request,
+    manage,
     width,
     document,
     quiet,
@@ -542,6 +545,14 @@ function SingleMessage({
                             request={request}
                             openPage={actions.openPage}
                             openMessage={actions.openMessage}
+                        />
+                    ))}
+                    {m.connectOffers?.map((offer) => (
+                        <ConnectCard
+                            key={offer.toolCallId}
+                            offer={offer}
+                            request={request}
+                            manage={manage}
                         />
                     ))}
                     {cards?.map((card, i) => {

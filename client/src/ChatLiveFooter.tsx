@@ -4,6 +4,7 @@ import AgentCardView from './AgentCard'
 import type { AgentCard } from './agentCards'
 import { ApprovalDetails } from './ApprovalDetails'
 import type { Activity, Bot, Message, Request } from './client'
+import ConnectCard from './ConnectCard'
 import { SuggestedRule } from './ConversationCard'
 import type { Decision, PlacedSuggestion } from './conversationDecisions'
 import type { Marks } from './conversationFind'
@@ -44,6 +45,7 @@ type Props = {
     name: string
     threadId: string
     request: Request
+    manage: boolean
     workOpen: boolean
     expandedCall: boolean
     sending: boolean
@@ -89,6 +91,7 @@ export default React.memo(function ChatLiveFooter({
     name,
     threadId,
     request,
+    manage,
     workOpen,
     expandedCall,
     sending,
@@ -241,6 +244,20 @@ export default React.memo(function ChatLiveFooter({
                                     waiting={tool.state === 'awaiting_approval'}
                                     openSkill={openSkill}
                                     drafts={fixes.drafts}
+                                />
+                            )
+                        if (
+                            tool.connectOffer &&
+                            !messages.some((m) =>
+                                m.connectOffers?.some((offer) => offer.toolCallId === tool.toolCallId),
+                            )
+                        )
+                            return (
+                                <ConnectCard
+                                    key={tool.toolCallId}
+                                    offer={tool.connectOffer}
+                                    request={request}
+                                    manage={manage}
                                 />
                             )
                         return null

@@ -59,6 +59,7 @@ _PYTHON = (
     ("20261223190000_Knowledge", True),
     ("20261223120000_NotificationPreviews", True),
     ("20261224100000_BrowserPushFocus", True),
+    ("20261225100000_ToolCatalogEntry", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

@@ -4863,7 +4863,9 @@
         "RemoveToolSignIn",
         "BeginToolSignIn",
         "ListConnectionTools",
-        "FinishToolSignIn"
+        "FinishToolSignIn",
+        "ListToolCatalog",
+        "ConnectToolCatalog"
       ],
       "actions": [
         "toolConnections",
@@ -4877,7 +4879,9 @@
         "finishToolSignIn",
         "removeToolSignIn",
         "reviewConnectionTool",
-        "reviewConnectionTools"
+        "reviewConnectionTools",
+        "toolCatalog",
+        "connectToolCatalog"
       ],
       "legacyRoutes": [
         "/tools"
@@ -4897,13 +4901,16 @@
         "client/src/toolReturn.ts",
         "client/src/toolReturn.ios.ts",
         "client/src/toolReturn.web.ts",
+        "client/src/ConnectCard.tsx",
+        "client/src/toolCatalog.ts",
         "client/apple/Networking/DroverToolSignIn.mm"
       ],
       "tests": [
         "client/browser/toolServers.mjs",
         "client/browser/connectionAccess.mjs",
         "client/tests/tool-connections.test.mjs",
-        "backend/tests/test_mcp_postgres.py"
+        "backend/tests/test_mcp_postgres.py",
+        "backend/tests/test_tool_catalog_postgres.py"
       ],
       "issues": [
         {

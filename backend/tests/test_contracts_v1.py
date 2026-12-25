@@ -234,7 +234,7 @@ def test_typed_python_bodies_have_the_v1_fields_and_types() -> None:
     # These bodies are plain dicts in Python. The wire check in conftest.py compares the replies the
     # tests receive with backend/reference, which the next test holds to v1. Lower this number when
     # a route gains a type. A higher one means a route lost its type.
-    assert len(untyped) == 164, "\n".join(untyped)
+    assert len(untyped) == 165, "\n".join(untyped)
 
 
 def test_the_reference_every_reply_is_checked_against_agrees_with_v1() -> None:

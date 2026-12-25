@@ -96,6 +96,7 @@ ENABLED = (
         "crew.list",
         "plan.read",
         "plan.update",
+        "tools.suggest_connection",
     }
 )
 # A skill proposal is held here and answered by its own handler (drover.skills.decisions), so it
@@ -163,7 +164,10 @@ _SHOWN_BY: Mapping[str, tuple[str, ...]] = {
     "local.scroll": ("local_look",),
     "local.open": ("local_windows", "local_look"),
 }
-_CARD_MODEL_NAMES = frozenset({"conversation_show", meaning.MODEL_NAME}) | knowledge.MODEL_NAMES
+_CARD_MODEL_NAMES = (
+    frozenset({"conversation_show", "tools_suggest_connection", meaning.MODEL_NAME})
+    | knowledge.MODEL_NAMES
+)
 
 # RunExecutor.LoadRun: the answers an execution hands over. ReadLastApprovalRequests: the
 # approval requests the run last went to wait on, those between its last two run.waiting events,
@@ -457,6 +461,10 @@ class Governor:
                 continue
             if tool.name.startswith("web.") and not self.policy.enabled("AllowWebTools"):
                 continue
+            if tool.name == "tools.suggest_connection" and not self.policy.enabled(
+                "AllowToolConnections"
+            ):
+                continue
             if tool.name.startswith("crew.") and not self.policy.enabled("AllowBotsBuildingBots"):
                 continue
             if tool.name == "message_bot" and not self.policy.enabled("AllowBotMessaging"):
@@ -562,6 +570,20 @@ class Governor:
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
         async with self.claim.begin(self.pool) as work:
             grants = await self.grants(work)
+            offer = grants.get("tools_suggest_connection")
+            if offer is not None:
+                from drover.mcp.suggest import offered_description
+
+                grants["tools_suggest_connection"] = replace(
+                    offer,
+                    tool=offer.tool.model_copy(
+                        update={
+                            "description": await offered_description(
+                                work, self.policy, offer.tool.description
+                            )
+                        }
+                    ),
+                )
             self.offered = grants
             decisions = await work.connection.fetch(_ANSWERS, self.claim.run, self.claim.thread)
             if decisions:
@@ -1265,6 +1287,10 @@ class Governor:
                 )
             if grant.tool.name == "time.now":
                 result = read_time(request.arguments.get("time_zone"))
+            elif grant.tool.name == "tools.suggest_connection":
+                from drover.mcp.suggest import suggest
+
+                result = ToolOutcome(await suggest(work, self.policy, c, dict(request.arguments)))
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
                 result = await conversation(work, c, request, source)
             elif grant.tool.name == "conversation.show":

@@ -78,6 +78,7 @@ function shown(m: Message) {
         m.cards?.length ||
         m.handoffs?.length ||
         m.lookups?.length ||
+        m.connectOffers?.length ||
         m.text ||
         m.links?.length ||
         m.quote ||
@@ -158,6 +159,7 @@ type Props = {
     took: () => void
     /** Where the bot's memory is set up, for the link beside what fills its context. */
     memory?: { title: string; open: () => void }
+    manage?: boolean
 }
 
 export default function Chat({
@@ -185,6 +187,7 @@ export default function Chat({
     wanted,
     took,
     memory,
+    manage = false,
 }: Props) {
     const c = useTheme()
     const { width, fontScale } = useWindowDimensions()
@@ -1576,6 +1579,7 @@ export default function Chat({
                     bots={bots}
                     name={name}
                     request={request}
+                    manage={manage}
                     width={width}
                     document={document}
                     quiet={quiet}
@@ -1633,6 +1637,7 @@ export default function Chat({
             bots,
             name,
             request,
+            manage,
             width,
             document,
             quiet,
@@ -1979,6 +1984,7 @@ export default function Chat({
                                     name={name}
                                     threadId={id}
                                     request={request}
+                                    manage={manage}
                                     workOpen={!!work}
                                     expandedCall={expandedCall}
                                     sending={sending}

@@ -179,6 +179,16 @@ Limits, stated honestly:
 
 If the bridge proves fragile, the fallback is for DroverHand to run the interactive leg itself and hand the SDK finished tokens through the cache. That means owning OAuth code, which the library rule argues against, so it is the fallback and not the plan.
 
+## Catalog of tool servers
+
+A ready tool server is an entry in `backend/drover/catalog/tool-servers.json`. A person browses the list on Connections → Tools and connects one without typing an address. `GET /api/spaces/{spaceId}/tool-catalog` lists the entries. `POST .../tool-catalog/{entryId}/connect` creates the connection from the entry. A request that carries an address is refused. Connecting grants nothing.
+
+An operator may add entries in a second file named by `DROVER_TOOL_CATALOG_EXTRA`. Those entries follow the same reader. A private address is accepted only where `AllowPrivateAddresses` is on.
+
+A bot that lacks a tool can call `tools.suggest_connection`. The call shows a card and contacts nothing. The person presses Connect or Decline. A second call for the same entry in a run draws no second card. Asking a bot to watch an inbox can lead to that card rather than a URL field, once a mailbox entry is in the catalog or a later proposal names the server.
+
+The shipped entries were checked on 2026-12-25: four with no sign-in, and three that ask each person to sign in.
+
 ## Catalog: listing, caching, refresh
 
 Tools are stored in the `tools` table. A run never lists tools from a server while it assembles; it reads the catalog. That keeps run start fast and gives the bot the same definitions a human reviewed.
