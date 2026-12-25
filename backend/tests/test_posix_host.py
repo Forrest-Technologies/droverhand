@@ -23,6 +23,7 @@ from typing import Any, cast
 
 import pytest
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen import posix_host
 from drover.desktop_screen.checks import (
     LinuxAccessibility,
@@ -38,7 +39,7 @@ from drover.desktop_screen.driver_screen import (
     Written,
 )
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
-from drover.desktop_screen.mac_window import Box, FilledLine
+from drover.desktop_screen.mac_window import FilledLine
 
 
 class FakeLinuxApi:

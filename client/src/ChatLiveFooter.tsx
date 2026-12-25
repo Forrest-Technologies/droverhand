@@ -1,0 +1,378 @@
+import React, { useRef } from 'react'
+import { View } from 'react-native'
+import AgentCardView from './AgentCard'
+import type { AgentCard } from './agentCards'
+import { ApprovalDetails } from './ApprovalDetails'
+import type { Activity, Bot, Message, Request } from './client'
+import ConnectCard from './ConnectCard'
+import { SuggestedRule } from './ConversationCard'
+import type { Decision, PlacedSuggestion } from './conversationDecisions'
+import type { Marks } from './conversationFind'
+import { Delegation, type WorkSelection } from './Delegation'
+import DreamLine, { DreamsUnread } from './DreamLine'
+import type { Dream } from './dreams'
+import { FindRing, type CardActionState } from './ChatMessageItem'
+import { FoundIn } from './findMarks'
+import type { MatchPlace } from './findPlatform'
+import LiveScreen from './LiveScreen'
+import LookupCard, { type LookupLinks } from './LookupCard'
+import type { Pose } from './poses'
+import ProposeCard from './ProposeCard'
+import { readProposal } from './proposal'
+import Reply from './Reply'
+import { screenStep } from './screenSteps'
+import SkillFixLine, { FixesUnread } from './SkillFixLine'
+import SkillProposal from './SkillProposal'
+import { proposesSkill, type SkillFix } from './skillProposals'
+import { layout, useTheme } from './theme'
+import { TimestampLabel } from './TimestampLabel'
+import { Button, Face, s, T } from './ui'
+import type { Dreams } from './useDreams'
+import type { SkillFixes } from './useSkillFixes'
+
+type Props = {
+    older: boolean
+    canLoadNewer: boolean
+    loading: boolean
+    onLoadNewer: () => void
+    run?: string
+    activity?: Activity
+    reconnecting: boolean
+    approval?: Activity['tools'][number]
+    working?: Activity['tools'][number]
+    paused?: boolean
+    pose: Pose
+    bot?: Bot
+    bots: Bot[]
+    name: string
+    threadId: string
+    request: Request
+    manage: boolean
+    workOpen: boolean
+    expandedCall: boolean
+    sending: boolean
+    liveText: string
+    liveMarks?: Marks
+    matchPlace: React.RefObject<MatchPlace | undefined>
+    messages: Message[]
+    deferredCards: AgentCard[]
+    suggestions: PlacedSuggestion[]
+    cardAction?: CardActionState
+    cardDisabled: boolean
+    chooseCard: (message: Message, intent: Decision) => void
+    endFixes: SkillFix[]
+    fixes: SkillFixes
+    endDreams: Dream[]
+    dreams: Dreams
+    notice: string
+    openSkill: (id?: string) => void
+    openPage: LookupLinks['openPage']
+    openMessage: LookupLinks['openMessage']
+    openWork: (work: WorkSelection) => void
+    openFixMessage: (target: string) => void
+    openDreamMessage: (place: { threadId: string; messageId: string }) => void
+    answerApproval: (call: string, approve: boolean, for15Minutes?: boolean) => void
+    onFooterHeight: (height: number) => void
+    onLiveReplyLayout: (y: number, height: number) => void
+}
+
+export default React.memo(function ChatLiveFooter({
+    older,
+    canLoadNewer,
+    loading,
+    onLoadNewer,
+    run,
+    activity,
+    reconnecting,
+    approval,
+    working,
+    paused,
+    pose,
+    bot,
+    bots,
+    name,
+    threadId,
+    request,
+    manage,
+    workOpen,
+    expandedCall,
+    sending,
+    liveText,
+    liveMarks,
+    matchPlace,
+    messages,
+    deferredCards,
+    suggestions,
+    cardAction,
+    cardDisabled,
+    chooseCard,
+    endFixes,
+    fixes,
+    endDreams,
+    dreams,
+    notice,
+    openSkill,
+    openPage,
+    openMessage,
+    openWork,
+    openFixMessage,
+    openDreamMessage,
+    answerApproval,
+    onFooterHeight,
+    onLiveReplyLayout,
+}: Props) {
+    const c = useTheme()
+    const groupY = useRef(0)
+    const delegation = { request, bots, thread: threadId, open: openWork }
+    const shownDeferredIds = new Set(deferredCards.map((card) => card.toolCallId))
+    const workingTitle =
+        working && (screenStep(working.toolName, working.arguments) ?? working.title)
+
+    const liveReply = !!liveText && (
+        <FoundIn marks={liveMarks} place={matchPlace}>
+            <View
+                testID="live-reply"
+                onLayout={(event) => {
+                    if (!run) return
+                    const { y, height } = event.nativeEvent.layout
+                    onLiveReplyLayout(groupY.current + y, height)
+                }}
+            >
+                {liveMarks?.current && <FindRing />}
+                <Reply text={liveText} streaming />
+            </View>
+        </FoundIn>
+    )
+
+    return (
+        <View onLayout={(event) => onFooterHeight(event.nativeEvent.layout.height)}>
+            {older ? (
+                canLoadNewer && (
+                    <Button title="Newer messages" disabled={loading} press={onLoadNewer} />
+                )
+            ) : run ? (
+                <View
+                    style={s.group}
+                    onLayout={(event) => {
+                        groupY.current = event.nativeEvent.layout.y
+                    }}
+                >
+                    <View style={s.row}>
+                        <Face
+                            bot={bot}
+                            size={layout.identity}
+                            pose={pose}
+                            working={!approval && !reconnecting && !workOpen && !expandedCall}
+                        />
+                        <View style={s.fill} accessibilityLiveRegion="polite">
+                            <T kind="name">
+                                {reconnecting
+                                    ? 'Reconnecting…'
+                                    : approval
+                                      ? 'Approval needed'
+                                      : workingTitle || 'Working…'}
+                            </T>
+                        </View>
+                    </View>
+                    {liveReply}
+                    <LiveScreen
+                        key={run}
+                        tools={activity?.tools ?? []}
+                        request={request}
+                        heading={workingTitle}
+                        paused={paused}
+                    />
+                    {deferredCards.map((card) => (
+                        <AgentCardView
+                            key={card.toolCallId}
+                            card={card}
+                            locked="Waiting for the reply to finish"
+                        />
+                    ))}
+                    {activity?.tools.map((tool) => {
+                        if (
+                            tool.card &&
+                            !shownDeferredIds.has(tool.toolCallId) &&
+                            !messages.some((m) => m.cards?.some((card) => card.toolCallId === tool.toolCallId))
+                        )
+                            return (
+                                <AgentCardView
+                                    key={tool.toolCallId}
+                                    card={tool.card}
+                                    locked="Waiting for the reply to finish"
+                                />
+                            )
+                        if (
+                            tool.handoff &&
+                            !messages.some((m) =>
+                                m.handoffs?.some((h) => h.source?.call === tool.toolCallId),
+                            )
+                        )
+                            return (
+                                <Delegation
+                                    key={tool.toolCallId}
+                                    {...delegation}
+                                    item={{ ...tool.handoff, source: { run, call: tool.toolCallId } }}
+                                />
+                            )
+                        if (
+                            tool.lookup &&
+                            !messages.some((m) =>
+                                m.lookups?.some((item) => item.toolCallId === tool.toolCallId),
+                            )
+                        )
+                            return (
+                                <LookupCard
+                                    key={tool.toolCallId}
+                                    item={tool.lookup}
+                                    request={request}
+                                    openPage={openPage}
+                                    openMessage={openMessage}
+                                />
+                            )
+                        if (
+                            proposesSkill(tool.toolName) &&
+                            (tool.approvalRequestedAt || tool.state === 'awaiting_approval') &&
+                            !messages.some((m) =>
+                                m.skillAnswers?.some((answer) => answer.toolCallId === tool.toolCallId),
+                            )
+                        )
+                            return (
+                                <SkillProposal
+                                    key={tool.toolCallId}
+                                    call={tool.toolCallId}
+                                    bot={name}
+                                    request={request}
+                                    waiting={tool.state === 'awaiting_approval'}
+                                    openSkill={openSkill}
+                                    drafts={fixes.drafts}
+                                />
+                            )
+                        if (
+                            tool.connectOffer &&
+                            !messages.some((m) =>
+                                m.connectOffers?.some((offer) => offer.toolCallId === tool.toolCallId),
+                            )
+                        )
+                            return (
+                                <ConnectCard
+                                    key={tool.toolCallId}
+                                    offer={tool.connectOffer}
+                                    request={request}
+                                    manage={manage}
+                                />
+                            )
+                        if (
+                            (tool.toolName === 'tools.propose_connection' ||
+                                tool.toolName === 'tools_propose_connection') &&
+                            (tool.state === 'awaiting_approval' || tool.state === 'completed') &&
+                            !messages.some((m) =>
+                                m.proposals?.some((item) => item.toolCallId === tool.toolCallId),
+                            )
+                        ) {
+                            const proposal = readProposal(tool.arguments)
+                            return proposal ? (
+                                <ProposeCard
+                                    key={tool.toolCallId}
+                                    proposal={proposal}
+                                    bot={name}
+                                    request={request}
+                                    manage={manage}
+                                    waiting={tool.state === 'awaiting_approval'}
+                                    connection={tool.proposedConnection}
+                                    answer={(approve) => answerApproval(tool.toolCallId, approve)}
+                                />
+                            ) : null
+                        }
+                        return null
+                    })}
+                    {approval &&
+                        !proposesSkill(approval.toolName) &&
+                        approval.toolName !== 'tools.propose_connection' &&
+                        approval.toolName !== 'tools_propose_connection' && (
+                        <View style={[s.panel, { backgroundColor: c.panel }]}>
+                            <T kind="name">{approval.title}</T>
+                            {!!approval.approvalRequestedAt && (
+                                <TimestampLabel at={approval.approvalRequestedAt} prefix="Requested " />
+                            )}
+                            {!!approval.consent && <T>{approval.consent}</T>}
+                            {!approval.consent && !!approval.effect && approval.effect !== 'ask' && (
+                                <T>{approval.effect}</T>
+                            )}
+                            <ApprovalDetails
+                                key={approval.toolCallId}
+                                tool={approval.toolName}
+                                raw={approval.arguments}
+                            />
+                            {approval.canApproveFor15Minutes && (
+                                <T kind="sub">
+                                    The timer covers this action on this computer, across windows. It
+                                    ends when this run stops or after 15 minutes.
+                                </T>
+                            )}
+                            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                <Button
+                                    title="Deny"
+                                    disabled={sending}
+                                    press={() => answerApproval(approval.toolCallId, false)}
+                                />
+                                <Button
+                                    title="Approve once"
+                                    primary
+                                    disabled={sending}
+                                    press={() => answerApproval(approval.toolCallId, true)}
+                                />
+                                {approval.canApproveFor15Minutes && (
+                                    <Button
+                                        title="Approve for 15 minutes"
+                                        disabled={sending}
+                                        press={() => answerApproval(approval.toolCallId, true, true)}
+                                    />
+                                )}
+                            </View>
+                        </View>
+                    )}
+                </View>
+            ) : (
+                liveReply
+            )}
+            {suggestions.map(({ source, rule }) => {
+                const active = cardAction?.id === source.id ? cardAction : undefined
+                return (
+                    <SuggestedRule
+                        key={rule.id + rule.status}
+                        rule={rule}
+                        text=""
+                        disabled={cardDisabled}
+                        busy={active?.busy}
+                        error={active?.error}
+                        choose={(intent) => chooseCard(source, intent)}
+                    />
+                )
+            })}
+            {endFixes.map((fix) => (
+                <SkillFixLine
+                    key={fix.id}
+                    bot={name}
+                    fix={fix}
+                    fixes={fixes}
+                    messages={messages}
+                    openSkill={openSkill}
+                    openMessage={openFixMessage}
+                />
+            ))}
+            {fixes.failed && <FixesUnread retry={fixes.retry} />}
+            {endDreams.map((dream) => (
+                <DreamLine
+                    key={dream.id}
+                    bot={name}
+                    dream={dream}
+                    dreams={dreams}
+                    openMessage={openDreamMessage}
+                />
+            ))}
+            {dreams.failed && <DreamsUnread retry={dreams.retry} />}
+            {!!notice && <T kind="sub">{notice}</T>}
+        </View>
+    )
+})

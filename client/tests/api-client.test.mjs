@@ -1,6 +1,7 @@
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { sandboxManagementActions } from '../src/sandboxManagementHandlers.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
+import { computerScreenActions } from '../src/computerScreenHandlers.ts'
 import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
@@ -505,6 +506,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botTransferActions,
         ...waitingResponseActions,
         ...screenAccessActions,
+        ...computerScreenActions,
         'sandboxLiveScreen',
         ...sandboxManagementActions,
         'sandboxTerminal',

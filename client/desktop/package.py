@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[1] / "backend"
 PACKAGES = ("aiohttp", "pillow")
-FOLDERS = ("connector_cli", "desktop_screen")
+FOLDERS = ("connector_cli", "desktop_overlay", "desktop_screen")
 FILES = ("providers/transport.py", "files/screen_images.py", "connectors/clipboard_text.py")
 # Parts of Python that need a window toolkit, a terminal or a test run.
 UNUSED = (

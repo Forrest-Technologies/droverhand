@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -34,6 +34,7 @@ from drover.desktop_screen.macos_spawn import (
     can_start_checked,
     start_checked,
 )
+from drover.desktop_screen.overlay import OverlayProcess, own_command
 from drover.desktop_screen.programs import create_opening
 from drover.desktop_screen.sentences import DRIVER_NOT_CONFIRMED_SENTENCE, MACOS_TOO_OLD_SENTENCE
 
@@ -44,17 +45,23 @@ if TYPE_CHECKING:
 ScreenRecordingProbe = Callable[[], Awaitable[bool]]
 
 
-def create_host(screen_recording: ScreenRecordingProbe | None = None) -> DesktopScreenHost:
+def create_host(
+    screen_recording: ScreenRecordingProbe | None = None,
+    overlay: Sequence[str] | None = None,
+) -> DesktopScreenHost:
     """Keep screen sharing and local app approvals scoped to this invocation.
 
     ``screen_recording`` asks macOS from a new process, because macOS keeps the first answer it
-    gave a process.
+    gave a process. ``overlay`` starts the program that draws a bot's pointer and marks.
     """
     pin = DriverPin.read()
     system = current_system()
     store = DriverStore(pin, pin.this_system(), default_config_folder() / "screen-driver")
     source = _source(system, pin, store, screen_recording)
-    return DesktopScreenHost(source, MemorySettingsStore(), system=system)
+    command = own_command() if overlay is None else overlay
+    return DesktopScreenHost(
+        source, MemorySettingsStore(), system=system, overlay=lambda: OverlayProcess(command)
+    )
 
 
 def _source(

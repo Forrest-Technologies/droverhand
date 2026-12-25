@@ -51,3 +51,18 @@ test("pointer motion with a held button is curved and renders before native inpu
     assert.match(movement, /"press"/u);
     assert.match(movement, /const landing = await point\(tabId, request\)/u);
 });
+
+test("marks share the pointer's closed root and follow motion, print and color settings", async () => {
+    const mobile = await readFile(new URL("../../src/Drover.Chromium/mobile.js", import.meta.url), "utf8");
+    const marks = mobile.slice(mobile.indexOf("export function markLayer"));
+    assert.match(overlay, /\$\{markLayer\}\)\(shadow, /u);
+    assert.match(mobile, /__droverMarkLayer\(shadow, /u);
+    assert.match(marks, /words\.textContent = mark\.text/u);
+    assert.doesNotMatch(marks, /innerHTML|insertAdjacentHTML/u);
+    assert.match(marks, /prefers-reduced-motion:reduce\)\{\.marks\{transition:none\}/u);
+    assert.match(marks, /forced-colors:active\)\{\.marks \.edge\{stroke:Canvas\}\.marks \.line\{stroke:CanvasText\}/u);
+    assert.match(marks, /@media print\{\.marks\{display:none\}\}/u);
+    assert.match(overlay, /prefers-reduced-motion:reduce\)\{\.p\{transition:none\}\.r\{display:none\}\}/u);
+    assert.match(overlay, /const remove = [^\n]*marks\.clear\(\)/u);
+    assert.match(overlay, /__droverHandoff = \(x,y\) => \{ marks\.clear\(\)/u);
+});

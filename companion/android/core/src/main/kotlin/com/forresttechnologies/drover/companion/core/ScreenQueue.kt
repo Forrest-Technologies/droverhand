@@ -112,7 +112,7 @@ data class ScreenQueueSpec(
 )
 
 internal object ScreenQueueRequest {
-    private class BadRequest : Exception()
+    class BadRequest : Exception()
 
     fun parse(request: JsonObject): ScreenQueueSpec? = try {
         val window = requireString(request, "window")
@@ -218,21 +218,21 @@ internal object ScreenQueueRequest {
             text.isNotBlank() &&
             text.none { it.code < 0x20 || it.code in 0x7F..0x9F }
 
-    private fun isScreenId(id: String): Boolean =
+    fun isScreenId(id: String): Boolean =
         id.isNotBlank() &&
             id.length <= ConnectorLimits.MAX_SCREEN_ID_CHARACTERS &&
             id.none { it.code < 0x20 || it.code in 0x7F..0x9F }
 
-    private fun optionalString(obj: JsonObject, key: String): String? = when (val value = obj[key]) {
+    fun optionalString(obj: JsonObject, key: String): String? = when (val value = obj[key]) {
         null, JsonNull -> null
         is JsonPrimitive -> if (value.isString) value.content else throw BadRequest()
         else -> throw BadRequest()
     }
 
-    private fun requireString(obj: JsonObject, key: String): String =
+    fun requireString(obj: JsonObject, key: String): String =
         optionalString(obj, key) ?: throw BadRequest()
 
-    private fun optionalInt(obj: JsonObject, key: String): Int? = when (val value = obj[key]) {
+    fun optionalInt(obj: JsonObject, key: String): Int? = when (val value = obj[key]) {
         null, JsonNull -> null
         is JsonPrimitive -> if (value.isString) throw BadRequest() else value.intOrNull ?: throw BadRequest()
         else -> throw BadRequest()

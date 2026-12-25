@@ -54,6 +54,7 @@ import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
 import { createScreenAccess } from './screenAccessHandlers.ts'
+import { readComputerScreen } from './computerScreenHandlers.ts'
 import { createSandboxLiveScreen } from './sandboxLiveScreenHandlers.ts'
 import type { LiveScreenConnect } from './sandboxLiveScreen.ts'
 import type { LiveScreenSocketNative } from './liveScreenSocket.ts'
@@ -642,6 +643,9 @@ export function createDroverClient(options: DroverClientOptions) {
             if (action === 'screenStatus') return screen.status(args)
             if (action === 'screenFrame') return screen.frame(args)
             return screen.input(args)
+        },
+        computerScreen(args: Record<string, unknown>) {
+            return readComputerScreen(filesGateway, args)
         },
         sandboxLiveScreen(args: Record<string, unknown>) {
             return liveScreen.open(args)

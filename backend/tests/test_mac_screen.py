@@ -18,6 +18,7 @@ from test_desktop_screen_fakes import FakeScreen, png_header
 from test_desktop_screen_jobs import CALLER, _jobs, _listed, _queue
 
 from drover.connectors.pilot_screen import MAX_CANDIDATES, label_screen
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen import sentences as msg
 from drover.desktop_screen.driver_screen import (
     CLICK_TOOL,
@@ -41,7 +42,6 @@ from drover.desktop_screen.errors import (
 )
 from drover.desktop_screen.limits import ScreenChoices, ScreenLimits
 from drover.desktop_screen.mac_window import (
-    Box,
     FilledLine,
     listed_items,
     read_window,

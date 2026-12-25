@@ -9,7 +9,7 @@ function fakeChrome() {
         runtime: {
             id: "extension-id",
             getURL: value => `chrome-extension://extension-id/${value}`,
-            getManifest: () => ({ version: "1.0.9" }),
+            getManifest: () => ({ version: "1.0.10" }),
             onInstalled: { addListener: () => undefined },
             onStartup: { addListener: () => undefined },
             onMessage: { addListener: listener => listeners.message.push(listener) },
@@ -137,7 +137,7 @@ function pythonServer() {
             if (path === "/api/connector/pair") {
                 assert.equal(options.credentials, "omit");
                 assert.equal(options.redirect, "error");
-                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.9" });
+                assert.deepEqual(body, { code: "ABCD-EFGH-JKLM", name: "Browser", platform: "browser", version: "1.0.10" });
                 currentStamp = nextStamp++;
                 previousStamp = null;
                 refreshConfirmed = false;
@@ -194,8 +194,17 @@ function pythonServer() {
                 if (settle) settle(body);
                 return empty(204);
             }
+            const frame = /^\/api\/connector\/jobs\/([^/]+)\/frame$/u.exec(path);
+            if (frame && options.method === "POST") {
+                assert.deepEqual(Object.keys(body).sort(), ["claimId", "picture"]);
+                return empty(fixture.frameStatus);
+            }
             if (path === "/api/connector" && options.method === "DELETE") return empty(204);
             return empty(404);
+        },
+        frameStatus: 204,
+        frames(id) {
+            return requests.filter(item => item.path === `/api/connector/jobs/${id}/frame`);
         },
         expireAccessTokens() {
             accessTokens.clear();
@@ -244,8 +253,9 @@ const waitUntil = async (predicate, timeout = 3000) => {
 const nativeFetch = globalThis.fetch;
 let workerSequence = 0;
 
-async function connectedBrowser() {
+async function connectedBrowser(prepare = () => undefined) {
     const browser = fakeChrome();
+    prepare(browser);
     const server = pythonServer();
     globalThis.chrome = browser.chrome;
     globalThis.fetch = server.fetch;
@@ -598,6 +608,118 @@ test("withdrawal during retry drops tab contents and sends only the confirmed pi
         assert.deepEqual(last.result, { ran: 1, stop: "refused", reason: "paused" });
         assert.equal(last.picture, null);
         assert.equal(posts().length, 2);
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+// The parts of the debugger that a read and a picture of a tab need.
+function addDebugger(browser, options = {}) {
+    const answers = {
+        "Accessibility.getFullAXTree": () => ({ nodes: [{ role: { value: "button" }, name: { value: "Continue" }, backendDOMNodeId: 19 }] }),
+        "DOMSnapshot.captureSnapshot": () => ({
+            documents: [{ nodes: { shadowRootType: { index: [], value: [] }, nodeName: [], attributes: [], backendNodeId: [] } }], strings: [],
+        }),
+        "Runtime.callFunctionOn": () => ({ result: { value: options.secret === true } }),
+        "Page.getLayoutMetrics": () => ({ cssVisualViewport: { clientWidth: 1920, clientHeight: 1080 } }),
+        "Page.captureScreenshot": () => { options.captures = (options.captures ?? 0) + 1; return { data: "cGljdHVyZQ==" }; },
+        "Page.getFrameTree": () => ({ frameTree: { frame: { id: "frame-1", loaderId: "document-1" } } }),
+        "Page.createIsolatedWorld": () => ({ executionContextId: 99 }),
+        "Runtime.evaluate": ({ expression }) => expression === "document.visibilityState" ? { result: { value: "visible" } } : {},
+    };
+    browser.chrome.debugger = {
+        onDetach: { addListener: () => undefined },
+        onEvent: { addListener: () => undefined },
+        attach: async () => undefined,
+        detach: async () => undefined,
+        sendCommand: async (_, method, parameters) => answers[method]?.(parameters) ?? {},
+    };
+    return options;
+}
+
+const reading = { bot: "Sample bot", botId: "bot-1", conversation: "thread-1", run: "run-1", action: "read", tab: 1, frame: true };
+
+async function readingBrowser(options) {
+    const connected = await connectedBrowser(chrome => addDebugger(chrome, options));
+    await connected.browser.popup({ type: "mode", mode: "auto" });
+    assert.equal((await connected.browser.popup({ type: "share", tabId: 1 })).ok, true);
+    return connected;
+}
+
+const quiet = () => new Promise(resolve => setTimeout(resolve, 400));
+
+test("a picture for the chat follows the result, once, whatever the server says to it", async () => {
+    const { browser, server } = await readingBrowser({});
+    try {
+        server.frameStatus = 500;
+        const read = await server.run(reading, { id: "job-shown" });
+        assert.equal(read.isError, false);
+        assert.equal(read.picture, null, "the bot is not given the picture");
+        await waitUntil(() => server.frames("job-shown").length === 1);
+        assert.deepEqual(server.frames("job-shown")[0].body, { claimId: read.job.claimId, picture: "cGljdHVyZQ==" });
+        const paths = server.requests.map(item => item.path);
+        const claimed = paths.lastIndexOf("/api/connector/jobs/claim");
+        assert(paths.indexOf("/api/connector/jobs/job-shown/result") < claimed);
+        assert(claimed < paths.indexOf("/api/connector/jobs/job-shown/frame"), "the next job is asked for first");
+        await quiet();
+        assert.equal(server.frames("job-shown").length, 1);
+        assert.equal((await browser.popup({ type: "state" })).state.paired, true);
+
+        await server.run({ ...reading, frame: undefined }, { id: "job-unasked" });
+        await server.run({ ...reading, tab: 1, action: "nonsense" }, { id: "job-failed" });
+        await quiet();
+        assert.deepEqual([server.frames("job-unasked"), server.frames("job-failed")], [[], []]);
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("a server that refuses the picture for the chat does not cost this browser its pairing", async () => {
+    const { browser, server } = await readingBrowser({});
+    try {
+        server.frameStatus = 401;
+        const refreshes = () => server.requests.filter(item => item.path === "/api/connector/refresh").length;
+        const before = refreshes();
+        await server.run(reading, { id: "job-unauthorized" });
+        await waitUntil(() => server.frames("job-unauthorized").length === 1);
+        await quiet();
+        assert.equal(server.frames("job-unauthorized").length, 1);
+        assert.equal(refreshes(), before);
+        assert.equal((await browser.popup({ type: "state" })).state.paired, true);
+        assert.equal((await server.run(reading, { id: "job-after" })).isError, false);
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("a picture for the chat gives way to a job that waits, and to a pause", async () => {
+    const options = {};
+    const { browser, server } = await readingBrowser(options);
+    try {
+        const first = server.run(reading, { id: "job-first" });
+        const second = server.run(reading, { id: "job-second" });
+        await Promise.all([first, second]);
+        await waitUntil(() => server.frames("job-second").length === 1);
+        assert.deepEqual(server.frames("job-first"), []);
+        assert.equal(options.captures, 1);
+
+        await server.run(reading, { id: "job-paused" });
+        await browser.popup({ type: "pause" });
+        await quiet();
+        assert.deepEqual(server.frames("job-paused"), []);
+        assert.equal(options.captures, 1);
+    } finally {
+        await cleanup(browser);
+    }
+});
+
+test("a page with a protected field is never sent to the chat", async () => {
+    const options = { secret: true };
+    const { browser, server } = await readingBrowser(options);
+    try {
+        await server.run(reading, { id: "job-secret" });
+        await quiet();
+        assert.deepEqual([server.frames("job-secret"), options.captures], [[], undefined]);
     } finally {
         await cleanup(browser);
     }

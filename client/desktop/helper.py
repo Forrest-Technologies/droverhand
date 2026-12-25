@@ -20,6 +20,15 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, BinaryIO
 
+OVERLAY = "--overlay"
+if __name__ == "__main__" and sys.argv[1:] == [OVERLAY]:
+    # This program draws a bot's pointer and marks for the one that uses the screen. A person waits
+    # for it to appear, so it starts before everything else is imported.
+    from drover.desktop_overlay.window import main as draw
+
+    draw()
+    sys.exit()
+
 from drover.connector_cli.api import ConnectorApi
 from drover.connector_cli.desktop import ConnectorLoopRunner
 from drover.connector_cli.errors import ConnectorRefusedError, ConnectorRemovedError
@@ -489,7 +498,10 @@ class Desktop:
         bridge = None
         try:
             if screen:
-                self.host = create_host(screen_recording if sys.platform == "darwin" else None)
+                self.host = create_host(
+                    screen_recording if sys.platform == "darwin" else None,
+                    [*program(), OVERLAY],
+                )
                 loop = asyncio.get_running_loop()
                 # The screen host also reports from the driver's own threads.
                 self.host.add_changed(lambda: loop.call_soon_threadsafe(self.show))
@@ -665,7 +677,7 @@ async def screen_recording() -> bool:
 
 def program() -> list[str]:
     """What starts this helper again. A packaged helper is a program of its own."""
-    packaged = Path(sys.executable).name == PROGRAM
+    packaged = Path(sys.executable).name.removesuffix(".exe") == PROGRAM
     return [sys.executable] if packaged else [sys.executable, "-B", str(Path(__file__).resolve())]
 
 

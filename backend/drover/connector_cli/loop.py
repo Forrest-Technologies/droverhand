@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Final, cast
 
 import aiohttp
@@ -39,6 +39,8 @@ SHARED_OFF_SENTENCE: Final = (
 )
 HEARTBEAT_EVERY: Final = 15.0
 RETRY_AFTER: Final = 5.0
+# A picture for the conversation is worth nothing when it comes late.
+FRAME_SECONDS: Final = 10.0
 
 _UNREACHABLE = (aiohttp.ClientError, TimeoutError, OSError)
 
@@ -70,6 +72,8 @@ class ConnectorLoop:
         self._shell = shell
         self._caller: ScreenCaller | None = None
         self._failed_claims = 0
+        self._framing: asyncio.Task[None] | None = None
+        self._steps = self._framed_step = 0
 
     async def run(self, stop: asyncio.Event | None = None) -> None:
         stopping = stop or asyncio.Event()
@@ -98,6 +102,9 @@ class ConnectorLoop:
                     task.cancel()
             if running:
                 await asyncio.gather(*running, return_exceptions=True)
+            if self._framing is not None:
+                self._framing.cancel()
+                await asyncio.gather(self._framing, return_exceptions=True)
             if stopping.is_set():
                 self._logger.info("The connector stopped.")
 
@@ -175,6 +182,9 @@ class ConnectorLoop:
         try:
             try:
                 outcome = await execution
+                # What follows can take longer for this step than for the next one.
+                self._steps += 1
+                step = self._steps
             except asyncio.CancelledError:
                 if not execution.done():
                     execution.cancel()
@@ -205,6 +215,23 @@ class ConnectorLoop:
             self._logger.warning(f"  the server refused: {error}")
         except _UNREACHABLE as error:
             self._logger.warning(f"  the server could not be reached ({error})")
+        else:
+            if outcome.frame is not None and step > self._framed_step:
+                self._framed_step = step
+                # A slow connection must not hold up the next job, and only the newest step counts.
+                if self._framing is not None:
+                    self._framing.cancel()
+                self._framing = asyncio.create_task(self._send_frame(job, outcome.frame))
+
+    async def _send_frame(
+        self, job: JobAssignment, take: Callable[[], Awaitable[bytes | None]]
+    ) -> None:
+        """The step is over and answered, so a picture that cannot be sent changes nothing."""
+        with contextlib.suppress(*_UNREACHABLE):
+            async with asyncio.timeout(FRAME_SECONDS):
+                picture = await take()
+                if picture is not None:
+                    await self._api.frame(job, picture)
 
     async def _execute(self, job: JobAssignment) -> JobOutcome:
         jobs = LocalJobs(
