@@ -8,6 +8,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
@@ -15,12 +17,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
 import com.forresttechnologies.drover.companion.core.ConnectorLimits
 import com.forresttechnologies.drover.companion.core.ConnectorRefusalCodes
 import com.forresttechnologies.drover.companion.core.ConnectorRefusedException
 import com.forresttechnologies.drover.companion.core.LocalScreenNotificationsResult
+import com.forresttechnologies.drover.companion.core.MarkGeometry
 import com.forresttechnologies.drover.companion.core.PhoneApp
 import com.forresttechnologies.drover.companion.core.PhoneLaunch
 import com.forresttechnologies.drover.companion.core.PhoneGuide
@@ -31,15 +36,24 @@ import com.forresttechnologies.drover.companion.core.PhoneWindows
 import com.forresttechnologies.drover.companion.core.RectInt
 import com.forresttechnologies.drover.companion.core.ScreenChoices
 import com.forresttechnologies.drover.companion.core.ScreenDriver
+import com.forresttechnologies.drover.companion.core.ScreenFeedback
+import com.forresttechnologies.drover.companion.core.ScreenFrames
 import com.forresttechnologies.drover.companion.core.ScreenLimits
 import com.forresttechnologies.drover.companion.core.ScreenLookResult
+import com.forresttechnologies.drover.companion.core.ScreenMark
+import com.forresttechnologies.drover.companion.core.ScreenMarkTarget
 import com.forresttechnologies.drover.companion.core.ScreenNotifications
+import com.forresttechnologies.drover.companion.core.ScreenStepWords
 import com.forresttechnologies.drover.companion.core.ScreenStroke
 import com.forresttechnologies.drover.companion.core.ScreenWindowInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -77,6 +91,12 @@ class PhoneScreen(
     private val spaces = Regex("\\s+")
     private var expectedPackage: String? = null
     private val lastScreenshotAt = AtomicLong(0L)
+
+    /** The middle of the window a job last used, for a step that has no place of its own. */
+    @Volatile private var middle: Pair<Int, Int>? = null
+
+    /** Who the pointer belongs to. Jobs run one at a time, and each names its bot. */
+    @Volatile var botName: String = ""
 
     override val displayWidth: Int
         get() = service.resources.displayMetrics.widthPixels
@@ -227,7 +247,8 @@ class PhoneScreen(
             if (target != null && (target.id != pictured || boundsOf(target) != crop)) {
                 throw ConnectorRefusedException("The window moved. Look again.")
             }
-            // The display capture includes overlays even when cropped to an application.
+            // The display capture includes overlays even when cropped to an application. This app's own
+            // are empty or hidden meanwhile.
             val windows = service.windows ?: throw ConnectorRefusedException(PhoneGuide.BAD_PICTURE_SENTENCE)
             for (other in windows) {
                 if (target != null && other.layer <= target.layer) continue
@@ -258,6 +279,78 @@ class PhoneScreen(
     fun clearTargets() {
         elements.clear()
         lastPicture.clear()
+        service.overlay.clear()
+    }
+
+    /** Shows the person a step as it is done, once nothing refuses it any more. */
+    private fun showStep(words: String, place: Pair<Int, Int>? = null, press: Boolean = false) {
+        val otherwise = middle ?: (displayWidth / 2 to displayHeight / 2)
+        service.overlay.step(ScreenStepWords.label(botName, words), place, otherwise, press)
+    }
+
+    override fun showReading() = showStep("Read the window")
+
+    /** Called when Android's windows change. Marks go with their window, and nothing stays over the lock screen. */
+    fun windowsChanged() {
+        if (service.overlay.isEmpty) return
+        if (isLocked) return service.overlay.clear()
+        val marked = service.overlay.markedWindow ?: return
+        val windows = visibleWindows()
+        val window = windows.firstOrNull { it.id == marked }
+        val above = if (window == null) emptyList() else windowsAbove(window, windows).map(::boundsOf)
+        service.overlay.windowNow(marked, window?.let(::boundsOf), above)
+    }
+
+    override suspend fun showMarks(
+        windowId: String,
+        marks: List<ScreenMark>,
+        seconds: Int,
+        choices: ScreenChoices,
+    ) = withContext(Dispatchers.Main) {
+        val window = requireAllowedWindow(windowId, choices)
+        val bounds = boundsOf(window)
+        val root = if (marks.isEmpty()) null else rootOf(window)
+        val passwords = if (root != null && marks.any { it.element == null }) passwordAreas(root) else emptyList()
+        val above = windowsAbove(window, visibleWindows()).map(::boundsOf)
+        fun ensureSeen(x: Int, y: Int) {
+            ensurePointNotCovered(window.id, x, y)
+            if (above.any { it.contains(x, y) }) {
+                throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
+            }
+        }
+        fun point(x: Int, y: Int) = pictureForPoint(windowId, window, x, y).also { ensureSeen(it.first, it.second) }
+        // Every place is found before the marks that are up give way.
+        val drawings = marks.map { mark ->
+            val x = mark.x
+            val y = mark.y
+            val toX = mark.toX
+            val toY = mark.toY
+            val target = if (x != null && y != null) {
+                ScreenMarkTarget(
+                    point = point(x, y),
+                    corner = if (toX != null && toY != null) point(toX, toY) else null,
+                )
+            } else {
+                val cached = elements[windowId to mark.element.orEmpty()]?.takeIf { it.windowId == window.id }
+                val node = cached?.let { known -> root?.let { findNodeNear(it, known) } }
+                    ?: throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
+                // A mark there would ask the person to fill it in.
+                if (node.isPassword) throw ConnectorRefusedException(PhoneGuide.MARK_PASSWORD_SENTENCE)
+                val place = boundsOf(node)
+                ensureSeen(place.centerX, place.centerY)
+                ScreenMarkTarget(element = place)
+            }
+            MarkGeometry.drawing(mark, target, bounds, service.resources.displayMetrics.density).also { drawing ->
+                // A box between two points can have a password field or another window within it.
+                if (target.element == null && passwords.any { it.overlaps(drawing.area) || it.contains(drawing.area.left, drawing.area.top) }) {
+                    throw ConnectorRefusedException(PhoneGuide.MARK_PASSWORD_SENTENCE)
+                }
+                if (above.any { it.contains(drawing.area.centerX, drawing.area.centerY) }) {
+                    throw ConnectorRefusedException(PhoneGuide.OVERLAY_COVERED_SENTENCE)
+                }
+            }
+        }
+        service.overlay.show(window.id, bounds, drawings, seconds)
     }
 
     override suspend fun clearPicture(windowId: String) {
@@ -275,6 +368,12 @@ class PhoneScreen(
     ): String {
         var tapped = -1
         var under: List<Any?>? = null
+        val verb = when {
+            button == "right" -> "Right-click"
+            doubleClick -> "Double-click"
+            else -> "Click"
+        }
+        var words = verb
         val (displayX, displayY) = withContext(Dispatchers.Main) {
             val window = requireAllowedWindow(windowId, choices)
             tapped = window.id
@@ -285,8 +384,12 @@ class PhoneScreen(
                 }
                 val target = rootOf(window)?.let { findNodeNear(it, cached) }
                     ?: throw ConnectorRefusedException(PhoneGuide.STALE_ELEMENT_SENTENCE)
+                words = ScreenStepWords.named(verb, nameOf(target))
                 if (button == "left" && !doubleClick) {
+                    // Pressing may take the element away, so its place is read first.
+                    val pressed = boundsOf(target)
                     if (performClickableAction(target)) {
+                        showStep(words, pressed.centerX to pressed.centerY, press = true)
                         return@withContext Int.MIN_VALUE to Int.MIN_VALUE
                     }
                 }
@@ -301,6 +404,7 @@ class PhoneScreen(
                 point
             }
             if (doubleClick) under = shownAt(window, spot.first, spot.second)
+            showStep(words, spot, press = true)
             spot
         }
         if (displayX == Int.MIN_VALUE) return "Clicked element."
@@ -355,6 +459,8 @@ class PhoneScreen(
         if (!target.isEditable) {
             throw ConnectorRefusedException("That element is not an editable text field.")
         }
+        val field = boundsOf(target)
+        showStep("Type", field.centerX to field.centerY)
         val existing = typedIn(target)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, existing + text)
@@ -367,7 +473,9 @@ class PhoneScreen(
     override suspend fun key(windowId: String?, keyName: String, choices: ScreenChoices): String =
         withContext(Dispatchers.Main) {
             checkAvailable()
-            when (keyName) {
+            // Paging is a scroll here and shows itself as one.
+            val pages = keyName == "page_up" || keyName == "page_down"
+            val done = when (keyName) {
                 "super" -> {
                     if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) {
                         throw ConnectorRefusedException("Android refused the navigation action.")
@@ -431,6 +539,8 @@ class PhoneScreen(
                 }
                 else -> throw ConnectorRefusedException("Unsupported key: $keyName.")
             }
+            if (!pages) showStep(ScreenStepWords.key(keyName))
+            done
         }
 
     override suspend fun scroll(
@@ -458,6 +568,8 @@ class PhoneScreen(
                 var node = rootOf(window)?.let { findNodeNear(it, cached) }
                 while (node != null && !node.isScrollable) node = node.parent
                 val scrollable = node ?: throw ConnectorRefusedException("That element cannot scroll.")
+                val place = boundsOf(scrollable)
+                showStep("Scroll $direction", place.centerX to place.centerY)
                 val action = when (direction) {
                     "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
                     "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
@@ -489,6 +601,7 @@ class PhoneScreen(
             ).also {
                 ensurePointNotCovered(window.id, it.startX, it.startY)
                 ensurePointNotCovered(window.id, it.endX, it.endY)
+                showStep("Scroll $direction", it.startX to it.startY)
             }
         } ?: return "Scrolled $direction."
         dispatchSwipe(swipe.startX.toFloat(), swipe.startY.toFloat(), swipe.endX.toFloat(), swipe.endY.toFloat())
@@ -543,6 +656,9 @@ class PhoneScreen(
                     x to y
                 }
                 places to stroke
+            }.also { fingers ->
+                val tap = fingers.all { (places, _) -> places.distinct().size == 1 }
+                showStep(if (tap) "Click" else "Drag", fingers.first().first.first(), press = tap)
             }
         }
         if (prepared.size == 1 && prepared[0].second.holdMs > 0 && prepared[0].second.points.size > 1) {
@@ -648,6 +764,7 @@ class PhoneScreen(
                 checkTarget(CompanionRuntime.state.value.settings.toScreenChoices())
                 service.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 expectedPackage = pkg
+                showStep(ScreenStepWords.named("Open", label))
                 "Opened $label."
             }
         }
@@ -721,6 +838,7 @@ class PhoneScreen(
             throw ConnectorRefusedException(ScreenLimits.refusalSentence(limit, label), passing = pkg == null)
         }
         if (pkg != null) windowPackages[id] = pkg
+        middle = boundsOf(window).let { it.centerX to it.centerY }
         return window
     }
 
@@ -739,6 +857,7 @@ class PhoneScreen(
         val targetLayer = target.layer
         for (other in windows) {
             if (other.id == targetWindowId) continue
+            // The bot's own pointer and marks are such an overlay, and let every touch through.
             if (other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
             if (other.layer <= targetLayer) continue
             val r = Rect().also { other.getBoundsInScreen(it) }
@@ -858,32 +977,171 @@ class PhoneScreen(
         return false
     }
 
-    private suspend fun captureScreenshot(scale: PhonePicture.PictureScale, quality: Int?): ByteArray {
+    /** What the person sees named there. What they typed into a field is not its name. */
+    private fun nameOf(node: AccessibilityNodeInfo): String? = when {
+        node.isPassword -> null
+        node.isEditable -> (node.contentDescription ?: node.hintText)?.toString()
+        else -> wordsOf(node)
+    }
+
+    /**
+     * The picture of a step for the person's own conversation, with the pointer and the marks drawn
+     * into it, or null when there may be none. It is best effort, and cancelled by the next job.
+     */
+    suspend fun frame(windowId: String, choices: ScreenChoices, sinceMs: Long): ByteArray? =
+        withContext(Dispatchers.Default) {
+            // Android 11 allows one picture a second, so this one would hold up the bot's next look.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@withContext null
+            val window = requireAllowedWindow(windowId, choices)
+            val crop = boundsOf(window)
+            if (crop.width == 0 || crop.height == 0 || showsPassword(window)) return@withContext null
+            val seen = service.overlay.forPicture(window.id, crop, sinceMs)
+            val alone = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            val raw = if (alone) {
+                captureWindow(window.id)
+            } else {
+                checkCapture(windowId, window.id, choices, crop)
+                if (isCovered(window, crop)) return@withContext null
+                captureDisplay()
+            } ?: return@withContext null
+            try {
+                // The window may have changed while its picture was taken.
+                checkCapture(windowId, window.id, choices, crop)
+                val now = requireAllowedWindow(windowId, choices)
+                if (now.id != window.id || showsPassword(now)) return@withContext null
+                if (!alone && isCovered(now, crop)) return@withContext null
+                val picture = drawFrame(raw, crop, alone, seen) ?: return@withContext null
+                checkAvailable()
+                picture
+            } finally {
+                raw.recycle()
+            }
+        }
+
+    private fun drawFrame(raw: Bitmap, crop: RectInt, alone: Boolean, seen: ScreenFeedback.View): ByteArray? {
+        // A window's own picture may have a margin for its shadow, the same on opposite sides.
+        val left = if (alone) (raw.width - crop.width) / 2 else crop.left
+        val top = if (alone) (raw.height - crop.height) / 2 else crop.top
+        val from = Rect(left, top, left + crop.width, top + crop.height)
+        if (!Rect(0, 0, raw.width, raw.height).contains(from)) return null
+        val scale = PhonePicture.computeScale(crop, ScreenFrames.MAX_SIDE)
+        val picture = Bitmap.createBitmap(scale.pictureWidth, scale.pictureHeight, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(picture)
+            canvas.drawBitmap(
+                raw,
+                from,
+                Rect(0, 0, picture.width, picture.height),
+                Paint(Paint.FILTER_BITMAP_FLAG),
+            )
+            canvas.scale(scale.scale.toFloat(), scale.scale.toFloat())
+            canvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
+            FeedbackPainter(service).draw(canvas, seen, crop)
+            val out = ByteArrayOutputStream()
+            picture.compress(Bitmap.CompressFormat.JPEG, ScreenFrames.QUALITY, out)
+            return out.toByteArray()
+        } finally {
+            picture.recycle()
+        }
+    }
+
+    /** True as well when that cannot be told, since a picture may only leave when it is known. */
+    private suspend fun showsPassword(window: AccessibilityWindowInfo): Boolean {
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(rootOf(window) ?: return true)
+        var read = 0
+        while (stack.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            if (++read > ConnectorLimits.MAX_TREE_NODES) return true
+            val node = stack.removeLast()
+            if (node.isPassword) return true
+            for (i in 0 until node.childCount) stack.addLast(node.getChild(i) ?: return true)
+        }
+        return false
+    }
+
+    private suspend fun passwordAreas(root: AccessibilityNodeInfo): List<RectInt> {
+        val stack = ArrayDeque(listOf(root))
+        val found = mutableListOf<RectInt>()
+        var read = 0
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            if (node.isPassword) found.add(boundsOf(node))
+            for (i in 0 until node.childCount) {
+                // Each child is a question to the app, so it is what counts.
+                currentCoroutineContext().ensureActive()
+                if (++read > ConnectorLimits.MAX_TREE_NODES) {
+                    throw ConnectorRefusedException(PhoneGuide.MARK_CROWDED_SENTENCE)
+                }
+                node.getChild(i)?.let(stack::addLast)
+            }
+        }
+        return found
+    }
+
+    /** The windows over [window], but for the ones of this app that show the pointer and the marks. */
+    private fun windowsAbove(window: AccessibilityWindowInfo, all: List<AccessibilityWindowInfo>) = all.filter {
+        it.id != window.id && it.layer > window.layer && !ScreenOverlay.isOwn(it)
+    }
+
+    /**
+     * A picture of the display also holds what lies over the window: another app, a notification or the
+     * keyboard with its suggestions. Only the bars of the system are over every app.
+     */
+    private fun isCovered(window: AccessibilityWindowInfo, crop: RectInt): Boolean {
+        val display = service.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.toRectInt()
+            ?: return true
+        val density = service.resources.displayMetrics.density
+        return windowsAbove(window, visibleWindows()).any {
+            val bounds = boundsOf(it)
+            val bar = it.type == AccessibilityWindowInfo.TYPE_SYSTEM && ScreenFrames.isSystemBar(bounds, display, density)
+            !bar && bounds.overlaps(crop)
+        }
+    }
+
+    /** One window without what lies over it. Android counts these apart from pictures of the display. */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun captureWindow(id: Int): Bitmap? =
+        // The app draws this one itself, and one that hangs never answers.
+        withTimeoutOrNull(2_000L) { pictureFrom { service.takeScreenshotOfWindow(id, service.mainExecutor, it) } }
+
+    /** The picture that [ask] gets from Android. One that comes after its job was given up is freed at once. */
+    private suspend fun pictureFrom(ask: (AccessibilityService.TakeScreenshotCallback) -> Unit): Bitmap? =
+        suspendCancellableCoroutine { waiting ->
+            ask(object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                    val copy = screenshot.hardwareBuffer.use { buffer ->
+                        if (!waiting.isActive) return
+                        val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                        try {
+                            hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            hardware?.recycle()
+                        }
+                    }
+                    waiting.resume(copy) { _, unused, _ -> unused?.recycle() }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    waiting.resume(null) { _, _, _ -> }
+                }
+            })
+        }
+
+    private suspend fun captureDisplay(): Bitmap? {
         val minIntervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 350L else 1100L
         val elapsed = System.currentTimeMillis() - lastScreenshotAt.get()
         if (elapsed in 0 until minIntervalMs) {
             delay(minIntervalMs - elapsed)
         }
-        val deferred = CompletableDeferred<Bitmap?>()
-        service.takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            service.mainExecutor,
-            object : AccessibilityService.TakeScreenshotCallback {
-                override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                    val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                    val copy = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                    hw?.recycle()
-                    screenshot.hardwareBuffer.close()
-                    deferred.complete(copy)
-                }
+        return service.overlay.without {
+            lastScreenshotAt.set(System.currentTimeMillis())
+            pictureFrom { service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, it) }
+        }
+    }
 
-                override fun onFailure(errorCode: Int) {
-                    deferred.complete(null)
-                }
-            },
-        )
-        lastScreenshotAt.set(System.currentTimeMillis())
-        val raw = deferred.await() ?: throw ConnectorRefusedException("Android could not take a screenshot right now.")
+    private suspend fun captureScreenshot(scale: PhonePicture.PictureScale, quality: Int?): ByteArray {
+        val raw = captureDisplay() ?: throw ConnectorRefusedException("Android could not take a screenshot right now.")
         return withContext(Dispatchers.Default) {
             try {
                 val cropLeft = scale.crop.left.coerceIn(0, (raw.width - 1).coerceAtLeast(0))

@@ -4,6 +4,11 @@
 #include <windows.h>
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int show) {
+    // The helper starts this program again to draw a bot's pointer, while it holds the lock itself.
+    if (__argc == 2 && wcscmp(__wargv[1], L"--overlay") == 0) {
+        wchar_t *draw[] = {__wargv[0], L"-I", L"-B", L"-m", L"helper", L"--overlay", NULL};
+        return Py_Main(6, draw);
+    }
     // The name is shared with the earlier companion, which uses the same pairing.
     HANDLE lock = CreateMutexW(NULL, FALSE, L"Local\\DroverHandWindowsCompanion");
     // An earlier helper can need a moment to let go of the screen.

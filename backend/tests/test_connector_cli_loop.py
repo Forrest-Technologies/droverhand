@@ -12,8 +12,8 @@ import subprocess
 import sys
 import time
 from collections import deque
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,6 +44,7 @@ from drover.connector_cli.models import (
     ConnectorCredential,
     ConnectorFolder,
     ConnectorSettings,
+    JobAssignment,
     JobOutcome,
 )
 from drover.connector_cli.screens import (
@@ -54,6 +55,7 @@ from drover.connector_cli.screens import (
 from drover.connector_cli.store import FileTokenStore, save_cli_settings
 from drover.connectors.contracts import (
     ConnectorJobAssignment,
+    ConnectorJobFrameRequest,
     ConnectorJobHeartbeatRequest,
     ConnectorJobHeartbeatResponse,
     ConnectorJobOutputRequest,
@@ -83,6 +85,8 @@ class FakeConnectorServer:
     states: list[dict[str, object]] = field(default_factory=list)
     outputs: list[dict[str, object]] = field(default_factory=list)
     results: dict[str, dict[str, object]] = field(default_factory=dict)
+    frames: list[tuple[bool, ConnectorJobFrameRequest]] = field(default_factory=list)
+    frame_status: int = 204
     pair_requests: list[dict[str, object]] = field(default_factory=list)
     claim_times: list[float] = field(default_factory=list)
     origin: str = ""
@@ -241,6 +245,10 @@ class FakeConnectorServer:
                     return self._json({"title": "Gone"}, 410)
                 self.outputs.append(parsed_output.model_dump(mode="json"))
                 return web.Response(status=204)
+            if path.endswith("/frame"):
+                frame = ConnectorJobFrameRequest.model_validate(await self._body(request))
+                self.frames.append((job_id in self.results, frame))
+                return web.Response(status=self.frame_status)
             if path.endswith("/result"):
                 body = await self._body(request)
                 parsed_result = ConnectorJobResultRequest.model_validate(body)
@@ -1110,3 +1118,147 @@ async def test_pair_rejects_non_loopback_private_address(tmp_path: Path) -> None
     async with ConnectorApi("https://192.168.1.10", _store(tmp_path)) as api:
         with pytest.raises(ConnectorRefusedError, match="server address"):
             await api.pair("ABC123", "Test", "linux")
+
+
+class PicturingHost(FakeScreenHost):
+    """Takes a picture for the conversation of each job but the keys."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.slow = False
+        self.ended: list[str] = []
+
+    async def execute(self, kind: str, request: object, caller: ScreenCaller) -> JobOutcome:
+        outcome = await super().execute(kind, request, caller)
+        slow = self.slow
+
+        async def frame() -> bytes | None:
+            try:
+                if slow:
+                    await asyncio.sleep(60)
+                return None if kind == "screen_key" else b"\xff\xd8\xffsample"
+            finally:
+                self.ended.append(kind)
+
+        return JobOutcome(outcome.result, outcome.is_error, None, frame)
+
+
+@asynccontextmanager
+async def _pictures(
+    server: FakeConnectorServer, tmp_path: Path
+) -> AsyncIterator[tuple[PicturingHost, FileTokenStore]]:
+    tokens = _store(tmp_path)
+    await _pair(server, tokens)
+    guard, host = _guard(tmp_path), PicturingHost()
+    async with ConnectorApi(server.origin, tokens) as api:
+        loop = ConnectorLoop(
+            api, ConnectorSettings(guard.folders), guard, tokens, NullLogger(), screen=host
+        )
+        stop = asyncio.Event()
+        running = asyncio.create_task(loop.run(stop))
+        try:
+            yield host, tokens
+        finally:
+            stop.set()
+            await asyncio.wait_for(running, timeout=10)
+
+
+async def test_the_chat_picture_is_sent_after_the_answer(tmp_path: Path) -> None:
+    async with FakeConnectorServer() as server, _pictures(server, tmp_path) as (host, _):
+
+        async def step(kind: str, sent: int) -> None:
+            await asyncio.wait_for(server.queue(kind, {"window": "w1"}), timeout=10)
+            await _until(lambda: len(server.frames) == sent, 5)
+
+        await step("screen_key", 0)
+        await _until(lambda: host.ended == ["screen_key"], 5)
+        await step("screen_click", 1)
+        await step("screen_click", 2)
+        assert [answered for answered, _ in server.frames] == [True, True]
+        assert {frame.picture for _, frame in server.frames} == {b"\xff\xd8\xffsample"}
+        assert host.ended == ["screen_key", "screen_click", "screen_click"]
+
+
+async def test_only_the_newest_chat_picture_is_sent_and_none_holds_up_the_end(
+    tmp_path: Path,
+) -> None:
+    async with FakeConnectorServer() as server:
+        async with _pictures(server, tmp_path) as (host, _):
+            host.slow = True
+            # More than run at the same time, and none waits for a picture.
+            for _count in range(9):
+                await asyncio.wait_for(server.queue("screen_type", {"window": "w1"}), timeout=5)
+            host.slow = False
+            await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=5)
+            await _until(lambda: len(server.frames) == 1, 5)
+            host.slow = True
+            await asyncio.wait_for(server.queue("screen_scroll", {"window": "w1"}), timeout=5)
+        assert len(server.frames) == 1
+
+
+async def test_a_late_answer_does_not_stop_the_picture_of_a_newer_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answered = asyncio.Event()
+    send = ConnectorApi.result
+
+    async def result(api: ConnectorApi, job: JobAssignment, outcome: JobOutcome) -> None:
+        await send(api, job, outcome)
+        if job.kind == "screen_type":
+            await answered.wait()
+
+    monkeypatch.setattr(ConnectorApi, "result", result)
+    async with FakeConnectorServer() as server, _pictures(server, tmp_path) as (host, _):
+        await asyncio.wait_for(server.queue("screen_type", {"window": "w1"}), timeout=5)
+        host.slow = True
+        await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=5)
+        await asyncio.sleep(0.05)
+        answered.set()
+        await asyncio.sleep(0.05)
+        # The picture of the newer step is still being taken, and the older one is not sent.
+        assert host.ended == [] and server.frames == []
+
+
+async def test_a_heartbeat_that_ends_late_does_not_stop_the_picture_of_a_newer_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended = asyncio.Event()
+
+    async def beat(
+        loop: ConnectorLoop, job: JobAssignment, execution: object, stop: object
+    ) -> None:
+        del loop, execution, stop
+        try:
+            await asyncio.sleep(60)
+        finally:
+            if job.kind == "screen_type":
+                await ended.wait()
+
+    monkeypatch.setattr(ConnectorLoop, "_beat", beat)
+    async with FakeConnectorServer() as server, _pictures(server, tmp_path) as (host, _):
+        host.slow = True
+        older = server.queue("screen_type", {"window": "w1"})
+        await asyncio.sleep(0.1)
+        await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=5)
+        await asyncio.sleep(0.05)
+        ended.set()
+        await asyncio.wait_for(older, timeout=5)
+        await asyncio.sleep(0.05)
+        assert host.ended == []
+
+
+@pytest.mark.parametrize("status", [401, 410])
+async def test_a_refused_chat_picture_costs_the_computer_nothing(
+    tmp_path: Path, status: int
+) -> None:
+    async with (
+        FakeConnectorServer(frame_status=status) as server,
+        _pictures(server, tmp_path) as (_, tokens),
+    ):
+        await asyncio.wait_for(server.queue("screen_key", {"window": "w1"}), timeout=10)
+        refreshes = server.refreshes
+        await asyncio.wait_for(server.queue("screen_click", {"window": "w1"}), timeout=10)
+        await _until(lambda: len(server.frames) == 1, 5)
+        await asyncio.wait_for(server.queue("screen_key", {"window": "w1"}), timeout=10)
+        assert server.refreshes == refreshes and len(server.frames) == 1
+        assert await tokens.load() is not None

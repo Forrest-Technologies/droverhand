@@ -1,0 +1,910 @@
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, FlatList, Keyboard, Platform, View } from 'react-native'
+import { composerReturn, composerTransfers, revealComposerCaret } from './bridge'
+import { createDraftSaver } from './chatDraft'
+import { isTouchKeyboardPlatform, shouldDismissOnSend } from './chatScroll'
+import { failure, type Request, type StoredFile, type Thread } from './client'
+import { composerKeys } from './composerKeys'
+import {
+    choices,
+    choose,
+    closeList,
+    emptyDraft,
+    moveCaret,
+    putBack,
+    replaceText,
+    standing,
+    typeText,
+    type Draft,
+} from './composerReferences'
+import ComposerSkills, { skillListId, skillOptionId } from './ComposerSkills'
+import ContextMeter, { type useContextMeter } from './ContextMeter'
+import { linux } from './hostPlatform'
+import { ordered, recover } from './outbox'
+import { canSend, decode, empty, encode, previewOf, type Attachment, type Parts } from './parts'
+import type { BotSkill, BotSkills } from './skills'
+import { RecordingBar, SpeechButton, type useChatSpeech } from './SpeechBar'
+import { appendTranscript } from './speechControls'
+import { layout, useTheme } from './theme'
+import { actionName, alternative, lineGesture, sendGesture, type ChatPreferences } from './typing'
+import { Button, Icon, Input, s, T } from './ui'
+
+export type UnconfirmedSend = {
+    text: string
+    parts: Parts
+    previous: Set<string>
+    match?: boolean
+}
+
+export type ComposerHandle = {
+    focus: () => void
+    blur: () => void
+    replaceWith: (text: string) => void
+    appendShared: (text: string, files: Attachment[]) => void
+    setQuote: (quote: Parts['quote']) => void
+    clearQuoteIfIn: (ids: string[]) => void
+    flushDraft: () => void
+}
+
+/** Browsers add no line for Ctrl or Cmd + Enter. This way keeps the caret and undo, and reports the change. */
+function startLine() {
+    const page = globalThis as unknown as {
+        document: { execCommand(name: string, dialog: boolean, value: string): boolean }
+    }
+    page.document.execCommand('insertText', false, '\n')
+}
+
+type Props = {
+    ref?: React.Ref<ComposerHandle>
+    thread: Thread
+    storageKey: string
+    name: string
+    width: number
+    short: boolean
+    inline: boolean
+    maxHeight: number
+    prefs: ChatPreferences
+    request: Request
+    ready: boolean
+    run?: string
+    hasActivity: boolean
+    reconnecting: boolean
+    loading: boolean
+    sending: boolean
+    paused: boolean
+    botPaused: boolean
+    workOpen: boolean
+    modalOpen: boolean
+    error: string
+    unconfirmed?: UnconfirmedSend
+    model: string
+    showModel: boolean
+    meter: ReturnType<typeof useContextMeter>
+    memory?: { title: string; open: () => void }
+    speech: ReturnType<typeof useChatSpeech>
+    delivery?: import('./ShareReview').DraftDelivery
+    findingOpen: boolean
+    closeFind: () => void
+    onDraftReady: () => void
+    onDraftPresence: (present: boolean) => void
+    onFileBusyChange: (busy: boolean) => void
+    onDeliverResetOverlays: () => void
+    onPreviewFile: (file: StoredFile) => void
+    onOpenOptions: () => void
+    onOpenSkill: (id?: string) => void
+    onStopRun: () => void
+    onNotice: (text: string) => void
+    onDismissUnconfirmed: (clearDraft: boolean) => void
+    onCheckUnconfirmed: () => void
+    onSend: (
+        sent: Draft,
+        parts: Parts,
+        busy: 'queue' | 'steer' | undefined,
+        onSettled: (accepted: boolean) => { text: string; parts: Parts; marks: Draft['marks'] },
+        onSaveResults: (draftOk: boolean, partsOk: boolean) => void,
+    ) => Promise<void>
+}
+
+export default React.memo(function ChatComposer({
+    ref,
+    thread,
+    storageKey,
+    name,
+    width,
+    short,
+    inline,
+    maxHeight,
+    prefs,
+    request,
+    ready,
+    run,
+    hasActivity,
+    reconnecting,
+    loading,
+    sending,
+    paused,
+    botPaused,
+    workOpen,
+    modalOpen,
+    error,
+    unconfirmed,
+    model,
+    showModel,
+    meter,
+    memory,
+    speech,
+    delivery,
+    findingOpen,
+    closeFind,
+    onDraftReady,
+    onDraftPresence,
+    onFileBusyChange,
+    onDeliverResetOverlays,
+    onPreviewFile,
+    onOpenOptions,
+    onOpenSkill,
+    onStopRun,
+    onNotice,
+    onDismissUnconfirmed,
+    onCheckUnconfirmed,
+    onSend,
+}: Props) {
+    const c = useTheme()
+    const desktop = c.desktop
+    const id = thread.id
+    const touchMobile = isTouchKeyboardPlatform(
+        Platform.OS,
+        Platform.OS === 'ios' ? Platform.isMacCatalyst : false,
+    )
+
+    const [editing, editFocus] = useState(false)
+    const [written, setWritten] = useState<Draft>(emptyDraft)
+    const draft = written.text
+    const [parts, setParts] = useState<Parts>(empty)
+    const [draftReady, setDraftReady] = useState(false)
+    const [skills, setSkills] = useState<BotSkill[]>([])
+    const [skillsFailed, setSkillsFailed] = useState(false)
+    const [pointed, point] = useState(0)
+    const [fileBusy, setFileBusy] = useState(false)
+    const [fileError, fileProblem] = useState('')
+    const [percent, progress] = useState<number>()
+    const [savingFailed, setSavingFailed] = useState(false)
+    const [partsFailed, setPartsFailed] = useState(false)
+    const [outgoing, setOutgoing] = useState<string>()
+
+    const live = useRef(true)
+    const input = useRef<Draft>(emptyDraft)
+    const partsRef = useRef<Parts>(empty)
+    const caret = useRef<number | undefined>(undefined)
+    const submitting = useRef(false)
+    const attaching = useRef(false)
+    const composer = useRef<React.ComponentRef<typeof Input>>(null)
+    const prevPresent = useRef(false)
+
+    function reportPresence(text: string, nextParts: Parts) {
+        const present = !!(text || nextParts.files.length || nextParts.quote)
+        if (present !== prevPresent.current) {
+            prevPresent.current = present
+            onDraftPresence(present)
+        }
+    }
+
+    const saver = useRef<ReturnType<typeof createDraftSaver> | undefined>(undefined)
+    if (!saver.current) {
+        saver.current = createDraftSaver({
+            after: (ms, fn) => {
+                const timer = setTimeout(fn, ms)
+                return () => clearTimeout(timer)
+            },
+            saveText: (text) => ordered(storageKey, () => request('saveDraft', { thread: id, text })),
+            saveParts: (encoded) => ordered(storageKey, () => request('saveParts', { thread: id, text: encoded })),
+            onTextResult: (ok) => {
+                if (live.current) setSavingFailed(!ok)
+            },
+            onPartsResult: (ok) => {
+                if (live.current) setPartsFailed(!ok)
+            },
+            textDelayMs: Platform.OS === 'web' ? 50 : 150,
+        })
+    }
+
+    function show(next: Draft) {
+        input.current = next
+        setWritten(next)
+        reportPresence(next.text, partsRef.current)
+    }
+
+    function keepParts(next: Parts) {
+        const text = encode({ ...next, skills: input.current.marks })
+        saver.current?.scheduleParts(text)
+    }
+
+    function saveParts(next: Parts) {
+        partsRef.current = next
+        setParts(next)
+        reportPresence(input.current.text, next)
+        keepParts(next)
+    }
+
+    function edit(next: Draft) {
+        const { text, marks } = input.current
+        show(next)
+        if (submitting.current) return
+        if (next.marks !== marks) keepParts(partsRef.current)
+        if (next.text === text) return
+        saver.current?.scheduleText(next.text)
+    }
+
+    // Load local draft & parts in parallel with Chat's network history fetch.
+    useEffect(() => {
+        live.current = true
+        ordered(storageKey, () =>
+            Promise.allSettled([
+                request<string | null>('draft', { thread: id }),
+                request<string | null>('parts', { thread: id }),
+            ]),
+        )
+            .then(([v, raw]) => {
+                if (!live.current) return
+                if (v.status === 'fulfilled') show({ text: v.value || '', marks: [] })
+                else setSavingFailed(true)
+                if (raw.status === 'fulfilled') {
+                    const { skills: marks, ...saved } = decode(raw.value)
+                    partsRef.current = saved
+                    setParts(saved)
+                    reportPresence(input.current.text, saved)
+                    if (marks) show({ ...input.current, marks: standing(input.current.text, marks) })
+                } else setPartsFailed(true)
+            })
+            .catch(() => {
+                if (live.current) setPartsFailed(true)
+            })
+            .finally(() => {
+                if (live.current) {
+                    setDraftReady(true)
+                    onDraftReady()
+                }
+            })
+
+        const bg = AppState.addEventListener('change', (state) => {
+            if (state === 'background') saver.current?.flush()
+        })
+        const page = globalThis as {
+            addEventListener?: (event: string, fn: () => void) => void
+            removeEventListener?: (event: string, fn: () => void) => void
+        }
+        const onPageHide = () => saver.current?.flush()
+        page.addEventListener?.('pagehide', onPageHide)
+        return () => {
+            live.current = false
+            bg.remove()
+            page.removeEventListener?.('pagehide', onPageHide)
+            saver.current?.dispose()
+        }
+    }, [id])
+
+    // The field moves its caret to the end when the text is not what the person typed.
+    React.useLayoutEffect(() => {
+        const at = caret.current
+        if (at === undefined) return
+        caret.current = undefined
+        const field = composer.current as unknown as {
+            setSelection?: (start: number, end: number) => void
+            setSelectionRange?: (start: number, end: number) => void
+        } | null
+        if (field?.setSelectionRange) field.setSelectionRange(at, at)
+        else field?.setSelection?.(at, at)
+    }, [written])
+
+    useImperativeHandle(ref, () => ({
+        focus: () => composer.current?.focus(),
+        blur: () => composer.current?.blur(),
+        replaceWith: (text: string) => {
+            if (submitting.current) return
+            edit(replaceText(input.current, text))
+            if (!touchMobile) composer.current?.focus()
+        },
+        appendShared: (text: string, files: Attachment[]) => {
+            if (text) edit(replaceText(input.current, recover(input.current.text, text)))
+            if (files.length) saveParts({ ...partsRef.current, files: [...partsRef.current.files, ...files] })
+        },
+        setQuote: (quote: Parts['quote']) => {
+            saveParts({ ...partsRef.current, quote })
+        },
+        clearQuoteIfIn: (ids: string[]) => {
+            if (partsRef.current.quote && ids.includes(partsRef.current.quote.id)) {
+                saveParts({ ...partsRef.current, quote: undefined })
+            }
+        },
+        flushDraft: () => saver.current?.flush(),
+    }))
+
+    function loadSkills() {
+        setSkillsFailed(false)
+        request<BotSkills>('botSkills', { bot: thread.botId }).then(
+            (result) => {
+                if (live.current) setSkills(result.skills)
+            },
+            () => {
+                if (live.current) setSkillsFailed(true)
+            },
+        )
+    }
+
+    function typed(text: string, composing: boolean) {
+        const next = typeText(input.current, text, skills, composing)
+        if (next.word && next.word.at !== input.current.word?.at) loadSkills()
+        caret.current = next.caret
+        point(0)
+        edit(next)
+    }
+
+    function pick(skill: BotSkill) {
+        const next = choose(input.current, skill)
+        caret.current = next.caret
+        edit(next)
+        composer.current?.focus()
+    }
+
+    async function attach(remove?: Attachment, ticket?: number) {
+        if (attaching.current || fileBusy || sending || !draftReady) return
+        if (touchMobile) Keyboard.dismiss()
+        saver.current?.flush()
+        attaching.current = true
+        setFileBusy(true)
+        onFileBusyChange(true)
+        fileProblem('')
+        progress(undefined)
+        try {
+            if (remove) {
+                await request('detach', { thread: id, file: remove.id })
+                saveParts({
+                    ...partsRef.current,
+                    files: partsRef.current.files.filter((f) => f.id !== remove.id),
+                })
+            } else {
+                const file = await request<(Attachment & { problem?: string }) | null>(
+                    'attach',
+                    { thread: id, count: partsRef.current.files.length, ticket },
+                    (event) => {
+                        if ('kind' in event && event.kind === 'upload' && event.total && event.sent)
+                            progress(Math.floor((100 * event.sent) / event.total))
+                    },
+                )
+                if (file?.problem) fileProblem(file.problem)
+                else if (file) saveParts({ ...partsRef.current, files: [...partsRef.current.files, file] })
+            }
+        } catch (e) {
+            fileProblem(failure(e))
+        } finally {
+            attaching.current = false
+            setFileBusy(false)
+            onFileBusyChange(false)
+            progress(undefined)
+        }
+    }
+
+    useEffect(() => {
+        if (!delivery || delivery.thread !== id || !draftReady || fileBusy || sending) return
+        if (savingFailed || partsFailed || speech.dictating) {
+            delivery.fail('Check your current draft, then share again.')
+            return
+        }
+        delivery.add(partsRef.current.files.length, (text, files) => {
+            if (!live.current) throw new Error('The chat was closed.')
+            onDeliverResetOverlays()
+            if (text) edit(replaceText(input.current, recover(input.current.text, text)))
+            if (files.length) saveParts({ ...partsRef.current, files: [...partsRef.current.files, ...files] })
+        })
+    }, [delivery, id, draftReady, fileBusy, sending])
+
+    const transfer = React.useEffectEvent((ticket?: number, problem?: string) => {
+        if (problem) {
+            fileProblem(problem)
+            return
+        }
+        if (
+            !ready ||
+            !draftReady ||
+            attaching.current ||
+            fileBusy ||
+            sending ||
+            run ||
+            speech.dictating ||
+            paused
+        ) {
+            fileProblem('Wait until the chat is ready, then attach the file again.')
+            return
+        }
+        if (ticket !== undefined) void attach(undefined, ticket)
+    })
+
+    useEffect(() => {
+        if (modalOpen) return
+        return composerTransfers((ticket, problem) => transfer(ticket, problem), composer.current)
+    }, [modalOpen, id])
+
+    const preferred = prefs.busy
+    const other = alternative(preferred)
+    const enable =
+        !workOpen &&
+        !speech.dictating &&
+        !botPaused &&
+        !paused &&
+        !unconfirmed &&
+        !(error && (run || hasActivity)) &&
+        !loading &&
+        !reconnecting &&
+        canSend(draft, parts) &&
+        !sending &&
+        !fileBusy &&
+        ready &&
+        draftReady
+
+    async function submit(busy?: 'queue' | 'steer', fromHardwareKey = false) {
+        const sent = closeList(input.current)
+        if (!enable || attaching.current || submitting.current || sent.text !== draft) return
+        if (shouldDismissOnSend(Platform.OS, Platform.OS === 'ios' ? Platform.isMacCatalyst : false, fromHardwareKey)) {
+            composer.current?.blur()
+            Keyboard.dismiss()
+        }
+        // Cancel queued keystroke timers so `send()` doesn't wait behind backlogged Keychain writes.
+        saver.current?.cancelPending()
+        fileProblem('')
+        setOutgoing(draft)
+        submitting.current = true
+        const currentParts = partsRef.current
+        show(emptyDraft)
+        // Send can't be pressed again yet, and Windows and Linux would move focus to another control.
+        if (Platform.OS === 'windows' || linux) composer.current?.focus()
+        try {
+            await onSend(
+                sent,
+                currentParts,
+                busy,
+                (accepted) => {
+                    submitting.current = false
+                    if (!accepted) input.current = putBack(sent, input.current)
+                    const finalParts = accepted ? empty : currentParts
+                    if (live.current) {
+                        setOutgoing(undefined)
+                        setWritten(input.current)
+                        if (accepted) {
+                            partsRef.current = empty
+                            setParts(empty)
+                        }
+                        reportPresence(input.current.text, finalParts)
+                    }
+                    return { text: input.current.text, parts: finalParts, marks: input.current.marks }
+                },
+                (draftOk, partsOk) => {
+                    if (live.current) {
+                        setSavingFailed(!draftOk)
+                        setPartsFailed(!partsOk)
+                    }
+                },
+            )
+        } finally {
+            submitting.current = false
+            if (live.current) setOutgoing(undefined)
+        }
+    }
+
+    const offered = choices(written, skills)
+    const highlighted = Math.min(pointed, offered.length - 1)
+
+    function steer(key: string) {
+        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+        if (step) point((highlighted + step + offered.length) % offered.length)
+        else if (key === 'Enter' || key === 'Tab') pick(offered[highlighted])
+        else if (key === 'Escape') show(closeList(input.current))
+        else return false
+        return true
+    }
+
+    const onHardwareReturn = React.useEffectEvent((text: string) => {
+        if (offered.length && composer.current?.isFocused()) return pick(offered[highlighted])
+        if (
+            composer.current?.isFocused() &&
+            prefs.shortcut !== 'Button' &&
+            text === input.current.text &&
+            text === draft &&
+            enable &&
+            !paused &&
+            !modalOpen
+        )
+            void submit(run ? preferred : undefined, true)
+    })
+
+    useEffect(() => composerReturn((text) => onHardwareReturn(text)), [])
+
+    const { state: audio, controls, options: voices } = speech
+
+    return (
+        <>
+            {unconfirmed?.match && !error ? (
+                <View accessibilityRole="alert">
+                    <T kind="sub" center>
+                        A matching message appeared in the chat.
+                    </T>
+                    <View style={[s.row, s.center, { flexWrap: 'wrap' }]}>
+                        <Button
+                            title="Keep draft"
+                            press={() => {
+                                onDismissUnconfirmed(false)
+                                if (!touchMobile) composer.current?.focus()
+                            }}
+                        />
+                        {draft === unconfirmed.text && parts === unconfirmed.parts && (
+                            <Button
+                                title="Clear draft"
+                                destructive
+                                disabled={fileBusy}
+                                press={() => {
+                                    if (input.current.text !== unconfirmed.text || attaching.current) return
+                                    onDismissUnconfirmed(true)
+                                    edit(emptyDraft)
+                                    saveParts(empty)
+                                    if (!touchMobile) composer.current?.focus()
+                                }}
+                            />
+                        )}
+                    </View>
+                </View>
+            ) : unconfirmed && !loading ? (
+                <View accessibilityRole="alert">
+                    <T kind="sub" center color={c.error}>
+                        {error || 'Delivery is still unconfirmed.'}
+                    </T>
+                    <Button title="Check latest messages" press={onCheckUnconfirmed} />
+                </View>
+            ) : null}
+            {!!fileError && (
+                <View style={[s.row, { paddingHorizontal: 14 }]}>
+                    <View style={s.fill} accessibilityRole="alert">
+                        <T kind="sub" color={c.error}>
+                            {fileError}
+                        </T>
+                    </View>
+                    <Button title="Dismiss file error" icon="×" press={() => fileProblem('')} />
+                </View>
+            )}
+            {percent !== undefined && (
+                <T kind="sub" center>
+                    {percent >= 100 ? 'Processing file…' : 'Uploading ' + percent + '%'}
+                </T>
+            )}
+            {(savingFailed || partsFailed) && (
+                <View accessibilityRole="alert">
+                    <T kind="sub" color={c.error} center>
+                        Check your draft and files. Changes may be lost if you leave.
+                    </T>
+                </View>
+            )}
+            {outgoing !== undefined && (
+                <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: s.bar.paddingHorizontal }}>
+                    <T kind="sub" one center>
+                        {outgoing ? 'Sending… ' + outgoing : 'Sending files…'}
+                    </T>
+                </View>
+            )}
+            <View
+                style={{
+                    borderRadius: layout.composer,
+                    backgroundColor: c.card,
+                    borderWidth: layout.line,
+                    borderColor: editing ? c.edge : c.line,
+                    marginHorizontal: desktop?.inset ?? (width >= layout.phone ? layout.gutter : layout.inset),
+                    marginBottom: !short && width >= layout.phone ? layout.section : layout.inset,
+                    padding: short ? layout.small : layout.gap,
+                }}
+            >
+                {parts.quote && (
+                    <View style={s.row}>
+                        <View style={{ flex: 1, paddingLeft: 12 }}>
+                            <T one kind="sub">
+                                ↳ {parts.quote.text}
+                            </T>
+                        </View>
+                        <Button
+                            disabled={sending || fileBusy}
+                            title="Remove quote"
+                            icon="×"
+                            press={() => saveParts({ ...partsRef.current, quote: undefined })}
+                        />
+                    </View>
+                )}
+                {!!parts.files.length && (
+                    <FlatList
+                        style={{ maxHeight: short ? 48 : 104 }}
+                        data={parts.files}
+                        keyExtractor={(file) => file.id}
+                        renderItem={({ item: file }) => {
+                            const staged = previewOf(file)
+                            const label = (
+                                <>
+                                    <Icon name="File" color={staged ? c.live : c.sub} />
+                                    <View style={s.fill}>
+                                        <T kind="sub" color={staged ? c.live : c.sub} one>
+                                            {file.name}
+                                        </T>
+                                    </View>
+                                </>
+                            )
+                            return (
+                                <View style={s.row}>
+                                    {staged ? (
+                                        <Button
+                                            title={'Preview ' + file.name}
+                                            press={() => {
+                                                if (touchMobile) Keyboard.dismiss()
+                                                onPreviewFile(staged)
+                                            }}
+                                            disabled={sending || fileBusy}
+                                            style={[s.row, s.fill]}
+                                        >
+                                            {label}
+                                        </Button>
+                                    ) : (
+                                        <View style={[s.row, s.fill]}>{label}</View>
+                                    )}
+                                    <Button
+                                        title={'Remove ' + file.name}
+                                        icon="×"
+                                        disabled={sending || fileBusy}
+                                        press={() => void attach(file)}
+                                    />
+                                </View>
+                            )
+                        }}
+                    />
+                )}
+                {!!offered.length && <ComposerSkills skills={offered} active={highlighted} choose={pick} />}
+                {skillsFailed && written.word && !skills.length && (
+                    <T kind="sub">Couldn’t load this bot’s skills. Type @ to try again.</T>
+                )}
+                <View style={inline ? { flexDirection: 'row', alignItems: 'center', gap: 3 } : { gap: 3 }}>
+                    <Input
+                        ref={composer}
+                        testID="chat-composer"
+                        onLayout={() => {
+                            if (editing) revealComposerCaret()
+                        }}
+                        {...(Platform.OS === 'web' && { numberOfLines: 1 })}
+                        onFocus={() => editFocus(true)}
+                        onBlur={() => {
+                            editFocus(false)
+                            saver.current?.flush()
+                        }}
+                        label={'Message ' + name}
+                        multiline
+                        {...composerKeys(
+                            prefs.shortcut,
+                            () => {
+                                if (enable) void submit(run ? preferred : undefined, true)
+                            },
+                            () => {
+                                if (partsRef.current.quote && !sending && !fileBusy)
+                                    saveParts({ ...partsRef.current, quote: undefined })
+                            },
+                            offered.length ? steer : undefined,
+                        )}
+                        onKeyPress={(event) => {
+                            if (Platform.OS !== 'web') return
+                            const press = event.nativeEvent as {
+                                key: string
+                                metaKey?: boolean
+                                ctrlKey?: boolean
+                                isComposing?: boolean
+                                keyCode?: number
+                                shiftKey?: boolean
+                                altKey?: boolean
+                                repeat?: boolean
+                            }
+                            if (
+                                offered.length &&
+                                !press.isComposing &&
+                                press.keyCode !== 229 &&
+                                !press.metaKey &&
+                                !press.ctrlKey &&
+                                !press.altKey &&
+                                !press.shiftKey &&
+                                steer(press.key)
+                            ) {
+                                event.preventDefault()
+                                return
+                            }
+                            if (
+                                press.key === 'Escape' &&
+                                !press.isComposing &&
+                                partsRef.current.quote &&
+                                !sending &&
+                                !fileBusy
+                            ) {
+                                event.preventDefault()
+                                saveParts({ ...partsRef.current, quote: undefined })
+                                return
+                            }
+                            if (press.key === 'Escape' && !press.isComposing && findingOpen) {
+                                event.preventDefault()
+                                closeFind()
+                                return
+                            }
+                            if (lineGesture(press, prefs.shortcut)) {
+                                event.preventDefault()
+                                startLine()
+                                return
+                            }
+                            if (!sendGesture(press, prefs.shortcut)) return
+                            event.preventDefault()
+                            if (!press.repeat && enable) void submit(run ? preferred : undefined, true)
+                        }}
+                        style={[
+                            {
+                                borderWidth: 0,
+                                maxHeight,
+                                minHeight: layout.target,
+                                paddingHorizontal: layout.gap,
+                                paddingVertical: layout.small,
+                                fontSize: layout.chat,
+                                textAlignVertical: 'top',
+                            },
+                            desktop && { fontSize: desktop.reading, lineHeight: desktop.leading },
+                            short && { paddingVertical: 5 },
+                            inline && { flex: 1 },
+                        ]}
+                        editable={draftReady}
+                        value={draft}
+                        onChange={({ nativeEvent }) =>
+                            typed(
+                                nativeEvent.text,
+                                !!(nativeEvent as { isComposing?: boolean }).isComposing,
+                            )
+                        }
+                        onSelectionChange={({ nativeEvent: { selection } }) => {
+                            const next = moveCaret(input.current, selection.start, selection.end)
+                            if (next !== input.current) show(next)
+                        }}
+                        {...(Platform.OS === 'web'
+                            ? {
+                                  'aria-autocomplete': 'list' as const,
+                                  'aria-controls': offered.length ? skillListId : undefined,
+                                  'aria-activedescendant':
+                                      offered[highlighted] && skillOptionId(offered[highlighted]),
+                              }
+                            : {})}
+                    />
+                    <View style={[s.row, { gap: 4 }]}>
+                        {speech.dictating ? (
+                            <RecordingBar {...speech} />
+                        ) : run ? (
+                            <>
+                                <Button
+                                    title="Stop"
+                                    disabled={sending || reconnecting}
+                                    press={onStopRun}
+                                />
+                                {!inline && <View style={s.fill} />}
+                                {canSend(draft, parts) && (
+                                    <>
+                                        <Button
+                                            title={actionName[other]}
+                                            disabled={!enable}
+                                            press={() => void submit(other, false)}
+                                        />
+                                        <Button
+                                            title={actionName[preferred]}
+                                            primary
+                                            disabled={!enable}
+                                            press={() => void submit(preferred, false)}
+                                            hold={() => void submit(other, false)}
+                                        />
+                                    </>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                <Button
+                                    title="Attach file"
+                                    disabled={!ready || !draftReady || sending || fileBusy}
+                                    press={() => void attach()}
+                                >
+                                    {fileBusy ? (
+                                        <ActivityIndicator color={c.live} />
+                                    ) : (
+                                        <Icon name="Plus" color={c.sub} />
+                                    )}
+                                </Button>
+                                {showModel ? (
+                                    <Button
+                                        title={'Chat settings, model ' + model}
+                                        press={() => {
+                                            if (touchMobile) Keyboard.dismiss()
+                                            onOpenOptions()
+                                        }}
+                                        style={[s.row, { flexShrink: 1, paddingHorizontal: layout.small }]}
+                                    >
+                                        <View style={{ flexShrink: 1 }}>
+                                            <T one kind="sub">
+                                                {model}
+                                            </T>
+                                        </View>
+                                        <View style={{ transform: [{ rotate: '90deg' }] }}>
+                                            <Icon name="Next" size={layout.smallIcon} color={c.sub} />
+                                        </View>
+                                    </Button>
+                                ) : (
+                                    <Button
+                                        title="Chat settings"
+                                        press={() => {
+                                            if (touchMobile) Keyboard.dismiss()
+                                            onOpenOptions()
+                                        }}
+                                    >
+                                        <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
+                                    </Button>
+                                )}
+                                {width < layout.phone && !inline && (
+                                    <Button
+                                        title="Skills"
+                                        press={() => {
+                                            if (touchMobile) Keyboard.dismiss()
+                                            onOpenSkill()
+                                        }}
+                                        style={{ paddingHorizontal: layout.small }}
+                                    />
+                                )}
+                                <ContextMeter meter={meter} main={thread.isMain} memory={memory} />
+                                {!inline && <View style={s.fill} />}
+                                {voices?.listen.selected && (
+                                    <SpeechButton
+                                        title="Record a message"
+                                        disabled={
+                                            !ready ||
+                                            !draftReady ||
+                                            sending ||
+                                            fileBusy ||
+                                            paused ||
+                                            audio.phase === 'call'
+                                        }
+                                        press={() => {
+                                            if (touchMobile) Keyboard.dismiss()
+                                            controls?.dictate(
+                                                request,
+                                                voices.limits,
+                                                (text, timedOut) => {
+                                                    edit(
+                                                        replaceText(
+                                                            input.current,
+                                                            appendTranscript(input.current.text, text),
+                                                        ),
+                                                    )
+                                                    if (timedOut)
+                                                        onNotice(
+                                                            'Recording reached the time limit. Review the draft before sending.',
+                                                        )
+                                                    if (!touchMobile) composer.current?.focus()
+                                                },
+                                            )
+                                        }}
+                                    >
+                                        <Icon name="Microphone" color={c.ink} />
+                                    </SpeechButton>
+                                )}
+                                <Button
+                                    title="Send"
+                                    icon="↑"
+                                    monochrome
+                                    primary
+                                    disabled={!enable}
+                                    press={() => void submit(undefined, false)}
+                                    style={{ borderRadius: layout.target, paddingHorizontal: layout.gap }}
+                                />
+                            </>
+                        )}
+                    </View>
+                </View>
+            </View>
+        </>
+    )
+})

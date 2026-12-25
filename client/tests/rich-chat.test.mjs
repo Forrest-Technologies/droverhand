@@ -160,3 +160,42 @@ test('historical and live targets come from delegation events, never model argum
         preview: JSON.stringify(spec) }), runId)
     assert.equal(activityOf(live).tools[1].card.title, spec.title)
 })
+
+test('multi-step cards attach below the bot reply text instead of above it, stopping before a steering message', () => {
+    const second = randomUUID()
+    const rows = [
+        message('assistant', [source(call)]),
+        message('tool', [result(call)]),
+        message('assistant', [{ kind: 'text', text: 'Pick what you want me to review:' }]),
+    ]
+    const messages = history(rows)
+    assert.equal(messages[0].cards, undefined)
+    assert.deepEqual(messages[0].tools, [])
+    assert.equal(messages[2].cards?.length, 1)
+    assert.equal(messages[2].cards[0].toolCallId, call)
+    assert.equal(answerState(messages, messages[2], messages[2].cards[0], false), undefined)
+
+    // With an intervening user message, Step 1's card stays before that message and is closed.
+    const steered = history([
+        message('assistant', [source(call)]),
+        message('tool', [result(call)]),
+        message('user', [{ kind: 'text', text: 'Actually switch topics' }], { authorUserId: principal }),
+        message('assistant', [source(second)]),
+        message('tool', [result(second)]),
+        message('assistant', [{ kind: 'text', text: 'Updated options:' }]),
+    ])
+    assert.equal(steered[0].cards?.[0].toolCallId, call)
+    assert.equal(answerState(steered, steered[0], steered[0].cards[0], false), 'Conversation moved on')
+    assert.equal(steered[3].cards, undefined)
+    assert.equal(steered[5].cards?.[0].toolCallId, second)
+    assert.equal(answerState(steered, steered[5], steered[5].cards[0], false), undefined)
+})
+
+test('live deltas across distinct assistant message steps keep a paragraph break', () => {
+    const live = liveRun()
+    const firstId = randomUUID()
+    const secondId = randomUUID()
+    applyRunEvent(live, { seq: 1, runId, type: 'message.delta', data: JSON.stringify({ kind: 'text', messageId: firstId, text: 'Checking now.' }) }, runId)
+    applyRunEvent(live, { seq: 2, runId, type: 'message.delta', data: JSON.stringify({ kind: 'text', messageId: secondId, text: 'Here are the results.' }) }, runId)
+    assert.equal(activityOf(live).text, 'Checking now.\n\nHere are the results.')
+})

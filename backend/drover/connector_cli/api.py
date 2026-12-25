@@ -217,6 +217,25 @@ class ConnectorApi:
             body["picture"] = base64.b64encode(outcome.picture).decode("ascii")
         await self._send("POST", f"/api/connector/jobs/{job.id}/result", body)
 
+    async def frame(self, job: JobAssignment, picture: bytes) -> None:
+        """Sends what the person's conversation shows of a step. The bot never gets it.
+
+        It is one try with the token at hand. A picture is never a reason to renew the pairing of
+        this computer or to forget it.
+        """
+        if self._access_token is None:
+            return
+        body = {
+            "claimId": job.claim_id,
+            "picture": base64.b64encode(picture).decode("ascii"),
+        }
+        await self._plain_request(
+            "POST",
+            f"/api/connector/jobs/{job.id}/frame",
+            body,
+            headers={"Authorization": f"Bearer {self._access_token}"},
+        )
+
     async def refresh(self, *, force: bool = True) -> None:
         async with self._refreshing:
             if (

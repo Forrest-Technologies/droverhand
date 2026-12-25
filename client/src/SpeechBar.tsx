@@ -37,15 +37,19 @@ export function useSpeech(request: Request, screen: string) {
     return { controls, state }
 }
 
-export function useChatSpeech(request: Request, screen: string) {
+const cachedVoiceOptions = new WeakMap<Request, VoiceOptions>()
+
+export function useChatSpeech(request: Request, screen: string, refresh = 0) {
     const { controls, state } = useSpeech(request, screen)
-    const [options, setOptions] = useState<VoiceOptions>()
+    const [options, setOptions] = useState<VoiceOptions | undefined>(() => cachedVoiceOptions.get(request))
     useEffect(() => {
         if (!controls) return
         let current = true
-        setOptions(undefined)
+        const cached = cachedVoiceOptions.get(request)
+        if (cached) setOptions(cached)
         request<VoiceOptions>('voiceOptions').then(
             (value) => {
+                cachedVoiceOptions.set(request, value)
                 if (current) setOptions(value)
             },
             () => {}, // Chat stays usable without speech. Reloading the conversation retries discovery.
@@ -53,7 +57,7 @@ export function useChatSpeech(request: Request, screen: string) {
         return () => {
             current = false
         }
-    }, [request, controls, screen])
+    }, [request, controls, refresh])
     const dictating = state.phase === 'opening' || state.phase === 'recording' || state.phase === 'writing'
     return { controls, state, options, dictating }
 }

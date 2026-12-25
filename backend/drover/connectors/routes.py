@@ -11,6 +11,7 @@ from drover.connectors.auth import ConnectorAuthentication
 from drover.connectors.broker import ConnectorBroker
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
+    ConnectorJobFrameRequest,
     ConnectorJobHeartbeatRequest,
     ConnectorJobHeartbeatResponse,
     ConnectorJobOutputRequest,
@@ -84,9 +85,13 @@ def connector_routes(
         return await service.set_bots(space_id, identity.user_id, connector_id, body)
 
     @router.get("/spaces/{space_id:uuid}/connectors/screens/{call_id:uuid}")
-    async def screen_preview(request: Request, space_id: UUID, call_id: UUID) -> Response:
+    async def screen_preview(
+        request: Request, space_id: UUID, call_id: UUID, shown: bool = False
+    ) -> Response:
         identity, _ = await auth.require_member(request, space_id)
-        content = pictures.read(space_id, identity.user_id, call_id)
+        # A picture for the conversation can be withheld, for example for a password on the
+        # screen. The bot's own picture never takes its place.
+        content = pictures.read(space_id, identity.user_id, call_id, shown=shown)
         if content is None:
             raise Problem(404)
         media_type = "image/png" if content.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
@@ -164,6 +169,11 @@ def connector_routes(
     async def result_job(request: Request, job_id: UUID, body: ConnectorJobResultRequest) -> None:
         identity = await connector_auth.require(request)
         await jobs.result(identity, job_id, body)
+
+    @router.post("/connector/jobs/{job_id:uuid}/frame", status_code=204)
+    async def frame_job(request: Request, job_id: UUID, body: ConnectorJobFrameRequest) -> None:
+        identity = await connector_auth.require(request)
+        jobs.frame(identity, job_id, body)
 
     @router.put("/spaces/{space_id:uuid}/decision-model/fast-computer-use")
     async def fast_computer_use(

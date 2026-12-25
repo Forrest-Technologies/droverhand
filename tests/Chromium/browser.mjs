@@ -348,6 +348,154 @@ try {
     assert(overlayBox && overlayBox.width >= 300 && overlayBox.height >= 200);
     await controlledPage.screenshot({ path: path.join(pictures, "controlled-page.png") });
 
+    progress("drawing marks that follow their element and that the page cannot reach");
+    // Reads the closed root the way only the add-on can.
+    const drawn = () => worker.evaluate(async tabId => {
+        const { root } = await chrome.debugger.sendCommand({ tabId }, "DOM.getDocument", { depth: -1, pierce: true });
+        const found = [];
+        const visit = (node, inside) => {
+            const pairs = node.attributes ?? [];
+            const attributes = {};
+            for (let index = 0; index < pairs.length; index += 2) attributes[pairs[index]] = pairs[index + 1];
+            const within = inside || attributes.class?.split(" ")[0] === "marks";
+            if (within && attributes.class === "line") found.push({ path: attributes.d });
+            if (within && attributes.class === "text") found.push({ text: node.children?.[0]?.nodeValue, style: attributes.style });
+            for (const child of [...node.shadowRoots ?? [], ...node.children ?? []]) visit(child, within);
+        };
+        visit(root, false);
+        return found;
+    }, tabId);
+    const drawnUntil = async predicate => {
+        for (let attempt = 0; attempt < 40; attempt++) {
+            const now = await drawn();
+            if (predicate(now)) return now;
+            await controlledPage.waitForTimeout(50);
+        }
+        throw new Error(`The marks are not as expected: ${JSON.stringify(await drawn())}`);
+    };
+    const mark = (marks, more = {}) => fixture.run(browserJob("show", { tab: tabId, marks, seconds: 30, ...more }));
+    await controlledPage.goto(`${site.origin}/`);
+    await controlledPage.bringToFront();
+    await controlledPage.getByRole("button", { name: "Send message" }).waitFor();
+    const seen = (await fixture.run(browserJob("read", { tab: tabId }))).result.elements;
+    const send = seen.find(element => element.name === "Send message").ref;
+    const sendButton = controlledPage.getByRole("button", { name: "Send message" });
+    const start = path => /^M(-?[\d.]+) (-?[\d.]+)/u.exec(path).slice(1).map(Number);
+    const corner = async () => {
+        const { x, y } = await sendButton.boundingBox();
+        return [Math.max(3, x - 6), y - 6];
+    };
+    const near = (one, other) => one.every((value, index) => Math.abs(value - other[index]) < 1.5);
+    const shown = await mark([{ shape: "box", element: send, text: "<b>Press</b> here" }, { shape: "circle", element: send },
+        { shape: "arrow", element: send, text: "This one" }, { shape: "label", x: 500, y: 300, text: "Beside a point" },
+        { shape: "circle", x: 700, y: 300 }, { shape: "box", x: 800, y: 200, toX: 900, toY: 260 }]);
+    assert.deepEqual(shown.result, { done: true });
+    const all = await drawn();
+    assert.equal(all.filter(item => item.path).length, 5);
+    assert.deepEqual(all.filter(item => item.text).map(item => item.text), ["<b>Press</b> here", "This one", "Beside a point"]);
+    assert(near(start(all[0].path), await corner()), "a box leaves 6 px around its element");
+    assert(all.some(item => item.path && near(start(item.path), [672, 300])), "a circle at a point is 56 px wide");
+    assert(all.some(item => item.path?.startsWith("M800 200H900V260H800Z")));
+    for (const [scheme, width] of [["dark", 1280], ["light", 360]]) {
+        await controlledPage.emulateMedia({ colorScheme: scheme });
+        await controlledPage.screenshot({ path: path.join(pictures, `marks-${width}-${scheme}.png`) });
+        await controlledPage.setViewportSize({ width: 360, height: 800 });
+        await controlledPage.waitForTimeout(100);
+    }
+    await controlledPage.setViewportSize({ width: 1280, height: 800 });
+
+    await controlledPage.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+    await controlledPage.screenshot({ path: path.join(pictures, "marks-forced-colors.png") });
+    await controlledPage.emulateMedia({ forcedColors: null, reducedMotion: null });
+
+    const reach = await controlledPage.evaluate(() => {
+        const host = document.getElementById("drover-browser-control");
+        return { root: host.shadowRoot, text: document.documentElement.textContent.includes("Beside a point"),
+            hit: document.elementFromPoint(500, 300)?.id, globals: Object.keys(globalThis).filter(name => name.startsWith("__drover")) };
+    });
+    assert.deepEqual(reach, { root: null, text: false, hit: reach.hit, globals: [] });
+    assert.notEqual(reach.hit, "drover-browser-control", "a mark took the place of the page under it");
+    assert.doesNotMatch(JSON.stringify((await fixture.run(browserJob("read", { tab: tabId }))).result), /Press|Beside a point/u);
+
+    await mark([{ shape: "box", element: send }, { shape: "circle", element: send, text: "Stays" }]);
+    await controlledPage.evaluate(() => {
+        document.body.style.paddingBottom = "3000px";
+        document.querySelector("h1").style.marginTop = "90px";
+    });
+    let place = await corner();
+    await drawnUntil(items => near(start(items[0].path), place));
+    await controlledPage.evaluate(() => scrollTo(0, 60));
+    place = await corner();
+    await drawnUntil(items => near(start(items[0].path), place));
+    await controlledPage.evaluate(() => { document.querySelector("form button").hidden = true; });
+    await drawnUntil(items => /display: none/u.test(items.find(item => item.text).style));
+    await controlledPage.evaluate(() => { document.querySelector("form button").hidden = false; });
+
+    await mark([{ shape: "label", x: 200, y: 200, text: "A point" }]);
+    assert.equal((await drawn()).length, 1);
+    await controlledPage.evaluate(() => scrollTo(0, 0));
+    await drawnUntil(items => items.length === 0);
+    await mark([{ shape: "box", element: send }]);
+    await mark([]);
+    assert.deepEqual(await drawn(), []);
+    await mark([{ shape: "box", element: send }], { seconds: 1 });
+    assert.equal((await drawn()).length, 1);
+    await controlledPage.waitForTimeout(900);
+    await drawnUntil(items => items.length === 0);
+    await mark([{ shape: "box", element: send }]);
+    await controlledPage.evaluate(() => history.pushState({}, "", "/?elsewhere=1"));
+    await drawnUntil(items => items.length === 0);
+    await assert.rejects(mark([{ shape: "label", x: 9, y: 9, text: "Enter your password" }]), /cannot ask for a password/u);
+    await controlledPage.goto(`${site.origin}/orders`);
+    await assert.rejects(mark([{ shape: "box", element: send }]), /no longer available. Read the page again/u);
+
+    progress("keeping marks out of the bot's picture and in the one for the person's chat");
+    const listed = (await fixture.run(browserJob("read", { tab: tabId }))).result.elements;
+    const exporting = listed.find(element => element.name === "Export orders").ref;
+    const inkOf = (picture, type = "jpeg") => controlledPage.evaluate(async source => {
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        canvas.drawImage(image, 0, 0);
+        const { data } = canvas.getImageData(0, 0, image.width, image.height);
+        let ink = 0;
+        for (let at = 0; at < data.length; at += 4) ink += data[at] > 150 && data[at + 1] < 130 && data[at + 2] < 100;
+        return { ink, width: image.width, height: image.height };
+    }, `data:image/${type};base64,${picture}`);
+    await fixture.run(browserJob("move", { tab: tabId, element: exporting }));
+    await mark([{ shape: "circle", element: exporting, text: "Export here" }, { shape: "box", x: 600, y: 300, toX: 800, toY: 500 }]);
+    const forBot = await inkOf((await fixture.run(browserJob("screenshot", { tab: tabId }))).picture);
+    assert.equal(forBot.ink, 0, "the bot's own picture shows what the add-on draws");
+    const steps = fixture.frames.length;
+    await fixture.run(browserJob("click", { tab: tabId, element: exporting, frame: true }));
+    const { picture: framed } = await fixture.nextFrame(steps);
+    await fs.writeFile(path.join(pictures, "frame.jpg"), Buffer.from(framed, "base64"));
+    const forChat = await inkOf(framed);
+    const shape = await controlledPage.evaluate(() => innerHeight / innerWidth);
+    assert.equal(forChat.width, 960);
+    assert(Math.abs(forChat.height - 960 * shape) <= 1);
+    assert(forChat.ink > 500, "the picture for the chat lacks the pointer or the marks");
+    assert.equal(await isActive(tabId), true);
+    assert((await controlPoint("Stop browser control")).every(Number.isFinite), "Stop is back after the picture");
+
+    progress("sending no picture of a page with a password field, and one of a tab in the background");
+    const sentFrames = fixture.frames.length;
+    await controlledPage.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<input type="password">'); });
+    await fixture.run(browserJob("read", { tab: tabId, frame: true }));
+    await controlledPage.waitForTimeout(700);
+    await controlledPage.evaluate(() => document.querySelector("[type=password]").remove());
+    await personPage.bringToFront();
+    await worker.evaluate(id => chrome.tabs.update(id, { active: true }), personGroup.tabId);
+    assert.equal(fixture.frames.length, sentFrames);
+    await fixture.run(browserJob("move", { tab: tabId, x: 300, y: 300, frame: true }));
+    const { picture: behind } = await fixture.nextFrame(sentFrames);
+    await fs.writeFile(path.join(pictures, "frame-background.jpg"), Buffer.from(behind, "base64"));
+    assert((await inkOf(behind)).ink > 100, "the picture of a tab in the background lacks the pointer");
+    assert.equal(await isActive(personGroup.tabId), true, "a picture for the chat took focus");
+    await controlledPage.goto(next);
+    await controlledPage.getByLabel("Password").waitFor();
+
     progress("stopping control from the visible page control");
     await controlledPage.bringToFront();
     await controlledPage.mouse.click(...await controlPoint("Stop browser control"));
@@ -374,8 +522,17 @@ try {
 
     progress("keeping what a person typed in private out of the console after access starts again");
     await fixture.run(browserJob("read", { tab: tabId }));
+    // Neither a place at a password field nor one in an embedded page, which can hold a field that nothing here sees.
+    const secretBox = await controlledPage.getByLabel("Password").boundingBox();
+    const besideSecret = { x: Math.round(secretBox.x + 5), y: Math.round(secretBox.y + secretBox.height + 10) };
+    for (const refused of [{ shape: "circle", ...besideSecret }, { shape: "label", x: 300, y: 300, text: "Here" }]) {
+        await assert.rejects(mark([refused]), /cannot mark a password/u);
+    }
+    await mark([{ shape: "label", x: 500, y: 400, text: "Before the handoff" }]);
+    assert.equal((await drawn()).length, 1);
     const secretEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
     const entered = await controlPoint("Continue browser control after sensitive input");
+    assert.deepEqual(await drawn(), [], "a mark stayed beside a private entry");
     await controlledPage.keyboard.type("kept-between-us");
     await controlledPage.mouse.click(...entered);
     assert.equal((await secretEntry).result.userEntered, true);
@@ -647,6 +804,14 @@ function connectorFixture() {
         failedClaims: 0,
         refreshes: 0,
         failNextClaim: false,
+        frames: [],
+        async nextFrame(count) {
+            for (let attempt = 0; attempt < 60; attempt++) {
+                if (fixture.frames.length > count) return fixture.frames[count];
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+            throw new Error("No picture for the chat arrived.");
+        },
         get origin() { return origin; },
         async listen() {
             server = http.createServer((request, response) => void handle(request, response));
@@ -793,6 +958,11 @@ function connectorFixture() {
             completed.delete(result[1]);
             response.writeHead(204).end();
             settle?.({ result: body.result, isError: body.isError, picture: body.picture });
+            return;
+        }
+        if (/^\/api\/connector\/jobs\/[^/]+\/frame$/u.test(url.pathname) && request.method === "POST") {
+            fixture.frames.push(body);
+            response.writeHead(204).end();
             return;
         }
         if (url.pathname === "/api/connector" && request.method === "DELETE") {

@@ -29,11 +29,15 @@ def test_backend_import_boundaries() -> None:
                         and local.as_posix() not in exceptions
                     )
                     or (
-                        area in {"engine_gate", "claude_runner"}
+                        area in {"engine_gate", "claude_runner", "desktop_overlay"}
                         and package == "drover"
                         and not module.startswith("drover." + area)
                     )
-                    or (package == "PIL" and area not in {"bots", "files", "voice"})
+                    # The overlay is a program of its own that draws and never loads the server.
+                    or (
+                        package == "PIL"
+                        and area not in {"bots", "desktop_overlay", "files", "voice"}
+                    )
                 ):
                     violations.append(f"{local}:{node.lineno} imports {module}")
     assert not violations, violations
