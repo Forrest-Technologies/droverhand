@@ -95,6 +95,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | 3 | Implemented |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 16 | Partial |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Implemented |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |

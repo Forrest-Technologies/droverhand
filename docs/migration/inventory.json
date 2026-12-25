@@ -593,6 +593,12 @@
       "shows": "Chromium sample covers knowledge pages, their history, links, import, export and sharing, and search by meaning, at 360 and 1280 px in light and dark. No running server or physical device.",
       "source": "client/browser/knowledge.mjs",
       "date": "2026-12-24"
+    },
+    "react-memory-models": {
+      "level": "sample",
+      "shows": "Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device.",
+      "source": "client/browser/memoryModels.mjs",
+      "date": "2026-12-25"
     }
   },
   "decisions": {
@@ -4940,6 +4946,49 @@
       "package": "models-admin",
       "evidence": [
         "react-decision-model"
+      ]
+    },
+    {
+      "id": "models.memory-models",
+      "title": "Memory models for the whole server",
+      "scope": "shared",
+      "states": {
+        "dotnet": "not_applicable",
+        "develop": "implemented",
+        "wave4": "missing"
+      },
+      "tested": "sample",
+      "operations": [
+        "GetMemoryModels",
+        "ChooseMemoryModel",
+        "TurnOffMemoryModel"
+      ],
+      "actions": [
+        "memoryModels",
+        "chooseMemoryModel",
+        "turnOffMemoryModel"
+      ],
+      "sources": [
+        "client/src/memoryModels.ts",
+        "client/src/memoryModelsHandlers.ts",
+        "client/src/MemoryModelsSetting.tsx"
+      ],
+      "tests": [
+        "client/tests/memory-models.test.mjs",
+        "client/browser/memoryModels.mjs",
+        "backend/tests/test_memory_models_postgres.py",
+        "backend/tests/test_memory_relay.py"
+      ],
+      "issues": [
+        {
+          "number": 2098,
+          "role": "tracks"
+        }
+      ],
+      "gap": "Verify with a running memory service and a live provider, and on native devices.",
+      "package": "models-admin",
+      "evidence": [
+        "react-memory-models"
       ]
     },
     {

@@ -24,7 +24,7 @@ _TOTAL = """sum(input_tokens) AS inputs,sum(output_tokens) AS outputs,sum(cached
    sum(cost) FILTER (WHERE currency=$3) AS cost,bool_or(cost IS NULL) AS unpriced,
    array_agg(DISTINCT currency) FILTER (WHERE cost IS NOT NULL AND currency<>$3) AS currencies"""
 _CURRENCY = """SELECT currency FROM calls WHERE cost IS NOT NULL GROUP BY currency
-                 ORDER BY count(*) DESC,currency LIMIT 1"""
+                 ORDER BY count(bot_id) DESC,currency LIMIT 1"""
 _TREE = """WITH RECURSIVE subtree(id) AS (
  SELECT id FROM runs WHERE id=$1 UNION SELECT r.id FROM runs r JOIN subtree t ON r.parent_run_id=t.id
 ), calls AS (SELECT * FROM usage_records WHERE run_id IN (SELECT id FROM subtree)) """
@@ -183,6 +183,11 @@ def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "since": start,
                 "currency": currency,
                 "crew": crew(bots, sums),
+                # What a memory service spent through this space's connections: no bot, no run and
+                # no person, so only an owner or an admin is told, as the filter above decides.
+                "memory": next(
+                    (Total.read(row).response() for row in sums if row["bot_id"] is None), None
+                ),
             }
 
     @router.get("/usage/bots/{bot_id:uuid}/runs")

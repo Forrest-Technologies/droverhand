@@ -135,6 +135,21 @@ def test_the_server_keeps_files_and_keys_on_the_volumes_mounted_for_them(name: s
         assert f"drover-keys:{Path(environment[setting]).parent}" in volumes
 
 
+def test_the_memory_relay_is_private_and_only_the_api_gets_its_secret() -> None:
+    services = _services(MAIN)
+    environment = services["drover"]["environment"]
+    port = environment["Drover__Memory__Relay__Port"]
+    folder = Path(environment["Drover__Memory__Relay__SecretFile"]).parent
+    assert f"drover-memory-relay:{folder}:ro" in services["drover"]["volumes"]
+    assert "drover-memory-relay:/memory-relay" in services["init"]["volumes"]
+    assert "create /memory-relay/secret 1654:1654 0400" in str(services["init"]["command"])
+    for name, service in services.items():
+        assert not [published for published in service.get("ports", []) if port in str(published)]
+        if name not in {"init", "drover"}:
+            assert "drover-memory-relay" not in str(service.get("volumes", []))
+            assert "Drover__Memory__Relay__Port" not in str(service.get("environment", {}))
+
+
 def test_optional_services_stay_off_unless_their_profile_is_asked_for() -> None:
     required = {name for name, body in _services(MAIN).items() if not body.get("profiles")}
     assert required == {
