@@ -118,7 +118,7 @@ Open **Computers** and choose **Pair this computer**. The screens and rules are 
 
 `Desktop/DroverDesktop.mm` starts `DroverHandDesktop`, which runs the connector and screen host from `client/desktop/helper.py`. `Desktop/DroverDesktopHelper.mm` keeps the pairing in the app's Keychain, because a command that a bot runs can read the person's files. It uses the native items of `Keychain.h`, which the bridge does not offer to JavaScript.
 
-- **Permissions.** The first time a person shares the screen, macOS asks for Accessibility and Screen Recording for DroverHand. The card names what is missing. Starting again opens the right page of System Settings.
+- **Permissions.** **Set up this Mac** on the Computers page pairs the Mac, asks for Accessibility and Screen Recording for DroverHand, and starts sharing. Each step opens the right page of System Settings and finishes when macOS reports the permission. A closed setup continues at the first missing step.
 - **Signed builds only.** An unsigned build shares folders. It refuses the screen, because macOS would not keep its permissions. It forgets the pairing when it quits.
 - **macOS 14.4.** The screen needs it. On an older macOS the app says so before it asks for any permission. Folders work from macOS 14.0.
 - **Commands.** A bot's command runs through `DroverHandDesktop --command`, which gives up DroverHand's permissions first. macOS names DroverHandDesktop when a command asks for a private folder. A second process, `DroverHandDesktop --watch`, ends the commands when the helper crashes.

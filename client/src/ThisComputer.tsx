@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { failure, type Request } from './client'
 import type { ConnectorPairing } from './connectors'
-import { desktopActivity, desktopPlace, type DesktopSharing } from './desktopSharing'
+import { Choice, ComputerSetup } from './ComputerSetup'
+import { canSetUp, desktopActivity, desktopPlace, needsSetup, setupBlock, type DesktopSharing } from './desktopSharing'
 import { Pending } from './Feedback'
-import { Button, Problem, SettingSwitch, T, s } from './ui'
+import { Button, Problem, T, s } from './ui'
 import { layout, useTheme } from './theme'
 
 const styles = StyleSheet.create({
@@ -24,24 +25,6 @@ const waiting = {
 
 const useDesktop = (desktop: DesktopSharing) => useSyncExternalStore(desktop.subscribe, desktop.get)
 
-function Choice({ title, detail, ...props }: {
-    title: string
-    detail: string
-    value: boolean
-    disabled?: boolean
-    onValueChange: (value: boolean) => void
-}) {
-    return (
-        <View style={s.row}>
-            <View style={s.fill}>
-                <T>{title}</T>
-                <T kind="sub">{detail}</T>
-            </View>
-            <SettingSwitch accessibilityLabel={title} {...props} />
-        </View>
-    )
-}
-
 /** Pairs this computer and chooses what one session shares. */
 export function ThisComputer({ desktop, request, origin, listed, changed }: {
     desktop: DesktopSharing
@@ -60,11 +43,20 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     const [confirming, setConfirming] = useState<'folders' | 'removal'>()
     const [problem, setProblem] = useState('')
     const [asking, setAsking] = useState(false)
+    const [setting, setSetting] = useState(false)
     const { phase, person } = state
+    const mac = !!state.setup
+    const missing = needsSetup(state)
+    const resumable = missing && canSetUp(state)
 
     useEffect(() => {
         void desktop.open()
     }, [desktop])
+
+    // A permission can change in System Settings at any time, so each resting state reads them again.
+    useEffect(() => {
+        if (mac && (phase === 'ready' || phase === 'unpaired')) void desktop.check()
+    }, [desktop, mac, phase])
 
     const last = useRef(phase)
     useEffect(() => {
@@ -103,7 +95,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     })
     function start() {
         setConfirming(undefined)
-        void desktop.start({ folders, screen, control })
+        void desktop.start({ folders, screen: screen && !missing, control })
     }
 
     const elsewhere = !!person && !!listed && !listed.includes(person.computer)
@@ -117,7 +109,9 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
         body = (
             <>
                 <T>Bots can work in folders or on the screen of this computer while DroverHand is open. You choose what to share each time.</T>
-                <Button title="Pair this computer" primary disabled={asking} press={() => void pair()} style={{ alignSelf: 'flex-start' }} />
+                {mac ? <Button title="Set up this Mac" primary press={() => setSetting(true)} style={s.listAction} /> : (
+                    <Button title="Pair this computer" primary disabled={asking} press={() => void pair()} style={s.listAction} />
+                )}
             </>
         )
     } else if (phase === 'sharing') {
@@ -158,13 +152,23 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
     } else {
         body = (
             <>
-                <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background. Apps they open stay open after you stop." value={screen}
-                    onValueChange={(value) => {
-                        setScreen(value)
-                        if (!value) setControl(false)
-                    }} />
-                <Choice title="Mouse and keyboard" detail="Bots can also bring apps you allow to the front and take over the mouse and keyboard."
-                    value={control} disabled={!screen} onValueChange={setControl} />
+                {missing ? (
+                    <View style={{ gap: layout.small }}>
+                        <T>Screen</T>
+                        <T kind="sub">{setupBlock(state) || 'Bots can use this screen after you allow it in macOS.'}</T>
+                        {resumable && <Button title="Finish screen setup" primary={!folders.length} press={() => setSetting(true)} style={s.listAction} />}
+                    </View>
+                ) : (
+                    <>
+                        <Choice title="Screen" detail="Bots ask in the chat first. Then they can see everything on this screen, and use apps you allow in the background. Apps they open stay open after you stop." value={screen}
+                            onValueChange={(value) => {
+                                setScreen(value)
+                                if (!value) setControl(false)
+                            }} />
+                        <Choice title="Mouse and keyboard" detail="Bots can also bring apps you allow to the front and take over the mouse and keyboard."
+                            value={control} disabled={!screen} onValueChange={setControl} />
+                    </>
+                )}
                 <View style={{ gap: layout.small }}>
                     <T>Folders</T>
                     <T kind="sub">Bots can change files and run commands.</T>
@@ -178,7 +182,7 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                     <Button title="Add a folder" disabled={asking} press={() => void addFolder()} style={{ alignSelf: 'flex-start' }} />
                 </View>
                 <View style={[s.row, styles.wrap]}>
-                    <Button title="Start sharing" primary disabled={!screen && !folders.length}
+                    <Button title="Start sharing" primary={!resumable || !!folders.length} disabled={(!screen || missing) && !folders.length}
                         press={() => folders.length ? setConfirming('folders') : start()} />
                     {elsewhere && <Button title="Remove pairing" destructive press={() => setConfirming('removal')} />}
                 </View>
@@ -192,9 +196,13 @@ export function ThisComputer({ desktop, request, origin, listed, changed }: {
                 <T kind="name">This computer</T>
                 {!!person && <T kind="sub" lines={2}>{desktopPlace(person, origin)}</T>}
             </View>
-            {!!problem && <Problem text={problem} />}
+            {!!problem && !setting && <Problem text={problem} />}
             {!!state.notice && <View accessibilityLiveRegion="polite"><T>{state.notice}</T></View>}
             {body}
+            {setting && (
+                <ComputerSetup desktop={desktop} state={state} pair={() => void pair()} asking={asking}
+                    problem={problem} close={() => setSetting(false)} />
+            )}
         </View>
     )
 }
