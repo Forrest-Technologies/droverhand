@@ -28,10 +28,11 @@ _LOG = logging.getLogger(__name__)
 # the last one began, plus the time the message in hand and the check take. A lost role also
 # refuses the next input at once, because every input reads it under the sandbox's gate.
 _CHECK_SECONDS = 15.0
-# Control lasts LEASE_SECONDS from its last renewal. An input renews it only once it is this old,
-# so at least LEASE_SECONDS - _RENEW_SECONDS are left while it waits for the sandbox's gate,
-# under which the lease is read again.
-_RENEW_SECONDS = 5.0
+# Control lasts LEASE_SECONDS from its last renewal. An input may wait up to 30 s for the sandbox's
+# gate, under which the lease is read again, and nothing renews it meanwhile, so an input that
+# waits longer than is left of the lease is refused. Renewed on an input once it is this old, at
+# least 18 of the 20 s are left as the wait begins, and fast typing still renews it only now and then.
+_RENEW_SECONDS = 2.0
 _MAX_INPUT_PER_SECOND = 500
 
 
