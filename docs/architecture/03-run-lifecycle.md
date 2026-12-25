@@ -669,7 +669,7 @@ A lease is held on the root run and covers its tree. Child runs are rows with th
 
 ### Looking something up
 
-`ask_bot_to_look_up` lets a person's lead ask another bot a question and get the answer with its source. It takes `bot_id` and `question`, and uses the child run described above: the same loop check, depth, run count, handoff and cost limits, the same events, handoff note and recovery. Who is offered it, who can be asked, and what the other bot may use are in [04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#looking-something-up).
+`ask_bot_to_look_up` lets a person's lead ask another bot a question and get the answer with its source. It takes `bot_id` and `question`, and uses the child run described above: the same loop check, depth, run count, handoff and cost limits, the same events and recovery. A lookup during a chat leaves the usual handoff note. A planning pass leaves no note in the other bot’s chat. Who is offered it, who can be asked, and what the other bot may use are in [04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#looking-something-up).
 
 - The child's fixed instructions, added after the bot's own, say that it can only read and that nobody can approve a call.
 - The result is reference material: a note that says so, the bot's name, the titles of the tools whose calls succeeded, and the answer. The title is preceded by the connection's name for a connected tool.

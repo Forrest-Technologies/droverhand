@@ -401,7 +401,8 @@ async def test_past_thirty_tools_an_unlisted_tool_is_called_through_tools_use(
         offered = {t["function"]["name"]: t["function"] for t in world.called[0]["tools"]}
         # Built-in tools stay listed. Past the direct limit the rest of a connection's tools
         # sit behind tools_find and tools_use.
-        assert len(set(offered) - {"tools_find", "tools_use", "tool_result_read"}) == 32
+        assert len(set(offered) - {"tools_find", "tools_use", "tool_result_read"}) == 33
+        assert "ask_bot_to_look_up" in offered
         assert {"tools_find", "tools_use"} <= set(offered)
         assert "Sample CRM (" in offered["tools_find"]["description"]
         assert chosen and chosen[0] not in offered

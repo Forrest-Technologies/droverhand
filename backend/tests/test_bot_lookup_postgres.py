@@ -344,6 +344,76 @@ async def test_a_hostile_question_gets_the_other_bot_no_tool_that_writes_sends_o
     assert await office.database.fetchval("SELECT count(*) FROM memories") == 0
 
 
+async def test_a_private_bot_is_not_listed_or_reachable_by_id(office: Office) -> None:
+    other = await office.bot("Reader")
+    await office.grant(other, "events.list")
+    governor = office.governor()
+    await governor.prepare()
+    await office.database.execute(
+        "UPDATE person_initiative SET private_bot_ids=ARRAY[$1::uuid]", office.planner
+    )
+    description = await office.offers()
+    assert description and str(other) in description and str(office.planner) not in description
+    result = await governor.invoke(await office.request("What is on today?"))
+    assert result.is_error and not office.children
+
+
+async def test_a_child_with_a_missing_parent_call_has_no_tools(office: Office) -> None:
+    office.interrupt = True
+    with pytest.raises(LeaseLost):
+        await office.ask()
+    child = office.children[0]
+    await office.database.execute(
+        "UPDATE runs SET parent_tool_call_id=$2 WHERE id=$1", child.run, uuid4()
+    )
+    async with child.begin(office.pool) as work:
+        assert await office.governor(child).grants(work) == {}
+
+
+async def test_a_lookup_withholds_the_answer_if_the_bot_went_private(office: Office) -> None:
+    async def child(claim: Claim) -> None:
+        await office.run_child(claim)
+        await office.database.execute(
+            "UPDATE person_initiative SET private_bot_ids=ARRAY[$1::uuid]", office.planner
+        )
+
+    governor = office.governor()
+    governor.run_child = child
+    result = await governor.invoke(await office.request("What is on today?"))
+    assert result.is_error and result.result == {"error": "Authorization changed during the call."}
+
+
+async def test_a_lookup_stops_if_the_bot_went_private_before_resume(office: Office) -> None:
+    office.interrupt = True
+    with pytest.raises(LeaseLost):
+        await office.ask()
+    await office.database.execute(
+        "UPDATE person_initiative SET private_bot_ids=ARRAY[$1::uuid]", office.planner
+    )
+    await office.governor().resume_children()
+    assert len(office.children) == 1 and not office.sent
+    assert (
+        await office.database.fetchval(
+            "SELECT status FROM runs WHERE id=$1", office.children[0].run
+        )
+        == "cancelled"
+    )
+
+
+async def test_a_lookup_cannot_put_an_untrusted_question_in_a_web_request(office: Office) -> None:
+    await office.grant(office.planner, "web.fetch")
+    await office.database.execute("UPDATE runs SET tainted=true WHERE id=$1", office.lead.run)
+    description = await office.offers()
+    assert description and "web pages" not in description and "Calendar" in description
+    office.calls = [("web.fetch", {"url": "https://example.test"})]
+    await office.ask()
+    assert office.offered == [{"events.list", "time.now"}]
+    assert office.refusals == ["This tool is no longer available."]
+    assert await office.database.fetchval(
+        "SELECT tainted FROM runs WHERE id=$1", office.children[0].run
+    )
+
+
 async def test_a_bot_that_does_not_accept_requests_is_neither_listed_nor_reachable_by_its_id(
     office: Office,
 ) -> None:
@@ -560,6 +630,9 @@ async def test_the_cost_of_a_lookup_in_a_pass_counts_toward_the_persons_daily_li
     outcome = await office.ask()
     assert not outcome.is_error, outcome
     child = office.children[0].run
+    assert not await db.fetchval(
+        "SELECT EXISTS(SELECT FROM messages WHERE parts->0->>'child_run_id'=$1)", str(child)
+    )
     await db.execute(
         """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,model,
              input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id,created_at)
@@ -752,6 +825,9 @@ async def test_the_list_of_bots_shows_no_address_and_no_key(office: Office) -> N
     line = offered.splitlines()[-1]
     assert "example.test" not in offered and key not in offered
     assert line.startswith(f'"Planner", id {office.planner}.') and '"Calendar at"' in line
+    result = await office.ask()
+    assert not result.is_error
+    assert "example.test" not in json.dumps(result.result)
 
 
 def test_a_lookup_may_use_exactly_these_built_in_tools() -> None:
@@ -771,6 +847,7 @@ def test_a_lookup_may_use_exactly_these_built_in_tools() -> None:
         "local.look",
         "local.clipboard_read",
         "local.notifications",
+        "output.write",
     }
 
 

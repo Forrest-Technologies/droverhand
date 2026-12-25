@@ -356,6 +356,9 @@ class Governor:
         run = await c.lock(work)
         if run["cancel_requested_at"]:
             return {}
+        # A missing parent call must never turn a restricted lookup into a normal run.
+        if run["parent_tool_call_id"] is not None and run["started_by_tool"] is None:
+            return {}
         self.looks_up = run["started_by_tool"] == bot_lookup.NAME
         level = await bot_limit(work, c.bot, self.policy)
         if run["trigger"] in {"schedule", "initiative"} and await work.connection.fetchval(
@@ -621,7 +624,7 @@ class Governor:
                 )
             lookup = grants.get(bot_lookup.NAME)
             if lookup is not None:
-                bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.bot)
+                bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.run)
                 described = bot_lookup.offered_description(lookup.tool.description, bots)
                 grants[bot_lookup.NAME] = replace(
                     lookup, tool=lookup.tool.model_copy(update={"description": described})
@@ -1470,7 +1473,7 @@ class Governor:
 
     async def _no_reader(self, work: TenantWork, request: ToolCallRequest) -> ToolOutcome | None:
         """Why the bot named cannot look anything up, by the grants it holds now, or None."""
-        bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.bot)
+        bots = await bot_lookup.readers(work, self.policy, self.catalog, self.claim.run)
         if not bots:
             return ToolOutcome(bot_lookup.NOBODY)
         if str(request.arguments.get("bot_id")).lower() in {str(bot.id) for bot in bots}:
@@ -1570,6 +1573,8 @@ class Governor:
                     or grant.tool.definitionHash != rec["tool_definition_hash"]
                     or grant.effect == "ask"
                     and not request.approved
+                    or tool.name == bot_lookup.NAME
+                    and await self._no_reader(work, request) is not None
                 ):
                     await db.execute(
                         "UPDATE runs SET status='cancelled',finished_at=now() WHERE id=$1 AND status IN ('running','waiting')",
@@ -1698,7 +1703,14 @@ class Governor:
             ):
                 return ToolOutcome({"error": "The call is no longer active."}, True)
             decision: RuleDecision | None = None
-            if current != grant or live.rules != rules.rules:
+            if (
+                current != grant
+                or live.rules != rules.rules
+                or (
+                    grant.tool.name == bot_lookup.NAME
+                    and await self._no_reader(work, request) is not None
+                )
+            ):
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
                 taints = False
             else:
