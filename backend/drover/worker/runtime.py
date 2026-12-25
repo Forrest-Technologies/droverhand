@@ -27,6 +27,7 @@ from drover.agents.events import (
 )
 from drover.agents.history import _parts_json
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
+from drover.catalog import sync_builtins_once
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
 from drover.files.prepared import PreparedFiles
@@ -57,6 +58,7 @@ from drover.websearch.tool import ensure_search_tool
 from drover.worker.browser_pilot import (
     BROWSER_PILOT_RUN_GUIDANCE,
     BROWSER_RUN_GUIDANCE,
+    NO_BROWSER_RUN_GUIDANCE,
     SCREEN_RUN_GUIDANCE,
 )
 from drover.worker.dispatch import Dispatcher
@@ -463,7 +465,7 @@ class Runtime:
                     applied([b.name for b in given], row["style"], instructions.defaultStyle),
                 )
             if not own_words_only:
-                # RunExecutor: SyncBuiltinsIfChanged before the run's tools are read.
+                await sync_builtins_once(work, claim.space)
                 await ensure_search_tool(work, claim.space, web_search_configured())
             await work.commit()
         prompt: list[tuple[str, ContextPart]] = [(b.text or "", "spaceInstructions") for b in given]
@@ -597,14 +599,15 @@ class Runtime:
 
         governor.browser_vision = model_reads_images and row["screen_reader"] is None
         tools, approvals = await governor.prepare()
-        if any(tool.name == CARD_MODEL_NAME and not tool.defined_by_server for tool in tools):
+        offered = {tool.name for tool in tools if not tool.defined_by_server}
+        if CARD_MODEL_NAME in offered:
             # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(CARD_RUN_GUIDANCE)]))
-        if {"local_look", "local_click"} <= {t.name for t in tools if not t.defined_by_server}:
+        if {"local_look", "local_click"} <= offered:
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(SCREEN_RUN_GUIDANCE)]))
-        if any(tool.name == "local_browser" and not tool.defined_by_server for tool in tools):
+        if "local_browser" in offered:
             guidance = BROWSER_RUN_GUIDANCE
             if not governor.browser_vision:
                 guidance += " Screenshots are unavailable in this run. Use read with find."
@@ -612,7 +615,9 @@ class Runtime:
                 guidance = f"{guidance}\n\n{BROWSER_PILOT_RUN_GUIDANCE}"
             at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
             messages.insert(at, CanonicalMessage("system", [TextPart(guidance)]))
-        offered = {tool.name for tool in tools if not tool.defined_by_server}
+        elif not offered.isdisjoint({"local_open", "local_windows", "local_look", "local_click"}):
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(NO_BROWSER_RUN_GUIDANCE)]))
         remembered = [about_text(planned.about)]
         if not offered.isdisjoint(MEMORY_TOOLS):
             remembered.append(
