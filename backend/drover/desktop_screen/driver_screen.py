@@ -110,8 +110,8 @@ LONG_READ: dict[str, object] = {"max_elements": 800, "timeout_ms": 2_000}
 WHOLE_READ: dict[str, object] = {"max_elements": 5_000, "timeout_ms": 10_000}
 MAX_DRAG_MS = 2_000
 MAX_LISTED_ITEMS = 40
-# An open menu can take a moment to show its items.
-MENU_READS = 6
+# An open menu can take a moment to show its items, especially on slower ARM64 runners.
+MENU_READS = 12
 MENU_READ_SECONDS = 0.1
 # Closing the menus is the last thing after a stop, which the person waits for.
 MENU_CLOSE_LIMIT_SECONDS = 5.0
