@@ -175,7 +175,9 @@ def rule_routes(
     async def bot_options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, object]:
         user = await access(request, space_id, admin=True)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            if not await work.connection.fetchval("SELECT true FROM bots WHERE id=$1", bot_id):
+            if not await work.connection.fetchval(
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1", bot_id
+            ):
                 raise Problem(404)
             ready = await work.connection.fetchval(
                 "SELECT true FROM decision_connections WHERE status='ready'"
@@ -321,7 +323,7 @@ def rule_routes(
             raise Problem(400, "Write one sentence of up to 200 characters.")
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             if not await work.connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1)", bot_id
+                "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND id=$1)", bot_id
             ):
                 raise Problem(404)
         draft = (
@@ -369,7 +371,7 @@ def rule_routes(
             if status == "closed":
                 raise Problem(409, _closed_suggestion_problem(row["closed_reason"]))
             bot_active = await work.connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND status<>'removed')",
+                "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed')",
                 row["bot_id"],
             )
             closed_reason = (

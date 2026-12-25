@@ -114,7 +114,7 @@ def like_literal(words: str) -> str:
 
 _NEWEST = """
 WITH visible AS (
-    SELECT f.*, t.is_main, t.bot_id AS thread_bot_id, b.name AS bot_name,
+    SELECT f.*, t.is_main, t.bot_id AS thread_bot_id, CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS bot_name,
            count(*) OVER (PARTITION BY f.series_id) AS version_count,
            row_number() OVER (PARTITION BY f.series_id ORDER BY f.version DESC, f.created_at DESC, f.id DESC) AS place
       FROM files f
@@ -164,7 +164,7 @@ async def list_bot_files(
     bot_id: UUID,
     query: LibraryQuery,
 ) -> LibraryPage | None:
-    if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot_id):
+    if not await db.fetchval("SELECT true FROM bots WHERE NOT is_chat_host AND id=$1", bot_id):
         return None
     return await list_library(
         db,

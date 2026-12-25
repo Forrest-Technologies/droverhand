@@ -283,7 +283,7 @@ class SandboxSecrets:
     async def names_for_bot(self, bot_id: UUID) -> builtins.list[dict[str, object]] | None:
         async with self._scope().begin() as work:
             if not await work.connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1)", bot_id
+                "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND id=$1)", bot_id
             ):
                 return None
             rows = await work.connection.fetch(
@@ -345,7 +345,7 @@ async def _validate_target(
         if not bots:
             raise SecretRefusal("Choose at least one bot, or give the secret to every bot.")
         count = await work.connection.fetchval(
-            "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[])", bots
+            "SELECT count(*) FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[])", bots
         )
         if count != len(bots):
             raise SecretRefusal("Choose bots from this space.")

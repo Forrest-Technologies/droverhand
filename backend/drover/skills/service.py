@@ -584,7 +584,7 @@ async def switch(
         """SELECT b.name,(SELECT settings::text FROM spaces WHERE id=$2) settings,
                   s.name skill,EXISTS(SELECT FROM bot_skills WHERE bot_id=b.id AND skill_id=s.id) has
            FROM bots b JOIN skills s ON s.id=$3
-           WHERE b.id=$1 AND b.status<>'removed' FOR UPDATE OF b""",
+           WHERE b.id=$1 AND NOT b.is_chat_host AND b.status<>'removed' FOR UPDATE OF b""",
         bot,
         space,
         skill,

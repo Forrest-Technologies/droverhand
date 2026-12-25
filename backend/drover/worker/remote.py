@@ -73,7 +73,7 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
             NOT EXISTS (SELECT FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
               WHERE a.descendant_bot_id=$1 AND x.tool_id=t.id AND x.review_state<>'current') AS reviewed
             FROM tools t JOIN tool_connections conn ON conn.id=t.tool_connection_id
-            JOIN bots b ON b.id=$1 AND b.space_id=t.space_id AND b.status='active'
+            JOIN bots b ON b.id=$1 AND b.space_id=t.space_id AND NOT b.is_chat_host AND b.status='active'
             JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
             JOIN threads h ON h.id=$3 AND h.bot_id=b.id
             LEFT JOIN effective_grants($1) g ON g.tool_id=t.id

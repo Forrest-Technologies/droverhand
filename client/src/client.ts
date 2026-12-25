@@ -41,6 +41,7 @@ export type Thread = {
     title?: string
     botId: string
     isMain: boolean
+    isYours?: boolean
     isShared: boolean
     activeRunId?: string
     projectId?: string
@@ -183,7 +184,7 @@ export const call: Request = <T>(action: string, args?: Params, onEvent?: (event
     if (!transport) return Promise.reject(new Error('Missing client transport'))
     return transport<T>(action, args, onEvent)
 }
-export const label = (t: Thread) => (t.isMain ? 'Main chat' : t.title || 'Side chat')
+export const label = (t: Thread) => (t.isMain ? 'Main chat' : t.title || (t.isYours ? 'New chat' : 'Side chat'))
 export function failure(ex: unknown) {
     return ex instanceof Error ? ex.message : 'Couldn’t connect. Try again.'
 }

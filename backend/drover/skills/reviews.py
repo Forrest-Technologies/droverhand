@@ -100,7 +100,7 @@ async def due(db: DbConnection, bot: UUID, user: UUID, now: datetime) -> list[Qu
     caller has checked the server's rule, and that the bot may take initiative with this person."""
     rows = await db.fetch(
         f"""SELECT t.id,fresh.through FROM threads t
-            JOIN bots b ON b.id=t.bot_id
+            JOIN bots b ON b.id=t.bot_id AND NOT b.is_chat_host
             JOIN spaces s ON s.id=t.space_id AND s.settings->$4='true'::jsonb
             JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$2
               AND m.role IN ('owner','admin')

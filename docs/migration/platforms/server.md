@@ -35,7 +35,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Create an account where registration is open](../capabilities.md#accessregistration) | 2 | Missing |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | 2 | Missing |
 | [Switch between spaces](../capabilities.md#accessspaces) | 1 | Implemented |
-| [Read, send, stream and stop in a conversation](../capabilities.md#chatconversation) | 14 | Implemented |
+| [Read, send, stream and stop in a conversation](../capabilities.md#chatconversation) | 16 | Implemented |
 | [Edit, regenerate, remove, restore and compare message versions](../capabilities.md#chatmessage-actions) | 7 | Implemented |
 | [React to a message](../capabilities.md#chatreactions) | 3 | Implemented |
 | [Side chats: create, fork, move and delete](../capabilities.md#chatside-chats) | 3 | Implemented |

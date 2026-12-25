@@ -43,7 +43,8 @@ class RuleStore:
         if managing_bot_id is not None:
             _validate_bot_authored(normalized)
         if bot_id is not None and not await work.connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND status<>'removed')", bot_id
+            "SELECT EXISTS(SELECT 1 FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed')",
+            bot_id,
         ):
             raise LookupError("Bot not found.")
         space_id = cast(
@@ -207,7 +208,9 @@ class RuleStore:
     async def set_space_rule(
         self, work: TenantWork, bot_id: UUID, rule_id: UUID, *, on: bool, actor_user_id: UUID
     ) -> None:
-        await work.connection.fetchval("SELECT id FROM bots WHERE id=$1 FOR UPDATE", bot_id)
+        await work.connection.fetchval(
+            "SELECT id FROM bots WHERE NOT is_chat_host AND id=$1 FOR UPDATE", bot_id
+        )
         row = await work.connection.fetchrow(
             """SELECT space_id,locked,off_for_bot_ids FROM bot_rules
                WHERE id=$1 AND bot_id IS NULL FOR UPDATE""",
@@ -241,7 +244,7 @@ class RuleStore:
         return bool(
             await work.connection.fetchval(
                 """WITH RECURSIVE path AS (
-                       SELECT id,parent_bot_id FROM bots WHERE id=$1
+                       SELECT id,parent_bot_id FROM bots WHERE NOT is_chat_host AND id=$1
                        UNION ALL SELECT bot.id,bot.parent_bot_id
                          FROM bots bot JOIN path ON bot.id=path.parent_bot_id)
                    SELECT EXISTS(SELECT 1 FROM path WHERE id=$2)""",

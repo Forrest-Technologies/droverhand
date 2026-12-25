@@ -246,3 +246,13 @@ test('only detailed alerts show sanitized reply or approval previews and never a
     assert.equal(current.shown[0].init.body, 'Review Send email')
     assert.doesNotMatch(current.shown[1].init.body, /Ready|Send email/)
 })
+
+test('a personal title stays out of standard alerts and never gets a bot portrait', async () => {
+    const content = { botName: 'Your chats', botId: spaceId, conversationTitle: 'Weekend trails' }
+    for (const [level, title] of [[undefined, 'Your chats'], ['detailed', content.conversationTitle]]) {
+        const current = worker({ level, content })
+        await current.push({ kind: 'run.finished', thread: threadId, user: userId })
+        assert.equal(current.shown[0].title, title)
+        assert.equal(current.shown[0].init.icon, undefined)
+    }
+})

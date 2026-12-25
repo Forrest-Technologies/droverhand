@@ -77,6 +77,7 @@ export function readScreen(path: string): Screen | undefined {
     if (clean === '/files') return { tab: 'Files' }
     if (clean === '/pages') return { tab: 'Pages' }
     if (clean === '/knowledge') return { tab: 'Knowledge' }
+    if (clean === '/chats/new') return { tab: 'Chats', create: true }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }
     if (clean === '/skills' || clean === '/connections/skills') return { tab: 'Skills' }

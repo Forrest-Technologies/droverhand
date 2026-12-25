@@ -63,6 +63,7 @@ _PYTHON = (
     ("20261225120000_OpenApiTools", True),
     ("20261225130000_FileSeries", True),
     ("20261225140000_Pages", True),
+    ("20261225150000_YourChats", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

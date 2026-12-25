@@ -9,6 +9,7 @@ import { useTheme } from './theme'
 type Props = { request: Request; manage: boolean; bots: Bot[]; show: (thread: Thread) => void }
 type Amount = { cost: string; input: string; output: string; excluded?: string }
 type Total = {
+    isYours?: boolean
     id: string
     name: string
     isRemoved: boolean
@@ -174,6 +175,12 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                             )
                         }
                         renderItem={({ item }) => {
+                            if ('name' in item && item.isYours) return (
+                                <View style={s.panel}>
+                                    <T kind="name">{item.name}</T>
+                                    <Figure amount={item.own} />
+                                </View>
+                            )
                             const bot = 'name' in item ? bots.find((b) => b.id === item.id) : undefined
                             const title =
                                 'name' in item

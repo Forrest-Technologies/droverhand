@@ -443,7 +443,7 @@ function SingleMessage({
                         {replyId ? 'Quoted message' : 'Selected message'}
                     </T>
                 )}
-                {showAuthor && (
+                {showAuthor && (!thread.isYours || user) && (
                     <View
                         style={[
                             s.row,

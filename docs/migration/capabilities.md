@@ -108,8 +108,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ChatComposer.tsx](../../client/src/ChatComposer.tsx), [client/src/ChatLiveFooter.tsx](../../client/src/ChatLiveFooter.tsx), [client/src/ChatMessageItem.tsx](../../client/src/ChatMessageItem.tsx), [client/src/chatScroll.ts](../../client/src/chatScroll.ts), [client/src/App.tsx](../../client/src/App.tsx), [client/src/TimestampLabel.tsx](../../client/src/TimestampLabel.tsx), [client/src/timestamp.ts](../../client/src/timestamp.ts)
 - Old source: [src/Drover.Native/Pages/TalkPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/TalkPage.cs)
 - Old routes: `/talk/{BotId}`, `/threads/{FormerThreadId}`
-- Server operations: `OpenMainThread`, `GetThread`, `ListThreads`, `ListOwnedThreads`, `CreateThread`, `ListMessages`, `ListMessagePage`, `PostMessage`, `MarkThreadSeen`, `WatchRun`, `WatchSignals`, `CancelRun`, `SteerMessage`, `GetRun`
-- Client actions: `open`, `history`, `send`, `stop`, `watch`, `unwatch`, `signals`, `seen`, `thread`, `create`, `steerQueued`
+- Server operations: `OpenMainThread`, `GetThread`, `ListThreads`, `ListOwnedThreads`, `ListYourChats`, `StartChat`, `CreateThread`, `ListMessages`, `ListMessagePage`, `PostMessage`, `MarkThreadSeen`, `WatchRun`, `WatchSignals`, `CancelRun`, `SteerMessage`, `GetRun`
+- Client actions: `open`, `history`, `send`, `stop`, `watch`, `unwatch`, `signals`, `seen`, `thread`, `create`, `yourChats`, `startChat`, `steerQueued`
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
 - Related issues: [#1843](https://github.com/Forrest-Technologies/droverhand/issues/1843), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817)
 

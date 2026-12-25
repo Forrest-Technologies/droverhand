@@ -32,6 +32,8 @@ recovery expires its abandoned claim without retyping and reloads the approval a
 
 ## From message to run
 
+A member starts a personal chat with `POST /api/spaces/{spaceId}/chats`. The client waits for a send or a file selection. The server restores any missing built-in grants from the fixed list in `threads/host.py`. The thread follows the side chat run path, including independent streaming, approval checks and usage limits. `GET` on the same collection pages that member's chats by activity. Both the inbox and the collection mark them with `isYours`.
+
 One transaction, opened by the API endpoint in the caller's tenant scope:
 
 1. Insert the user message.

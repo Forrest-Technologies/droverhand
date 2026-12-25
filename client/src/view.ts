@@ -155,6 +155,7 @@ export function projectThread(value: unknown): Thread {
         isShared: record.isShared === true,
         lastActivityAt: required(record, 'lastActivityAt', 'thread'),
     }
+    if (record.isYours === true) thread.isYours = true
     if (typeof record.title === 'string') thread.title = record.title
     if (typeof record.activeRunId === 'string') thread.activeRunId = record.activeRunId
     if (typeof record.projectId === 'string') thread.projectId = record.projectId

@@ -12,7 +12,7 @@ _MORE = 50
 _FOUND = """
 WITH visible AS (
     SELECT f.id, f.name, f.size, f.created_at, f.thread_id, f.message_id, f.series_id,
-           t.bot_id, b.name AS bot_name,
+           t.bot_id, CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS bot_name,
            (t.is_main AND t.owner_user_id = sys.current_user_id()) AS in_main_conversation,
            row_number() OVER (
                PARTITION BY f.series_id ORDER BY f.version DESC, f.created_at DESC, f.id DESC

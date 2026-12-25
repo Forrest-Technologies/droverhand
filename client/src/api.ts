@@ -229,6 +229,7 @@ export function createDroverClient(options: DroverClientOptions) {
             }
         },
         async notifies(botId: string) {
+            if (botId === session.spaceId) return true
             const setting = await handleBotNotify(scopedHttp(), 'botNotify', { bot: botId })
             return setting.notifies
         },
@@ -998,13 +999,25 @@ export function createDroverClient(options: DroverClientOptions) {
             }
         },
         async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
-            const bound = bindAttachment(args)
+            let bound = bindAttachment(args)
+            const check = typeof args.start === 'function' ? holdSession() : undefined
             if (action === 'attach') {
                 const picked = await resolveAttachmentHandle(options.files, args)
                 if (picked == null) return null
                 if (isPickProblem(picked)) return picked
                 bound?.check()
                 const next: Params = { ...args, handle: picked }
+                if (typeof args.start === 'function') {
+                    try {
+                        check?.()
+                        next.thread = await args.start()
+                        check?.()
+                        bound = bindAttachment(next)
+                    } catch (error) {
+                        await picked.release()
+                        throw error
+                    }
+                }
                 delete next.ticket
                 const uploaded = await attachments.handle('attach', next, onEvent)
                 bound?.check()

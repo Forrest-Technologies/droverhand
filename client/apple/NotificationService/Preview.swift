@@ -22,7 +22,7 @@ struct Registration: Decodable, Equatable {
 
 struct Preview: Decodable {
     let kind, botId, botName: String
-    let replyText, approvalTool, conversationTitle: String?
+    let replyText, approvalTool, conversationTitle, spaceId: String?
 
     private func clean(_ input: String?) -> String {
         let chars = (input ?? "").unicodeScalars.filter {
@@ -32,7 +32,7 @@ struct Preview: Decodable {
         return text.count > 140 ? String(text.prefix(139)) + "…" : text
     }
 
-    func message(detailed: Bool) -> (title: String, body: String, head: Int)? {
+    func message(detailed: Bool) -> (title: String, body: String, head: Int?)? {
         guard UUID(uuidString: botId) != nil, let index = Int(botId.prefix(6), radix: 16),
               !clean(botName).isEmpty else { return nil }
         var body: String
@@ -50,6 +50,6 @@ struct Preview: Decodable {
         case "secret_input.waiting": body = "Needs private input."
         default: return nil
         }
-        return (clean(botName), body, index % 3)
+        return (clean(botName), body, botId == spaceId ? nil : index % 3)
     }
 }

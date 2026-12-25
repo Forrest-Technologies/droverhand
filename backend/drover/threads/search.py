@@ -308,7 +308,7 @@ LEFT JOIN LATERAL (
     SELECT m.id AS message_id, m.created_at, m.parts, m.role = 'assistant' AS from_bot,
            t.id AS thread_id, t.title AS thread_title, t.project_id, t.origin,
            (t.is_main AND t.owner_user_id = sys.current_user_id()) AS in_main_conversation,
-           b.id AS bot_id, b.name AS bot_name
+           b.id AS bot_id, CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS bot_name
     FROM messages m
     JOIN threads t ON t.space_id = m.space_id AND t.id = m.thread_id
     JOIN bots b ON b.space_id = t.space_id AND b.id = t.bot_id
@@ -325,7 +325,7 @@ WITH ranked AS MATERIALIZED (
     SELECT pool.*, row_number() OVER (ORDER BY pool.created_at DESC, pool.id DESC) AS rn
     FROM (
         SELECT m.id, m.thread_id, m.role, m.created_at, m.parts,
-               t.bot_id, b.name AS bot_name, t.title AS thread_title, t.project_id, t.origin,
+               t.bot_id, CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS bot_name, t.title AS thread_title, t.project_id, t.origin,
                (t.is_main AND t.owner_user_id = sys.current_user_id()) AS in_main_conversation
         FROM messages m
         JOIN threads t ON t.space_id = m.space_id AND t.id = m.thread_id

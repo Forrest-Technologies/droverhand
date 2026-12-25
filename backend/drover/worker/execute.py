@@ -528,12 +528,21 @@ class Runner:
             active = await work.connection.fetchval(
                 "SELECT status='active' FROM bots WHERE id=$1", claim.bot
             )
-            quiet = is_quiet(
-                row["trigger"],
-                await work.connection.fetchval(
-                    "SELECT origin FROM threads WHERE id=$1", claim.thread
-                ),
+            # A deleting admin cannot see another member's private override. Resolve
+            # it inside the member's audience before any run, including a regenerate.
+            origin = await work.connection.fetchval(
+                """WITH reset AS (
+                     UPDATE threads SET model_connection_id=NULL,model=NULL,
+                            reasoning_effort=NULL,web_search=NULL
+                     WHERE id=$1 AND bot_id=space_id AND model_connection_id IS NOT NULL
+                       AND NOT EXISTS(SELECT FROM model_connections c
+                                      WHERE c.id=threads.model_connection_id))
+                   SELECT origin FROM threads WHERE id=$1"""
+                if claim.bot == claim.space
+                else "SELECT origin FROM threads WHERE id=$1",
+                claim.thread,
             )
+            quiet = is_quiet(row["trigger"], origin)
             step.silent = row["trigger"] == "initiative" or quiet
             step.quiet = quiet
             await append(

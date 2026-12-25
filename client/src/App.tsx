@@ -69,6 +69,7 @@ import { pagePlace } from './lookups'
 import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
+import type { AttachedDraft, UnconfirmedSend } from './ChatComposer'
 import { useShareReview } from './ShareReview'
 import Inbox from './Inbox'
 import Jump from './Jump'
@@ -519,6 +520,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const [tab, setTab] = useState<Tab>('Chats'),
         [bots, setBots] = useState<Bot[]>([]),
         [thread, setThread] = useState<Thread>()
+    const [initialSend, setInitialSend] = useState<UnconfirmedSend | AttachedDraft>()
     const [recent, setRecent] = useState<Thread[]>([]),
         [focus, setFocus] = useState<string>(),
         [wanted, want] = useState<FindRequest>(),
@@ -655,7 +657,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                 if (result.unavailable) return setUnavailable('This chat isn’t available in this space.')
                 const { list, thread, bot } = result
                 const tapped = list.find(item => item.notificationTarget)
-                if (target.records && bot) {
+                if (target.create && !target.records) startChat(true)
+                else if (target.records && bot) {
                     side(bot, target.records, true)
                     if (target.create && bot.status !== 'paused') setCreating(true)
                 } else if (thread) show(thread, undefined, true)
@@ -826,7 +829,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setLoading(false)
         setUnavailable('')
         setShortcutChat(undefined)
-        visit(chatPath(t.id), replace)
+        setInitialSend(undefined)
+        visit(t.id ? chatPath(t.id) : '/chats/new', replace)
         setCreating(false)
         setName('')
         setFocus(focus)
@@ -836,6 +840,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setPicker(undefined)
         setProject(undefined)
         setError('')
+    }
+    function startChat(replace = false) {
+        show({ id: '', botId: '', isMain: false, isShared: false, isYours: true, lastActivityAt: '' }, undefined, replace)
     }
     function open(b: Bot) {
         if (b.status === 'paused') {
@@ -1063,6 +1070,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         )
     const rows = (heading?: React.ReactNode) => (
         <Inbox
+            start={() => navigate(() => startChat())}
             heading={heading}
             preview={preview?.id === thread?.id && tab === 'Chats' ? preview?.text : undefined}
             role={space.role}
@@ -1315,16 +1323,14 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (
         <View style={[s.fill, s.center, s.inset]}>
-            <T>Connect a model and create a bot to start chatting.</T>
+            {!wide && <Button title="New chat" mark="Plus" press={() => startChat()} />}
             <Button primary title="Set up your first bot" press={() => setGuide(true)} />
         </View>
     ) : !wide ? (
         <View style={[s.fill, { padding: layout.inset }]}>{rows()}</View>
     ) : (
         <View style={[s.fill, s.center, s.inset]}>
-            <Face full size={112} />
             <T kind="title">Choose a chat</T>
-            <T kind="sub">Select a bot from your crew.</T>
         </View>
     )
     return (
@@ -1480,6 +1486,13 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Theme.Provider value={workspace}><PageLinks.Provider value={followPage}>
                                     <Chat
                                         previewText={setPreview}
+                                        connect={canManage ? () => load('Connections') : undefined}
+                                        initialSend={initialSend}
+                                        started={(made, initial) => {
+                                            show(made, undefined, true)
+                                            setInitialSend(initial)
+                                            updated(made)
+                                        }}
                                         starter={starter?.thread === thread.id ? starter : undefined}
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}

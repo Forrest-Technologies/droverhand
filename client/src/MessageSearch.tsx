@@ -213,7 +213,7 @@ export default function MessageSearch(props: Props) {
             problem={view.openProblem?.hit === row.hit ? view.openProblem.text : undefined} press={() => openMessage(row.hit)} />
         const { chat } = row
         return <Line hold={ref} name={[chat.title, chat.detail].filter(Boolean).join(', ')} title={chat.title} detail={chat.detail}
-            face={<Face bot={chat.bot} size={c.desktop?.portrait ?? layout.portrait} />}
+            face={!chat.thread?.isYours && <Face bot={chat.bot} size={c.desktop?.portrait ?? layout.portrait} />}
             press={() => choose(row.key, () => {
                 if (chat.thread) show(chat.thread)
                 else if (chat.bot) openBot(chat.bot)

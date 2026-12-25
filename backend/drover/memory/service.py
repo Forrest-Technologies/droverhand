@@ -475,7 +475,8 @@ class MemoryPlans:
     @staticmethod
     async def _bot(connection: DbConnection, bot_id: UUID) -> asyncpg.Record | None:
         return await connection.fetchrow(
-            "SELECT id,name,memory_settings::text FROM bots WHERE id=$1", bot_id
+            "SELECT id,name,memory_settings::text FROM bots WHERE id=$1 AND NOT is_chat_host",
+            bot_id,
         )
 
     @staticmethod
