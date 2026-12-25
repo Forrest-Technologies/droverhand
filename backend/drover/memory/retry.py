@@ -2,24 +2,17 @@
 
 import asyncio
 import logging
-from typing import Protocol
 from uuid import UUID
 
 import aiohttp
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
-
-
-class ForgetProvider(Protocol):
-    @property
-    def timeout(self) -> int: ...
-
-    async def forget(self, space: UUID, person: UUID, thread: UUID | None) -> None: ...
+from drover.memory.provider import MemoryProvider
 
 
 class ForgetRetry:
-    def __init__(self, pool: DatabasePool, provider: ForgetProvider) -> None:
+    def __init__(self, pool: DatabasePool, provider: MemoryProvider) -> None:
         self.pool = pool
         self.provider = provider
 
@@ -57,7 +50,7 @@ class ForgetRetry:
             if not row:
                 return False
             await work.commit()
-        async with asyncio.timeout(self.provider.timeout):
+        async with asyncio.timeout(self.provider.limits.remember_timeout):
             await self.provider.forget(space, row["person_id"], row["thread_id"])
         async with scope.begin() as work:
             result = await work.connection.execute(

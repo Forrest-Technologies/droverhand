@@ -12,7 +12,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
-from drover.memory.honcho import Honcho, MemoryRefused
+from drover.memory.provider import MemoryProvider, MemoryRefused
 from drover.memory.retry import ForgetRetry
 from drover.schedules.initiative import find_gate
 from drover.threads.handoff import reference_text
@@ -134,7 +134,7 @@ class MemoryFeed:
     # Until when the service is not asked, and why.
     _resting: tuple[float, str] = (0.0, "")
 
-    def __init__(self, pool: DatabasePool, provider: Honcho) -> None:
+    def __init__(self, pool: DatabasePool, provider: MemoryProvider) -> None:
         self.pool = pool
         self.provider = provider
 
@@ -159,7 +159,7 @@ class MemoryFeed:
 
     async def _recall(self, c: Claim) -> Facts | None:
         """Facts for the run's load transaction to check again with ``still_known``."""
-        async with asyncio.timeout(self.provider.recall_timeout):
+        async with asyncio.timeout(self.provider.limits.recall_timeout):
             async with c.begin(self.pool) as work:
                 asked = await work.connection.fetchrow(
                     _REQUEST, c.run, c.thread, c.bot, c.user, "running"
@@ -179,7 +179,7 @@ class MemoryFeed:
                     c.bot,
                     asked["sources"],
                     spoken(asked["said"]) if asked["said"] else "",
-                    self.provider.maximum,
+                    self.provider.limits.recall_characters,
                 )
                 answered = True
             finally:
@@ -275,7 +275,7 @@ class MemoryFeed:
         if turns:
             answered = False
             try:
-                async with asyncio.timeout(self.provider.timeout):
+                async with asyncio.timeout(self.provider.limits.remember_timeout):
                     await self.provider.remember(c.space, c.user, c.bot, c.thread, turns)
                 answered = True
             finally:

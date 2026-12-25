@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -337,6 +337,7 @@ async def test_plan_crud_is_person_scoped_and_preserves_tainted_history(
 async def test_forget_retry_claim_and_outage(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
+    from drover.memory.provider import MemoryLimits, MemoryProvider
     from drover.memory.retry import ForgetRetry
 
     seed = await _seed(database, app_pool)
@@ -351,7 +352,7 @@ async def test_forget_retry_claim_and_outage(
     calls: list[UUID] = []
 
     class Provider:
-        timeout = 5
+        limits = MemoryLimits()
 
         async def forget(self, space: UUID, person: UUID, thread: UUID | None) -> None:
             assert space == seed.space_id and person == seed.owner_id and thread is None
@@ -359,7 +360,7 @@ async def test_forget_retry_claim_and_outage(
             if len(calls) == 1:
                 raise OSError
 
-    retry = ForgetRetry(app_pool, Provider())
+    retry = ForgetRetry(app_pool, cast("MemoryProvider", Provider()))
     assert await retry.sweep() == 0
     assert await retry.sweep() == 0
     assert calls == [seed.owner_id]

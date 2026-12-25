@@ -7,15 +7,16 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import ClassVar, Self
 from uuid import UUID
 
 from drover.config import secret
+from drover.memory.provider import MemoryLimits, MemoryRefused
 from drover.memory.service import flatten, quoted
 from drover.policy import Policy
 from drover.providers.transport import SecureTransport
 
-# What people see the service called.
-NAME = "Honcho"
+_PREFIX = "Drover__Memory__Honcho__"
 # The longest message the service takes.
 _MESSAGE_CHARACTERS = 25_000
 # How much of the person's message is searched with. The start says what it is about, and the service
@@ -95,57 +96,37 @@ def workspace(space: UUID, person: UUID) -> str:
     return f"/v3/workspaces/{UUID(bytes_le=digest[:16]).hex}"
 
 
-def service_name(policy: Policy) -> str | None:
-    """What people see this server's memory service called, or None when it has none."""
-    return NAME if _configured(policy) == "honcho" else None
-
-
-def _configured(policy: Policy) -> str:
-    """The memory provider this server is set to use, or an empty text when it uses none."""
-    if not policy.enabled("AllowMemoryService"):
-        return ""
-    return os.getenv("Drover__Memory__Provider", "").strip().lower()
-
-
-class MemoryRefused(OSError):
-    """The memory service answered with an error status; the status says why, no content."""
-
-    def __init__(self, status: int) -> None:
-        super().__init__("Memory service refused operation")
-        self.status = status
-
-
 @dataclass(frozen=True, slots=True)
 class Honcho:
+    kind: ClassVar[str] = "honcho"
+    name: ClassVar[str] = "Honcho"
+    settings: ClassVar[tuple[str, ...]] = (
+        _PREFIX + "BaseUrl",
+        _PREFIX + "ApiKey",
+        _PREFIX + "ApiKeyFile",
+        _PREFIX + "MaxResponseBytes",
+        _PREFIX + "RequestTimeoutSeconds",
+    )
+
     transport: SecureTransport
     key: str | None = field(default=None, repr=False)
-    limit: int = 1048576
-    timeout: int = 5
-    recall_timeout: int = 5
-    maximum: int = 4000
+    max_response_bytes: int = 1048576
+    limits: MemoryLimits = field(default_factory=MemoryLimits)
     # Sessions this process set up, and until when it takes them to be so.
     known: dict[str, float] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
-    def load(cls, policy: Policy) -> "Honcho | None":
-        provider = _configured(policy)
-        if not provider:
-            return None
-        if provider != "honcho":
-            raise ValueError("Unsupported memory provider")
-        prefix = "Drover__Memory__Honcho__"
-        key = prefix + "ApiKey"
+    def load(cls, policy: Policy) -> Self:
+        key = _PREFIX + "ApiKey"
         # Compose passes an unset key as an empty one: an instance with no authentication.
         token = secret(key) if os.getenv(key) or os.getenv(key + "File") else None
-        address = os.getenv(prefix + "BaseUrl", "").strip()
+        address = os.getenv(_PREFIX + "BaseUrl", "").strip()
         if not address:
-            raise ValueError(f"Set {prefix}BaseUrl to the address of the Honcho server")
-        limit = int(os.getenv(prefix + "MaxResponseBytes", "1048576"))
-        timeout = int(os.getenv("Drover__Memory__RememberTimeoutSeconds", "5"))
-        request_timeout = int(os.getenv(prefix + "RequestTimeoutSeconds", "10"))
-        recall_timeout = int(os.getenv("Drover__Memory__RecallTimeoutSeconds", "5"))
-        maximum = int(os.getenv("Drover__Memory__RecallMaxCharacters", "4000"))
-        if min(timeout, request_timeout, limit, recall_timeout, maximum) <= 0 or limit > 8388608:
+            raise ValueError(f"Set {_PREFIX}BaseUrl to the address of the Honcho server")
+        limits = MemoryLimits.load()
+        max_response_bytes = int(os.getenv(_PREFIX + "MaxResponseBytes", "1048576"))
+        request_timeout = int(os.getenv(_PREFIX + "RequestTimeoutSeconds", "10"))
+        if request_timeout <= 0 or not 0 < max_response_bytes <= 8388608:
             raise ValueError("Invalid memory service limits")
         transport = SecureTransport(
             address,
@@ -155,7 +136,10 @@ class Honcho:
             # person's facts to another's bot.
             reuse=False,
         )
-        return cls(transport, token, limit, timeout, recall_timeout, maximum)
+        return cls(transport, token, max_response_bytes, limits)
+
+    async def aclose(self) -> None:
+        await self.transport.aclose()
 
     async def send(
         self, path: str, body: object | None = None, *, missing_ok: bool = False
@@ -171,7 +155,7 @@ class Honcho:
                 return None
             raw = bytearray()
             async for chunk in reply.content.iter_chunked(65536):
-                if len(raw) + len(chunk) > self.limit:
+                if len(raw) + len(chunk) > self.max_response_bytes:
                     raise ValueError("Memory response too large")
                 raw.extend(chunk)
             result: object = json.loads(raw)

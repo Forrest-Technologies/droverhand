@@ -22,7 +22,7 @@ backend/
     files/              uploads, previews, document reading
     git/                GitHub App / git host integration
     mcp/                MCP tool source client and OAuth
-    memory/             Honcho memory adapter and forget retries
+    memory/             bot notes, the memory service interface, its adapters and registry, forget retries
     models/             model connections, discovery, fallbacks, picker
     projects/           project workspaces and shared context
     providers/          LLM adapters and guarded outbound transport
@@ -62,4 +62,5 @@ docs/                   architecture, ADRs, self-hosting, and platform deploymen
 - **Tenancy:** every tenant query runs inside `TenantScope` (`backend/drover/data/tenancy.py`), enforced by PostgreSQL row-level security. Cross-space work goes through audited `sys` functions listed in `backend/drover/schema/SystemFunctions.manifest`.
 - **Agent framework:** `agent-framework-core` types stay inside `backend/drover/agents` (enforced by `backend/tests/test_architecture.py`).
 - **Adapters:** external providers sit behind DroverHand-owned protocols and pass offline conformance suites in `backend/tests/conformance/` against recorded fixtures in `backend/tests/fixtures/adapters/`.
+- **Memory service:** `MemoryProvider` (`backend/drover/memory/provider.py`) is the interface. `backend/drover/memory/registry.py` is the one place that reads `Drover__Memory__Provider` and builds the adapter. No module outside `backend/drover/memory` names a memory service (enforced by `backend/tests/test_architecture.py`).
 - **Clients:** `client/` talks exclusively over the v1 HTTP, SSE, and voice WebSocket contracts.
