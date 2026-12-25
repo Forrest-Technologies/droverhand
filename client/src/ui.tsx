@@ -510,6 +510,40 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
     )
 }
 
+/** A labelled switch on its own row. */
+export function Toggle({
+    label,
+    value,
+    change,
+    identifier,
+    disabled,
+}: {
+    label: string
+    value: boolean
+    change: (next: boolean) => void
+    identifier?: string
+    disabled?: boolean
+}) {
+    return (
+        <View style={s.row}>
+            <View style={s.fill}>
+                <T>{label}</T>
+                {!!identifier && (
+                    <T one kind="mono">
+                        {identifier}
+                    </T>
+                )}
+            </View>
+            <SettingSwitch
+                accessibilityLabel={identifier ? label + ', ' + identifier : label}
+                value={value}
+                disabled={disabled}
+                onValueChange={change}
+            />
+        </View>
+    )
+}
+
 export function SettingSwitch(props: React.ComponentProps<typeof Switch>) {
     const c = useTheme()
     // The web Switch limits its input to the height of the thumb, even with hitSlop.

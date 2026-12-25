@@ -147,7 +147,8 @@ WITH touched AS (
     ON CONFLICT(space_id,audience_user_id) DO NOTHING),
   known AS (
     UPDATE person_initiative SET
-      lead_bot_id=coalesce(lead_bot_id,(SELECT id FROM bots WHERE id=$6 AND initiative_allowed)),
+      lead_bot_id=coalesce(lead_bot_id,(SELECT id FROM bots
+        WHERE id=$6 AND initiative_allowed AND NOT id=ANY(private_bot_ids))),
       quiet_hours=CASE WHEN zone_known OR $15::text IS NULL THEN quiet_hours
         ELSE quiet_hours||jsonb_build_object('time_zone',$15::text) END,
       next_brief_at=CASE WHEN zone_known OR $15::text IS NULL THEN next_brief_at ELSE $16 END,
@@ -155,7 +156,8 @@ WITH touched AS (
       next_outreach_at=CASE WHEN introduced_at IS NULL
         THEN coalesce(next_outreach_at,now()+interval '1 minute') ELSE next_outreach_at END
      WHERE $7 AND audience_user_id=$5 AND (
-       lead_bot_id IS NULL AND EXISTS(SELECT FROM bots WHERE id=$6 AND initiative_allowed)
+       lead_bot_id IS NULL AND EXISTS(SELECT FROM bots
+         WHERE id=$6 AND initiative_allowed AND NOT id=ANY(private_bot_ids))
        OR NOT zone_known AND $15::text IS NOT NULL
        OR introduced_at IS NULL AND next_outreach_at IS NULL)),
   keyed AS (

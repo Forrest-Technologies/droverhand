@@ -407,24 +407,18 @@ async def test_a_deadline_without_an_edit_starts_one_pass_after_the_cooldown(
     space, bot, user = await _person(database)
     due = datetime.now(UTC) + timedelta(seconds=2)
     await database.execute(
-        """INSERT INTO person_plans(space_id,audience_user_id,content,updated_at)
-           VALUES($1,$2,$3::jsonb,now()-interval '1 hour')""",
+        """WITH plan AS (INSERT INTO person_plans(space_id,audience_user_id,updated_at)
+             VALUES($1,$2,now()-interval '1 hour'))
+           INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title,due_at)
+           VALUES(gen_random_uuid(),$1,$2,'observation','Review',$3)""",
         space,
         user,
-        json.dumps(
-            {
-                "goals": [],
-                "upcoming": [{"text": "Review", "due": due.isoformat()}],
-                "loops": [],
-                "ideas": [],
-            }
-        ),
+        due,
     )
     await _check(database, app_pool, bot)
     assert await _check(database, app_pool, bot) == 0
     await database.execute(
-        "UPDATE person_plans SET content=jsonb_set(content,'{upcoming,0,due}',to_jsonb($1::text))",
-        (datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
+        "UPDATE awareness_items SET due_at=$1", datetime.now(UTC) - timedelta(seconds=1)
     )
     assert await _check(database, app_pool, bot) == 1
     start = await database.fetchval(

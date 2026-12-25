@@ -8,7 +8,7 @@ import type { Request } from './client'
 import { lists, type EntryDraft, type SettingsDraft } from './initiativeDraft'
 import { deviceZone } from './routineSchedule'
 import { useTheme } from './theme'
-import { Button, SettingSwitch, T, s } from './ui'
+import { Button, T, Toggle, s } from './ui'
 
 export const levels: Record<InitiativeLevel, string> = {
     off: 'Off',
@@ -61,36 +61,6 @@ function Select<T extends string>({
                     </Button>
                 ))}
             </View>
-        </View>
-    )
-}
-
-function Toggle({
-    label,
-    value,
-    change,
-    identifier,
-}: {
-    label: string
-    value: boolean
-    change: (next: boolean) => void
-    identifier?: string
-}) {
-    return (
-        <View style={s.row}>
-            <View style={s.fill}>
-                <T>{label}</T>
-                {!!identifier && (
-                    <T one kind="mono">
-                        {identifier}
-                    </T>
-                )}
-            </View>
-            <SettingSwitch
-                accessibilityLabel={identifier ? label + ', ' + identifier : label}
-                value={value}
-                onValueChange={change}
-            />
         </View>
     )
 }

@@ -11,6 +11,7 @@ backend/
     agents/             Microsoft Agent Framework integration (framework types stay here)
     approvals.py        tool approval queue and decisions
     bots/               bot definitions, defaults, looks, crew tree
+    awareness/          a person's open matters, events and decision log
     catalog/            deployment policy rules, presets (self_hosted, hosted), provider kinds
     claude_runner/      Claude Code CLI sidecar (ADR 0040)
     connectors/         local computer / phone / browser connector protocol

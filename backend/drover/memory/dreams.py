@@ -75,8 +75,10 @@ async def due(db: DbConnection, bot: UUID, user: UUID, night: datetime, sources:
                 AND NOT EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$2
                   AND r.trigger='initiative' AND r.status IN ('queued','running'))
                 AND (EXISTS(SELECT FROM person_plans p WHERE p.audience_user_id=$2
-                    AND p.updated_at>last.seen_at AND EXISTS(SELECT FROM jsonb_each(p.content) list
-                      WHERE list.value<>'[]'::jsonb OR last.seen_at>'-infinity')
+                    AND p.updated_at>last.seen_at AND (last.seen_at>'-infinity'
+                      OR EXISTS(SELECT FROM jsonb_each(p.content) list WHERE list.value<>'[]'::jsonb)
+                      OR EXISTS(SELECT FROM awareness_items i WHERE i.audience_user_id=$2
+                        AND i.state IN ('open','waiting')))
                     AND NOT EXISTS(SELECT FROM dreams d WHERE d.audience_user_id=$2
                       AND d.decided_at=p.updated_at))
                   OR $4 AND EXISTS(SELECT FROM memories n JOIN bots b ON b.id=n.bot_id

@@ -12,6 +12,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.awareness.items import plan_sql
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.mcp.client import McpClient, McpEndpoint, McpError
@@ -449,7 +450,10 @@ class InitiativeDispatcher:
             )
             holds_check = settings["next_check_at"] == claim_until
             await db.execute(
-                """UPDATE person_initiative SET
+                """WITH events AS (
+                     DELETE FROM awareness_events WHERE audience_user_id=$1 AND created_at<$7),
+                   log AS (DELETE FROM awareness_log WHERE audience_user_id=$1 AND created_at<$8)
+                   UPDATE person_initiative SET
                    next_check_at=CASE WHEN $2 THEN $3 ELSE next_check_at END,
                    next_brief_at=CASE WHEN $4 THEN $5 ELSE next_brief_at END,
                    updated_at=CASE WHEN $4 THEN $6 ELSE updated_at END
@@ -460,6 +464,8 @@ class InitiativeDispatcher:
                 claimed_brief,
                 words.next_brief(settings["brief_time"], zone, now),
                 now,
+                words.days_before(now, self.policy.limit("MaxAwarenessEventDays")),
+                words.days_before(now, self.policy.limit("MaxAwarenessLogDays")),
             )
             bot_id = settings["lead_bot_id"]
             if bot_id is not None:
@@ -491,7 +497,7 @@ class InitiativeDispatcher:
             facts = await db.fetchrow(
                 f"""SELECT
                    CASE WHEN $3 THEN {NEWEST_MESSAGE} END newest,
-                   p.updated_at plan_at,p.content::text plan,
+                   p.updated_at plan_at,{plan_sql("$2")}::text plan,
                    EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$2
                      AND r.trigger='initiative' AND r.status IN ('queued','running','waiting')) underway
                    FROM (SELECT 1) seed LEFT JOIN person_plans p ON p.audience_user_id=$2""",  # noqa: S608 - joins a module constant; every value is a parameter

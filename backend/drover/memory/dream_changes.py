@@ -7,19 +7,19 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import items
 from drover.memory.contracts import MemoryNoteOrigin
 from drover.memory.service import (
     _NOTE_LOCK_SEED,
     Access,
     DbConnection,
     MemoryPlans,
-    _json_object,
     _removed,
     _text_length,
     removed_from_json,
@@ -110,17 +110,14 @@ def note_value(row: asyncpg.Record) -> Stored:
 async def hold(db: DbConnection, bot: UUID, user: UUID) -> None:
     """Keeps every other change to these notes and this plan out until the transaction ends."""
     await MemoryPlans._lock(db, bot, user, _NOTE_LOCK_SEED)
-    await MemoryPlans._lock_plan(db, user)
+    await items.lock_plan(db, user)
 
 
 async def read_held(
     db: DbConnection, bot: UUID, user: UUID, changes: Sequence[Change] = ()
 ) -> Held:
     notes = await MemoryPlans._notes(db, bot, user)
-    plan = await db.fetchrow(
-        "SELECT content::text AS content,updated_at FROM person_plans WHERE audience_user_id=$1",
-        user,
-    )
+    plan, plan_at = await items.read_plan(db, user)
     cited = [UUID(change.message) for change in changes if change.message]
     messages = (
         await db.fetch(
@@ -135,8 +132,8 @@ async def read_held(
     )
     return Held(
         {str(row["id"]): note_value(row) for row in notes},
-        _json_object(plan["content"]) if plan else {name: [] for name in LISTS},
-        plan["updated_at"] if plan else None,
+        {name: [] for name in LISTS} | (plan or {}),
+        plan_at,
         {
             str(row["id"]): MemoryNoteOrigin(
                 threadId=row["thread_id"], messageId=row["id"], isMain=row["is_main"]
@@ -148,12 +145,28 @@ async def read_held(
 
 def _find(held: Held, stored: Stored) -> int | None:
     """Where the entry is as the dream saw it. A dream kept before the plan was the person's own does
-    not name the bot that wrote an entry."""
-    wanted = {"bot_id": None, **stored["entry"]}
+    not name the bot that wrote an entry, and the same moment may be written in another way."""
+    wanted = _facts(stored["entry"])
     for place, entry in enumerate(held.entries(stored["list"])):
-        if {**entry, "bot_id": wanted["bot_id"] and entry.get("bot_id")} == wanted:
+        facts = _facts(entry)
+        if wanted["bot_id"] is None:
+            facts["bot_id"] = None
+        if facts == wanted:
             return place
     return None
+
+
+def _facts(entry: Stored) -> Stored:
+    facts = {
+        "bot_id": None,
+        "tainted": False,
+        **{key: entry.get(key) for key in ("id", "text", "source", "source_ref")},
+        **{key: entry[key] for key in ("bot_id", "tainted") if entry.get(key)},
+    }
+    for key in ("due", "updated_at"):
+        value = entry.get(key)
+        facts[key] = datetime.fromisoformat(value) if isinstance(value, str) else None
+    return facts
 
 
 def _same_note(held: Held, note: Stored) -> bool:
@@ -272,7 +285,8 @@ async def save(
         )
     if after.plan == before.plan:
         return
+    await items.save_plan(
+        db, access.space_id, access.user_id, before.plan, after.plan, plan_at or datetime.now(UTC)
+    )
     if plan_at is None:
         await db.execute("DELETE FROM person_plans WHERE audience_user_id=$1", access.user_id)
-    else:
-        await MemoryPlans._save_plan(db, access, after.plan, plan_at)

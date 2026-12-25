@@ -372,7 +372,7 @@ class Governor:
             o.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM person_initiative i
-                WHERE i.audience_user_id=$2 AND i.level='off')) AS plans,
+                WHERE i.audience_user_id=$2 AND (i.level='off' OR b.id=ANY(i.private_bot_ids)))) AS plans,
             (SELECT settings->$5='true'::jsonb FROM spaces WHERE id=$6) AS proposals,
             ({EXTENSION} AND EXISTS(SELECT 1 FROM memory_indexes WHERE space_id=$6)) AS by_meaning,
             NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id

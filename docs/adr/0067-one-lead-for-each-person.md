@@ -16,7 +16,7 @@ A person sees one crew. They expect one of them to say what is about to be misse
 
 **The settings and the plan belong to the person.** They live in `person_initiative` and `person_plans`, both readable only by that person. Moving or deleting a bot changes neither. A plan entry records the bot that wrote it.
 
-**Awareness is shared across one person's own bots.** What one of their bots learned in private may reach another of their bots in the same space, by default. The person will be able to make any bot private. Notes stay with the bot that keeps them. Nothing here crosses to another person, another space or a shared conversation: every row carries the space and the person, and the row policies compare both.
+**Awareness is shared across one person's own bots.** What one of their bots learned in private may reach another of their bots in the same space, by default. The person can make any bot except their lead private. Notes stay with the bot that keeps them. Nothing here crosses to another person, another space or a shared conversation: every row carries the space and the person, and the row policies compare both.
 
 **Grants do not move.** The lead gets no access from the role. It keeps its own grants and tools, and what it needs from a tool it does not have it asks of a bot that does.
 
@@ -34,4 +34,4 @@ Skill reviews look at one bot's own conversations and stay with that bot.
 - Bots a person uses can now see entries another of their bots wrote in the plan. An entry from an untrusted source keeps its taint wherever it is read.
 - The routes under `/bots/{bot}/initiative` and `/bots/{bot}/plan` stay in the v1 contract for installed apps and answer from the person's rows. New clients use `/spaces/{space}/me/initiative` and `/spaces/{space}/me/plan`.
 - The upgrade keeps the settings of the bot with the newest private conversation among those not off, merges every plan without dropping an entry, joins the muted topics, and stops if an entry would be lost. Messages that a turned-off bot still held are dropped, since they would never have been sent.
-- The shared awareness store and the private switch are not part of this change. Until they exist the lead notices its own conversations, the shared plan and the marked change feeds.
+- What is open for a person is one row for each matter in `awareness_items`, so it can carry evidence, who owes it and when to look again. Goals and ideas stay in `person_plans`.

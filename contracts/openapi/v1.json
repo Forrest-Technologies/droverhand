@@ -1055,6 +1055,10 @@
             "format": "int32",
             "type": "integer"
           },
+          "keptPrivate": {
+            "description": "The person keeps this bot's conversations from their other bots, so none of them is told what is open from it.",
+            "type": "boolean"
+          },
           "nearlyFull": {
             "type": "boolean"
           },
@@ -5439,6 +5443,22 @@
         "type": "object"
       },
       "JsonElement": {},
+      "KeepPrivateRequest": {
+        "description": "Whether the person keeps this bot's conversations from their other bots.",
+        "properties": {
+          "private": {
+            "type": "boolean"
+          },
+          "removeShared": {
+            "description": "Also removes what this bot already told the person's other bots. Used when private is true.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "private"
+        ],
+        "type": "object"
+      },
       "KnowledgeBase": {
         "description": "botId is set for the base that is one bot's own, and name for a shared one. unchecked counts the pages from outside that no person has checked.",
         "properties": {
@@ -17056,6 +17076,46 @@
           }
         },
         "summary": "Removes the note only while it still says the given text, as a conversation card showed it; 409 once it has changed.",
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/memory/private": {
+      "put": {
+        "operationId": "KeepBotPrivate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPrivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "The bot is the person's lead"
+          }
+        },
         "tags": [
           "MemoryEndpoints"
         ]

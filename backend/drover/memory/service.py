@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import unicodedata
 from dataclasses import asdict, dataclass
@@ -9,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import items
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
 from drover.memory.contracts import (
@@ -21,7 +23,6 @@ from drover.memory.contracts import (
 from drover.memory.given import Note, given
 
 _NOTE_LOCK_SEED = 0x44524F5645520005
-_PLAN_LOCK_SEED = 0x44524F564552544E
 _MAX_NOTE_CHARACTERS = 1000
 _MAX_NOTES_CHARACTERS = 20_000
 
@@ -187,7 +188,13 @@ class MemoryPlans:
 
     async def list_memory(self, access: Access, bot_id: UUID) -> BotMemoryResponse | None:
         async with self._scope(access).begin() as work:
-            bot = await self._bot(work.connection, bot_id)
+            bot = await work.connection.fetchrow(
+                """SELECT memory_settings::text,EXISTS(SELECT FROM person_initiative i
+                     WHERE i.audience_user_id=$2 AND b.id=ANY(i.private_bot_ids)) AS kept_private
+                   FROM bots b WHERE b.id=$1""",
+                bot_id,
+                access.user_id,
+            )
             if bot is None:
                 return None
             # Newest change first, with the conversation a note came from while it is still open.
@@ -204,6 +211,7 @@ class MemoryPlans:
             )
             _, total, enabled = self._limits(bot["memory_settings"])
             await work.commit()
+            private = bot["kept_private"]
         used = sum(_text_length(cast(str, row["text"])) for row in rows)
         notes = (Note(row["id"], row["text"], row["updated_at"].timestamp()) for row in rows)
         fits = given(notes, total) if enabled else frozenset()
@@ -216,7 +224,36 @@ class MemoryPlans:
                 BotMemoryNote(**dict(_row_note(row, _origin(row))), given=row["id"] in fits)
                 for row in rows
             ],
+            keptPrivate=private,
         )
+
+    async def keep_private(
+        self, access: Access, bot_id: UUID, private: bool, remove_shared: bool
+    ) -> bool | None:
+        """Keeps this bot's conversations from the person's other bots, or shares them again."""
+        async with self._scope(access).begin() as work:
+            db = work.connection
+            if await db.fetchval("SELECT id FROM bots WHERE id=$1", bot_id) is None:
+                return None
+            now = datetime.now(UTC)
+            row = await db.fetchrow(
+                """INSERT INTO person_initiative AS i (space_id,audience_user_id,next_check_at,
+                     private_bot_ids) VALUES($1,$2,$5,CASE WHEN $4 THEN ARRAY[$3::uuid] ELSE '{}' END)
+                   ON CONFLICT(space_id,audience_user_id) DO UPDATE SET private_bot_ids=
+                     array_remove(i.private_bot_ids,$3)||excluded.private_bot_ids
+                   RETURNING lead_bot_id=$3 AS leads""",
+                access.space_id,
+                access.user_id,
+                bot_id,
+                private,
+                now,
+            )
+            if private and row is not None and row["leads"]:
+                raise MemoryProblem(409, "This is your lead bot. Make another bot your lead first.")
+            if private and remove_shared:
+                await items.forget_bot(db, access.space_id, access.user_id, bot_id, now)
+            await work.commit()
+        return True
 
     async def add_note(self, access: Access, bot_id: UUID, text: str) -> MemoryNoteResponse | None:
         clean = flatten(text)
@@ -365,11 +402,9 @@ class MemoryPlans:
         async with self._scope(access).begin() as work:
             if await self._plan_limits(work.connection, access, bot_id) is None:
                 return None
-            raw = await work.connection.fetchval(
-                "SELECT content::text FROM person_plans WHERE audience_user_id=$1", access.user_id
-            )
+            content, _ = await items.read_plan(work.connection, access.user_id)
             await work.commit()
-        return self._plan_entries(_json_object(raw) if isinstance(raw, str) else {})
+        return self._plan_entries(content or {})
 
     async def add_plan(
         self,
@@ -386,8 +421,9 @@ class MemoryPlans:
                 return None
             note_limit, total_limit = limits
             self._validate_plan_text(clean, note_limit)
-            await self._lock_plan(work.connection, access.user_id)
-            content = await self._get_or_create_plan(work.connection, access)
+            await items.lock_plan(work.connection, access.user_id)
+            before, _ = await items.read_plan(work.connection, access.user_id)
+            content = copy.deepcopy(before or {})
             self._validate_plan_total(self._plan_used(content), _text_length(clean), total_limit)
             entry = PlanEntryBody(
                 id=uuid7(),
@@ -399,7 +435,9 @@ class MemoryPlans:
                 updatedAt=datetime.now(UTC),
             )
             cast(list[object], content.setdefault(list_name, [])).append(self._stored_entry(entry))
-            await self._save_plan(work.connection, access, content, entry.updatedAt)
+            await items.save_plan(
+                work.connection, access.space_id, access.user_id, before, content, entry.updatedAt
+            )
             await work.commit()
         return entry
 
@@ -420,10 +458,11 @@ class MemoryPlans:
                 return None
             note_limit, total_limit = limits
             self._validate_plan_text(clean, note_limit)
-            await self._lock_plan(work.connection, access.user_id)
-            content = await self._find_plan(work.connection, access.user_id)
-            if content is None:
+            await items.lock_plan(work.connection, access.user_id)
+            before, _ = await items.read_plan(work.connection, access.user_id)
+            if before is None:
                 return None
+            content = copy.deepcopy(before)
             found = self._find_entry(content, entry_id)
             if found is None:
                 return None
@@ -451,7 +490,9 @@ class MemoryPlans:
             if tainted and old.get("bot_id"):
                 stored["bot_id"] = old["bot_id"]
             cast(list[object], content.setdefault(list_name, [])).append(stored)
-            await self._save_plan(work.connection, access, content, entry.updatedAt)
+            await items.save_plan(
+                work.connection, access.space_id, access.user_id, before, content, entry.updatedAt
+            )
             await work.commit()
         return entry
 
@@ -459,16 +500,19 @@ class MemoryPlans:
         async with self._scope(access).begin() as work:
             if await self._plan_limits(work.connection, access, bot_id) is None:
                 return None
-            await self._lock_plan(work.connection, access.user_id)
-            content = await self._find_plan(work.connection, access.user_id)
-            if content is None:
+            await items.lock_plan(work.connection, access.user_id)
+            before, _ = await items.read_plan(work.connection, access.user_id)
+            if before is None:
                 return None
+            content = copy.deepcopy(before)
             found = self._find_entry(content, entry_id)
             if found is None:
                 return None
             list_name, index, _ = found
             cast(list[object], content[list_name]).pop(index)
-            await self._save_plan(work.connection, access, content, datetime.now(UTC))
+            await items.save_plan(
+                work.connection, access.space_id, access.user_id, before, content, datetime.now(UTC)
+            )
             await work.commit()
         return True
 
@@ -501,15 +545,6 @@ class MemoryPlans:
             bot_id,
             user_id,
             seed,
-        )
-
-    @staticmethod
-    async def _lock_plan(connection: DbConnection, user_id: UUID) -> None:
-        """One plan for each person and space, whichever of their bots writes to it."""
-        await connection.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(sys.current_space()::text||$1::uuid::text,$2))",
-            user_id,
-            _PLAN_LOCK_SEED,
         )
 
     @staticmethod
@@ -569,41 +604,6 @@ class MemoryPlans:
                 f"The game plan holds {used} of the {limit} characters it may hold, and this "
                 f"entry needs {adding}. Shorten or remove an entry first.",
             )
-
-    @staticmethod
-    async def _find_plan(connection: DbConnection, user_id: UUID) -> dict[str, object] | None:
-        raw = await connection.fetchval(
-            "SELECT content::text FROM person_plans WHERE audience_user_id=$1", user_id
-        )
-        return _json_object(raw) if isinstance(raw, str) else None
-
-    async def _get_or_create_plan(
-        self, connection: DbConnection, access: Access
-    ) -> dict[str, object]:
-        found = await self._find_plan(connection, access.user_id)
-        if found is not None:
-            return found
-        return {"goals": [], "upcoming": [], "loops": [], "ideas": []}
-
-    @staticmethod
-    async def _save_plan(
-        connection: DbConnection,
-        access: Access,
-        content: dict[str, object],
-        updated_at: datetime,
-    ) -> None:
-        await connection.execute(
-            """
-            INSERT INTO person_plans (space_id,audience_user_id,content,updated_at)
-            VALUES ($1,$2,$3::jsonb,$4)
-            ON CONFLICT (space_id,audience_user_id)
-            DO UPDATE SET content=EXCLUDED.content,updated_at=EXCLUDED.updated_at
-            """,
-            access.space_id,
-            access.user_id,
-            json.dumps(content, separators=(",", ":")),
-            updated_at,
-        )
 
     @staticmethod
     def _stored_entry(entry: PlanEntryBody) -> dict[str, object]:

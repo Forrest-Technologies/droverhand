@@ -163,6 +163,14 @@ def night_start(quiet: Mapping[str, object], zone: ZoneInfo, moment: datetime) -
     return _local(datetime.combine(local.date() - timedelta(days=int(before)), start), zone)
 
 
+def days_before(now: datetime, days: int) -> datetime:
+    """The oldest moment that is kept, for a limit in days that may be higher than any date."""
+    try:
+        return now - timedelta(days=days)
+    except OverflowError:
+        return datetime.min.replace(tzinfo=UTC)
+
+
 def next_midnight(zone: ZoneInfo, after: datetime) -> datetime:
     local = after.astimezone(zone)
     return _local(datetime.combine(local.date() + timedelta(days=1), time.min), zone)

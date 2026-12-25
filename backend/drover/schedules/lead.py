@@ -35,6 +35,17 @@ async def why_not(db: Connection, bot: UUID) -> tuple[str, Left] | None:
     return None if row["initiative_allowed"] else (row["name"], "not_allowed")
 
 
+async def is_private(db: Connection, user: UUID, bot: UUID) -> bool:
+    """Whether the person keeps this bot's conversations from their other bots."""
+    return bool(
+        await db.fetchval(
+            "SELECT $2=ANY(private_bot_ids) FROM person_initiative WHERE audience_user_id=$1",
+            user,
+            bot,
+        )
+    )
+
+
 async def give(db: Connection, user: UUID, bot: UUID) -> None:
     """Makes ``bot`` the lead. What the last lead still held to say is said by the new one."""
     await db.execute(
@@ -49,7 +60,7 @@ async def give(db: Connection, user: UUID, bot: UUID) -> None:
 
 async def hand_over(db: Connection, user: UUID, bot: UUID) -> tuple[UUID | None, Handover | None]:
     """The bot that leads now. When ``bot`` no longer can, the role moves to the allowed bot this
-    person wrote to most recently. A paused lead with nobody to take over keeps the role for when
+    person wrote to most recently, leaving out those whose conversations they keep private. A paused lead with nobody to take over keeps the role for when
     it is back; a removed one leaves the role free, and the next bot the person writes to takes it."""
     reason = await why_not(db, bot)
     if reason is None:
@@ -57,7 +68,10 @@ async def hand_over(db: Connection, user: UUID, bot: UUID) -> tuple[UUID | None,
     following: UUID | None = await db.fetchval(
         """SELECT t.bot_id FROM threads t JOIN bots b ON b.id=t.bot_id
            WHERE t.owner_user_id=$1 AND t.audience_user_id=$1 AND t.origin='chat'
-             AND b.status='active' AND b.initiative_allowed AND EXISTS(SELECT FROM messages m
+             AND b.status='active' AND b.initiative_allowed
+             AND NOT EXISTS(SELECT FROM person_initiative i
+               WHERE i.audience_user_id=$1 AND b.id=ANY(i.private_bot_ids))
+             AND EXISTS(SELECT FROM messages m
                WHERE m.space_id=t.space_id AND m.thread_id=t.id AND m.role='user')
            ORDER BY t.last_activity_at DESC,t.id LIMIT 1""",
         user,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -431,6 +432,23 @@ async def test_a_bot_that_is_not_in_the_space_is_not_found(
     assert answer.status_code == 404
 
 
+async def test_a_bot_is_kept_private_for_the_person_who_asked(
+    crew: Crew, clients: tuple[httpx.AsyncClient, httpx.AsyncClient]
+) -> None:
+    access, bots = crew
+    mine, theirs = clients
+    space = f"/api/spaces/{access.space_id}/bots"
+    keep = {"private": True, "removeShared": False}
+    assert (await mine.put(f"{space}/{bots[1]}/memory/private", json=keep)).status_code == 204
+    assert (await mine.get(f"{space}/{bots[1]}/memory")).json()["keptPrivate"] is True
+    assert (await theirs.get(f"{space}/{bots[1]}/memory")).json()["keptPrivate"] is False
+    lead = await mine.put(f"{space}/{bots[0]}/memory/private", json=keep)
+    assert lead.status_code == 409
+    assert lead.json()["title"] == "This is your lead bot. Make another bot your lead first."
+    assert (await mine.get(f"{space}/{bots[0]}/memory")).json()["keptPrivate"] is False
+    assert (await mine.put(f"{space}/{uuid4()}/memory/private", json=keep)).status_code == 404
+
+
 async def test_the_plan_is_one_whichever_way_it_is_asked_for(
     crew: Crew, clients: tuple[httpx.AsyncClient, httpx.AsyncClient]
 ) -> None:
@@ -491,6 +509,15 @@ async def test_the_claims_name_the_lead_once_and_pass_over_a_free_role(
 @pytest.fixture
 async def before_upgrade(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[asyncpg.Connection[Any]]:
     """A database as it was before a person had one lead."""
+    async with database_before(monkeypatch, MIGRATION) as connection:
+        yield connection
+
+
+@asynccontextmanager
+async def database_before(
+    monkeypatch: pytest.MonkeyPatch, migration: str
+) -> AsyncIterator[asyncpg.Connection[Any]]:
+    """A database with every migration before the one named."""
     name = "drover_py_lead_" + uuid4().hex
     admin = await connect_test_database("postgres")
     try:
@@ -499,7 +526,7 @@ async def before_upgrade(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[async
         try:
             await schema.configure_database(connection)
             with monkeypatch.context() as earlier:
-                cutoff = schema.PYTHON_MIGRATIONS.index(MIGRATION)
+                cutoff = schema.PYTHON_MIGRATIONS.index(migration)
                 earlier.setattr(schema, "_PYTHON_STEPS", schema._PYTHON_STEPS[:cutoff])
                 await _migrate(connection)
             yield connection
