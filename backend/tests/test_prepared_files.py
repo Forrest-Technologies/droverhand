@@ -1,7 +1,9 @@
 """What a worker remembers of attachments it has already read."""
 
+import asyncio
 import json
 import secrets
+import threading
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -9,16 +11,15 @@ import asyncpg
 import pytest
 from test_agents_images import _png
 from test_documents import pdf
-from test_first_token import answered_by, ask, provider, worker_pool
+from test_first_token import answered_by, ask, ask_again, provider, worker_pool
 from test_reading import scanned_pdf
 from test_run_stream import Seed, seed_runs
 
-from drover.files import prepared
+from drover.files import prepared, reading
 from drover.files.model_images import fit_image
 from drover.files.prepared import PreparedFiles
 from drover.files.reading import Reading, extract
 from drover.files.storage import storage_key
-from drover.ids import uuid7
 from drover.vault import Vault
 from drover.worker.execute import Runner
 from drover.worker.runtime import Runtime
@@ -33,7 +34,7 @@ def work(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """One entry for each document that is really read and each picture that is really fitted."""
     done: list[str] = []
 
-    async def reading(
+    async def extracting(
         path: Path, media_type: str, max_bytes: int, pages: int, *, max_images: int = 0
     ) -> Reading:
         done.append("document")
@@ -43,7 +44,7 @@ def work(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         done.append("picture")
         return await fit_image(content)
 
-    monkeypatch.setattr(prepared, "extract", reading)
+    monkeypatch.setattr(prepared, "extract", extracting)
     monkeypatch.setattr(prepared, "fit_image", fitting)
     return done
 
@@ -148,6 +149,61 @@ async def test_the_least_recently_used_files_give_way_to_the_bound(work: list[st
     assert tiny.size == 0
 
 
+async def test_a_file_unused_for_an_hour_is_forgotten(work: list[str]) -> None:
+    now = 0.0
+    files = PreparedFiles(clock=lambda: now)
+    pictures = [_png(2_000, height) for height in (10, 11)]
+    for picture in pictures:
+        await files.picture(_SPACE, picture)
+    now = 3_000.0
+    await files.picture(_SPACE, pictures[0])
+    assert len(work) == 2
+    now = 3_601.0
+    await files.picture(_SPACE, pictures[0])
+    assert len(work) == 2, "an hour is counted from the last use"
+    await files.picture(_SPACE, pictures[1])
+    assert len(work) == 3
+    now = 10_000.0
+    files.forget_unused()
+    assert files.size == 0
+
+
+async def test_a_worker_that_reads_nothing_more_still_forgets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(prepared, "_UNUSED_SECONDS", 0.1)
+    files = PreparedFiles()
+    await files.picture(_SPACE, _png(4, 3))
+    await files.picture(_SPACE, _png(4, 4))
+    assert files.size
+    async with asyncio.timeout(30):
+        while files.size:  # noqa: ASYNC110 - nothing tells that it forgot.
+            await asyncio.sleep(0.05)
+
+
+async def test_storage_that_does_not_answer_ends_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, work: list[str]
+) -> None:
+    answers = threading.Event()
+
+    def stalled(path: Path) -> bytes:
+        del path
+        answers.wait(60)
+        return b""
+
+    monkeypatch.setattr(prepared, "_digest", stalled)
+    monkeypatch.setattr(reading, "_READ_SECONDS", 0.2)
+    try:
+        async with asyncio.timeout(10):
+            found = await PreparedFiles().document(
+                _SPACE, _file(tmp_path, pdf()), _PDF, _LIMIT, 500
+            )
+    finally:
+        answers.set()
+    assert found == Reading(reason=reading._DAMAGED)
+    assert not work, "storage is not waited for a second time"
+
+
 async def test_the_next_run_of_a_conversation_does_not_read_its_attachment_again(
     database: asyncpg.Connection,
     tmp_path: Path,
@@ -176,12 +232,12 @@ async def test_the_next_run_of_a_conversation_does_not_read_its_attachment_again
         assert "quarterly" in await answered(run)
         assert work == ["document"]
 
-        assert "quarterly" in await answered(await _ask_again(database, seed, run))
+        assert "quarterly" in await answered(await ask_again(database, seed, run))
         assert work == ["document"]
 
         # The row still decides: nothing remembered is shown once the file is no longer attached.
         await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
-        assert "quarterly" not in await answered(await _ask_again(database, seed, run))
+        assert "quarterly" not in await answered(await ask_again(database, seed, run))
 
 
 async def _attach(
@@ -210,29 +266,3 @@ async def _attach(
         json.dumps([{"type": "file", "file_id": str(file), "name": "report.pdf"}]),
     )
     return file
-
-
-async def _ask_again(database: asyncpg.Connection, seed: Seed, earlier: UUID) -> UUID:
-    """A queued run for the next message of the conversation ``earlier`` ran in."""
-    run, message = uuid4(), uuid7()
-    await database.execute(
-        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
-           SELECT $2,$3,$4,r.thread_id,
-                  (SELECT max(position)+1 FROM messages m WHERE m.thread_id=r.thread_id),
-                  'user',$4,'[{"type":"text","text":"And now?"}]'::jsonb
-             FROM runs r WHERE r.id=$1""",
-        earlier,
-        message,
-        seed.space,
-        seed.user,
-    )
-    await database.execute(
-        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,depth,
-               status,tainted,attempt,last_event_seq,trigger_message_id)
-           SELECT $2,space_id,thread_id,bot_id,principal_user_id,'message',$2,0,'queued',false,0,0,$3
-             FROM runs WHERE id=$1""",
-        earlier,
-        run,
-        message,
-    )
-    return run

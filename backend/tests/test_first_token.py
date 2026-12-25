@@ -23,6 +23,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
 from drover.vault import Vault
 from drover.worker.execute import Runner
+from drover.worker.options import RunOptions
 from drover.worker.runtime import Runtime
 
 # Each is a round trip. Transactions count two: how they begin, with their tenant, and how they end.
@@ -123,6 +124,35 @@ async def ask(database: asyncpg.Connection, seed: Seed, text: str = "Hi") -> UUI
     return run
 
 
+async def ask_again(
+    database: asyncpg.Connection, seed: Seed, earlier: UUID, text: str = "And now?"
+) -> UUID:
+    """A queued run for the next message of the conversation ``earlier`` ran in."""
+    run, message = uuid7(), uuid7()
+    await database.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
+           SELECT $2,$3,$4,r.thread_id,
+                  (SELECT max(position)+1 FROM messages m WHERE m.thread_id=r.thread_id),
+                  'user',$4,$5::jsonb
+             FROM runs r WHERE r.id=$1""",
+        earlier,
+        message,
+        seed.space,
+        seed.user,
+        json.dumps([{"type": "text", "text": text}]),
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,depth,
+               status,tainted,attempt,last_event_seq,trigger_message_id)
+           SELECT $2,space_id,thread_id,bot_id,principal_user_id,'message',$2,0,'queued',false,0,0,$3
+             FROM runs WHERE id=$1""",
+        earlier,
+        run,
+        message,
+    )
+    return run
+
+
 @asynccontextmanager
 async def worker_pool(
     database: asyncpg.Connection, sent: list[asyncpg.connection.LoggedQuery], size: int = 4
@@ -162,9 +192,11 @@ async def test_statements_from_the_claim_to_the_first_words(database: asyncpg.Co
             runtime = Runtime(pool, vault)
             # A rule suggestion is looked for beside the run, which does not wait for it.
             runtime.suggestions.screen_later = lambda *_: None  # type: ignore[method-assign]
+            # So is the run's lease, once a second: how often depends on how fast this machine is.
+            options = RunOptions(watch_interval=3600)
             await ask(database, seed)
             sent.clear()
-            assert await Runner(pool, runtime.execute).run_one()
+            assert await Runner(pool, runtime.execute, options=options).run_one()
     found = until_first_words(sent)
     assert len(found) == STATEMENTS, "\n---\n".join(query[:160] for query in found)
     # The step's start and its first words share a transaction.
