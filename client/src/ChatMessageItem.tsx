@@ -64,6 +64,7 @@ export type MessageItemActions = {
     openMessageActions: (id: string) => void
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
+    openKeptPage?: (id: string) => void
     openMessage: LookupLinks['openMessage']
     openWork: (work: WorkSelection) => void
     chooseCard: (message: Message, intent: Decision) => void
@@ -482,6 +483,24 @@ function SingleMessage({
                               }
                     }
                 >
+                    {m.pageQuote && (
+                        <Button
+                            title={'Open page ' + m.pageQuote.title}
+                            disabled={loading}
+                            press={() => actions.openKeptPage?.(m.pageQuote!.id)}
+                            style={{ alignItems: 'stretch', paddingHorizontal: 0, paddingVertical: 4 }}
+                        >
+                            <View style={[s.row, { gap: 7 }]}>
+                                <Icon name="File" size={18} color={c.sub} />
+                                <View style={s.fill}>
+                                    <T one kind="name">
+                                        {m.pageQuote.title}
+                                    </T>
+                                    {m.pageQuote.excerpt ? <T kind="sub" one>{m.pageQuote.excerpt}</T> : null}
+                                </View>
+                            </View>
+                        </Button>
+                    )}
                     {m.quote && (
                         <Button
                             title={
@@ -537,6 +556,14 @@ function SingleMessage({
                             one
                             part={toolPart(i)}
                             text={t}
+                        />
+                    ))}
+                    {m.pages?.map(item => (
+                        <Button
+                            key={item.id}
+                            title={'Open ' + item.title}
+                            press={() => actions.openKeptPage?.(item.id)}
+                            style={[s.row, { justifyContent: 'flex-start', paddingHorizontal: 0 }]}
                         />
                     ))}
                     {m.lookups?.map((item, i) => (

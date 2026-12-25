@@ -273,6 +273,10 @@
       "state": "OPEN",
       "title": "feat: a bot asks for a credential on a card, Drover keeps it, and the bot gets only a handle"
     },
+    "2098": {
+      "state": "OPEN",
+      "title": "models: a memory service reaches models through DroverHand, so keys stay in the vault"
+    },
     "241": {
       "state": "OPEN",
       "title": "feat: extensions, one file that adds a bot, a tool connection, or both"
@@ -336,6 +340,10 @@
     "460": {
       "state": "OPEN",
       "title": "fix: signed-out requests to health and setup scan all runs and write an audit row each"
+    },
+    "497": {
+      "state": "OPEN",
+      "title": "feat: one Files screen for everything your bots have made, with earlier versions kept"
     },
     "500": {
       "state": "OPEN",
@@ -532,6 +540,10 @@
     "962": {
       "state": "OPEN",
       "title": "feat: webhook triggers you can trust: daily cap, stop switch, owner-only setup, delivery log and a secret no bot can reach"
+    },
+    "1428": {
+      "state": "OPEN",
+      "title": "feat: pages, a dashboard or document a bot keeps that opens full screen, refreshes, and can be asked about"
     },
     "980": {
       "state": "OPEN",

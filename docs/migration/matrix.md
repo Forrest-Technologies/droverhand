@@ -49,6 +49,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [settings-status](work-packages.md#settings-status) |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Partial | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 | [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Implemented | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Pages a bot keeps, that open full screen, refresh, and can be asked about](capabilities.md#chatpages) | Missing | Missing | Implemented | Offline tests | From source, web | [#1428](https://github.com/Forrest-Technologies/droverhand/issues/1428) | None |
 
 ## Files and sharing
 
@@ -56,6 +57,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Attach, upload and remove files before sending](capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Offline tests | From source, web | [#1849](https://github.com/Forrest-Technologies/droverhand/issues/1849) | None |
 | [Preview a file and save it to the device](capabilities.md#filespreview-save) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [files-projects](work-packages.md#files-projects) |
+| [Files library of what bots made, with earlier versions](capabilities.md#fileslibrary) | Missing | Missing | Implemented | Offline tests | From source, web | [#497](https://github.com/Forrest-Technologies/droverhand/issues/497) | None |
 | [Files exchanged with a bot](capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
 | [Paste or drop a file into the composer](capabilities.md#filespaste-drop) | Implemented | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
 | [Send content into DroverHand from another app](capabilities.md#filesshare-in) | Partial | Missing | Missing | Sample in an app | No | None | [sharing](work-packages.md#sharing) |
@@ -138,6 +140,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Implemented | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Implemented | Sample in an app | From source, web | None | [models-admin](work-packages.md#models-admin) |
+| [Memory models for the whole server](capabilities.md#modelsmemory-models) | Not applicable | Missing | Implemented | Sample in an app | From source, web | [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098) | [models-admin](work-packages.md#models-admin) |
 
 ## Tools and extensions
 

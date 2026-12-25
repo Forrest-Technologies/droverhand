@@ -115,6 +115,8 @@ class Accounts:
                 identity.user_id,
                 display_name.strip(),
             )
+            if first:
+                await db.execute("INSERT INTO server_owner(user_id) VALUES($1)", identity.user_id)
             await db.execute(
                 "INSERT INTO spaces(id,kind,name,slug) VALUES($1,'personal',$2,$3)",
                 space,

@@ -156,7 +156,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
 - Evidence, 2026-12-24: Chromium sample covers search over every conversation, its filters, recent searches, projects and files, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/search.mjs](../../client/browser/search.mjs)
-- Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/conversation-search.test.mjs](../../client/tests/conversation-search.test.mjs), [client/tests/search-actions.test.mjs](../../client/tests/search-actions.test.mjs), [client/tests/snippet.test.mjs](../../client/tests/snippet.test.mjs), [backend/tests/test_conversation_search_filters.py](../../backend/tests/test_conversation_search_filters.py), [backend/tests/test_search_indexed.py](../../backend/tests/test_search_indexed.py), [backend/tests/test_project_search.py](../../backend/tests/test_project_search.py), [backend/tests/test_recent_searches.py](../../backend/tests/test_recent_searches.py)
+- Tests: [client/tests/index.test.mjs](../../client/tests/index.test.mjs), [client/tests/conversation.test.mjs](../../client/tests/conversation.test.mjs), [client/tests/conversation-search.test.mjs](../../client/tests/conversation-search.test.mjs), [client/tests/search-actions.test.mjs](../../client/tests/search-actions.test.mjs), [client/tests/snippet.test.mjs](../../client/tests/snippet.test.mjs), [backend/tests/test_conversation_search_filters.py](../../backend/tests/test_conversation_search_filters.py), [backend/tests/test_search_indexed.py](../../backend/tests/test_search_indexed.py), [backend/tests/test_project_search.py](../../backend/tests/test_project_search.py), [backend/tests/test_conversation_file_search.py](../../backend/tests/test_conversation_file_search.py), [backend/tests/test_recent_searches.py](../../backend/tests/test_recent_searches.py)
 - Current source: [client/src/Inbox.tsx](../../client/src/Inbox.tsx), [client/src/MessageSearch.tsx](../../client/src/MessageSearch.tsx), [client/src/SearchPanel.tsx](../../client/src/SearchPanel.tsx), [client/src/conversationSearch.ts](../../client/src/conversationSearch.ts), [client/src/recentSearchHandlers.ts](../../client/src/recentSearchHandlers.ts)
 - Old routes: `/`
 - Server operations: `SearchMessages`, `ListRecentSearches`, `RecordRecentSearch`, `DeleteRecentSearch`, `ClearRecentSearches`
@@ -359,6 +359,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Client actions: `transcribeRecording`
 - Related issues: [#1823](https://github.com/Forrest-Technologies/droverhand/issues/1823), [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
+### chat.pages
+
+**Pages a bot keeps, that open full screen, refresh, and can be asked about.** .NET: missing. Wave 4: missing. develop: implemented. Tested: offline tests.
+
+- Tests: [client/tests/pages.test.mjs](../../client/tests/pages.test.mjs), [backend/tests/test_pages_postgres.py](../../backend/tests/test_pages_postgres.py)
+- Current source: [client/src/PagesScreen.tsx](../../client/src/PagesScreen.tsx), [client/src/PageView.tsx](../../client/src/PageView.tsx), [client/src/pages.ts](../../client/src/pages.ts), [client/src/pagesHandlers.ts](../../client/src/pagesHandlers.ts)
+- Server operations: `ListPages`, `GetPage`, `KeepPage`, `RefreshPage`, `AskPage`
+- Client actions: `pages`, `page`, `keepPage`, `refreshPage`, `askPage`
+- Tracking issues: [#1428](https://github.com/Forrest-Technologies/droverhand/issues/1428)
+
 ## Files and sharing
 
 ### files.attachments
@@ -384,6 +394,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Server operations: `DownloadFile`, `ReadNativeFilePreview`, `MintFilePreview`, `RevokeFilePreview`
 - Client actions: `preview`, `saveAttachment`, `openHtmlPreview`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669)
+
+### files.library
+
+**Files library of what bots made, with earlier versions.** .NET: missing. Wave 4: missing. develop: implemented. Tested: offline tests.
+
+- Tests: [client/tests/library.test.mjs](../../client/tests/library.test.mjs), [backend/tests/test_file_library_postgres.py](../../backend/tests/test_file_library_postgres.py)
+- Current source: [client/src/LibraryScreen.tsx](../../client/src/LibraryScreen.tsx), [client/src/library.ts](../../client/src/library.ts), [client/src/libraryHandlers.ts](../../client/src/libraryHandlers.ts)
+- Server operations: `ListFileLibrary`, `ListFileVersions`
+- Client actions: `fileLibrary`, `fileVersions`
+- Tracking issues: [#497](https://github.com/Forrest-Technologies/droverhand/issues/497)
 
 ### files.exchanged
 
@@ -1029,6 +1049,19 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
 - Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`
 - Related issues: [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
+
+### models.memory-models
+
+**Memory models for the whole server.** .NET: not applicable. Wave 4: missing. develop: implemented. Tested: sample in an app.
+
+- Gap: Verify with a running memory service and a live provider, and on native devices.
+- Work package: [models-admin](work-packages.md#models-admin)
+- Evidence, 2026-12-25: Chromium sample covers choosing, confirming, refusing and turning off the memory models, a person who does not own the server, and memory in Usage, at 360 and 1280 px in light and dark. No running server or physical device. [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs)
+- Tests: [client/tests/memory-models.test.mjs](../../client/tests/memory-models.test.mjs), [client/browser/memoryModels.mjs](../../client/browser/memoryModels.mjs), [backend/tests/test_memory_models_postgres.py](../../backend/tests/test_memory_models_postgres.py), [backend/tests/test_memory_relay.py](../../backend/tests/test_memory_relay.py)
+- Current source: [client/src/memoryModels.ts](../../client/src/memoryModels.ts), [client/src/memoryModelsHandlers.ts](../../client/src/memoryModelsHandlers.ts), [client/src/MemoryModelsSetting.tsx](../../client/src/MemoryModelsSetting.tsx)
+- Server operations: `GetMemoryModels`, `ChooseMemoryModel`, `TurnOffMemoryModel`
+- Client actions: `memoryModels`, `chooseMemoryModel`, `turnOffMemoryModel`
+- Tracking issues: [#2098](https://github.com/Forrest-Technologies/droverhand/issues/2098)
 
 ## Tools and extensions
 

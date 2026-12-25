@@ -37,6 +37,8 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Dictate a message](../capabilities.md#chatdictation) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Sample in an app |
+| [Pages a bot keeps, that open full screen, refresh, and can be asked about](../capabilities.md#chatpages) | Implemented | Implemented | Implemented | Implemented | Offline tests |
+| [Files library of what bots made, with earlier versions](../capabilities.md#fileslibrary) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Implemented | Implemented | Implemented | Offline tests |
@@ -82,6 +84,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Implemented | Implemented | Implemented | Implemented | Running server |

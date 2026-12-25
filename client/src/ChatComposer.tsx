@@ -162,6 +162,7 @@ export default React.memo(function ChatComposer({
     const draft = written.text
     const [parts, setParts] = useState<Parts>(empty)
     const [draftReady, setDraftReady] = useState(false)
+    const draftReadyRef = useRef(false)
     const [skills, setSkills] = useState<BotSkill[]>([])
     const [skillsFailed, setSkillsFailed] = useState(false)
     const [pointed, point] = useState(0)
@@ -261,6 +262,7 @@ export default React.memo(function ChatComposer({
             })
             .finally(() => {
                 if (live.current) {
+                    draftReadyRef.current = true
                     setDraftReady(true)
                     onDraftReady()
                 }
@@ -277,6 +279,7 @@ export default React.memo(function ChatComposer({
         page.addEventListener?.('pagehide', onPageHide)
         return () => {
             live.current = false
+            draftReadyRef.current = false
             bg.remove()
             page.removeEventListener?.('pagehide', onPageHide)
             saver.current?.dispose()
@@ -347,7 +350,19 @@ export default React.memo(function ChatComposer({
     }
 
     async function attach(remove?: Attachment, ticket?: number) {
-        if (attaching.current || fileBusy || sending || !draftReady) return
+        if (attaching.current || fileBusy || sending) return
+        if (!draftReadyRef.current) {
+            const until = Date.now() + 10_000
+            while (!draftReadyRef.current && live.current && Date.now() < until) {
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, 40)
+                })
+            }
+        }
+        if (!draftReadyRef.current) {
+            fileProblem('Wait until the chat is ready, then attach the file again.')
+            return
+        }
         if (touchMobile) Keyboard.dismiss()
         saver.current?.flush()
         attaching.current = true
@@ -810,7 +825,7 @@ export default React.memo(function ChatComposer({
                             <>
                                 <Button
                                     title="Attach file"
-                                    disabled={!ready || !draftReady || sending || fileBusy}
+                                    disabled={!ready || sending || fileBusy}
                                     press={() => void attach()}
                                 >
                                     {fileBusy ? (

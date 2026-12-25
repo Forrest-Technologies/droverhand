@@ -342,6 +342,21 @@ on the runner to pick the release it installs (see self-hosting). The runner ans
 platform's health check. Its way out to the internet is the platform's ordinary network, so block your private
 addresses from it with the host's firewall if that matters (see self-hosting).
 
+## 8. Models for a memory service
+
+Skip this unless you run a memory service as an app of its own. It reaches the models you chose through a private port of the serving app, so it holds no provider key ([self-hosting](self-hosting.md#memory-models)).
+
+Make one long random secret (at least 32 characters) and give it to both apps:
+
+| App | Variable | Value |
+| --- | --- | --- |
+| `drover` (serving app) | `Drover__Memory__Relay__Port` | `8082` |
+| `drover` (serving app) | `Drover__Memory__Relay__Secret` | The secret |
+| The memory service | Its setting for the model address | `http://srv-captain--drover:8082/v1` |
+| The memory service | Its setting for the model key | The same secret |
+
+The platform publishes the serving app's container port 8080 only. Do not map port 8082 to the host or to a domain. The server does not start when both ports are the same.
+
 ## Checking it
 
 1. The serving app becomes ready, and its log shows no error about the database role.

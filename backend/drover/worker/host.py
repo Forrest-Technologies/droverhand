@@ -10,7 +10,7 @@ from contextlib import AsyncExitStack
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
 from drover.meaning.indexer import MeaningIndexer
-from drover.memory.honcho import Honcho
+from drover.memory.registry import load_memory
 from drover.memory.retry import ForgetRetry
 from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.providers import OutboundConnections
@@ -113,9 +113,9 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         )
         if provider:
             runtime.sandbox = SandboxBroker(runtime.pool, runtime.vault, provider, runtime.policy)
-        memory = Honcho.load(runtime.policy)
+        memory = load_memory(runtime.policy)
         if memory:
-            resources.push_async_callback(memory.transport.aclose)
+            resources.push_async_callback(memory.aclose)
             runtime.memory = MemoryFeed(runtime.pool, memory)
             retry = ForgetRetry(runtime.pool, memory)
             # A deleted conversation is asked to be forgotten within a minute; a request the service

@@ -133,6 +133,19 @@ class Seeder:
 _positions = itertools.count(1)
 
 
+def _memory_model(seed: SeedRow) -> Row:
+    """A space holds one choice for each use, so a row aimed at another space's connection is the
+    other use: the foreign key is then what refuses it, not the primary key."""
+    own = seed.parent_space_id("model_connections") == seed.placement.space_id
+    return {
+        "use": "embedding" if own else "chat",
+        "model_connection_id": seed.parent("model_connections"),
+        "model": "test-model",
+        "dimensions": 3 if own else None,
+        "chosen_by_user_id": seed.user,
+    }
+
+
 def _message(seed: SeedRow) -> Row:
     return {
         "id": uuid7(),
@@ -690,6 +703,19 @@ SEEDERS: Mapping[str, Seeder] = {
             "cost": Decimal("0.01"),
             "currency": "USD",
         },
+        # What a memory service spends has no bot and no run.
+        extra_rows=lambda seed: [
+            {
+                "id": uuid7(),
+                "model_connection_id": seed.parent("model_connections"),
+                "model": "test-model",
+                "input_tokens": 10,
+                "output_tokens": 0,
+                "cached_tokens": 0,
+                "currency": "USD",
+                "purpose": "memory",
+            }
+        ],
     ),
     "agent_sessions": Seeder(
         A,
@@ -808,6 +834,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "last_seen_at": now(),
         },
     ),
+    "memory_models": Seeder(S, _memory_model),
     "model_connection_credentials": Seeder(
         A,
         lambda seed: {
@@ -1014,6 +1041,29 @@ SEEDERS: Mapping[str, Seeder] = {
             "session_id": uuid7(),
             "viewer_id": uuid7(),
             "expires_at": now() + timedelta(seconds=20),
+        },
+    ),
+    "outputs": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "thread_id": seed.parent("threads"),
+            "bot_id": seed.parent("bots"),
+            "name": unique("page"),
+            "title": "Sample page",
+            "kind": "markdown",
+            "kept": True,
+            "current_version": 1,
+        },
+    ),
+    "output_versions": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "output_id": seed.parent("outputs"),
+            "version": 1,
+            "body": '{"kind":"markdown","title":"Sample page","text":"Sample words."}',
+            "reads": "[]",
         },
     ),
     "files": Seeder(A, _stored_file),

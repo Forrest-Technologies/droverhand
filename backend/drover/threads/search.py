@@ -1,4 +1,4 @@
-"""Tenant search over visible conversation text, project names and project file names.
+"""Tenant search over visible conversation text, project names, and file names.
 
 A space whose messages are all in search_entries is searched through the full-text index, best
 match first. Until then a search ranks one window of its newest messages at a time. The words a
@@ -17,7 +17,7 @@ from drover.data import TenantWork
 from drover.data.pool import PoolBusyError
 from drover.http import Problem
 from drover.policy import Policy
-from drover.threads import project_search
+from drover.threads import conversation_file_search, project_search
 from drover.threads.search_limits import SearchLimiter, SearchLimits
 from drover.threads.service import Threads
 
@@ -42,7 +42,7 @@ class Search(BaseModel):
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None
     sender: Literal["Person", "Bot"] | None = Field(None, alias="from")
-    more: Literal["projects", "project-files"] | None = None
+    more: Literal["projects", "project-files", "conversation-files"] | None = None
     skip: int = Field(0, ge=0, le=2147483647)
 
     def filters(self) -> tuple[object, ...]:
@@ -62,6 +62,10 @@ class Search(BaseModel):
         return self.before is None and not any(
             (self.mineOnly, self.botIds, self.threadId, self.since, self.until, self.sender)
         )
+
+    def finds_conversation_files(self) -> bool:
+        """Conversation files belong to chats, so the first page keeps them under chat filters."""
+        return self.before is None
 
 
 def unmark(marked: str) -> tuple[str, list[dict[str, int]]]:
@@ -159,9 +163,14 @@ async def _find(
 ) -> dict[str, object]:
     wait = limits.seconds + 5.0
     if body.more:
-        section = await project_search.more(
-            work.connection, body.more, words, body.projectId, body.skip, wait
-        )
+        if body.more == "conversation-files":
+            section = await conversation_file_search.more(
+                work.connection, words, body.filters(), body.skip, wait
+            )
+        else:
+            section = await project_search.more(
+                work.connection, body.more, words, body.projectId, body.skip, wait
+            )
         return {"hits": [], "window": 0, "older": None, "indexed": indexed} | section
     result = None
     if indexed:
@@ -170,6 +179,8 @@ async def _find(
         result = await _search_window(work, body, query, limits.candidates, wait)
     if body.finds_projects():
         result |= await project_search.first(work.connection, words, body.projectId, wait)
+    if body.finds_conversation_files():
+        result |= await conversation_file_search.first(work.connection, words, body.filters(), wait)
     return result
 
 

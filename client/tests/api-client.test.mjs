@@ -6,6 +6,7 @@ import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
+import { memoryModelActions } from '../src/memoryModelsHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { spaceRuleActions } from '../src/spaceRulesHandlers.ts'
@@ -27,6 +28,8 @@ import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
 import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
 import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
+import { libraryActions } from '../src/libraryHandlers.ts'
+import { pageActions } from '../src/pagesHandlers.ts'
 import { chatCardActions } from '../src/chatCardHandlers.ts'
 import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
@@ -504,6 +507,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...starterTemplateActions,
         ...modelConnectionActions,
         ...decisionModelActions,
+        ...memoryModelActions,
         ...botDefaultsActions,
         ...botTransferActions,
         ...waitingResponseActions,
@@ -529,6 +533,8 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...extensionActions,
         ...catalogSettingsActions,
         ...projectRemovalActions,
+        ...libraryActions,
+        ...pageActions,
         ...chatCardActions,
         ...systemStatusActions,
         'spaceThemes', 'deviceTheme', 'keepBotPrivate',

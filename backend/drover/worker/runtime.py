@@ -452,8 +452,8 @@ class Runtime:
                 for b in instructions.blocks or []
                 if b.enabled and b.text and not row["ignores_space_instructions"]
             ]
-            if unavailable is not None:
-                await note_memory_unavailable(work, claim, "honcho", unavailable)
+            if self.memory and unavailable is not None:
+                await note_memory_unavailable(work, claim, self.memory.provider.kind, unavailable)
             # A bot's request for advice and a review are not given the person's additions.
             # Recorded in this transaction, so it costs no round trip of its own.
             if not run["is_bot_request"] and not own_words_only:

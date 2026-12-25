@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+from typing import Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -12,7 +13,21 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.files.contracts import (
+    FileVersionResponse,
+    LibraryEntryResponse,
+    LibraryFileResponse,
+    LibraryPageResponse,
+)
 from drover.files.documents import Documents
+from drover.files.library import (
+    FileVersion,
+    LibraryEntry,
+    LibraryQuery,
+    parse_limit,
+    parse_source,
+    parse_words,
+)
 from drover.files.preview import (
     MAX_HTML_BYTES,
     MAX_IMAGE_BYTES,
@@ -64,6 +79,43 @@ def file_routes(
     async def rules(request: Request, space_id: UUID) -> dict[str, int]:
         await service(request, space_id)
         return {"maxFileBytes": settings.max_file_bytes}
+
+    @router.get("/files")
+    async def library(
+        request: Request,
+        space_id: UUID,
+        bot: UUID | None = None,
+        source: str | None = None,
+        q: str | None = None,
+        after: str | None = None,
+        limit: int | None = None,
+    ) -> LibraryPageResponse:
+        files, _ = await service(request, space_id)
+        page = await files.list_library(
+            LibraryQuery(
+                bot=bot,
+                source=parse_source(source),
+                words=parse_words(q),
+                after=after,
+                limit=parse_limit(limit),
+            )
+        )
+        if page is None:
+            raise Problem(404)
+        return LibraryPageResponse(
+            entries=[_library_wire(entry) for entry in page.entries],
+            next=page.next,
+        )
+
+    @router.get("/files/{file_id:uuid}/versions")
+    async def versions(
+        request: Request, space_id: UUID, file_id: UUID
+    ) -> list[FileVersionResponse]:
+        files, _ = await service(request, space_id)
+        found = await files.list_versions(file_id)
+        if found is None:
+            raise Problem(404)
+        return [_version_wire(item) for item in found]
 
     @router.get("/threads/{thread_id:uuid}/attachment-rules")
     async def attachment_rules(
@@ -343,6 +395,52 @@ async def _download(
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     return response
+
+
+def _library_wire(entry: LibraryEntry) -> LibraryEntryResponse:
+    kind: Literal["image", "text", "other"] = (
+        "image"
+        if entry.file.content_type.startswith("image/")
+        else (
+            "text"
+            if entry.file.content_type.startswith("text/")
+            or entry.file.content_type
+            in {"application/json", "application/xml", "application/yaml"}
+            else "other"
+        )
+    )
+    return LibraryEntryResponse(
+        file=LibraryFileResponse(
+            id=entry.file.id,
+            name=entry.file.name,
+            contentType=entry.file.content_type,
+            kind=kind,
+            size=entry.file.size,
+            width=entry.file.width,
+            height=entry.file.height,
+            preview=entry.file.preview,
+            caption=entry.file.reading_note,
+        ),
+        versionCount=entry.version_count,
+        threadId=entry.thread_id,
+        messageId=entry.message_id,
+        inMainConversation=entry.in_main_conversation,
+        botId=entry.bot_id,
+        botName=entry.bot_name,
+        fromBot=entry.from_bot,
+        sharedAt=entry.shared_at,
+    )
+
+
+def _version_wire(item: FileVersion) -> FileVersionResponse:
+    return FileVersionResponse(
+        fileId=item.file_id,
+        version=item.version,
+        size=item.size,
+        sha256=item.sha256,
+        sharedAt=item.shared_at,
+        messageId=item.message_id,
+    )
 
 
 def _is_preview_origin(request: Request, settings: FileSettings) -> bool:

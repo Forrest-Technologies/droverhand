@@ -28,6 +28,8 @@ import { decisionModelActions, decisionModelWrites } from './decisionModelHandle
 import { botDefaultsActions, botDefaultsAdminActions } from './botDefaultsHandlers.ts'
 import { crewUsageActions } from './crewUsageHandlers.ts'
 import { exchangeActions } from './exchangeHandlers.ts'
+import { libraryActions } from './libraryHandlers.ts'
+import { pageActions } from './pagesHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
@@ -51,6 +53,7 @@ import { dreamActions } from './dreamHandlers.ts'
 import { readMarks, references } from './composerReferences.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
+import { memoryModelActions, memoryModelWrites } from './memoryModelsHandlers.ts'
 import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
@@ -90,9 +93,12 @@ export const implementedActions = [
     ...catalogSettingsActions,
     ...modelConnectionActions,
     ...decisionModelActions,
+    ...memoryModelActions,
     ...botDefaultsActions,
     ...crewUsageActions,
     ...exchangeActions,
+    ...libraryActions,
+    ...pageActions,
     ...runDetailActions,
     ...waitingResponseActions,
     ...screenAccessActions,
@@ -241,6 +247,7 @@ async function dispatch(
         ...starterTemplateWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,
+        ...memoryModelWrites,
         ...gitConnectionSpaceBound,
         ...botDefaultsAdminActions,
         ...botTransferActions,
@@ -319,9 +326,12 @@ async function dispatch(
     if (catalogSettingsActions.some((name) => name === action)) return client.catalogSettings(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
+    if (memoryModelActions.some((name) => name === action)) return client.memoryModels(action, args)
     if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
+    if (libraryActions.some((name) => name === action)) return client.library(action, args)
+    if (pageActions.some((name) => name === action)) return client.pages(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)

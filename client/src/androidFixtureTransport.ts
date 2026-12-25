@@ -1282,6 +1282,10 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 return { tokens: 0, parts: [] } as T
 
             case 'exchanges':
+                return { entries: [], next: null } as T
+            case 'fileLibrary':
+                return { entries: [], next: null } as T
+            case 'fileVersions':
                 return [] as T
 
             case 'approvals': {

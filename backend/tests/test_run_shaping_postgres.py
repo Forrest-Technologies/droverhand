@@ -24,8 +24,10 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
-from drover.memory.honcho import MemoryRefused
+from drover.memory.honcho import Honcho
+from drover.memory.provider import MemoryProvider, MemoryRefused
 from drover.providers.openai_compatible import says_too_long
+from drover.providers.transport import SecureTransport
 from drover.vault import Vault
 from drover.worker.execute import Runner
 from drover.worker.feed import Facts, MemoryFeed, unavailable_reason
@@ -35,8 +37,8 @@ from drover.worker.shaping import applied
 
 
 class _Refusing(MemoryFeed):
-    def __init__(self, pool: DatabasePool, status: int) -> None:
-        self.pool = pool
+    def __init__(self, pool: DatabasePool, provider: MemoryProvider, status: int) -> None:
+        super().__init__(pool, provider)
         self.status = status
         self.calls = 0
 
@@ -177,7 +179,10 @@ async def test_a_run_records_what_it_was_given(
             return _chunks({"role": "assistant", "tool_calls": [call]}, "tool_calls")
         return _chunks({"role": "assistant", "content": "Done"}, "stop")
 
-    async with _world(database, app_pool) as world:
+    async with (
+        _world(database, app_pool) as world,
+        SecureTransport("https://example.invalid", allow_private_network=False) as transport,
+    ):
         world.reply[0] = answer
         client, prefix, called = world.client, world.prefix, world.called
         saved = await client.put(
@@ -192,7 +197,7 @@ async def test_a_run_records_what_it_was_given(
         assert saved.status_code == 200, saved.text
         assert (await client.put("/api/account/style", json={"text": "Short."})).status_code == 204
         thread = (await client.put(f"{prefix}/bots/{world.bot}/main-thread")).json()["id"]
-        memory = _Refusing(app_pool, 401)
+        memory = _Refusing(app_pool, Honcho(transport), 401)
         run = await world.run(thread, "Hi", memory)
 
         assert (await world.status(run))["status"] == "completed"
@@ -396,7 +401,7 @@ async def test_past_thirty_tools_an_unlisted_tool_is_called_through_tools_use(
         offered = {t["function"]["name"]: t["function"] for t in world.called[0]["tools"]}
         # Built-in tools stay listed. Past the direct limit the rest of a connection's tools
         # sit behind tools_find and tools_use.
-        assert len(set(offered) - {"tools_find", "tools_use", "tool_result_read"}) == 31
+        assert len(set(offered) - {"tools_find", "tools_use", "tool_result_read"}) == 32
         assert {"tools_find", "tools_use"} <= set(offered)
         assert "Sample CRM (" in offered["tools_find"]["description"]
         assert chosen and chosen[0] not in offered

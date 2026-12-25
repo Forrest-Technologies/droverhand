@@ -116,12 +116,16 @@ services:
         # The secret the API and the Claude runner share, on a volume of its own, so the runner never mounts the
         # database password or the server's keys.
         create /runner-secret/secret 1654:1654 0400
+        # The secret a memory service calls the API's private model address with, on a volume of its own for the same
+        # reason. It opens nothing else.
+        create /memory-relay/secret 1654:1654 0400
     volumes:
       - drover-secrets:/secrets
       - drover-app-secrets:/app-secrets
       - drover-keys:/keys
       - drover-run:/run-drover
       - drover-runner-secret:/runner-secret
+      - drover-memory-relay:/memory-relay
 
   db:
     image: *postgres-image
@@ -261,9 +265,14 @@ services:
       # set DROVER_CLAUDE_RUNNER_URL= (empty) in .env. docs/self-hosting.md#claude-plan explains it.
       DROVER_CLAUDE_RUNNER_URL: ${DROVER_CLAUDE_RUNNER_URL-http://claude-runner:8080}
       Drover__Models__ClaudeRunner__SecretFile: /run/claude-runner/secret
+      # Where a memory service reaches the models the server owner chose. Private: never add this port to `ports`.
+      # docs/self-hosting.md#memory-models explains it.
+      Drover__Memory__Relay__Port: "8082"
+      Drover__Memory__Relay__SecretFile: /run/memory-relay/secret
     volumes:
       - drover-app-secrets:/run/secrets:ro
       - drover-runner-secret:/run/claude-runner:ro
+      - drover-memory-relay:/run/memory-relay:ro
       - drover-keys:/var/lib/drover/keys
       - drover-files:/var/lib/drover/files
       - drover-run:/run/drover
@@ -441,5 +450,6 @@ volumes:
   # Written once, by upgrade-backup, when an older install is upgraded. Never deleted by Drover.
   drover-upgrade-backup:
   drover-runner-secret:
+  drover-memory-relay:
   drover-claude-cli:
   drover-claude-profiles:

@@ -53,6 +53,8 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Dictate a message](../capabilities.md#chatdictation) | 1 | Implemented |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | 4 | Implemented |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | 4 | Partial |
+| [Pages a bot keeps, that open full screen, refresh, and can be asked about](../capabilities.md#chatpages) | 5 | Implemented |
+| [Files library of what bots made, with earlier versions](../capabilities.md#fileslibrary) | 2 | Implemented |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | 1 | Implemented |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | 6 | Implemented |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | 2 | Implemented |
@@ -93,6 +95,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | 13 | Partial |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | 6 | Implemented |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | 6 | Implemented |
+| [Memory models for the whole server](../capabilities.md#modelsmemory-models) | 3 | Implemented |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | 16 | Partial |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | 6 | Implemented |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | 5 | Implemented |

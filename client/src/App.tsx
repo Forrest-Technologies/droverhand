@@ -34,6 +34,7 @@ import AppearancePanel from './AppearancePanel'
 import { useAppearance, useReducedMotion } from './useAppearance'
 import { builtinThemes } from './palette'
 import WorkspaceSetting from './WorkspaceSettings'
+import MemoryModelsSetting from './MemoryModelsSetting'
 import { Theme, entryMarkSize, layout, palette, useTheme, initial, type Choice } from './theme'
 import { BrandMark, Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, ringRoom, s } from './ui'
 import Crew, { type CrewPanel } from './Crew'
@@ -50,6 +51,8 @@ import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
 import Skills from './SkillScreens'
+import LibraryScreen from './LibraryScreen'
+import PagesScreen from './PagesScreen'
 import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
@@ -80,7 +83,7 @@ import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
 import { ScreenNavigation } from './ScreenNavigation'
 import {
-    chatPath, connections, crewPath, knowledgePath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    chatPath, connections, crewPath, knowledgePath, pagesPath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
     type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
 } from './screenRoutes'
 
@@ -529,6 +532,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const search = useConversationSearch(request)
     const [removedProject, setRemovedProject] = useState('')
     const [book, setBook] = useState<KnowledgePlace>({})
+    const [kept, setKept] = useState<string>()
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
@@ -619,6 +623,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setLoading(false)
         visit(next === 'Skills' ? '/skills' : path ?? '/' + next.toLowerCase(), replace)
         setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
+        setKept(incoming?.tab === 'Pages' ? incoming.page : undefined)
         if (incoming?.tab === 'Settings') {
             if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
             else setPanel(incoming.panel)
@@ -1075,9 +1080,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    // On phones, Settings leads to Knowledge and both the composer and Crew lead to Skills.
-    const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
-    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills')).map((t) => (
+    // On phones, Settings leads to Files, Pages and Knowledge, and both the composer and Crew lead to Skills.
+    const at = !wide && (tab === 'Knowledge' || tab === 'Files' || tab === 'Pages') ? 'Settings' : tab
+    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills' && t !== 'Files' && t !== 'Pages')).map((t) => (
         <Button
             key={t}
             active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
@@ -1097,7 +1102,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }
         >
             <Icon
-                name={t === 'Knowledge' ? 'File' : t === 'Skills' ? 'Pencil' : t}
+                name={t === 'Knowledge' || t === 'Files' || t === 'Pages' ? 'File' : t === 'Skills' ? 'Pencil' : t}
                 color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
@@ -1290,14 +1295,21 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         }}
                     />
                     {!wide && (
-                        <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
-                            press={() => load('Knowledge')} />
+                        <>
+                            <Row title="Files" detail="Files your bots have made" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Files')} />
+                            <Row title="Pages" detail="Dashboards and documents your bots keep" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Pages')} />
+                            <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Knowledge')} />
+                        </>
                     )}
                 </View>
                 <View style={[s.group, { marginTop: layout.section }]}>
                     <T kind="title">This server</T>
                     <T one kind="mono">{address}</T>
                     <WorkspaceSetting panel="Status" request={request} manage={canManage} space={space.name} />
+                    <MemoryModelsSetting request={request} manage={canManage} space={space.name} />
                 </View>
             </View>
             <PreferenceEditor request={request} manage={canManage} space={space.name}
@@ -1352,7 +1364,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <View style={[s.fill, compact && { display: 'none' }]}>
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
-                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
+                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '56%',
                                     borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
                                     contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
                                     {compact ? nav : nav.slice(1, -1)}
@@ -1415,6 +1427,19 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     openSkill={openSkills} space={space.name} manage={canManage} />
                             ) : tab === 'Skills' ? (
                                 <Skills {...{ beforeLeave, skill, request, backToChat }} space={space.name} manage={canManage} />
+                            ) : tab === 'Files' ? (
+                                <LibraryScreen request={request} bots={bots} show={(thread, focus) => navigate(() => show(thread, focus))} />
+                            ) : tab === 'Pages' ? (
+                                <PagesScreen
+                                    request={request}
+                                    origin={address}
+                                    page={kept}
+                                    open={id => navigate(() => {
+                                        setKept(id)
+                                        visit(pagesPath(id))
+                                    })}
+                                    openChat={thread => navigate(() => show(thread))}
+                                />
                             ) : tab === 'Knowledge' ? (
                                 <KnowledgeScreen
                                     request={request}
@@ -1480,6 +1505,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}
                                         openPage={openKnowledge}
+                                        openKeptPage={id => navigate(() => {
+                                            load('Pages', { tab: 'Pages', page: id }, pagesPath(id))
+                                        })}
                                         openMessage={openMessage}
                                     />
                                 </PageLinks.Provider></Theme.Provider>
