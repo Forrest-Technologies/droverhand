@@ -65,6 +65,7 @@ _PYTHON = (
     ("20261225130000_PersonInitiative", True),
     ("20261225140000_FirstMorning", True),
     ("20261225140000_Pages", True),
+    ("20261225150000_AskBotToLookUp", True),
     ("20261225160000_MemoryModels", True),
     ("20261225170000_Awareness", True),
     ("20261225180000_NoticedEvents", True),
