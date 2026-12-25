@@ -10,6 +10,7 @@ from drover.data import DatabasePool
 from drover.git.contracts import (
     CheckGitTokenRequest,
     ConnectGitAccountRequest,
+    ExchangedFilePage,
     GitSignInAccount,
     GitSignInProgress,
     GitSignInStarted,
@@ -163,9 +164,18 @@ def git_routes(
         return found
 
     @router.get("/bots/{bot_id:uuid}/files")
-    async def exchanged_files(request: Request, space_id: UUID, bot_id: UUID) -> object:
+    async def exchanged_files(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        after: str | None = None,
+        limit: int | None = None,
+    ) -> ExchangedFilePage:
         found = await service.exchanged_files(
-            await authorize(request, space_id, admin=False), bot_id
+            await authorize(request, space_id, admin=False),
+            bot_id,
+            after=after,
+            limit=limit,
         )
         if found is None:
             raise Problem(404)

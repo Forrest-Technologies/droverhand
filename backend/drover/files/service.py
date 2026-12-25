@@ -15,6 +15,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files.inspection import FileFacts, clean_name, inspect
+from drover.files.library import FileVersion, LibraryPage, LibraryQuery, list_library, list_versions
 from drover.files.reading import extract
 from drover.files.settings import FileSettings
 from drover.files.storage import (
@@ -251,6 +252,23 @@ class Files:
     async def attachment_rules(self, thread: UUID) -> FileAbilities | None:
         async with self.scope.begin() as work:
             return await _abilities(work.connection, thread, self.settings)
+
+    async def list_library(self, query: LibraryQuery) -> LibraryPage | None:
+        async with self.scope.begin() as work:
+            if query.bot is not None and not await work.connection.fetchval(
+                "SELECT true FROM bots WHERE id=$1", query.bot
+            ):
+                await work.commit()
+                return None
+            page = await list_library(work.connection, query)
+            await work.commit()
+        return page
+
+    async def list_versions(self, file_id: UUID) -> list[FileVersion] | None:
+        async with self.scope.begin() as work:
+            found = await list_versions(work.connection, file_id)
+            await work.commit()
+        return found
 
     async def upload_thread(
         self,
@@ -759,6 +777,10 @@ class Files:
             await work.commit()
         await asyncio.to_thread(self.store.delete, self.space, row["storage_key"])
         return True
+
+    async def discard_stored(self, key: str) -> None:
+        """Remove bytes a series join no longer needs. The row is already gone."""
+        await asyncio.to_thread(self.store.delete, self.space, key)
 
     async def remove_project(self, project: UUID, file: UUID) -> bool:
         async with self.scope.begin() as work:

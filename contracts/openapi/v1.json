@@ -4110,9 +4110,44 @@
         ],
         "type": "object"
       },
+      "ExchangedFilePage": {
+        "description": "One page of the newest version of each file series a person exchanged with a bot.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ExchangedFileResponse"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "next"
+        ],
+        "type": "object"
+      },
       "ExchangedFileResponse": {
         "description": "A file the caller and a bot exchanged in one of the caller's conversations with it: the file, the conversation and\nmessage that carry it, whether that conversation is the main one, whether the bot shared it, and when.",
         "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "botName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "file": {
             "$ref": "#/components/schemas/FileResponse"
           },
@@ -4133,15 +4168,20 @@
           "threadId": {
             "format": "uuid",
             "type": "string"
+          },
+          "versionCount": {
+            "format": "int32",
+            "type": "integer"
           }
         },
         "required": [
           "file",
-          "threadId",
-          "messageId",
-          "inMainConversation",
           "fromBot",
-          "sharedAt"
+          "inMainConversation",
+          "messageId",
+          "sharedAt",
+          "threadId",
+          "versionCount"
         ],
         "type": "object"
       },
@@ -4639,6 +4679,50 @@
         },
         "required": [
           "maxFileBytes"
+        ],
+        "type": "object"
+      },
+      "FileVersionResponse": {
+        "description": "One stored version of a conversation file.",
+        "properties": {
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "version": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fileId",
+          "messageId",
+          "sha256",
+          "sharedAt",
+          "size",
+          "version"
         ],
         "type": "object"
       },
@@ -5585,6 +5669,77 @@
           "linkedFrom",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "LibraryEntryResponse": {
+        "description": "The newest version of one conversation file series the caller may read.",
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileResponse"
+          },
+          "fromBot": {
+            "type": "boolean"
+          },
+          "inMainConversation": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "versionCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "botId",
+          "botName",
+          "file",
+          "fromBot",
+          "inMainConversation",
+          "messageId",
+          "sharedAt",
+          "threadId",
+          "versionCount"
+        ],
+        "type": "object"
+      },
+      "LibraryPageResponse": {
+        "description": "One page of conversation files the caller may read, newest first.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryEntryResponse"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "next"
         ],
         "type": "object"
       },
@@ -16025,6 +16180,23 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -16032,10 +16204,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ExchangedFileResponse"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ExchangedFilePage"
                 }
               }
             },
@@ -16045,7 +16214,7 @@
             "description": "Not Found"
           }
         },
-        "summary": "The files the caller and the bot exchanged in the caller's conversations with it, newest first: the ones the bot shared and the ones the caller sent.",
+        "summary": "One page of the newest version of each file series the caller exchanged with the bot, newest first.",
         "tags": [
           "FileEndpoints"
         ]
@@ -19579,6 +19748,77 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/files": {
+      "get": {
+        "operationId": "ListFileLibrary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "bot",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPageResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "One page of conversation files the caller may read, newest first, one entry per series.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/files/rules": {
       "get": {
         "operationId": "GetFileRules",
@@ -19758,6 +19998,44 @@
           }
         },
         "summary": "Closes an outstanding HTML preview grant issued to the caller.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/files/{fileId}/versions": {
+      "get": {
+        "operationId": "ListFileVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileVersionResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Every version of a conversation file the caller may read, newest first.",
         "tags": [
           "FileEndpoints"
         ]

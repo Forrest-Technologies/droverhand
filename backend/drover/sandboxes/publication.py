@@ -11,6 +11,7 @@ from uuid import UUID
 from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.data import DatabasePool, TenantWork
+from drover.files.series import join_bot_share
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.policy import Policy
@@ -67,12 +68,15 @@ async def stage(
     if uploaded.file is None:
         return _error(_file_problem(uploaded.problem))
     stored = uploaded.file
+    discarded: list[str] = []
 
-    async def attach(work: TenantWork) -> bool:
-        return await _attach(work, claim, call, source, stored, caption, settings)
+    async def attach(work: TenantWork) -> bool | dict[str, object]:
+        return await _attach(work, claim, call, source, stored, caption, settings, discarded)
 
     async def cleanup() -> None:
         await files.remove_generated_pending(stored.id, claim.bot)
+        for key in discarded:
+            await files.discard_stored(key)
 
     value = dict(answer.result)
     value.update(
@@ -128,7 +132,8 @@ async def _attach(
     file: StoredFile,
     caption: str | None,
     settings: FileSettings,
-) -> bool:
+    discarded: list[str],
+) -> bool | dict[str, object]:
     run = await claim.lock(work)
     if run["cancel_requested_at"]:
         return False
@@ -151,41 +156,47 @@ async def _attach(
         or _file_count(row["parts"]) >= settings.max_files_per_message
     ):
         return False
-    pending = await work.connection.fetchrow(
-        """SELECT id FROM files WHERE id=$1 AND thread_id=$2 AND message_id IS NULL
-             AND created_by_bot_id=$3 AND created_by_user_id IS NULL FOR UPDATE""",
-        file.id,
-        claim.thread,
-        claim.bot,
+    joined = await join_bot_share(
+        work.connection,
+        pending_id=file.id,
+        thread_id=claim.thread,
+        bot_id=claim.bot,
+        message_id=source,
+        caption=caption,
     )
-    if pending is None:
+    if joined is None:
         return False
+    kept = joined.file
+    if joined.discarded_key:
+        discarded.append(joined.discarded_key)
     part: dict[str, object] = {
-        "type": "image" if file.content_type.startswith("image/") else "file",
-        "name": file.name,
-        "file_id": str(file.id),
-        "media_type": file.content_type,
-        "size": file.size,
+        "type": "image" if kept.content_type.startswith("image/") else "file",
+        "name": kept.name,
+        "file_id": str(kept.id),
+        "media_type": kept.content_type,
+        "size": kept.size,
         "caption": caption,
-        "width": file.width,
-        "height": file.height,
+        "width": kept.width,
+        "height": kept.height,
         "alt_text": None,
         "tool_call_id": str(call),
     }
-    await work.connection.execute(
-        "UPDATE files SET message_id=$2,reading_note=$3 WHERE id=$1",
-        file.id,
-        source,
-        caption,
-    )
     await work.connection.execute(
         "UPDATE messages SET parts=parts||$2::jsonb WHERE id=$1",
         source,
         json.dumps([part]),
     )
     await work.connection.execute(
-        "UPDATE tool_calls SET result_file_id=$2 WHERE id=$1", call, file.id
+        "UPDATE tool_calls SET result_file_id=$2 WHERE id=$1", call, kept.id
     )
+    if joined.unchanged:
+        return {
+            "file_id": str(kept.id),
+            "name": kept.name,
+            "media_type": kept.content_type,
+            "size": kept.size,
+            "unchanged": True,
+        }
     return True
 
 

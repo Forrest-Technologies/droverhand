@@ -1,7 +1,7 @@
 import { isUuid } from './attachmentBounds.ts'
 import type { Bot, Request, Thread } from './client.ts'
 
-export const tabs = ['Chats', 'Projects', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'] as const
+export const tabs = ['Chats', 'Projects', 'Files', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers', 'Settings'] as const
 export type Tab = typeof tabs[number]
 export const connections = {
     Models: '/connections', Tools: '/connections/tools', 'Decision model': '/connections/decision-model',
@@ -21,6 +21,7 @@ export type CrewView = 'edit' | 'console' | 'tools' | 'skills' | 'initiative' | 
 export type Screen =
     | { tab: 'Chats'; thread?: string; bot?: string; project?: string; records?: RecordsTab; create?: boolean }
     | { tab: 'Projects'; project?: string; file?: string }
+    | { tab: 'Files' }
     | { tab: 'Knowledge'; base?: string; page?: string }
     | { tab: 'Crew'; bot?: string; view?: CrewView }
     | { tab: 'Skills' }
@@ -68,6 +69,7 @@ export function readScreen(path: string): Screen | undefined {
     if (['', '/index.html', '/sign-in', '/setup', '/setup/model', '/setup/bot', '/chats'].includes(clean))
         return { tab: 'Chats' }
     if (clean === '/projects') return { tab: 'Projects' }
+    if (clean === '/files') return { tab: 'Files' }
     if (clean === '/knowledge') return { tab: 'Knowledge' }
     if (clean === '/crew' || clean === '/bots') return { tab: 'Crew' }
     if (clean === '/crew/new' || clean === '/bots/new') return { tab: 'Crew', view: 'create' }

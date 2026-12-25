@@ -50,6 +50,7 @@ import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import About from './About'
 import Connections from './Connections'
 import Skills from './SkillScreens'
+import LibraryScreen from './LibraryScreen'
 import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
@@ -1097,7 +1098,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }
         >
             <Icon
-                name={t === 'Knowledge' ? 'File' : t === 'Skills' ? 'Pencil' : t}
+                name={t === 'Knowledge' || t === 'Files' ? 'File' : t === 'Skills' ? 'Pencil' : t}
                 color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
@@ -1415,6 +1416,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                     openSkill={openSkills} space={space.name} manage={canManage} />
                             ) : tab === 'Skills' ? (
                                 <Skills {...{ beforeLeave, skill, request, backToChat }} space={space.name} manage={canManage} />
+                            ) : tab === 'Files' ? (
+                                <LibraryScreen request={request} bots={bots} show={(thread, focus) => navigate(() => show(thread, focus))} />
                             ) : tab === 'Knowledge' ? (
                                 <KnowledgeScreen
                                     request={request}

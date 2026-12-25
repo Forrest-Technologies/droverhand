@@ -10,9 +10,11 @@ from uuid import UUID
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.files.library import LibraryEntry, LibraryQuery, list_bot_files, parse_limit
 from drover.git.contracts import (
     BotGitAccessResponse,
     ConnectGitAccountRequest,
+    ExchangedFilePage,
     ExchangedFileResponse,
     FileResponse,
     GitAccountResponse,
@@ -323,21 +325,23 @@ class GitAccounts:
         return [GitRepositoryResponse(name=item.name, isPrivate=item.private) for item in found]
 
     async def exchanged_files(
-        self, access: Access, bot_id: UUID
-    ) -> list[ExchangedFileResponse] | None:
+        self,
+        access: Access,
+        bot_id: UUID,
+        *,
+        after: str | None = None,
+        limit: int | None = None,
+    ) -> ExchangedFilePage | None:
+        query = LibraryQuery(bot=bot_id, after=after, limit=parse_limit(limit))
         async with self._scope(access).begin() as work:
-            if not await work.connection.fetchval("SELECT true FROM bots WHERE id=$1", bot_id):
-                return None
-            rows = await work.connection.fetch(
-                """SELECT f.*,t.is_main FROM files f JOIN threads t ON t.id=f.thread_id
-                     WHERE f.message_id IS NOT NULL AND t.bot_id=$1 AND t.owner_user_id=$2
-                       AND t.origin<>'initiative' AND (f.created_by_bot_id=$1 OR f.created_by_user_id=$2)
-                     ORDER BY f.created_at DESC,f.id DESC LIMIT 200""",
-                bot_id,
-                access.user,
-            )
+            page = await list_bot_files(work.connection, bot_id, query)
             await work.commit()
-        return [self._exchanged(row) for row in rows]
+        if page is None:
+            return None
+        return ExchangedFilePage(
+            entries=[self._library_entry(entry) for entry in page.entries],
+            next=page.next,
+        )
 
     async def _rows(
         self, connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
@@ -434,31 +438,35 @@ class GitAccounts:
         return normalized.removesuffix(".git")
 
     @staticmethod
-    def _exchanged(row: asyncpg.Record) -> ExchangedFileResponse:
+    def _library_entry(item: LibraryEntry) -> ExchangedFileResponse:
+        file = item.file
         kind: Literal["image", "text", "other"] = (
             "image"
-            if row["width"] is not None
+            if file.width is not None
             else (
                 "text"
-                if row["content_type"].startswith("text/") or row["preview"] is not None
+                if file.content_type.startswith("text/") or file.preview is not None
                 else "other"
             )
         )
         return ExchangedFileResponse(
             file=FileResponse(
-                id=row["id"],
-                name=row["name"],
-                contentType=row["content_type"],
+                id=file.id,
+                name=file.name,
+                contentType=file.content_type,
                 kind=kind,
-                size=row["size"],
-                width=row["width"],
-                height=row["height"],
-                preview=row["preview"],
-                caption=row["reading_note"],
+                size=file.size,
+                width=file.width,
+                height=file.height,
+                preview=file.preview,
+                caption=file.reading_note,
             ),
-            threadId=row["thread_id"],
-            messageId=row["message_id"],
-            inMainConversation=row["is_main"],
-            fromBot=row["created_by_bot_id"] is not None,
-            sharedAt=row["created_at"],
+            threadId=item.thread_id,
+            messageId=item.message_id,
+            inMainConversation=item.in_main_conversation,
+            fromBot=item.from_bot,
+            sharedAt=item.shared_at,
+            versionCount=item.version_count,
+            botId=item.bot_id,
+            botName=item.bot_name,
         )

@@ -310,6 +310,7 @@ async def test_a_removed_projects_files_are_all_deleted_and_a_repeat_finishes_th
             await database.execute(
                 """INSERT INTO files
                    SELECT (jsonb_populate_record(f, jsonb_build_object('id',other,
+                     'series_id',other,
                      'storage_key',replace(f.storage_key,replace(f.id::text,'-',''),
                                            replace(other::text,'-',''))))).*
                      FROM files f, unnest($2::uuid[]) other WHERE f.id=$1""",
