@@ -1,10 +1,10 @@
-import React, { useRef, useState } from 'react'
+import React, { useState } from 'react'
 import { View, useWindowDimensions } from 'react-native'
 import { Confirmation, Field, useDraftExit } from './AutomationControls'
 import { failure, type Bot, type Request } from './client'
 import { useOptions } from './EditorChoices'
 import { Disclosure, FocusTarget, Pending } from './Feedback'
-import { ServiceScreen, type ServiceProps, useServiceAction } from './ServiceScreen'
+import { ServiceScreen, useServiceAction } from './ServiceScreen'
 import { BotNeeds, SkillFacts } from './SkillFacts'
 import SkillImport from './SkillImport'
 import {
@@ -24,9 +24,19 @@ import { layout, useTheme } from './theme'
 import { Button, Face, Icon, SettingSwitch, T, s } from './ui'
 import type { Guard } from './useEditorExit'
 
-type Props = ServiceProps & { beforeLeave?: Guard; skill?: string }
+type LibraryProps = {
+    request: Request
+    space: string
+    manage: boolean
+    beforeLeave: Guard
+}
 
-export default function Skills({ request, space, manage, tabs, beforeLeave, skill }: Props) {
+type Props = LibraryProps & {
+    skill?: string
+    backToChat?: () => void
+}
+
+export default function Skills({ request, space, manage, beforeLeave, skill, backToChat }: Props) {
     const c = useTheme()
     const list = useOptions<SkillLibrary>(request, 'skills', {})
     const [open, show] = useState<string | undefined>(skill)
@@ -71,8 +81,8 @@ export default function Skills({ request, space, manage, tabs, beforeLeave, skil
         })
     }
     return (
-        <ServiceScreen {...{ space, tabs }} refresh={() => { report(''); list.refresh() }}>
-            <T kind="chatName">Skills</T>
+        <ServiceScreen space={space} title="Skills" back={backToChat} backTitle="Back to conversation"
+            refreshTitle="Reload skills" refresh={list.data ? () => { report(''); list.refresh() } : undefined}>
             {removing && <Confirmation title={'Remove ' + removing.skill.name + '?'}
                 summary={removalWarning(removing.bots) ?? 'No bot has this skill.'} action="Remove" danger busy={false}
                 cancel={() => ask(undefined)} confirm={() => remove(removing.skill)} />}
@@ -148,10 +158,9 @@ function BotProposals({ request, library, changed }: { request: Request; library
     )
 }
 
-type OpenedProps = Omit<ServiceProps, 'tabs'> & {
+type OpenedProps = LibraryProps & {
     id: string
     limit: number | null
-    beforeLeave?: Guard
     back: () => void
 }
 
@@ -189,7 +198,7 @@ type EditorProps = {
     space: string
     limit: number | null
     saved?: SkillDetail
-    beforeLeave?: Guard
+    beforeLeave: Guard
     back: () => void
 }
 
@@ -207,10 +216,9 @@ function Editor({ request, space, limit, saved, beforeLeave, back }: EditorProps
     const [steps, write] = useState(saved?.steps ?? '')
     const [done, finish] = useState(false)
     const { busy, feedback, run } = useServiceAction()
-    const fallback = useRef<Guard['current']>(null)
     const dirty = name !== (current?.name ?? '') || description !== (current?.description ?? '') ||
         steps !== (current?.steps ?? '')
-    const { close, prompt } = useDraftExit({ guard: beforeLeave ?? fallback, busy, cancel: back }, dirty)
+    const { close, prompt } = useDraftExit({ guard: beforeLeave, busy, cancel: back }, dirty)
     const fields = { name, description, steps }
     const needs = skillNeeds(fields)
     const count = skillCount(fields, limit, current)

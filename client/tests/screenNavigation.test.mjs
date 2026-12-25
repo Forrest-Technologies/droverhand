@@ -48,6 +48,15 @@ test('workspace addresses and legacy bookmarks choose the same screen', () => {
         assert.equal(readScreen(path).tab, 'Chats')
 })
 
+test('a bot skills link names exactly one bot in Crew', () => {
+    const path = crewPath(bot, 'skills')
+    assert.equal(path, '/crew/' + bot + '/skills')
+    assert.deepEqual(readScreen(path), { tab: 'Crew', bot, view: 'skills' })
+    assert.equal(readScreen(path + '/more'), undefined)
+    assert.equal(readScreen('/crew/not-an-id/skills'), undefined)
+    assert.equal(crewPath('../settings', 'skills'), '/crew')
+})
+
 test('a knowledge page has one address, and an address that names no page opens nothing', () => {
     const base = randomUUID(), page = randomUUID()
     for (const place of [{}, { base }, { base, page }])

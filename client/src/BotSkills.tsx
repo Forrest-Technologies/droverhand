@@ -1,11 +1,35 @@
 import React from 'react'
 import { View } from 'react-native'
+import { useBackAction } from './bridge'
 import { failure, type Request } from './client'
 import { useOptions } from './EditorChoices'
-import { useServiceAction } from './ServiceScreen'
+import { ServiceScreen, useServiceAction } from './ServiceScreen'
 import { MissingTools, NeededKeys } from './SkillFacts'
 import { skillSwitches, type BotSkills as Skills, type SkillLibrary } from './skills'
-import { Button, SettingSwitch, T, s } from './ui'
+import { Button, Row, SettingSwitch, T, s } from './ui'
+
+export function BotSkillPanel({ request, bot, manage, openSkill, back, backTitle }: {
+    request: Request
+    bot: { id: string; name: string }
+    manage: boolean
+    openSkill: (id?: string) => void
+    back: () => void
+    backTitle: string
+}) {
+    const assigned = useOptions<Skills>(request, 'botSkills', { bot: bot.id })
+    useBackAction(true, back)
+    return (
+        <ServiceScreen title="Bot skills" space={bot.name} {...{ back, backTitle }}>
+            {manage ? <BotSkills {...{ request, bot }} skills={assigned} manage={() => openSkill()} /> : <>
+                {assigned.notice}
+                {assigned.data?.skills.length === 0 && <T>This bot has no skills yet.</T>}
+                {assigned.data?.skills.map(skill => (
+                    <Row key={skill.id} title={skill.name} detail={skill.description} press={() => openSkill(skill.id)} />
+                ))}
+            </>}
+        </ServiceScreen>
+    )
+}
 
 /** Every skill in the space, switched on or off for one bot. Each switch saves at once. */
 export default function BotSkills({ request, bot, skills, manage }: {

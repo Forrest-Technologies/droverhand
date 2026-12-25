@@ -18,7 +18,7 @@ export default function BotDefaultsSettings(props: Props) {
     const { panel, choose: selectPanel } = useSettings()
     return (
         <>
-            <Row title="Bot defaults" detail={'New bots in ' + props.space} press={() => selectPanel('defaults')} />
+            <Row title="Bot defaults" detail="Defaults for new bots" press={() => selectPanel('defaults')} />
             {panel === 'defaults' && <Editor {...props} close={() => selectPanel()} />}
         </>
     )

@@ -278,7 +278,7 @@ async function exercise(page, width, theme, out) {
         assert.ok(await focused(search))
         await capture('chat-search')
         await button('Settings').click()
-        await page.getByText('Preferences', { exact: true }).waitFor()
+        await page.getByRole('heading', { name: 'You', exact: true }).waitFor()
         assert.equal(await taken('f', { ctrlKey: true }), true)
         await search.waitFor()
         assert.ok(await focused(search))
