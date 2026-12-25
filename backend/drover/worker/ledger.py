@@ -82,6 +82,9 @@ class CallLog:
     # What the run's calls to the memory service change about its stored status, written after the
     # run: True when it answers again, False when it stopped, None when the status is right.
     memory_working: bool | None = None
+    # The provider that received this execution's messages. Usage may be missing
+    # or may include a different model that generated a picture.
+    reply_model: tuple[UUID, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

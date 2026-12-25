@@ -59,10 +59,11 @@ type Props = {
     thread: Thread
     request: Request
     close: () => void
-    updated: (t: Thread) => void
+    updated: (t: Thread, started?: number) => void
+    inboxVersion?: () => number
     changed: (name: string) => void
 }
-export default function Options({ locked, bot, thread, request, close, updated, changed }: Props) {
+export default function Options({ locked, bot, thread, request, close, updated, inboxVersion, changed }: Props) {
     const c = useTheme()
     const [tab, setTab] = useState<'Model' | 'Project' | 'Context' | 'Export'>('Model')
     const [receipt, setReceipt] = useState<string | null>(null)
@@ -131,16 +132,21 @@ export default function Options({ locked, bot, thread, request, close, updated, 
     const cleared = thread.contextFromPosition != null
     function changeContext() {
         if (locked) return
-        apply(async () =>
+        apply(async () => {
+            const started = inboxVersion?.()
             updated(
                 await request<Thread>(cleared ? 'restoreContext' : 'clearContext', {
                     thread: thread.id,
                 }),
-            ),
-        )
+                started,
+            )
+        })
     }
     function move(project?: string) {
-        apply(async () => updated(await request<Thread>('move', { thread: thread.id, project })))
+        apply(async () => {
+            const started = inboxVersion?.()
+            updated(await request<Thread>('move', { thread: thread.id, project }), started)
+        })
     }
     function select(model: Model | null, current: boolean) {
         setSelected(model)

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { label } from '../src/client.ts'
+import { changes, inboxTitle, mergeThreadTitle, sidebarTitles } from '../src/signals.ts'
 import { chatSections, inbox } from '../src/chatIndex.ts'
 import { destinations } from '../src/jumpSearch.ts'
 import { linkedChat, readScreen } from '../src/screenRoutes.ts'
@@ -59,6 +61,37 @@ test('attention rises above bots, side chats follow their bot, and your chats us
     const jump = destinations([], [own], false).find(r => r.place.kind === 'chat')
     assert.equal(jump.title, own.title)
     assert.equal(jump.detail, undefined)
+})
+
+test('thread.changed refreshes the open title and the same list row without changing activity', () => {
+    const other = { ...own, id: randomUUID(), lastActivityAt: '2026-12-19T12:00:00Z' }
+    const rows = thread => chatSections(inbox([], [thread, other], ''), [])
+    const before = rows(own)
+    const signal = { kind: 'thread.changed', threadId: own.id }
+    assert.deepEqual(changes([signal], own.id), { inbox: true, history: true, reactions: [] })
+    assert.equal(changes([signal], other.id).history, false)
+    const next = { ...own, title: '<b>Weekend trail closures</b>' }
+    const after = rows(next)
+    assert.deepEqual(after.map(row => row.id), before.map(row => row.id))
+    const busy = { ...own, activeRunId: randomUUID() }
+    const header = inboxTitle(busy, [other, next])
+    assert.equal(label(header), next.title)
+    assert.equal(header.activeRunId, busy.activeRunId)
+    // A newer inbox response keeps the model title even if an earlier history fetch returns a fallback.
+    assert.equal(mergeThreadTitle(own, 1, { number: 2, list: [other, next] }, header).title, next.title)
+    // Opening a chat with a fresher history response updates a stale sidebar row.
+    assert.equal(mergeThreadTitle(next, 2, { number: 2, list: [other, own] }, own).title, next.title)
+    // A pre-send placeholder (no title yet) never clears a title that inbox already delivered.
+    const blank = { ...own, title: undefined }
+    assert.equal(mergeThreadTitle(blank, undefined, { number: 2, list: [other, next] }).title, next.title)
+    assert.equal(mergeThreadTitle(blank, undefined, undefined, next).title, next.title)
+    // A non-empty history title is kept when no newer inbox response arrived after the fetch began.
+    assert.equal(mergeThreadTitle(next, 2, { number: 1, list: [other, own] }, own).title, next.title)
+    assert.equal(inboxTitle(busy, [other]), busy)
+    assert.deepEqual(sidebarTitles([other, busy], [next]), [other, header])
+    assert.deepEqual(sidebarTitles([other], [next]), [other])
+    assert.equal(after[1].title, label(next))
+    assert.equal(after[1].thread.lastActivityAt, own.lastActivityAt)
 })
 
 test('personal alerts respect preview privacy without reading bot mute settings', async () => {

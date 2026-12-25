@@ -47,6 +47,7 @@ from drover.providers.failures import (
     read_json,
     refusal_reason,
     respond,
+    single_attempt,
     transport_failure,
     venice_retry_after,
     venice_rule,
@@ -273,7 +274,13 @@ class OpenAIResponsesClient(FixedProviderClient):
         self, messages: Sequence[Message], options: Mapping[str, Any], *, stream: bool
     ) -> dict[str, object]:
         body = _responses_body(
-            self.model, messages, options, stream=stream, summary=not self._summary_refused
+            self.model,
+            messages,
+            options,
+            stream=stream,
+            # Optional reasoning summaries can be refused. A single attempt cannot
+            # recover by dropping the field on a retry.
+            summary=not self._summary_refused and not single_attempt.get(),
         )
         effort = None if self._effort_refused else options.get("reasoning_effort")
         if self._api_efforts is not None and effort not in self._api_efforts:
@@ -291,7 +298,11 @@ class OpenAIResponsesClient(FixedProviderClient):
             return
         except _ReasoningRefused as refused:
             reasoning = _object(body.get("reasoning"))
-            if not reasoning or (refused.field == "summary" and "summary" not in reasoning):
+            if (
+                single_attempt.get()
+                or not reasoning
+                or (refused.field == "summary" and "summary" not in reasoning)
+            ):
                 raise refused.failure from None
             # A summary alone can trigger the provider's implicit effort validation.
             self._summary_refused = True
@@ -343,7 +354,9 @@ class OpenAIResponsesClient(FixedProviderClient):
     async def _attempt(self, body: dict[str, object]) -> AsyncGenerator[ChatResponseUpdate]:
         if not body["stream"]:
             answer = _object(await self._json("POST", self._responses_path, body))
-            if answer.get("status") == "failed":
+            if answer.get("status") == "failed" and not (
+                single_attempt.get() and isinstance(answer.get("usage"), dict)
+            ):
                 raise _response_failure(
                     _object(answer.get("error")), starting=not answer.get("output")
                 )
@@ -356,6 +369,17 @@ class OpenAIResponsesClient(FixedProviderClient):
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
+                    # Signed-in plans stream even a single answer. Keep the cost of
+                    # an unfinished attempt without publishing its partial text.
+                    if single_attempt.get() and kind in ("response.incomplete", "response.failed"):
+                        usage = _openai_usage(_object(event.get("response")).get("usage"))
+                        if usage is not None:
+                            yield ChatResponseUpdate(
+                                role="assistant",
+                                contents=[usage],
+                                finish_reason=_finish("incomplete"),
+                            )
+                            return
                     if kind in ("response.failed", "error"):
                         source = (
                             _object(event.get("response")) if kind == "response.failed" else event
@@ -397,7 +421,9 @@ class OpenAIResponsesClient(FixedProviderClient):
                         yield ChatResponseUpdate(
                             role="assistant",
                             contents=[] if usage is None else [usage],
-                            finish_reason="stop",
+                            finish_reason=_finish(
+                                "stop" if _responses_finished(answer) else "incomplete"
+                            ),
                         )
         except CancelledError:
             raise
@@ -613,6 +639,32 @@ class AnthropicClient(FixedProviderClient):
         raise from_limit("model list")
 
 
+# The model list only says whether thinking is supported. It does not list
+# the levels. https://aistudio.google.com/docs/thinking#thinking-levels
+_GEMINI_LEVELS: dict[str, tuple[str, ...]] = {
+    "gemini-4-carbon": ("low", "medium", "high"),
+    "gemini-4-neon": ("low", "medium", "high", "xhigh"),
+    "gemini-helium": ("minimal", "low", "medium", "high", "xhigh"),
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+    "gemini-3.8-flash": ("low", "medium", "high"),
+    "gemini-3.6-flash": ("minimal", "low", "medium", "high"),
+    "gemini-3.5-flash-lite": ("minimal", "low", "medium", "high"),
+    "gemini-3.1-pro-preview": ("low", "medium", "high"),
+    "gemini-3.1-flash-lite": ("minimal", "low", "medium", "high"),
+    "gemini-nano-banana-3": ("minimal", "medium", "high"),
+    "gemini-nano-banana-2.1": ("minimal", "medium", "high"),
+    "gemini-3.1-flash-lite-image": ("minimal", "high"),
+    "gemini-3-flash-preview": ("minimal", "low", "medium", "high"),
+    "gemini-3-pro-preview": ("low", "high"),
+    "gemini-2.5-flash-lite": ("low", "medium", "high"),
+    "gemini-robotics-er-2-preview": ("minimal", "low", "medium", "high"),
+}
+
+
+def gemini_efforts(model: str) -> tuple[str, ...]:
+    return _GEMINI_LEVELS.get(model, ())
+
+
 class GeminiClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-gemini"
     MALFORMED_IS_REJECTED = True
@@ -674,11 +726,13 @@ class GeminiClient(FixedProviderClient):
             if data is not None and not isinstance(data, list):
                 raise from_malformed()
             if isinstance(data, list):
-                models.extend(
-                    ModelInfo(item["name"].removeprefix("models/"))
-                    for raw in data
-                    if isinstance(raw, dict) and isinstance((item := _object(raw)).get("name"), str)
-                )
+                for raw in data:
+                    item = _object(raw)
+                    name = item.get("name")
+                    if isinstance(name, str):
+                        model = name.removeprefix("models/")
+                        levels = () if item.get("thinking") is False else _GEMINI_LEVELS.get(model)
+                        models.append(ModelInfo(model, reasoning_efforts=levels))
             if len(models) > 10_000:
                 raise from_limit("model list")
             next_token = root.get("nextPageToken")
@@ -805,8 +859,26 @@ def _responses_message_content(message: Message) -> str | list[dict[str, str]] |
     return blocks if has_image else text or None
 
 
+def _responses_finished(body: dict[str, Any]) -> bool:
+    if body.get("status") not in (None, "completed"):
+        return False
+    output = body.get("output")
+    if isinstance(output, list):
+        for raw in output:
+            item = _object(raw)
+            if item.get("type") == "message" and item.get("status") not in (None, "completed"):
+                return False
+            blocks = item.get("content")
+            if isinstance(blocks, list) and any(
+                _object(block).get("type") == "refusal" for block in blocks
+            ):
+                return False
+    return True
+
+
 def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
     contents: list[Content] = []
+    finished = _responses_finished(body)
     output = body.get("output")
     if isinstance(output, list):
         for raw in output:
@@ -828,7 +900,12 @@ def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
     usage = _openai_usage(body.get("usage"))
     if usage is not None:
         contents.append(usage)
-    return ChatResponseUpdate(role="assistant", contents=contents, finish_reason="stop")
+    # An incomplete response still carries billable usage and may include partial text.
+    return ChatResponseUpdate(
+        role="assistant",
+        contents=contents,
+        finish_reason=_finish("stop" if finished else "incomplete"),
+    )
 
 
 def _response_reasoning(item: dict[str, Any]) -> Content | None:
@@ -1068,6 +1145,8 @@ def _anthropic_body(
         # The provider's schema request has no name: output_config.format with the schema alone.
         schema = _object(form.get("json_schema")).get("schema") or {}
         body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+    if effort := options.get("reasoning_effort"):
+        body["output_config"] = {**_object(body.get("output_config")), "effort": effort}
     tools = _function_tools(options)
     if tools:
         body["tools"] = [
@@ -1200,6 +1279,10 @@ def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dic
         generation["temperature"] = options["temperature"]
     if options.get("max_tokens") is not None:
         generation["maxOutputTokens"] = options["max_tokens"]
+    if effort := options.get("reasoning_effort"):
+        generation["thinkingConfig"] = {
+            "thinkingLevel": "XHIGH" if effort == "max" else str(effort).upper()
+        }
     form = _object(options.get("response_format"))
     if form.get("type") in ("json_object", "json_schema"):
         generation["responseMimeType"] = "application/json"
@@ -1360,12 +1443,27 @@ def _system_text(messages: Sequence[Message]) -> str:
     return "\n".join(text)
 
 
+def _listed_efforts(item: dict[str, Any]) -> tuple[str, ...] | None:
+    # Anthropic lists a support flag per level. Venice lists the choices in the model spec.
+    effort = _object(_object(item.get("capabilities")).get("effort"))
+    levels = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+    if effort.get("supported") is True:
+        return tuple(
+            level for level in levels if _object(effort.get(level)).get("supported") is True
+        )
+    capabilities = _object(_object(item.get("model_spec")).get("capabilities"))
+    options = capabilities.get("reasoningEffortOptions")
+    if capabilities.get("supportsReasoningEffort") is True and isinstance(options, list):
+        return tuple(level for level in levels if level in options)
+    return None
+
+
 def _model_list(body: object) -> Sequence[ModelInfo]:
     data = _object(body).get("data")
     if not isinstance(data, list):
         raise from_malformed()
     return [
-        ModelInfo(item["id"], item.get("owned_by"))
+        ModelInfo(item["id"], item.get("owned_by"), reasoning_efforts=_listed_efforts(item))
         for raw in data
         if isinstance(raw, dict)
         and isinstance((item := _object(raw)).get("id"), str)
@@ -1450,7 +1548,8 @@ def _gemini_usage(raw: object) -> Content | None:
         type="usage",
         usage_details={
             "input_token_count": _integer(usage.get("promptTokenCount")),
-            "output_token_count": _integer(usage.get("candidatesTokenCount")),
+            "output_token_count": _integer(usage.get("candidatesTokenCount"))
+            + _integer(usage.get("thoughtsTokenCount")),
             "reasoning_output_token_count": _integer(usage.get("thoughtsTokenCount")),
             "cache_read_input_token_count": _integer(usage.get("cachedContentTokenCount")),
         },

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 from agent_framework import ChatOptions, Content, Message, SupportsChatGetResponse
 
+from drover.agents.runtime import InferenceOptions
+
 
 @dataclass(frozen=True, slots=True)
 class SummaryAnswer:
@@ -12,6 +14,7 @@ class SummaryAnswer:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    finished: bool = True
 
 
 async def summarize(
@@ -19,14 +22,18 @@ async def summarize(
     instruction: str,
     prompt: str,
     max_tokens: int,
+    effort: str | None = None,
 ) -> SummaryAnswer:
     messages = [
         Message(role="system", contents=[Content.from_text(instruction)]),
         Message(role="user", contents=[Content.from_text(prompt)]),
     ]
-    response = await client.get_response(messages, options={"max_tokens": max_tokens, "tools": []})
+    options = InferenceOptions(max_tokens=max_tokens, tools=[])
+    if effort:
+        options["reasoning_effort"] = effort
+    response = await client.get_response(messages, options=options)
     text = "".join(message.text or "" for message in response.messages)
-    usage: Mapping[str, object] = next(
+    usage: Mapping[str, object] = response.usage_details or next(
         (
             content.usage_details
             for message in response.messages
@@ -40,6 +47,7 @@ async def summarize(
         _nonnegative_int(usage.get("input_token_count")),
         _nonnegative_int(usage.get("output_token_count")),
         _nonnegative_int(usage.get("cache_read_input_token_count")),
+        finished=response.finish_reason in (None, "stop"),
     )
 
 

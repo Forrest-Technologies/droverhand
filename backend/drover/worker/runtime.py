@@ -426,6 +426,7 @@ class Runtime:
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )
             selected = Selection.create(row["id"], row["chosen_model"], price)
+            claim.calls.reply_model = (selected.connection, selected.model)
             # DailyReview.Instructions, a skill review's and a dream's replace everything else the run would
             # be told.
             looks_back = row["reviews_skills"] or row["dreams"]

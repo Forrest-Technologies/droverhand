@@ -65,6 +65,7 @@ _PYTHON = (
     ("20261225140000_Pages", True),
     ("20261225150000_YourChats", True),
     ("20261225160000_ChatNotes", True),
+    ("20261225170000_ChatTitles", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

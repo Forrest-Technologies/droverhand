@@ -8,6 +8,7 @@ from drover.providers.fixed import (
     GeminiClient,
     OpenAIResponsesClient,
     VeniceClient,
+    gemini_efforts,
     openai_api_efforts,
 )
 from drover.providers.openai_compatible import (
@@ -121,5 +122,6 @@ __all__ = [
     "ProviderConfig",
     "ProviderError",
     "VeniceClient",
+    "gemini_efforts",
     "openai_api_efforts",
 ]

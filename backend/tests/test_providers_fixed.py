@@ -13,6 +13,7 @@ from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 from PIL import Image
 
+from drover.agents.summary import summarize
 from drover.providers import (
     AnthropicClient,
     GeminiClient,
@@ -21,35 +22,48 @@ from drover.providers import (
     ProviderConfig,
     ProviderError,
 )
+from drover.providers.failures import single_attempt
+from drover.providers.fixed import Plan
 from drover.providers.transport import SecureTransport
 
 
 @asynccontextmanager
-async def _fixed_server() -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
+async def _fixed_server(
+    *, response_status: str = "completed", refusal: bool = False
+) -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
     received: list[dict[str, Any]] = []
 
     async def openai(request: web.Request) -> web.StreamResponse:
         body = cast("dict[str, Any]", await request.json())
         received.append({"provider": "openai", "headers": request.headers, "body": body})
+        output = [
+            {
+                "type": "message",
+                "content": [
+                    {"type": "output_text", "text": "Hi"},
+                    *([{"type": "refusal", "refusal": "Declined"}] if refusal else []),
+                ],
+            }
+        ]
         if body.get("stream") is True:
             return await _events(
                 request,
                 [
                     {"type": "response.output_text.delta", "delta": "Hi"},
                     {
-                        "type": "response.completed",
-                        "response": {"usage": {"input_tokens": 2, "output_tokens": 1}},
+                        "type": f"response.{response_status}",
+                        "response": {
+                            "status": response_status,
+                            "output": output,
+                            "usage": {"input_tokens": 2, "output_tokens": 1},
+                        },
                     },
                 ],
             )
         return web.json_response(
             {
-                "output": [
-                    {
-                        "type": "message",
-                        "content": [{"type": "output_text", "text": "Hi"}],
-                    }
-                ],
+                "status": response_status,
+                "output": output,
                 "usage": {"input_tokens": 2, "output_tokens": 1},
             }
         )
@@ -92,7 +106,11 @@ async def _fixed_server() -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
                     "finishReason": "STOP",
                 }
             ],
-            "usageMetadata": {"promptTokenCount": 2, "candidatesTokenCount": 1},
+            "usageMetadata": {
+                "promptTokenCount": 2,
+                "candidatesTokenCount": 1,
+                "thoughtsTokenCount": 30,
+            },
         }
         if request.query.get("alt") == "sse":
             return await _events(request, [answer])
@@ -100,7 +118,16 @@ async def _fixed_server() -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
 
     async def models(request: web.Request) -> web.Response:
         if request.path.startswith("/v1beta"):
-            return web.json_response({"models": [{"name": "models/gemini-test"}]})
+            return web.json_response(
+                {
+                    "models": [
+                        {"name": "models/gemini-3-pro-preview", "thinking": True},
+                        {"name": "models/gemini-3.1-flash-lite", "thinking": True},
+                        {"name": "models/gemini-3.1-flash-lite-image", "thinking": True},
+                        {"name": "models/gemini-2.5-flash-lite", "thinking": False},
+                    ]
+                }
+            )
         return web.json_response({"data": [{"id": "model-test"}]})
 
     app = web.Application()
@@ -161,6 +188,67 @@ async def test_fixed_provider_non_streaming_mapping_and_headers() -> None:
         assert received[1]["headers"]["anthropic-version"] == "2026-10-21"
         assert received[1]["body"]["max_tokens"] == 4096
         assert received[2]["headers"]["x-goog-api-key"] == "gemini-key"
+
+
+@pytest.mark.parametrize("plan", [None, "code", "browser"])
+@pytest.mark.parametrize(
+    ("status", "refusal"),
+    [("incomplete", False), ("failed", False), ("completed", True)],
+)
+async def test_incomplete_title_response_keeps_only_its_charge_for_the_worker(
+    plan: Plan | None, status: str, refusal: bool
+) -> None:
+    async with _fixed_server(response_status=status, refusal=refusal) as (origin, received):
+        async with OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True), "model-test", "sample", plan=plan
+        ) as client:
+            token = single_attempt.set(True)
+            try:
+                answer = await summarize(client, "Name the chat", "Sample", 128)
+            finally:
+                single_attempt.reset(token)
+        assert not answer.finished and answer.text == "Hi"
+        assert (answer.input_tokens, answer.output_tokens) == (2, 1)
+        assert len(received) == 1
+
+
+async def test_single_attempt_keeps_effort_but_omits_optional_reasoning_summary() -> None:
+    async with _fixed_server() as (origin, received):
+        async with OpenAIResponsesClient(
+            SecureTransport(origin, allow_private_network=True), "model-test", "sample"
+        ) as client:
+            token = single_attempt.set(True)
+            try:
+                await summarize(client, "Name the chat", "Sample", 128, "low")
+            finally:
+                single_attempt.reset(token)
+            await summarize(client, "Summarize", "Sample", 1000)
+        assert [request["body"]["reasoning"] for request in received] == [
+            {"effort": "low"},
+            {"summary": "auto"},
+        ]
+
+
+async def test_title_effort_on_fixed_providers() -> None:
+    async with _fixed_server() as (origin, received):
+        for provider in (OpenAIResponsesClient, AnthropicClient, GeminiClient):
+            model = "gemini-test" if provider is GeminiClient else "model-test"
+            async with provider(
+                SecureTransport(origin, allow_private_network=True), model, "sample"
+            ) as client:
+                answer = await summarize(client, "Name the chat", "Sample", 128, "low")
+                assert answer.finished and answer.text == "Hi"
+                if isinstance(client, GeminiClient):
+                    assert answer.output_tokens == 31
+                    pro, lite, image, plain = await client.list_models()
+                    assert pro.reasoning_efforts == ("low", "high")
+                    assert lite.reasoning_efforts == ("minimal", "low", "medium", "high")
+                    assert image.reasoning_efforts == ("minimal", "high")
+                    assert plain.reasoning_efforts == ()
+        assert received[0]["body"]["reasoning"]["effort"] == "low"
+        assert received[1]["body"]["output_config"]["effort"] == "low"
+        assert received[2]["body"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "LOW"
+        assert all("tools" not in request["body"] for request in received)
 
 
 async def test_fixed_provider_streams_finish_and_usage() -> None:

@@ -338,6 +338,7 @@ def _request_body(
         "frequency_penalty",
         "presence_penalty",
         "response_format",
+        "reasoning_effort",
         "user",
     ):
         if options.get(key) is not None:
@@ -468,7 +469,9 @@ def _response_update(body: dict[str, Any]) -> ChatResponseUpdate:
     return ChatResponseUpdate(
         role="assistant",
         contents=contents,
-        finish_reason=cast("Any", choice.get("finish_reason")),
+        finish_reason=(
+            "content_filter" if message.get("refusal") else cast("Any", choice.get("finish_reason"))
+        ),
     )
 
 
