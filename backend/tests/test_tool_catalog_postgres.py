@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -87,7 +88,7 @@ async def test_catalog_lists_connects_without_an_address_and_refuses_a_member(
         assert connected.status_code == 201
         body = connected.json()["connection"]
         assert body["catalogEntryId"] == "learn-docs"
-        assert "learn.microsoft.com" in body["url"]
+        assert urlsplit(body["url"]).hostname == "learn.microsoft.com"
         grants = await database.fetchval(
             "SELECT count(*) FROM tool_grants g JOIN tools t ON t.id=g.tool_id WHERE t.tool_connection_id=$1",
             UUID(body["id"]),
