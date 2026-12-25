@@ -42,6 +42,7 @@ export function createChatTyping(store?: SecretStore) {
             layout: next.layout,
             width: next.width,
             sidebar: next.sidebar,
+            moreOpen: next.moreOpen,
             time: next.time,
             scrolling: next.scrolling,
         }))
@@ -88,7 +89,7 @@ export async function handleTyping(
 
 function preferenceUpdates(args: Record<string, unknown>): Record<string, unknown> {
     const updates: Record<string, unknown> = {}
-    for (const key of ['shortcut', 'statusBar', 'contextRing', 'busy', 'scrolling', 'width', 'sidebar', 'layout', 'time'] as const) {
+    for (const key of ['shortcut', 'statusBar', 'contextRing', 'busy', 'scrolling', 'width', 'sidebar', 'moreOpen', 'layout', 'time'] as const) {
         if (key in args) updates[key] = args[key]
     }
     return updates
@@ -99,6 +100,10 @@ function apply(current: ChatPreferences, args: Record<string, unknown>): ChatPre
     if ('shortcut' in args) {
         if (!isShortcut(args.shortcut)) throw new Error('Choose a send shortcut.')
         next.shortcut = args.shortcut
+    }
+    if ('moreOpen' in args) {
+        if (typeof args.moreOpen !== 'boolean') throw new Error('Choose whether to keep More open.')
+        next.moreOpen = args.moreOpen
     }
     if ('statusBar' in args) {
         if (typeof args.statusBar !== 'boolean') throw new Error('Choose whether to show the conversation status bar.')
@@ -126,6 +131,7 @@ function parseDisplay(value: string | null): Partial<ChatPreferences> {
         if (typeof record.statusBar === 'boolean') parsed.statusBar = record.statusBar
         if (typeof record.contextRing === 'boolean') parsed.contextRing = record.contextRing
         if (typeof record.layout === 'string' && layouts.has(record.layout)) parsed.layout = record.layout as ChatPreferences['layout']
+        if (typeof record.moreOpen === 'boolean') parsed.moreOpen = record.moreOpen
         if (typeof record.sidebar === 'string' && sidebars.has(record.sidebar))
             parsed.sidebar = record.sidebar as ChatPreferences['sidebar']
         if (typeof record.width === 'string' && widths.has(record.width)) parsed.width = record.width as ChatPreferences['width']

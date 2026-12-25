@@ -1,4 +1,5 @@
 // Offline v1 fixtures exercise the shared editor in the browser proof's signed-in context.
+import { openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -125,6 +126,7 @@ export async function checkToolServers(context, origin, checkLayouts) {
     })
     async function open() {
         await page.goto(origin)
+        await openMore(page)
         await button('Connections').click()
         await button('Tools').press('Enter')
     }

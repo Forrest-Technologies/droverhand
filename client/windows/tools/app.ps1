@@ -42,16 +42,20 @@ function Get-Elements { Get-Windows | ForEach-Object { $_.FindAll('Descendants',
 
 function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 20) {
     $deadline = (Get-Date).AddSeconds($Seconds)
+    $lastError = $null
     do {
         if ($app.HasExited) { throw "DroverHand exited with $('0x{0:X8}' -f $app.ExitCode) while waiting for $What." }
-        $found = try { & $Test } catch [Windows.Automation.ElementNotAvailableException] { $null }
+        $found = try { $lastError = $null; & $Test } catch [Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] { $lastError = $_.Exception.Message; $null }
         if ($found) { return $found }
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
-    Save-Picture "failed"
-    Get-Elements | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName): $($_.Current.Name)" } | Where-Object { $_ -notmatch ': $' } |
-        Select-Object -First 80 | Out-Host
-    throw "Timed out waiting for $What."
+    try { Save-Picture "failed" } catch [Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {}
+    try {
+        Get-Elements | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName): $($_.Current.Name)" } | Where-Object { $_ -notmatch ': $' } |
+            Select-Object -First 80 | Out-Host
+    } catch [Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {}
+    $detail = if ($lastError) { " ($lastError)" } else { '' }
+    throw "Timed out waiting for $What.$detail"
 }
 
 function Find([string]$Name, [string]$Type = '') {
@@ -66,6 +70,24 @@ function Press([string]$Name, [string]$Type = '') {
     if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
     elseif ($element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
     else { throw "'$Name' cannot be pressed by assistive software." }
+}
+
+function Open-More {
+    Wait-For 'More to open' {
+        $all = @(Get-Elements)
+        if ($all | Where-Object { $_.Current.Name -eq 'Projects' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }) {
+            return $true
+        }
+        $more = $all | Where-Object { $_.Current.Name -eq 'More' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
+        if (!$more) { return $null }
+        $pattern = $null
+        if ($more.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+            if ($pattern.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) {
+                $pattern.Expand()
+            }
+        }
+        $null
+    } | Out-Null
 }
 
 function Enter([string]$Name, [string]$Text) {

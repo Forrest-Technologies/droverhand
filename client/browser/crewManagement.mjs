@@ -1,3 +1,4 @@
+import { openMore } from './playwright.mjs'
 import { checkToolAccess } from './toolAccess.mjs'
 // Loopback proof for Crew, including real file picker, download and staged portrait upload.
 import assert from 'node:assert/strict'
@@ -174,6 +175,7 @@ async function checkCrew(page, origin, width) {
     }
     async function open() {
         await page.goto(origin)
+        await openMore(page)
         await act('Crew')
         await button('Notifications for ' + bot.name).waitFor()
     }

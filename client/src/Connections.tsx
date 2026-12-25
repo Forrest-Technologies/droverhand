@@ -147,6 +147,7 @@ export default function Connections({ beforeLeave, request, space, manage, secti
     if (editing && modelsOpen && (!model || canEdit)) {
         return (
             <ModelConnectionEditor
+                beforeLeave={beforeLeave}
                 request={request}
                 connection={model}
                 personalOnly={!manage}

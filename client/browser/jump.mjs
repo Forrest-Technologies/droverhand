@@ -72,9 +72,15 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
             await field.press('Enter')
             await page.waitForURL('**/chats/' + host.second.id)
             await page.keyboard.press('Control+k')
+            await field.fill('projects')
+            await act(option('Projects'))
+            await page.waitForURL('**/projects')
+            await page.keyboard.press('Control+k')
             await field.fill('scout')
             await act(option(host.bot.name + ', ' + host.bot.handle))
             await page.waitForURL('**/chats/' + host.thread.id)
+            await page.getByTestId('chat-history').waitFor()
+            await page.waitForFunction(() => document.activeElement !== document.body)
             await act(button('Jump'))
             await field.fill('a')
             const more = page.getByRole('button', { name: /^Show all \d+ settings$/ })
@@ -118,7 +124,10 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
             await field.press('ArrowDown')
             await field.press('Home')
             await field.press('Enter')
+            await button('New bot').waitFor()
+            await page.waitForFunction(() => document.activeElement !== document.body)
             await act(button('New bot'))
+            await act(button('Start blank'))
             const name = page.getByLabel('Bot name', { exact: true })
             await name.fill('Sample unsaved name')
             for (const answer of ['Keep editing', 'Discard changes']) {
@@ -126,7 +135,10 @@ export const checkJump = (browser, out) => within(150, 'Jump', async () => {
                 await field.fill('settings')
                 await field.press('Enter')
                 await act(button(answer))
-                if (answer === 'Keep editing') assert.equal(await name.inputValue(), 'Sample unsaved name')
+                if (answer === 'Keep editing') {
+                    assert.equal(await name.inputValue(), 'Sample unsaved name')
+                    await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Bot name')
+                }
             }
             await page.waitForURL('**/settings')
             await button('Chat on this device').waitFor()

@@ -16,7 +16,7 @@ import { useTheme } from './theme'
 import FilePreview from './FilePreview'
 import { useEditorExit, type Guard } from './useEditorExit'
 import { useBackAction } from './bridge'
-import { Confirmation } from './AutomationControls'
+import { Confirmation, DiscardChanges } from './AutomationControls'
 import { bytes, downloadFile, projectChanges, projectChatBots, removeConfirmed } from './project'
 import { ProjectKnowledge, ProjectKnowledgeChoice } from './ProjectKnowledge'
 import { useRowFocus } from './useRowFocus'
@@ -242,6 +242,14 @@ export default function ProjectView({
     }
     const available = projectChatBots(item, crew)
     const [question, ask] = useState(false)
+    const [resume, returning] = useState(false)
+    function stay() {
+        returning(true)
+        ask(false)
+    }
+    useEffect(() => {
+        if (!question) returning(false)
+    }, [question])
     const { leave, discard } = useEditorExit(
         beforeLeave,
         !!((patch && Object.keys(patch).length) || (adding && (name || bot))),
@@ -253,22 +261,15 @@ export default function ProjectView({
         () => ask(true),
     )
     useBackAction(question || !!file || !!draft || adding, () => {
-        if (question) ask(false)
+        if (question) stay()
         else if (file && !busy) preview(undefined)
         else if (draft || adding) leave()
     })
     if (question)
         return (
-            <ScrollView contentContainerStyle={s.page}>
-                <T kind="title">Discard changes?</T>
-                <T>
-                    {adding
-                        ? 'This chat has not been created.'
-                        : 'The project changes have not been saved.'}
-                </T>
-                <Button title="Keep editing" primary press={() => ask(false)} />
-                <Button title="Discard changes" press={discard} />
-            </ScrollView>
+            <DiscardChanges stay={stay} discard={discard}>
+                {adding ? 'This chat has not been created.' : 'The project changes have not been saved.'}
+            </DiscardChanges>
         )
     const title = draft ? 'Edit project' : adding && !short ? 'New chat' : item.name
     if (file)
@@ -350,6 +351,7 @@ export default function ProjectView({
                                 <T kind="name">Name</T>
                                 <Input
                                     label="Project name"
+                                    autoFocus={resume}
                                     value={draft.name}
                                     onChangeText={(name) => edit({ ...draft, name })}
                                 />

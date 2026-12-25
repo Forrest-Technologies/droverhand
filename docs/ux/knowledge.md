@@ -12,7 +12,7 @@ A bot files Markdown pages by subject, in folders, and links them. The person co
 
 | From | Opens |
 | --- | --- |
-| The rail, `Knowledge`, after `Projects`. Below 800 px, the row `Knowledge` in Settings, after `Projects` | The base the person last had open on this device, or the first in the list |
+| The rail, `More`, then `Knowledge`. Below 800 px, the row `Knowledge` in Settings, after `Projects` | The base the person last had open on this device, or the first in the list |
 | A bot's page, the row `Knowledge` | That bot's own pages |
 | A project, the row `Knowledge base` | The base the project names |
 | A link to a page in a reply, and the card of a knowledge tool | That page |

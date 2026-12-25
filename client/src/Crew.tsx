@@ -1,4 +1,4 @@
-import { Pending } from './Feedback'
+import { focusControl, Pending } from './Feedback'
 import SandboxConsole from './SandboxConsole'
 import Initiative, { InitiativePanel } from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits, SearchLimits } from './MemoryLimits'
@@ -410,6 +410,15 @@ function Profile({
         [editingHandle, chooseHandle] = useState(false)
     const [original, setOriginal] = useState<Definition>()
     const [decision, decide] = useState<'pause' | 'resume' | 'discard' | 'duplicate'>()
+    const keep = React.useRef<React.ComponentRef<typeof View>>(null)
+    const editorBack = React.useRef<React.ComponentRef<typeof View>>(null)
+    const nameField = React.useRef<React.ComponentRef<typeof Input>>(null)
+    const asked = React.useRef(false)
+    useEffect(() => {
+        if (decision === 'discard') focusControl(keep.current)
+        else if (asked.current) focusControl(nameField.current ?? editorBack.current)
+        asked.current = decision === 'discard'
+    }, [decision])
     const [busy, setBusy] = useState(true),
         [error, setError] = useState(''),
         [attempt, retry] = useState(0)
@@ -875,6 +884,7 @@ function Profile({
                 <View style={[s.row, { flexWrap: 'wrap' }]}>
                     <Button
                         disabled={saving}
+                        ref={keep}
                         title={discard ? 'Keep editing' : 'Cancel'}
                         press={() => {
                             setError('')
@@ -971,7 +981,7 @@ function Profile({
     const naming = (
         <>
             <T kind="name">Name</T>
-            <Input label="Bot name" value={name} onChangeText={setName} editable={!saving} />
+            <Input ref={nameField} label="Bot name" value={name} onChangeText={setName} editable={!saving} />
         </>
     )
     const writing = (
@@ -1531,6 +1541,7 @@ function Profile({
                     />
                 )}
                 <BotProfile
+                    backButton={editorBack}
                     name={name.trim() || bot.name}
                     handle={handle || original.handle}
                     portrait={portrait}
@@ -1624,7 +1635,7 @@ function Profile({
     return (
         <View style={[s.fill, { maxWidth: c.settings?.page.maxWidth ?? layout.page, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                <Button title={backTitle} icon="‹" disabled={saving || choosing} press={() => leave(returnToChat)} />
+                <Button ref={editorBack} title={backTitle} icon="‹" disabled={saving || choosing} press={() => leave(returnToChat)} />
                 <View style={s.fill}>
                     <T one kind="name">
                         {move ? 'Move bot' : bot ? 'Edit bot' : 'New bot'}

@@ -37,6 +37,7 @@ export type ChatPreferences = {
     contextRing: boolean
     busy: WhileWorking
     scrolling: 'PauseAtStart' | 'FollowLatest'
+    moreOpen: boolean
     sidebar: 'Narrow' | 'Regular' | 'Roomy'
     width: 'Standard' | 'Wide' | 'Full'
     layout: 'Theme' | 'Bubbles' | 'Document'
@@ -49,6 +50,7 @@ export const defaults: ChatPreferences = {
     busy: 'queue',
     scrolling: 'PauseAtStart',
     width: 'Standard',
+    moreOpen: false,
     sidebar: 'Regular',
     layout: 'Theme',
     time: 'TwelveHour',

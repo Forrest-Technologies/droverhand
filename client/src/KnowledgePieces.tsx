@@ -1,6 +1,7 @@
 // The small parts that the knowledge screens share.
 import React, { useRef, useState } from 'react'
 import { Keyboard, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { focusMenuItem, revealFocus } from './findPlatform'
 import { isTouchKeyboardPlatform } from './chatScroll'
 import { useServiceAction } from './ServiceScreen'
 import { Modal } from './Modal'
@@ -82,18 +83,33 @@ export function useOutcome() {
 }
 
 /** A list that floats over the screen beside the button that opened it. */
-export function Floating({ title, button, style, start, children }: {
+export function Floating({ title, button, style, active, start, children, trigger: external }: {
     title: string
     button: React.ReactNode
+    active?: boolean
+    trigger?: React.RefObject<Node | null>
     style?: React.ComponentProps<typeof Button>['style']
     /** Lines the list up with the start of the button. The end is the default. */
     start?: boolean
     children: (close: () => void) => React.ReactNode
 }) {
-    const trigger = useRef<Node>(null)
+    const local = useRef<Node>(null)
+    const trigger = external ?? local
+    const window = useWindowDimensions()
     const [at, place] = useState<{ x: number; y: number; width: number; height: number }>()
+    const open = !!at
+    // Focus may move during measurement. Give the browser modal the right
+    // return point before its focus trap mounts, without stealing focus on resize.
+    React.useLayoutEffect(() => {
+        if (open && Platform.OS === 'web') trigger.current?.focus()
+    }, [open, trigger])
+    React.useLayoutEffect(() => {
+        if (!open) return
+        trigger.current?.measureInWindow((x, y, width, height) =>
+            place(current => current && { x, y, width, height }))
+    }, [open, window.width, window.height, trigger])
     return <>
-        <Button ref={trigger} title={title} expanded={!!at} style={style}
+        <Button ref={trigger} title={title} active={active} expanded={!!at} style={style}
             press={() => {
                 if (isTouchKeyboardPlatform(Platform.OS, Platform.OS === 'ios' ? Platform.isMacCatalyst : false))
                     Keyboard.dismiss()
@@ -115,6 +131,7 @@ function Overlay({ title, at, start, close, children }: {
     const c = useTheme()
     const window = useWindowDimensions()
     useDismissal(close)
+    const list = useRef<React.ComponentRef<typeof ScrollView>>(null)
     const width = Math.min(Math.max(start ? at.width : 0, knowledgeLayout.menu), window.width - 2 * layout.inset)
     const left = Math.min(Math.max(start ? at.x : at.x + at.width - width, layout.inset), window.width - layout.inset - width)
     const below = at.y + at.height + layout.small
@@ -128,30 +145,42 @@ function Overlay({ title, at, start, close, children }: {
             supportedOrientations={['portrait', 'landscape']}>
             <View style={[{ position: 'absolute', backgroundColor: c.panel, borderColor: c.edge, borderWidth: layout.line,
                 borderRadius: layout.card, overflow: 'hidden', zIndex: 1 }, place]}>
-                <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: layout.small }}>
+                <ScrollView ref={list} onLayout={() => revealFocus(list.current)}
+                    onFocus={() => focusMenuItem(list.current)}
+                    keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: layout.small }}>
                     {children(close)}
                 </ScrollView>
             </View>
-            {/* It comes after the list, so that the list takes the focus. */}
-            <Pressable aria-hidden accessible={false} onPress={close} style={StyleSheet.absoluteFill}
-                {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})} />
+            {/* The browser's reverse focus trap can focus even a button with tabIndex -1. */}
+            {Platform.OS === 'web'
+                ? <View aria-hidden style={StyleSheet.absoluteFill}
+                    onStartShouldSetResponder={() => true} onResponderRelease={close} />
+                : <Pressable aria-hidden accessible={false} onPress={close} style={StyleSheet.absoluteFill} />}
         </Modal>
     )
 }
 
 type Mark = React.ComponentProps<typeof Icon>['name']
-export type MenuItem = { title: string; mark: Mark; press: () => void; danger?: boolean; disabled?: boolean }
+export type MenuItem = { title: string; mark: Mark; press: () => void; danger?: boolean; disabled?: boolean; active?: boolean }
 
 const line = [s.row, { justifyContent: 'flex-start' as const, minHeight: layout.target, paddingHorizontal: layout.gap }]
 
-export function Menu({ title, items, mark = 'More' }: { title: string; items: MenuItem[]; mark?: Mark }) {
+export function Menu({ title, items, mark = 'More', button, style, active, trigger }: {
+    title: string
+    items: MenuItem[]
+    mark?: Mark
+    button?: React.ReactNode
+    style?: React.ComponentProps<typeof Button>['style']
+    trigger?: React.RefObject<Node | null>
+    active?: boolean
+}) {
     const c = useTheme()
     return (
-        <Floating title={title} button={<Icon name={mark} color={c.sub} />}>
-            {close => items.map(({ title, mark, press, danger, disabled }) => (
+        <Floating trigger={trigger} title={title} active={active} style={style} button={button ?? <Icon name={mark} color={c.sub} />}>
+            {close => items.map(({ title, mark, press, danger, disabled, active }) => (
                 <View key={title} style={danger && items.length > 1 ? { borderTopWidth: layout.line, borderColor: c.line,
                     marginTop: layout.small, paddingTop: layout.small } : undefined}>
-                    <Button title={title} disabled={disabled} style={line} press={() => {
+                    <Button title={title} active={active} disabled={disabled} style={line} press={() => {
                         close()
                         press()
                     }}>

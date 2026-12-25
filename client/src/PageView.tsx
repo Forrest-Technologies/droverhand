@@ -77,7 +77,7 @@ export default function PageView({ page, request, origin, back, openChat, change
                     const thread = await request<Thread>('thread', { thread: opened.threadId })
                     openChat(thread)
                 })} />
-                <Button title="More" press={() => setMenu(!menu)} />
+                <Button title="Page options" expanded={menu} press={() => setMenu(!menu)} />
             </View>
             {menu ? (
                 <View style={{ gap: layout.small }}>

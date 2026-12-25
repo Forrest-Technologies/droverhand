@@ -58,6 +58,7 @@ try {
     Press 'Send' 'Button'
     Wait-Server 'message names a skill'
 
+    Open-More
     foreach ($tab in 'Projects', 'Crew', 'Connections', 'Settings', 'Computers') {
         Press $tab 'Button'
         Start-Sleep -Seconds 2

@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { within } from './findHost.mjs'
 import { knowledgeHost } from './knowledgeHost.mjs'
-import { chromiumPath, loadPlaywright } from './playwright.mjs'
+import { chromiumPath, loadPlaywright, openMore } from './playwright.mjs'
 import { everySize } from './skillHost.mjs'
 
 export const checkKnowledge = (browser, out) => within(420, 'The knowledge check', async () => {
@@ -53,7 +53,10 @@ async function reading({ page, narrow, origin, library, open, go, row, link, pre
     if (narrow) {
         await act('Settings')
         await press(button(/^Knowledge/))
-    } else await act('Knowledge')
+    } else {
+        await openMore(page)
+        await act('Knowledge')
+    }
     // Shared bases come first, so one of them is open until the person chooses.
     await row('Sample welcome').waitFor()
     await page.waitForURL(origin + '/knowledge')

@@ -1,5 +1,5 @@
 // Run in the signed-in sample context of the browser rendering proof.
-import { reloadScreen } from './playwright.mjs'
+import { reloadScreen, openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -98,6 +98,7 @@ export async function checkModelManagement(context, origin, checkLayouts) {
     await page.goto(origin)
     // A row's name goes on with the facts and the ID of its model.
     const row = button(new RegExp('^' + displayName + ', '))
+    await openMore(page)
     await button('Connections').click()
     await button(connection.name).press('Enter')
     await check('Loading favorites…')
@@ -207,6 +208,7 @@ export async function checkModelManagement(context, origin, checkLayouts) {
         await route.fulfill({ json: session })
     })
     await reloadScreen(page, origin, '/connections')
+    await openMore(page, true)
     await button('Connections').press('Enter')
     await button(connection.name).click()
     await unstar.waitFor()
