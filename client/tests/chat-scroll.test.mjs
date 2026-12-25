@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
     createScrollController,
@@ -251,4 +252,34 @@ test('PauseAtStart pauses at the live reply top even when cards render below it 
     assert.deepEqual(awayStates, [true])
     assert.equal(controller.following, false)
     assert.deepEqual(events, [['offset', 1340]])
+})
+
+test('hidden 0x0 viewport layouts (e.g. FilePreview or expanded call) do not reset width or seek', () => {
+    const { controller, events, runFrames } = harness(false)
+    const positions = new Map([['a', { y: 400, height: 100 }]])
+    controller.onViewportLayout(420, 700, { ready: true, older: false, positions })
+    controller.beginDrag()
+    controller.onScroll({
+        contentHeight: 2000,
+        viewHeight: 700,
+        viewWidth: 420,
+        contentOffsetY: 450,
+        older: false,
+        positions,
+    })
+    controller.endDrag(0)
+    events.length = 0
+
+    // Hiding the chat container under display:'none' may report 0x0; reopening restores 420x700.
+    controller.onViewportLayout(0, 0, { ready: true, older: false, positions })
+    controller.onViewportLayout(420, 700, { ready: true, older: false, positions })
+    runFrames()
+    assert.equal(controller.listWidth, 420)
+    assert.equal(controller.listHeight, 700)
+    assert.deepEqual(events, [])
+})
+
+test('ChatComposer does not combine React.memo with useEffectEvent (stale on Windows React 19.2)', () => {
+    const source = readFileSync(new URL('../src/ChatComposer.tsx', import.meta.url), 'utf8')
+    assert.equal(/\buseEffectEvent\s*\(/.test(source), false)
 })

@@ -397,6 +397,8 @@ export function createScrollController(host: ScrollHost, initialFollowing = true
             nextHeight: number,
             state: { ready: boolean; older: boolean; match?: string; positions: ReadonlyMap<string, LineBox> },
         ) {
+            // Hidden containers (e.g. display: 'none' under FilePreview or expandedCall) report 0x0.
+            if (nextWidth <= 0 || nextHeight <= 0) return
             const widthChanged = listWidth > 0 && Math.abs(nextWidth - listWidth) > 1
             listWidth = nextWidth
             listHeight = nextHeight
