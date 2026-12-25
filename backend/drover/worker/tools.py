@@ -97,6 +97,7 @@ ENABLED = (
         "plan.read",
         "plan.update",
         "tools.suggest_connection",
+        "tools.propose_connection",
     }
 )
 # A skill proposal is held here and answered by its own handler (drover.skills.decisions), so it
@@ -165,7 +166,14 @@ _SHOWN_BY: Mapping[str, tuple[str, ...]] = {
     "local.open": ("local_windows", "local_look"),
 }
 _CARD_MODEL_NAMES = (
-    frozenset({"conversation_show", "tools_suggest_connection", meaning.MODEL_NAME})
+    frozenset(
+        {
+            "conversation_show",
+            "tools_suggest_connection",
+            "tools_propose_connection",
+            meaning.MODEL_NAME,
+        }
+    )
     | knowledge.MODEL_NAMES
 )
 
@@ -461,9 +469,10 @@ class Governor:
                 continue
             if tool.name.startswith("web.") and not self.policy.enabled("AllowWebTools"):
                 continue
-            if tool.name == "tools.suggest_connection" and not self.policy.enabled(
-                "AllowToolConnections"
-            ):
+            if tool.name in {
+                "tools.suggest_connection",
+                "tools.propose_connection",
+            } and not self.policy.enabled("AllowToolConnections"):
                 continue
             if tool.name.startswith("crew.") and not self.policy.enabled("AllowBotsBuildingBots"):
                 continue
@@ -843,6 +852,21 @@ class Governor:
                 request.arguments if verdict.arguments is None else verdict.arguments,
             )
             return verdict if refusal is None else ToolCallDecision("refuse", refusal, {})
+        if (
+            grant.tool.name == "tools.propose_connection"
+            and not grant.remote_name
+            and verdict.verdict == "run"
+        ):
+            from drover.mcp.propose import refusal as propose_refusal
+
+            refused = await propose_refusal(
+                work,
+                self.policy,
+                self.claim.space,
+                self.claim.user,
+                dict(request.arguments if verdict.arguments is None else verdict.arguments),
+            )
+            return verdict if refused is None else ToolCallDecision("refuse", refused, {})
         if (
             grant.tool.name in imported_skills.NAMES
             and not grant.remote_name
@@ -1290,6 +1314,14 @@ class Governor:
                 from drover.mcp.suggest import suggest
 
                 result = ToolOutcome(await suggest(work, self.policy, c, dict(request.arguments)))
+            elif grant.tool.name == "tools.propose_connection":
+                from drover.mcp.propose import connect
+
+                await work.commit()
+                await work.close()
+                vault = self.service.vault if self.service else None
+                result = await connect(self.pool, vault, self.policy, c, dict(request.arguments))
+                return await self._external(grant, request, row["id"], result, False)
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
                 result = await conversation(work, c, request, source)
             elif grant.tool.name == "conversation.show":

@@ -57,6 +57,8 @@ import DreamLine, { DreamsUnread } from './DreamLine'
 import SkillFixLine, { FixesUnread } from './SkillFixLine'
 import SkillProposal, { AnsweredSkill } from './SkillProposal'
 import ConnectCard from './ConnectCard'
+import ProposeCard from './ProposeCard'
+import { readProposal } from './proposal'
 import { placeFixes, proposesSkill, type SkillFix } from './skillProposals'
 import { useConversationFind } from './useConversationFind'
 import { useDreams } from './useDreams'
@@ -1482,6 +1484,11 @@ export default function Chat({
                     {m.connectOffers?.map((offer) => (
                         <ConnectCard key={offer.toolCallId} offer={offer} request={request} manage={manage} />
                     ))}
+                    {m.proposals?.map((item) => (
+                        <ProposeCard key={item.toolCallId} proposal={item.proposal} bot={name} request={request}
+                            manage={manage} waiting={false} connection={item.connection}
+                            answer={() => undefined} />
+                    ))}
                     {m.cards?.map((card, i) => {
                         const state = response?.call === card.toolCallId ? response : undefined
                         return <AgentCardView key={card.toolCallId} card={card} index={i}
@@ -1644,9 +1651,20 @@ export default function Chat({
                         if (tool.connectOffer
                             && !messages.some(m => m.connectOffers?.some(offer => offer.toolCallId === tool.toolCallId)))
                             return <ConnectCard key={tool.toolCallId} offer={tool.connectOffer} request={request} manage={manage} />
+                        if ((tool.toolName === 'tools.propose_connection' || tool.toolName === 'tools_propose_connection')
+                            && (tool.state === 'awaiting_approval' || tool.state === 'completed')
+                            && !messages.some(m => m.proposals?.some(item => item.toolCallId === tool.toolCallId))) {
+                            const proposal = readProposal(tool.arguments)
+                            return proposal ? <ProposeCard key={tool.toolCallId} proposal={proposal} bot={name}
+                                request={request} manage={manage} waiting={tool.state === 'awaiting_approval'}
+                                connection={tool.proposedConnection}
+                                answer={(approve: boolean) => control('answer', tool.toolCallId, approve)} /> : null
+                        }
                         return null
                     })}
-                    {approval && !proposesSkill(approval.toolName) && (
+                    {approval && !proposesSkill(approval.toolName)
+                        && approval.toolName !== 'tools.propose_connection'
+                        && approval.toolName !== 'tools_propose_connection' && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
                             {!!approval.approvalRequestedAt && (

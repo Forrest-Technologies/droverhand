@@ -187,6 +187,8 @@ An operator may add entries in a second file named by `DROVER_TOOL_CATALOG_EXTRA
 
 A bot that lacks a tool can call `tools.suggest_connection`. The call shows a card and contacts nothing. The person presses Connect or Decline. A second call for the same entry in a run draws no second card. Asking a bot to watch an inbox can lead to that card rather than a URL field, once a mailbox entry is in the catalog or a later proposal names the server.
 
+A bot can also call `tools.propose_connection` with an address. The call always asks, even when the grant is Allow. Before the card, the server refuses a non-https address (http only for a local address where private addresses are allowed), an address with a user name, query or fragment, a duplicate, a member's run, and a server where tool connections are off. Nothing is contacted until an owner or admin presses Connect. The decision request cannot change the address. Approval creates the connection through the same path a person uses and grants nothing. The model's result holds no tool name or description from the server.
+
 The shipped entries were checked on 2026-12-25: four with no sign-in, and three that ask each person to sign in.
 
 ## Catalog: listing, caching, refresh

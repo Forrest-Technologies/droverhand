@@ -80,6 +80,8 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "acting_user"
             ] != user:
                 raise Problem(403)
+            if name == "tools.propose_connection" and role not in {"owner", "admin"}:
+                raise Problem(403)
             if name in HANDOVERS or (secret and body.approved):
                 raise Problem(
                     409,
