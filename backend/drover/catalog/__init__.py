@@ -105,9 +105,9 @@ SELECT EXISTS(
 # ToolCatalog.EnsureBuiltins as one set-based statement: the stale rows are added or refreshed, and
 # a built-in that is new to the space and granted to new bots is granted to the space's bots.
 _SYNC_BUILTINS = """
-WITH b(name,title,description,input_schema,hash,sensitivity,backfill) AS (
+WITH b(name,title,description,input_schema,hash,sensitivity,backfill,backfill_ask) AS (
        SELECT * FROM unnest($2::text[],$3::text[],$4::text[],$5::jsonb[],$6::text[],$7::text[],
-                            $8::bool[])),
+                            $8::bool[],$9::bool[])),
      stale AS (
        SELECT b.* FROM b
          LEFT JOIN tools t ON t.space_id=$1 AND t.tool_connection_id IS NULL AND t.name=b.name
@@ -126,8 +126,8 @@ WITH b(name,title,description,input_schema,hash,sensitivity,backfill) AS (
        RETURNING id,name,xmax=0 AS added),
      granted AS (
        INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
-       SELECT $1,o.id,saved.id,'allow','current'
-         FROM saved JOIN b ON b.name=saved.name AND b.backfill CROSS JOIN bots o
+       SELECT $1,o.id,saved.id,CASE WHEN b.backfill THEN 'allow' ELSE 'ask' END,'current'
+         FROM saved JOIN b ON b.name=saved.name AND (b.backfill OR b.backfill_ask) CROSS JOIN bots o
         WHERE saved.added AND o.space_id=$1
        ON CONFLICT DO NOTHING RETURNING 1)
 SELECT count(*) FROM saved
@@ -136,7 +136,7 @@ SELECT count(*) FROM saved
 
 @lru_cache(maxsize=1)
 def _builtin_columns() -> tuple[
-    list[str], list[str], list[str], list[str], list[str], list[str], list[bool]
+    list[str], list[str], list[str], list[str], list[str], list[str], list[bool], list[bool]
 ]:
     import json
 
@@ -150,6 +150,7 @@ def _builtin_columns() -> tuple[
         [t.sensitivity.lower() for t in rows],
         # ToolCatalog.IsBackfilledToExistingBots.
         [t.defaultAllow and not t.alwaysAsks and t.sensitivity == "Read" for t in rows],
+        [t.name == "tools.propose_connection" for t in rows],
     )
 
 
@@ -158,13 +159,24 @@ async def sync_builtins_if_changed(work: TenantWork, space: UUID) -> bool:
 
     A current catalog costs one small read; the definitions themselves are sent only to change it.
     """
-    names, titles, descriptions, schemas, hashes, sensitivities, backfill = _builtin_columns()
+    names, titles, descriptions, schemas, hashes, sensitivities, backfill, backfill_ask = (
+        _builtin_columns()
+    )
     if not await work.connection.fetchval(
         _STALE_BUILTIN, space, names, hashes, titles, sensitivities
     ):
         return False
     await work.connection.fetchval(
-        _SYNC_BUILTINS, space, names, titles, descriptions, schemas, hashes, sensitivities, backfill
+        _SYNC_BUILTINS,
+        space,
+        names,
+        titles,
+        descriptions,
+        schemas,
+        hashes,
+        sensitivities,
+        backfill,
+        backfill_ask,
     )
     return True
 

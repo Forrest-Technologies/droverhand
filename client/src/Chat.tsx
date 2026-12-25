@@ -79,6 +79,7 @@ function shown(m: Message) {
         m.handoffs?.length ||
         m.lookups?.length ||
         m.connectOffers?.length ||
+        m.proposals?.length ||
         m.text ||
         m.links?.length ||
         m.quote ||

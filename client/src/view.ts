@@ -3,6 +3,7 @@ import { attachSkillAnswers } from './skillProposals.ts'
 import { screenStep } from './screenSteps.ts'
 import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readConnectOffer } from './toolCatalog.ts'
+import { proposedConnection, readProposal } from './proposal.ts'
 import { readCard, validId } from './agentCards.ts'
 import { readCharacter } from './character.ts'
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
@@ -122,6 +123,9 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
         if ((tool.toolName === 'tools.suggest_connection' || tool.toolName === 'tools_suggest_connection')
             && validId(toolId) && tool.state === 'completed' && data.isError === false)
             tool.connectOffer = readConnectOffer(toolId, data.preview)
+        if ((tool.toolName === 'tools.propose_connection' || tool.toolName === 'tools_propose_connection')
+            && validId(toolId) && tool.state === 'completed' && data.isError === false)
+            tool.proposedConnection = proposedConnection(data.preview)
     } else return 'cursor'
     return 'view'
 }
@@ -265,6 +269,7 @@ export function projectHistory(thread: Thread, page: unknown, userId: string): H
     attachSkillAnswers(history.messages, record.messages)
     attachLookups(history.messages, record.messages)
     attachConnectOffers(history.messages, record.messages)
+    attachProposals(history.messages, record.messages)
     if (typeof record.next === 'string' && record.next) history.next = record.next
     return history
 }
@@ -292,6 +297,37 @@ function attachConnectOffers(messages: Message[], raw: unknown[]) {
             const offer = readConnectOffer(item.toolCallId, answers.get(item.toolCallId))
             if (!offer) continue
             message.connectOffers = [...message.connectOffers ?? [], offer]
+        }
+    })
+}
+
+function attachProposals(messages: Message[], raw: unknown[]) {
+    const answers = new Map<string, unknown>()
+    raw.forEach((row, index) => {
+        const message = messages[index]
+        if (message.withheld || message.role !== 'tool') return
+        const parts = Array.isArray((row as { parts?: unknown }).parts) ? (row as { parts: unknown[] }).parts : []
+        for (const part of parts) {
+            const item = part && typeof part === 'object' ? part as Record<string, unknown> : {}
+            if (item.kind === 'tool_result' && typeof item.toolCallId === 'string') answers.set(item.toolCallId, item.result)
+        }
+    })
+    raw.forEach((row, index) => {
+        const message = messages[index]
+        if (message.withheld || message.role !== 'assistant') return
+        const parts = Array.isArray((row as { parts?: unknown }).parts) ? (row as { parts: unknown[] }).parts : []
+        for (const part of parts) {
+            const item = part && typeof part === 'object' ? part as Record<string, unknown> : {}
+            if (item.kind !== 'tool_call' || typeof item.toolCallId !== 'string') continue
+            const name = typeof item.toolName === 'string' ? item.toolName : ''
+            if (name !== 'tools.propose_connection' && name !== 'tools_propose_connection') continue
+            const proposal = readProposal(item.arguments)
+            if (!proposal) continue
+            message.proposals = [...message.proposals ?? [], {
+                toolCallId: item.toolCallId,
+                proposal,
+                connection: proposedConnection(answers.get(item.toolCallId)),
+            }]
         }
     })
 }

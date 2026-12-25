@@ -17,6 +17,8 @@ import type { MatchPlace } from './findPlatform'
 import LiveScreen from './LiveScreen'
 import LookupCard, { type LookupLinks } from './LookupCard'
 import type { Pose } from './poses'
+import ProposeCard from './ProposeCard'
+import { readProposal } from './proposal'
 import Reply from './Reply'
 import { screenStep } from './screenSteps'
 import SkillFixLine, { FixesUnread } from './SkillFixLine'
@@ -260,9 +262,34 @@ export default React.memo(function ChatLiveFooter({
                                     manage={manage}
                                 />
                             )
+                        if (
+                            (tool.toolName === 'tools.propose_connection' ||
+                                tool.toolName === 'tools_propose_connection') &&
+                            (tool.state === 'awaiting_approval' || tool.state === 'completed') &&
+                            !messages.some((m) =>
+                                m.proposals?.some((item) => item.toolCallId === tool.toolCallId),
+                            )
+                        ) {
+                            const proposal = readProposal(tool.arguments)
+                            return proposal ? (
+                                <ProposeCard
+                                    key={tool.toolCallId}
+                                    proposal={proposal}
+                                    bot={name}
+                                    request={request}
+                                    manage={manage}
+                                    waiting={tool.state === 'awaiting_approval'}
+                                    connection={tool.proposedConnection}
+                                    answer={(approve) => answerApproval(tool.toolCallId, approve)}
+                                />
+                            ) : null
+                        }
                         return null
                     })}
-                    {approval && !proposesSkill(approval.toolName) && (
+                    {approval &&
+                        !proposesSkill(approval.toolName) &&
+                        approval.toolName !== 'tools.propose_connection' &&
+                        approval.toolName !== 'tools_propose_connection' && (
                         <View style={[s.panel, { backgroundColor: c.panel }]}>
                             <T kind="name">{approval.title}</T>
                             {!!approval.approvalRequestedAt && (

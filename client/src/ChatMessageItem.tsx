@@ -5,6 +5,7 @@ import type { AgentCard, CardAnswer } from './agentCards'
 import type { Activity, Bot, Message, Request, StoredFile, Thread } from './client'
 import ConnectCard from './ConnectCard'
 import { Outreach, SuggestedRule } from './ConversationCard'
+import ProposeCard from './ProposeCard'
 import { outreachFor, type Decision, type PlacedSuggestion } from './conversationDecisions'
 import type { Marks } from './conversationFind'
 import Copy from './Copy'
@@ -553,6 +554,18 @@ function SingleMessage({
                             offer={offer}
                             request={request}
                             manage={manage}
+                        />
+                    ))}
+                    {m.proposals?.map((item) => (
+                        <ProposeCard
+                            key={item.toolCallId}
+                            proposal={item.proposal}
+                            bot={name}
+                            request={request}
+                            manage={manage}
+                            waiting={false}
+                            connection={item.connection}
+                            answer={() => undefined}
                         />
                     ))}
                     {cards?.map((card, i) => {

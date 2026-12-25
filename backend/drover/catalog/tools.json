@@ -3029,5 +3029,39 @@
     "sensitivity": "Read",
     "defaultAllow": true,
     "topAsk": false
+  },
+  {
+    "name": "tools.propose_connection",
+    "title": "Propose a tool server",
+    "description": "Asks a person to connect a tool server. Pass the https address, a short name, and one sentence on what it would be used for. Nothing is contacted until the person presses Connect. Do not ask the person to type the address themselves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The https address of the tool server."
+        },
+        "name": {
+          "type": "string",
+          "description": "A short name for the tool server."
+        },
+        "purpose": {
+          "type": "string",
+          "description": "One sentence on what it would be used for."
+        }
+      },
+      "required": [
+        "url",
+        "name"
+      ]
+    },
+    "alwaysAsks": true,
+    "isIdempotent": false,
+    "holdsForAPerson": false,
+    "risk": "Risky",
+    "sensitivity": "Write",
+    "defaultAllow": false,
+    "topAsk": true,
+    "definitionHash": "972D45D326E4D8F03070B866F1C9B33BF542445126809C1E241F82929AB84083"
   }
 ]
