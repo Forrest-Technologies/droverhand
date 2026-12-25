@@ -28,7 +28,7 @@ export default function MemoryModelsSetting(props: Props) {
     const hidden = !loaded.value && (loaded.waiting || refused(loaded.problem))
     return (
         <>
-            {!hidden && <Row title="Memory models" detail="Models a memory service may use" press={() => show('memoryModels')} />}
+            {!hidden && <Row title="Memory models" detail="The models memory uses" press={() => show('memoryModels')} />}
             {panel === 'memoryModels' && <Panel {...props} loaded={loaded} close={() => show()} />}
         </>
     )
@@ -81,7 +81,7 @@ function Panel({ request, manage, space, loaded, close }: Props & {
                 </View>
                 {stopping ? (
                     <ConfirmationBody title={`Turn off the ${memoryUseWords[stopping].title.toLowerCase()}?`}
-                        summary="The memory service can no longer use it. What it already stored stays."
+                        summary="Memory stops using this model. Anything already remembered stays."
                         action="Turn off" danger busy={action.busy} cancel={() => stop(undefined)}
                         confirm={() => turnOff(stopping)}>{action.feedback}</ConfirmationBody>
                 ) : choosing && models ? (
@@ -182,7 +182,7 @@ function Chooser({ request, space, use, current, action, saved }: {
                     loading={catalog.loading} notice={catalog.notice} disabled={action.busy} request={request}
                     connection={source.id} choose={name} />
             )}
-            {use === 'embedding' && <T kind="sub">Saving sends one word to the provider to learn the vector size of the model.</T>}
+            {use === 'embedding' && <T kind="sub">Saving sends one word to the provider to check the model.</T>}
             {action.feedback}
             <View style={actions}>
                 <Button title="Save model" primary disabled={action.busy || !source || !model} press={() => send(false)} />

@@ -84,12 +84,12 @@ test('a choice names the open space, and a rebuild is asked about before it is s
     let asked = 0
     const { request, calls } = await signedIn({
         [`PUT ${base}/embedding`]: () => asked++ === 0
-            ? problem(409, 'Memory now uses sample-old. Confirm to change it.')
+            ? problem(409, 'Memory uses sample-old now.')
             : Response.json({ listening: true, chat: null, embedding: chosen }),
     })
     const choice = { ...scope, use: 'embedding', connection: ids.connection, model: ' sample-embed ' }
     assert.deepEqual(await request('chooseMemoryModel', choice), {
-        confirm: 'Memory now uses sample-old. Confirm to change it.',
+        confirm: 'Memory uses sample-old now.',
     })
     const result = await request('chooseMemoryModel', { ...choice, confirm: true })
     assert.deepEqual(result.models.embedding, chosen)
@@ -139,11 +139,11 @@ test('an incomplete choice is refused before it is sent', async () => {
 
 test('the page says what is missing for each model', () => {
     assert.equal(memoryModelProblem('chat', chosen), undefined)
-    assert.match(memoryModelProblem('embedding', null), /No embedding model is chosen/)
-    assert.match(memoryModelProblem('chat', null), /No chat model is chosen/)
+    assert.match(memoryModelProblem('embedding', null), /No embedding model chosen/)
+    assert.match(memoryModelProblem('chat', null), /No chat model chosen/)
     const gone = { ...chosen, ready: false }
     assert.match(memoryModelProblem('chat', { ...gone, connectionId: null, connectionName: null }), /connection was removed/)
-    assert.match(memoryModelProblem('chat', { ...gone, spaceName: null }), /no longer own or administer/)
+    assert.match(memoryModelProblem('chat', { ...gone, spaceName: null }), /no longer manage/)
     assert.match(memoryModelProblem('chat', gone), /Sample connection is turned off/)
     assert.notEqual(memoryUseWords.chat.missing, memoryUseWords.embedding.missing)
 })
@@ -159,7 +159,7 @@ test('a plan sign-in and a connection that is turned off are not offered', () =>
 })
 
 test('the page and the chooser both say where private text goes', () => {
-    for (const words of ['private conversations', 'every space on this server', 'provider']) {
+    for (const words of ['Private chats', 'every space on this server', 'provider']) {
         assert.ok(memoryPrivacy.includes(words))
     }
     const source = readFileSync(new URL('../src/MemoryModels.tsx', import.meta.url), 'utf8')

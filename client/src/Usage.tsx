@@ -167,7 +167,7 @@ function Report({ request, bots, scope, close, show }: Props & { scope: string; 
                         ListFooterComponent={result?.memory && !selected ? (
                             <View style={[s.panel, { backgroundColor: c.panel }]}>
                                 <T kind="name">Memory</T>
-                                <T kind="sub">What the memory service used through this space’s connections. No bot is counted for it.</T>
+                                <T kind="sub">Used by memory through this space’s connections. It isn’t counted for any bot.</T>
                                 <Figure amount={result.memory} />
                             </View>
                         ) : undefined}

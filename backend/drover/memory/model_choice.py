@@ -31,7 +31,7 @@ from drover.vault import Vault
 
 type Use = Literal["chat", "embedding"]
 USES: Final[tuple[Use, ...]] = ("chat", "embedding")
-NOTHING_CHOSEN: Final = "No model is chosen for memory. The server owner chooses one in Settings."
+NOTHING_CHOSEN: Final = "No memory model is chosen. The server owner can choose one in Settings."
 # One short text, to learn how many numbers the model answers with.
 _PROBE = "memory"
 
@@ -318,8 +318,8 @@ def _use(value: str) -> Use:
 
 def _rebuild(model: str) -> str:
     return (
-        f"Memory now uses {model}. With another embedding model, the memory service "
-        "builds what it recalls again from what it stored. Confirm to change it."
+        f"Memory uses {model} now. If you change it, everything it remembers has to be "
+        "processed again with the new model."
     )
 
 

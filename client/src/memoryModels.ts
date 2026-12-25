@@ -37,23 +37,23 @@ export type MemoryModels = {
 export type MemoryModelSaved = { models: MemoryModels } | { confirm: string }
 
 export const memoryPrivacy =
-    'Text of private conversations from every space on this server goes to the provider of the models you choose here.'
-export const memoryKeys = 'A memory service reaches the models through this server and never gets a key.'
+    'Private chats from every space on this server will be sent to the provider you choose here.'
+export const memoryKeys = 'Memory never gets your API key.'
 export const noMemoryAddress =
-    'This server has no address for a memory service yet, so nothing uses these models. Whoever runs the server can set one.'
+    'Memory isn’t set up on this server yet, so nothing uses these models.'
 export const notServerOwner =
-    'Only the owner of this server can choose the models for memory, and only when the server allows a memory service.'
+    'Only the server owner can choose memory models, and only on a server that allows memory.'
 
 export const memoryUseWords: Record<MemoryUse, { title: string; job: string; missing: string }> = {
     chat: {
         title: 'Chat model',
         job: 'Reads conversations and picks out what to remember.',
-        missing: 'No chat model is chosen. The memory service cannot learn anything new until you choose one.',
+        missing: 'No chat model chosen. Memory can’t learn anything new until you choose one.',
     },
     embedding: {
         title: 'Embedding model',
-        job: 'Finds what is remembered by its meaning.',
-        missing: 'No embedding model is chosen. The memory service cannot store or find anything until you choose one.',
+        job: 'Looks up memories by meaning.',
+        missing: 'No embedding model chosen. Memory can’t save or find anything until you choose one.',
     },
 }
 
@@ -61,8 +61,8 @@ export const memoryUseWords: Record<MemoryUse, { title: string; job: string; mis
 export function memoryModelProblem(use: MemoryUse, chosen: MemoryModel | null): string | undefined {
     if (!chosen) return memoryUseWords[use].missing
     if (chosen.ready) return
-    if (!chosen.spaceName) return 'It was chosen in a space you no longer own or administer. Choose another model.'
-    if (!chosen.connectionId) return 'It is turned off or its connection was removed. Choose a model to use memory again.'
+    if (!chosen.spaceName) return 'You no longer manage the space this model came from. Choose another model.'
+    if (!chosen.connectionId) return 'This model was turned off or its connection was removed. Choose a model to use memory again.'
     return `The connection ${chosen.connectionName ?? ''} is turned off. Turn it on or choose another model.`.replace('  ', ' ')
 }
 

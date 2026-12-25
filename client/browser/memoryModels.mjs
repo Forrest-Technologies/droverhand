@@ -7,7 +7,7 @@ import { memoryHost } from './memoryHost.mjs'
 import { chromiumPath, loadPlaywright } from './playwright.mjs'
 import { everySize } from './skillHost.mjs'
 
-const privacy = 'Text of private conversations from every space on this server goes to the provider of the models you choose here.'
+const privacy = 'Private chats from every space on this server will be sent to the provider you choose here.'
 const long = 'sample-provider/embedding-model-with-a-long-name-' + 'x'.repeat(60)
 
 export async function checkMemoryModels(browser, out) {
@@ -68,9 +68,9 @@ async function choosing(page, size) {
 
         // With nothing chosen the page says where text goes and what is missing.
         await text(privacy).waitFor()
-        await text('No chat model is chosen. The memory service cannot learn anything new until you choose one.').waitFor()
-        await text('No embedding model is chosen. The memory service cannot store or find anything until you choose one.').waitFor()
-        await page.getByText(/^This server has no address for a memory service yet/).waitFor()
+        await text('No chat model chosen. Memory can’t learn anything new until you choose one.').waitFor()
+        await text('No embedding model chosen. Memory can’t save or find anything until you choose one.').waitFor()
+        await page.getByText(/^Memory isn’t set up on this server yet/).waitFor()
         await capture('memory-models-missing')
 
         // A refusal keeps what was typed. A plan sign-in is not offered.
@@ -91,26 +91,26 @@ async function choosing(page, size) {
 
         // Another embedding model is asked about first, and only the second request agrees to it.
         state.listening = true
-        refuse = [{ title: 'Memory now uses sample-old. Confirm to change it.' }, 409]
+        refuse = [{ title: 'Memory uses sample-old now.' }, 409]
         await act('Choose embedding model')
         await act('Model connection, Sample connection')
         await type(long)
         await act('Save model')
-        await text('Memory now uses sample-old. Confirm to change it.').waitFor()
+        await text('Memory uses sample-old now.').waitFor()
         await capture('memory-models-confirm')
         await key('Change model')
         await text('Vector size 1536').waitFor()
         await capture('memory-models-chosen')
         const embedding = { use: 'embedding', spaceId: space.id, connectionId: connection.id, model: long }
         assert.deepEqual(sent.slice(-2), [{ ...embedding, confirm: false }, { ...embedding, confirm: true }])
-        assert.equal(await page.getByText(/^This server has no address/).count(), 0)
+        assert.equal(await page.getByText(/^Memory isn’t set up on this server/).count(), 0)
 
         await act('Turn off chat model')
         await text('Turn off the chat model?').waitFor()
         await act('Cancel')
         await key('Turn off chat model')
         await key('Turn off')
-        await text('It is turned off or its connection was removed. Choose a model to use memory again.').waitFor()
+        await text('This model was turned off or its connection was removed. Choose a model to use memory again.').waitFor()
         assert.equal(await button('Turn off chat model').count(), 0)
         await capture('memory-models-off')
         await page.keyboard.press('Escape')
@@ -133,7 +133,7 @@ async function someoneElse(page, size) {
         await button('Status').waitFor()
         assert.equal(await button('Memory models').count(), 0)
         await page.goto(origin + '/settings/memory-models')
-        await page.getByText(/^Only the owner of this server can choose the models for memory/).waitFor()
+        await page.getByText(/^Only the server owner can choose memory models/).waitFor()
         assert.equal(await button('Try again').count(), 0)
         await capture('memory-models-not-yours')
         assert.deepEqual(errors, [])
