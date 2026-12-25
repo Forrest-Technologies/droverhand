@@ -217,12 +217,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Follow tools, runs and their detail.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: running server.
 
 - Evidence, 2026-12-18: Chat and replay ran against a disposable .NET server. This predates the Python server. [https://github.com/Forrest-Technologies/droverhand/pull/1858](https://github.com/Forrest-Technologies/droverhand/pull/1858)
-- Tests: [client/tests/activity.test.mjs](../../client/tests/activity.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs)
-- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx)
+- Tests: [client/tests/activity.test.mjs](../../client/tests/activity.test.mjs), [client/tests/run-detail.test.mjs](../../client/tests/run-detail.test.mjs), [client/tests/screen-steps.test.mjs](../../client/tests/screen-steps.test.mjs), [client/browser/liveScreen.mjs](../../client/browser/liveScreen.mjs)
+- Current source: [client/src/Runs.tsx](../../client/src/Runs.tsx), [client/src/LiveScreen.tsx](../../client/src/LiveScreen.tsx), [client/src/screenSteps.ts](../../client/src/screenSteps.ts), [client/src/computerScreenHandlers.ts](../../client/src/computerScreenHandlers.ts)
 - Old source: [src/Drover.Native/Chat/ActivityPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ActivityPanel.cs)
 - Old routes: `/talk/{BotId}/activity/{ActivityRunId}`, `/talk/{BotId}/{Rail}`
 - Server operations: `ListToolEvents`, `ListSpaceRuns`, `ListWaitingOnCaller`
-- Client actions: `activity`, `run`, `runs`, `waiting`
+- Client actions: `activity`, `run`, `runs`, `waiting`, `computerScreen`
 
 ### chat.approvals
 
@@ -1410,9 +1410,9 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Connector pairing, jobs and refresh on the server.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
 
-- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py), [backend/tests/test_connectors_boundary.py](../../backend/tests/test_connectors_boundary.py), [backend/tests/test_connector_consent.py](../../backend/tests/test_connector_consent.py)
+- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py), [backend/tests/test_connectors_boundary.py](../../backend/tests/test_connectors_boundary.py), [backend/tests/test_connector_consent.py](../../backend/tests/test_connector_consent.py), [backend/tests/test_connector_frames_postgres.py](../../backend/tests/test_connector_frames_postgres.py)
 - Current source: [backend/drover/connectors](../../backend/drover/connectors)
-- Server operations: `RemoveSelfConnector`, `ClaimConnectorJob`, `HeartbeatConnectorJob`, `PostConnectorJobOutput`, `PostConnectorJobResult`, `PairConnector`, `RefreshConnector`, `UpdateConnectorState`
+- Server operations: `RemoveSelfConnector`, `ClaimConnectorJob`, `HeartbeatConnectorJob`, `PostConnectorJobFrame`, `PostConnectorJobOutput`, `PostConnectorJobResult`, `PairConnector`, `RefreshConnector`, `UpdateConnectorState`
 - Related issues: [#1535](https://github.com/Forrest-Technologies/droverhand/issues/1535), [#1539](https://github.com/Forrest-Technologies/droverhand/issues/1539), [#1541](https://github.com/Forrest-Technologies/droverhand/issues/1541)
 
 ### connector.cli
