@@ -12,13 +12,15 @@ import {
     threadIdOf,
 } from './thread.ts'
 
-export const threadActions = ['thread', 'create', 'sideChats', 'deleteSide', 'fork', 'move'] as const
+export const threadActions = ['thread', 'startChat', 'yourChats', 'create', 'sideChats', 'deleteSide', 'fork', 'move'] as const
 
 export async function handleThread(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'thread') {
         const threadId = threadIdOf(args)
         return readThread(await call(http, 'GET', threadPath(http, threadId)))
     }
+    if (action === 'startChat')
+        return readThread(await call(http, 'POST', `/api/spaces/${encodeURIComponent(http.spaceId)}/chats`))
     if (action === 'create') {
         const botId = botIdOf(args)
         return readThread(
@@ -28,18 +30,19 @@ export async function handleThread(http: ScopedHttp, action: string, args: Recor
             }),
         )
     }
-    if (action === 'sideChats') {
-        const botId = botIdOf(args)
+    if (action === 'sideChats' || action === 'yourChats') {
+        const page = action === 'yourChats' ? 'chats' : `bots/${encodeURIComponent(botIdOf(args))}/side-chats`
         const before = sideBeforeOf(args)
         const query = before
             ? `?beforeActivityAt=${encodeURIComponent(before.lastActivityAt)}&beforeId=${encodeURIComponent(before.id)}`
             : ''
         return readSidePage(
-            await call(http, 'GET', `/api/spaces/${encodeURIComponent(http.spaceId)}/bots/${encodeURIComponent(botId)}/side-chats${query}`),
+            await call(http, 'GET', `/api/spaces/${encodeURIComponent(http.spaceId)}/${page}${query}`),
         )
     }
     if (action === 'deleteSide') {
-        await call(http, 'DELETE', threadPath(http, threadIdOf(args)))
+        const query = args.onlyIfEmpty === true ? '?onlyIfEmpty=true' : ''
+        await call(http, 'DELETE', threadPath(http, threadIdOf(args)) + query)
         return undefined
     }
     if (action === 'fork') {

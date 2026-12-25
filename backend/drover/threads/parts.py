@@ -165,7 +165,9 @@ async def _reference(work: TenantWork, bot: UUID, ref: Reference) -> dict[str, o
     if ref.kind == "skill":
         return await _skill(work, bot, ref.id)
     if ref.kind == "bot":
-        name = await db.fetchval("SELECT name FROM bots WHERE id=$1 AND status='active'", ref.id)
+        name = await db.fetchval(
+            "SELECT name FROM bots WHERE NOT is_chat_host AND id=$1 AND status='active'", ref.id
+        )
         if not name:
             raise Problem(400, "You cannot mention a bot you cannot message.")
         return {"type": "bot_mention", "bot_id": str(ref.id), "bot_name": name}
@@ -197,7 +199,7 @@ async def _reference(work: TenantWork, bot: UUID, ref: Reference) -> dict[str, o
 
 async def _quote(work: TenantWork, thread: asyncpg.Record, quote: Quote) -> dict[str, object]:
     row = await work.connection.fetchrow(
-        """SELECT m.*,b.name,p.display_name FROM messages m
+        """SELECT m.*,CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS name,p.display_name FROM messages m JOIN threads t ON t.id=m.thread_id
         LEFT JOIN bots b ON b.id=coalesce(m.author_bot_id,$4) LEFT JOIN user_profiles p ON p.user_id=m.author_user_id
         WHERE m.id=$1 AND m.thread_id=$2 AND m.audience_user_id=$3 AND m.role IN ('user','assistant')
         AND NOT m.withheld AND m.position IS NOT NULL AND m.shelved_at IS NULL AND m.deleted_at IS NULL""",

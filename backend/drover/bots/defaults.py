@@ -289,7 +289,9 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
             names = {
                 r["id"]: r["name"] for r in await db.fetch("SELECT id,name FROM model_connections")
             }
-            rows = await db.fetch("SELECT * FROM bots WHERE status<>'removed' ORDER BY name,id")
+            rows = await db.fetch(
+                "SELECT * FROM bots WHERE NOT is_chat_host AND status<>'removed' ORDER BY name,id"
+            )
             changes = []
             patches = {}
             text = [setting]

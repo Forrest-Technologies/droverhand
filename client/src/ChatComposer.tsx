@@ -36,6 +36,8 @@ export type UnconfirmedSend = {
     match?: boolean
 }
 
+export type AttachedDraft = { draft: Draft; parts: Parts }
+
 export type ComposerHandle = {
     focus: () => void
     blur: () => void
@@ -57,6 +59,10 @@ function startLine() {
 type Props = {
     ref?: React.Ref<ComposerHandle>
     thread: Thread
+    startChat: () => Promise<Thread>
+    discardEmpty: () => Promise<void>
+    started: (thread: Thread, attachment: AttachedDraft) => void
+    attachment?: AttachedDraft
     storageKey: string
     name: string
     width: number
@@ -108,6 +114,10 @@ type Props = {
 export default React.memo(function ChatComposer({
     ref,
     thread,
+    startChat,
+    discardEmpty,
+    started,
+    attachment,
     storageKey,
     name,
     width,
@@ -191,7 +201,7 @@ export default React.memo(function ChatComposer({
     }
 
     const saver = useRef<ReturnType<typeof createDraftSaver> | undefined>(undefined)
-    if (!saver.current) {
+    if (!saver.current && id) {
         saver.current = createDraftSaver({
             after: (ms, fn) => {
                 const timer = setTimeout(fn, ms)
@@ -239,7 +249,21 @@ export default React.memo(function ChatComposer({
     // Load local draft & parts in parallel with Chat's network history fetch.
     useEffect(() => {
         live.current = true
-        ordered(storageKey, () =>
+        if (!id) {
+            setDraftReady(true)
+            onDraftReady()
+            return () => { live.current = false }
+        }
+        if (attachment) {
+            // The file already belongs to the new thread. The local draft is
+            // a backup, so a write failure must not strand the file.
+            show(attachment.draft)
+            saveParts(attachment.parts)
+            saver.current?.scheduleText(attachment.draft.text)
+            saver.current?.flush()
+            setDraftReady(true)
+            onDraftReady()
+        } else ordered(storageKey, () =>
             Promise.allSettled([
                 request<string | null>('draft', { thread: id }),
                 request<string | null>('parts', { thread: id }),
@@ -323,6 +347,7 @@ export default React.memo(function ChatComposer({
     }))
 
     function loadSkills() {
+        if (thread.isYours) return
         setSkillsFailed(false)
         request<BotSkills>('botSkills', { bot: thread.botId }).then(
             (result) => {
@@ -365,6 +390,7 @@ export default React.memo(function ChatComposer({
         }
         if (touchMobile) Keyboard.dismiss()
         saver.current?.flush()
+        let created: Thread | undefined
         attaching.current = true
         setFileBusy(true)
         onFileBusyChange(true)
@@ -378,19 +404,34 @@ export default React.memo(function ChatComposer({
                     files: partsRef.current.files.filter((f) => f.id !== remove.id),
                 })
             } else {
+                const start = id ? undefined : async () => {
+                    created = await startChat()
+                    return created.id
+                }
                 const file = await request<(Attachment & { problem?: string }) | null>(
                     'attach',
-                    { thread: id, count: partsRef.current.files.length, ticket },
+                    { thread: id, count: partsRef.current.files.length, ticket, start },
                     (event) => {
                         if ('kind' in event && event.kind === 'upload' && event.total && event.sent)
                             progress(Math.floor((100 * event.sent) / event.total))
                     },
                 )
-                if (file?.problem) fileProblem(file.problem)
-                else if (file) saveParts({ ...partsRef.current, files: [...partsRef.current.files, file] })
+                if (file?.problem) throw new Error(file.problem)
+                if (file) {
+                    const next = { ...partsRef.current, files: [...partsRef.current.files, file] }
+                    if (created && live.current) started(created, { draft: input.current, parts: next })
+                    else saveParts(next)
+                }
             }
         } catch (e) {
             fileProblem(failure(e))
+            if (created) {
+                try {
+                    await discardEmpty()
+                } catch {
+                    fileProblem(failure(e) + ' Check your chats before trying again.')
+                }
+            }
         } finally {
             attaching.current = false
             setFileBusy(false)
@@ -554,7 +595,7 @@ export default React.memo(function ChatComposer({
                                 if (!touchMobile) composer.current?.focus()
                             }}
                         />
-                        {draft === unconfirmed.text && parts === unconfirmed.parts && (
+                        {draft === unconfirmed.text && encode(parts) === encode(unconfirmed.parts) && (
                             <Button
                                 title="Clear draft"
                                 destructive
@@ -695,7 +736,8 @@ export default React.memo(function ChatComposer({
                             editFocus(false)
                             saver.current?.flush()
                         }}
-                        label={'Message ' + name}
+                        label={thread.isYours ? 'Message' : 'Message ' + name}
+                        autoFocus={!id}
                         multiline
                         {...composerKeys(
                             prefs.shortcut,
@@ -772,7 +814,7 @@ export default React.memo(function ChatComposer({
                             short && { paddingVertical: 5 },
                             inline && { flex: 1 },
                         ]}
-                        editable={draftReady}
+                        editable={draftReady && (!!id || !(sending || fileBusy))}
                         value={draft}
                         onChange={({ nativeEvent }) =>
                             typed(
@@ -834,7 +876,7 @@ export default React.memo(function ChatComposer({
                                         <Icon name="Plus" color={c.sub} />
                                     )}
                                 </Button>
-                                {showModel ? (
+                                {!id ? null : showModel ? (
                                     <Button
                                         title={'Chat settings, model ' + model}
                                         press={() => {
@@ -863,7 +905,7 @@ export default React.memo(function ChatComposer({
                                         <Icon name="Controls" size={s.sub.lineHeight} color={c.sub} />
                                     </Button>
                                 )}
-                                {width < layout.phone && !inline && (
+                                {!thread.isYours && width < layout.phone && !inline && (
                                     <Button
                                         title="Skills"
                                         press={() => {

@@ -338,6 +338,8 @@ They run in pull request CI on hosted runners. The data test fixture appends its
 
 ## Layer 2: bot permissions
 
+Personal chats use the same audience isolation as private side chats. A space owner sees aggregate usage under Your chats. No bot URL can address the reserved host ID, and lists, management tools, limits and pickers exclude it. Only the fixed set of built-ins for time, conversation, web and images can be offered, subject to effective grants and deployment policy. The host has no connected tools, initiative, sandbox, skills or voice.
+
 ### Effective grants
 
 Effects are ordered: `deny` < `ask` < `allow`. "No grant" is below all of them and means the tool is invisible.

@@ -3,7 +3,7 @@ import { AppState, FlatList, Keyboard, Platform, View, useWindowDimensions } fro
 import type { CellRendererProps } from '@react-native/virtualized-lists'
 import type { AgentCard, CardAnswer } from './agentCards'
 import { useBackAction } from './bridge'
-import ChatComposer, { type ComposerHandle, type UnconfirmedSend } from './ChatComposer'
+import ChatComposer, { type AttachedDraft, type ComposerHandle, type UnconfirmedSend } from './ChatComposer'
 import ChatLiveFooter from './ChatLiveFooter'
 import ChatMessageItem, {
     type CardActionState,
@@ -32,6 +32,8 @@ import {
 } from './client'
 import type { Draft } from './composerReferences'
 import { useContextMeter } from './ContextMeter'
+import { Confirmation } from './AutomationControls'
+import { Menu } from './KnowledgePieces'
 import ConversationCall from './ConversationCall'
 import {
     applyDecision,
@@ -139,6 +141,9 @@ type Props = {
     reloadBots: () => void
     prefs: ChatPreferences
     change: { history: boolean; reactions: string[] }
+    started: (thread: Thread, initial?: UnconfirmedSend | AttachedDraft) => void
+    initialSend?: UnconfirmedSend | AttachedDraft
+    connect?: () => void
     forked: (thread: Thread) => void
     places: Map<string, ReadingPosition>
     scope: string
@@ -172,6 +177,9 @@ export default function Chat({
     prefs,
     change,
     forked,
+    started,
+    initialSend,
+    connect,
     places,
     scope,
     thread,
@@ -213,7 +221,34 @@ export default function Chat({
 
     const id = thread.id
     const key = scope + id
-    const name = bot?.name ?? label(thread)
+    const name = !id ? 'Start a chat' : bot?.name ?? label(thread)
+    const made = useRef<Thread | undefined>(undefined)
+    const startChat = useCallback(async () => {
+        made.current ??= await request<Thread>('startChat')
+        return made.current
+    }, [request])
+    async function discardEmpty() {
+        if (!made.current) return
+        const created = made.current
+        made.current = undefined
+        await request('deleteSide', { thread: created.id, onlyIfEmpty: true })
+    }
+    const [deleting, setDeleting] = useState(false)
+    const [removing, setRemoving] = useState(false)
+    const [deleteError, setDeleteError] = useState('')
+    async function deleteChat() {
+        setRemoving(true)
+        try {
+            await ordered(key, async () => {
+                await request('deleteSide', { thread: id })
+                await Promise.allSettled(['saveDraft', 'saveParts'].map(action => request(action, { thread: id, text: '' })))
+            })
+            if (live.current) back()
+        } catch (e) {
+            setDeleteError(failure(e))
+            setRemoving(false)
+        }
+    }
 
     const [messages, setMessages] = useState<Message[]>([])
     const messagesRef = useRef(messages)
@@ -227,7 +262,9 @@ export default function Chat({
     const [draftReady, setDraftReady] = useState(false)
     const [hasDraft, setHasDraft] = useState(false)
     const [fileBusy, setFileBusy] = useState(false)
-    const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSend>()
+    const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSend | undefined>(
+        initialSend && 'previous' in initialSend ? initialSend : undefined,
+    )
     const [error, setError] = useState('')
     const [notice, setNotice] = useState('')
     const [nextPage, setNextPage] = useState<string>()
@@ -331,7 +368,7 @@ export default function Chat({
     }, [controls, options, actionId, preview, work])
 
     useEffect(() => {
-        if (!prefs.statusBar) return
+        if (!id || !prefs.statusBar) return
         let active = true
         request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
             'models',
@@ -592,6 +629,10 @@ export default function Chat({
         link?: { target: string; reply?: string },
         below?: string,
     ) {
+        if (!id) {
+            setReady(true)
+            return
+        }
         const revision = ++counter.current
         readingHistory.current = true
         if (mode !== 'signal' && mode !== 'cards') {
@@ -920,9 +961,11 @@ export default function Chat({
             try {
                 const result = await ordered(key, async () => {
                     let accepted = false
+                    let target = id
                     try {
+                        if (!target) target = (await startChat()).id
                         const response = await request<{ message: Message; run: string }>('send', {
-                            thread: id,
+                            thread: target,
                             text: sent.text,
                             skills: sent.marks,
                             run,
@@ -935,20 +978,24 @@ export default function Chat({
                     } finally {
                         const settled = onSettled(accepted)
                         // Preserve the original draft on disk until the server acknowledges the turn.
-                        const saves = await Promise.allSettled([
-                            request('saveDraft', { thread: id, text: settled.text }),
+                        const saves = await Promise.allSettled(target ? [
+                            request('saveDraft', { thread: target, text: settled.text }),
                             request('saveParts', {
-                                thread: id,
+                                thread: target,
                                 text: encode({ ...settled.parts, skills: settled.marks }),
                             }),
-                        ])
-                        onSaveResults(
-                            saves[0].status === 'fulfilled',
-                            saves[1].status === 'fulfilled',
+                        ] : [])
+                        if (saves.length === 2) onSaveResults(
+                            saves[0]?.status === 'fulfilled',
+                            saves[1]?.status === 'fulfilled',
                         )
                     }
                 })
                 if (!live.current) return
+                if (made.current) {
+                    started({ ...made.current, activeRunId: result.run })
+                    return
+                }
                 if (match || cursor.current.length > 1 || messagesRef.current.length >= pageSize)
                     await load(undefined, 'latest')
                 else
@@ -961,14 +1008,28 @@ export default function Chat({
                 latest()
             } catch (e) {
                 const status = (e as { status?: number })?.status
-                if (status && status >= 400 && status < 500 && status !== 408) {
+                if (!id && !made.current) {
+                    setError(status === 409 ? 'Connect a model first.' : failure(e))
+                } else if (status && status >= 400 && status < 500 && status !== 408) {
                     setError(failure(e))
+                    if (made.current) {
+                        try {
+                            await discardEmpty()
+                        } catch {
+                            setError(failure(e) + ' Check your chats before trying again.')
+                        }
+                    }
                 } else {
-                    setUnconfirmed({
+                    const uncertain = {
                         text: sent.text,
                         parts: currentParts,
                         previous: new Set(messagesRef.current.map((row) => row.id)),
-                    })
+                    }
+                    if (made.current && live.current) {
+                        started(made.current, uncertain)
+                        return
+                    }
+                    setUnconfirmed(uncertain)
                     setError('Couldn’t confirm delivery. Check the latest messages before sending again.')
                 }
             } finally {
@@ -976,7 +1037,7 @@ export default function Chat({
                 setSending(false)
             }
         },
-        [key, id, request, run, match, pageSize],
+        [key, id, request, run, match, pageSize, startChat, started],
     )
 
     function removed(result: Removed) {
@@ -1114,7 +1175,7 @@ export default function Chat({
         }
     }
 
-    const fixes = useSkillFixes(request, id, change, !!run)
+    const fixes = useSkillFixes(request, id, change, !!run || !!thread.isYours)
     const dreams = useDreams(
         request,
         thread.isMain && !thread.isShared ? thread.botId : undefined,
@@ -1392,7 +1453,7 @@ export default function Chat({
 
     const liveMarks = find.marksFor(liveId)
     const showModel = prefs.statusBar && !!model && !short && !speech.dictating && !run
-    const meter = useContextMeter(request, thread.id, prefs.contextRing, !!run)
+    const meter = useContextMeter(request, thread.id, !!id && prefs.contextRing, !!run)
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview, () => setPreview(undefined))
 
@@ -1709,7 +1770,7 @@ export default function Chat({
                     }}
                 />
             )}
-            {width < layout.phone ? (
+            {thread.isYours ? null : width < layout.phone ? (
                 <Button
                     title="Jump"
                     press={() => {
@@ -1727,7 +1788,7 @@ export default function Chat({
                 <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
                     {name}
                 </T>
-                {(!quiet || !thread.isMain || thread.isShared || thread.contextFromPosition != null) && (
+                {!thread.isYours && (!quiet || !thread.isMain || thread.isShared || thread.contextFromPosition != null) && (
                     <T kind="sub" one>
                         {thread.contextFromPosition != null
                             ? 'Earlier context off'
@@ -1738,7 +1799,7 @@ export default function Chat({
                 )}
             </View>
             {dial}
-            <Button
+            {!!id && <Button
                 ref={findButton}
                 title="Find in conversation"
                 disabled={!ready}
@@ -1750,9 +1811,14 @@ export default function Chat({
                 }
             >
                 <Icon name="Search" color={c.sub} />
-            </Button>
-            {botMenu}
-            {!uncertainDecision && (
+            </Button>}
+            {thread.isYours && id ? (
+                <Menu title="Chat actions" items={[{
+                    title: 'Delete chat', mark: 'Trash', danger: true, disabled: !!run || sending || fileBusy,
+                    press: () => { setDeleteError(''); setDeleting(true) },
+                }]} />
+            ) : botMenu}
+            {!!id && !uncertainDecision && (
                 <Button
                     ref={(node) => {
                         if (node && returnToReload.current) {
@@ -1827,7 +1893,11 @@ export default function Chat({
                     changed={setModel}
                 />
             )}
-            <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
+            {thread.isYours ? header() : (
+                <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
+            )}
+            {deleting && <Confirmation title="Delete chat?" summary={name} action="Delete chat" danger
+                busy={removing} error={deleteError} cancel={() => setDeleting(false)} confirm={deleteChat} />}
             {findShown && (
                 <FindBar
                     {...{ store, asked, loading }}
@@ -1949,7 +2019,7 @@ export default function Chat({
                                 ) : undefined
                             }
                             ListEmptyComponent={
-                                ready && !run && !error ? (
+                                !thread.isYours && ready && !run && !error ? (
                                     <View style={[s.center, s.inset]}>
                                         <Face bot={bot} full size={106} />
                                         <T kind="name">
@@ -2123,8 +2193,9 @@ export default function Chat({
                         action={{ title: 'Reload conversation', press: retryConversation }}
                     />
                 ) : (
-                    !!error && !unconfirmed && <Problem text={error} retry={retryConversation} />
+                    !!error && !unconfirmed && <Problem text={error} retry={id ? retryConversation : undefined} />
                 )}
+                {!id && error === 'Connect a model first.' && connect && <Button title="Connect a model" press={connect} />}
                 {botPaused && (
                     <View
                         style={{ paddingHorizontal: 16, paddingVertical: 6 }}
@@ -2166,6 +2237,10 @@ export default function Chat({
                     </View>
                 )}
                 <ChatComposer
+                    startChat={startChat}
+                    discardEmpty={discardEmpty}
+                    started={started}
+                    attachment={initialSend && 'draft' in initialSend ? initialSend : undefined}
                     ref={composerRef}
                     thread={thread}
                     storageKey={key}

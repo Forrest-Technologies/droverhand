@@ -82,7 +82,8 @@ def knowledge_routes(
         _, scope = await access(request, space_id)
         async with scope.begin() as work:
             if not await work.connection.fetchval(
-                "SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1 AND status<>'removed'",
+                bot_id,
             ):
                 raise Problem(404)
             found = await views.one_base(work, space_id, await bases.own(work, space_id, bot_id))
@@ -308,7 +309,8 @@ async def _save_base(
             raise Problem(409, "There is already a knowledge base with this name.") from None
     given = {bot.botId: bot.canWrite for bot in body.bots}
     if len(given) != await db.fetchval(
-        "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[]) AND status<>'removed'", list(given)
+        "SELECT count(*) FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[]) AND status<>'removed'",
+        list(given),
     ):
         raise Problem(400, "Choose bots that are still in this space.")
     await bases.share(work, space, base, list(given.items()))

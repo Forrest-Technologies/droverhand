@@ -1399,6 +1399,8 @@
         "GetThread",
         "ListThreads",
         "ListOwnedThreads",
+        "ListYourChats",
+        "StartChat",
         "CreateThread",
         "ListMessages",
         "ListMessagePage",
@@ -1421,6 +1423,8 @@
         "seen",
         "thread",
         "create",
+        "yourChats",
+        "startChat",
         "steerQueued"
       ],
       "legacyRoutes": [

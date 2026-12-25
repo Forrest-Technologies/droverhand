@@ -180,7 +180,7 @@ export default function Options({ locked, bot, thread, request, close, updated, 
                     apply: () => move(p.id),
                 })
     }
-    const models = useMemo(() => data ? conversationChoices(data, bot, data.facts) : [], [data, bot])
+    const models = useMemo(() => data ? conversationChoices(data, thread.isYours ? '' : bot, data.facts) : [], [data, bot])
     const chosen = data && conversationKey(data.chosen, data.chosenConnectionId)
     const actual =
         selected ??
@@ -217,7 +217,7 @@ export default function Options({ locked, bot, thread, request, close, updated, 
                                     disabled={busy}
                                     press={() => setTab('Model')}
                                 />
-                                {!thread.isMain && (
+                                {!thread.isMain && !thread.isYours && (
                                     <Button
                                         title="Project"
                                         active={tab === 'Project'}
@@ -273,8 +273,8 @@ export default function Options({ locked, bot, thread, request, close, updated, 
                                     </T>
                                     <T>
                                         {cleared
-                                            ? 'The bot sees only messages since the reset. Restore context to include earlier messages in future replies.'
-                                            : 'The bot will use only new messages for future replies. You can still read the conversation and restore its context here.'}
+                                            ? 'Only messages since the reset are included. Restore context to include earlier messages in future replies.'
+                                            : 'Future replies will use only new messages. You can still read the conversation and restore its context here.'}
                                     </T>
                                     {locked && (
                                         <T kind="sub">
@@ -362,7 +362,7 @@ export default function Options({ locked, bot, thread, request, close, updated, 
                                                         key={v ?? 'follow'}
                                                         title={
                                                             v === null
-                                                                ? 'Follow bot'
+                                                                ? thread.isYours ? 'Use default' : 'Follow bot'
                                                                 : v || 'Model default'
                                                         }
                                                         active={effort === v}
@@ -382,7 +382,7 @@ export default function Options({ locked, bot, thread, request, close, updated, 
                                                         title={
                                                             v
                                                                 ? v[0].toUpperCase() + v.slice(1)
-                                                                : 'Follow bot'
+                                                                : thread.isYours ? 'Use default' : 'Follow bot'
                                                         }
                                                         active={search === v}
                                                         press={() => setSearch(v)}

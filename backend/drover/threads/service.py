@@ -18,6 +18,7 @@ from drover.runs.repository import Runs
 from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
+from drover.threads.host import chat_host
 from drover.threads.parts import Quote, Reference, assemble
 from drover.timestamps import format_offset
 
@@ -55,7 +56,7 @@ def _thread_query(*, recent: bool, where: str = "", limit: int = 200) -> str:
     )
     # Every part is a constant of this module; values only ever go in as $n parameters.
     return f"""
-SELECT t.id, t.bot_id, t.audience_user_id, t.title, t.last_activity_at, t.is_main, t.project_id,
+SELECT t.id, t.bot_id, t.bot_id=t.space_id AS is_yours, t.audience_user_id, t.title, t.last_activity_at, t.is_main, t.project_id,
        t.context_from_position, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
        mine.id mine_id, mine.error mine_error, seen.seen_at,
@@ -197,6 +198,7 @@ def summary(
         "lastActivityAt": format_offset(row["last_activity_at"]),
         "activeRunId": row["active_id"],
         "isMain": row["is_main"],
+        **({"isYours": True} if row.get("is_yours") else {}),
         "projectId": row["project_id"],
         "contextFromPosition": row["context_from_position"],
         "lastRunTiming": timing,
@@ -379,11 +381,15 @@ class Threads:
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
 
     async def side_chats(
-        self, bot: UUID, before: datetime | None, cursor: UUID | None
+        self, bot: UUID | None, before: datetime | None, cursor: UUID | None
     ) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot):
+            if bot is None:
+                bot = self.space
+            elif not await db.fetchval(
+                "SELECT true FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+            ):
                 raise Problem(404)
             rows = await db.fetch(_SIDE_CHATS, None, bot, None, before, cursor)
             return {
@@ -446,7 +452,9 @@ class Threads:
     async def assign(self, thread: UUID, project: UUID | None) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            row = await db.fetchrow("SELECT bot_id,owner_user_id FROM threads WHERE id=$1", thread)
+            row = await db.fetchrow(
+                "SELECT bot_id,owner_user_id FROM threads WHERE id=$1 AND bot_id<>space_id", thread
+            )
             if not row:
                 raise Problem(404)
             if row["owner_user_id"] != self.user:
@@ -491,11 +499,19 @@ class Threads:
         return summary(row, detail=True)
 
     async def create(
-        self, bot: UUID, *, main: bool, title: str | None = None, project: UUID | None = None
+        self, bot: UUID | None, *, main: bool, title: str | None = None, project: UUID | None = None
     ) -> dict[str, object]:
         async with self.scope.begin() as work:
             db = work.connection
-            state = await db.fetchval("SELECT status FROM bots WHERE id=$1", bot)
+            if bot is None:
+                if main or project:
+                    raise Problem(400)
+                bot = await chat_host(work, self.space)
+                state = "active"
+            else:
+                state = await db.fetchval(
+                    "SELECT status FROM bots WHERE id=$1 AND NOT is_chat_host", bot
+                )
             if not state:
                 raise Problem(404)
             if project and not await db.fetchval(

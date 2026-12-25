@@ -96,7 +96,7 @@ def call_routes(
                           ) AS key_present
                      FROM threads t
                      LEFT JOIN bots b ON b.id = t.bot_id
-                    WHERE t.id = $1""",
+                    WHERE t.id = $1 AND t.bot_id<>t.space_id""",
                 thread_id,
                 UUID(int=0),
             )
@@ -320,7 +320,7 @@ async def _visible(
     await require_space(pool, identity, space)
     async with TenantScope(pool.raw_pool, TenantContext(space, identity.user_id)).begin() as work:
         found = await work.connection.fetchrow(
-            "SELECT audience_user_id,bot_id FROM threads WHERE id=$1 AND archived_at IS NULL",
+            "SELECT audience_user_id,bot_id FROM threads WHERE id=$1 AND bot_id<>space_id AND archived_at IS NULL",
             thread,
         )
         if found is None:

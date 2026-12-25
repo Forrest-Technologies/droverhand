@@ -100,7 +100,7 @@ function messageRow(hit: SearchHit, names: Map<string, string>): ResultRow {
     const root = hit.rootBotId && names.get(hit.rootBotId)
     return {
         kind: 'message', key: messageKey(hit), hit,
-        heading: (hit.fromBot ? 'Reply from ' : 'Message to ') + hit.botName,
+        heading: !names.has(hit.botId) && hit.botName === hit.threadTitle ? (hit.fromBot ? 'Reply' : 'Your message') : (hit.fromBot ? 'Reply from ' : 'Message to ') + hit.botName,
         place: hit.delegated ? root ? 'Delegated work for ' + root : 'Delegated work'
             : hit.inMainConversation ? 'Main conversation' : hit.threadTitle ?? 'Side chat',
         found: stripMarkdown(hit.snippet, hit.matches),

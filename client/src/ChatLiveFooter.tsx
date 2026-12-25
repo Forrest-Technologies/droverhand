@@ -165,12 +165,12 @@ export default React.memo(function ChatLiveFooter({
                     }}
                 >
                     <View style={s.row}>
-                        <Face
+                        {bot && <Face
                             bot={bot}
                             size={layout.identity}
                             pose={pose}
                             working={!approval && !reconnecting && !workOpen && !expandedCall}
-                        />
+                        />}
                         <View style={s.fill} accessibilityLiveRegion="polite">
                             <T kind="name">
                                 {reconnecting

@@ -443,3 +443,16 @@ def test_voice_avatar_frame_wire_layout_and_fixtures() -> None:
     assert json_frame["type"] == "avatar_frame"
     assert json_frame["avatarAnswer"] == 2
     assert json_frame["avatarAudioMs"] == 480
+
+
+def test_your_chats_share_the_optional_thread_marker() -> None:
+    spec = json.loads(OPENAPI_V1.read_bytes())
+    paths = spec["paths"]["/api/spaces/{spaceId}/chats"]
+    assert paths["get"]["operationId"] == "ListYourChats"
+    assert paths["post"]["operationId"] == "StartChat"
+    for method, code, name in (("get", "200", "SideChatPage"), ("post", "201", "ThreadSummary")):
+        response = paths[method]["responses"][code]["content"]["application/json"]
+        assert response["schema"]["$ref"] == "#/components/schemas/" + name
+    summary = spec["components"]["schemas"]["ThreadSummary"]
+    assert summary["properties"]["isYours"]["type"] == "boolean"
+    assert "isYours" not in summary["required"]

@@ -104,7 +104,7 @@ def test_request_contracts() -> None:
                 missing.append(
                     (route["path"], sorted(required - actual), sorted(actual - required))
                 )
-    assert (checked, queries) == (139, 39)
+    assert (checked, queries) == (139, 41)
     for item in missing:
         print(item)
     assert not missing

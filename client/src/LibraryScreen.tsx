@@ -203,11 +203,12 @@ export default function LibraryScreen({ request, bots, show }: Props) {
                             <Row
                                 title={item.file.name}
                                 detail={[
-                                    item.botName,
                                     kindWords(item.file.kind),
                                     bytes(item.file.size),
                                     timestamp(item.sharedAt, Date.now()),
                                     item.versionCount > 1 ? `Version ${item.versionCount}` : '',
+                                    // A personal chat is named by its title, which can be long.
+                                    item.botName,
                                 ].filter(Boolean).join(', ')}
                                 face={item.file.kind === 'image' ? <Thumb file={item.file} request={request} /> : undefined}
                                 press={() => void open(item)}

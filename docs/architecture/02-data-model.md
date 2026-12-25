@@ -59,6 +59,8 @@ Phase 0 creates one user and their personal space, through the same tables. Shar
 
 ## Bots
 
+A space reserves its own UUID as the ID of its hidden chat host ([ADR 0067](../adr/0067-your-chats-run-on-a-hidden-bot.md)). A check ties that ID to `is_chat_host` and bars parent and child links. A partial unique index permits one host per space. Starting the first personal chat creates it and its self link in the same transaction. The host uses the space's model defaults or the first connection. Removing its connection requires a replacement. Each chat is a private, non-main thread with its own audience and model override.
+
 | Table | Class | Key columns |
 | --- | --- | --- |
 | `bots` | Space-owned | `id`, `parent_bot_id null`, `name`, `handle`, `handle_chosen`, `avatar jsonb`, `description_for_bots`, `instructions`, `model_connection_id`, `model`, `model_settings jsonb`, `memory_settings jsonb`, `sandbox_policy`, `sandbox_settings jsonb`, `status`, `suggest_rules`, `depth`, `build_limits jsonb`, `run_limits jsonb`, `voice jsonb null`, `ignores_space_instructions`, `approval_level null`, `created_by_user_id null`, `created_by_bot_id null` |

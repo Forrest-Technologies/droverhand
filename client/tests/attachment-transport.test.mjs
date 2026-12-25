@@ -367,3 +367,26 @@ test('chat save hands only bounded original bytes to the host and reports a file
         await server.close()
     }
 })
+
+test('the first file starts a personal chat only after a successful pick', async () => {
+    const server = await fileServer()
+    let pick
+    const request = await signedIn(server, { files: { async pick() { return pick } } })
+    let starts = 0
+    const args = { account: user.email, space, thread: '', count: 0, async start() {
+        starts++
+        return thread
+    } }
+    try {
+        pick = null
+        assert.equal(await request('attach', args), null)
+        assert.equal(starts, 0)
+        pick = bytesHandle({ localId: 'pick-1', name: 'notes.txt', bytes: new Uint8Array([1, 2, 3]), contentType: 'text/plain' })
+        const file = await request('attach', args)
+        assert.equal(file.id, fileId)
+        assert.equal(starts, 1)
+        assert.ok(server.seen.some(call => call.path === `/api/spaces/${space}/threads/${thread}/files?name=notes.txt`))
+    } finally {
+        await server.close()
+    }
+})

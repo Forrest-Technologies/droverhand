@@ -217,7 +217,8 @@ class GitAccounts:
                     "That token is private to the person who connected it, so only they can change or disconnect it.",
                 )
             known = await work.connection.fetch(
-                "SELECT id FROM bots WHERE id=ANY($1::uuid[]) AND status<>'removed'", identifiers
+                "SELECT id FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[]) AND status<>'removed'",
+                identifiers,
             )
             if {row["id"] for row in known} != set(identifiers):
                 raise Problem(400, "One of those bots is not in this space.")
@@ -271,7 +272,9 @@ class GitAccounts:
         self, access: Access, bot_id: UUID
     ) -> list[BotGitAccessResponse] | None:
         async with self._scope(access).begin() as work:
-            if not await work.connection.fetchval("SELECT true FROM bots WHERE id=$1", bot_id):
+            if not await work.connection.fetchval(
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1", bot_id
+            ):
                 return None
             rows = await work.connection.fetch(
                 """SELECT a.host,a.login,g.access,g.repositories FROM git_access g

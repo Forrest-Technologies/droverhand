@@ -206,7 +206,8 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
             if units(description) > 500:
                 raise Problem(400, "Keep the description to 500 characters or fewer.")
             if body.botIds and len(bots) != await db.fetchval(
-                "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[]) AND status<>'removed'", bots
+                "SELECT count(*) FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[]) AND status<>'removed'",
+                bots,
             ):
                 raise Problem(400, "Choose bots that are still in this space.")
             if units(instructions) > 32000:

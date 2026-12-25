@@ -259,7 +259,8 @@ class Mentions:
                 "message_id": str(source["id"]),
             }
             target = await db.fetchrow(
-                "SELECT id,name FROM bots WHERE id=$1 AND status='active'", target_id
+                "SELECT id,name FROM bots WHERE NOT is_chat_host AND id=$1 AND status='active'",
+                target_id,
             )
             name = str(mention.get("bot_name", ""))
             problem = (

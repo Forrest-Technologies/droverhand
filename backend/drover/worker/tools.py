@@ -56,6 +56,7 @@ from drover.schedules.initiative import Gate, find_gate
 from drover.skills import proposals
 from drover.skills.service import MAY_PROPOSE, RUN_SCRIPT
 from drover.threads.handoff import dotnet_json, find_note
+from drover.threads.host import CHAT_TOOLS
 from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import search_tools
@@ -400,7 +401,7 @@ class Governor:
             c.bot,
             c.user,
             c.thread,
-            list(self.catalog),
+            list(self.catalog.keys() & CHAT_TOOLS) if c.bot == c.space else list(self.catalog),
             MAY_PROPOSE,
             c.space,
         )

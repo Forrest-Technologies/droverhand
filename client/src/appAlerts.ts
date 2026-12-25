@@ -115,12 +115,16 @@ export async function prepareAlert(
             const run = await request<RunSummaryView>('run', { run: alert.run }).catch(() => undefined)
             if (run?.status !== 'completed') continue
         }
-        const setting = await request<BotNotifySetting>('botNotify', { bot: alert.bot }).catch(() => undefined)
-        if (!setting?.notifies) continue
+        if (!target.isYours) {
+            const setting = await request<BotNotifySetting>('botNotify', { bot: alert.bot }).catch(() => undefined)
+            if (!setting?.notifies) continue
+        }
         const thread = target.id
         if (level === 'private') return { title: 'DroverHand', body: 'Open the app to see an update.', thread, level }
         const [verb, fallback, event] = words[alert.kind]
-        const name = shortText(bots.find(bot => bot.id === alert.bot)?.name) || 'A bot'
+        const name = target.isYours
+            ? (level === 'detailed' && shortText(target.title)) || 'Your chat'
+            : shortText(bots.find(bot => bot.id === alert.bot)?.name) || 'A bot'
         const preview = level === 'detailed' ? await detail(request, alert, target) : undefined
         return { title: name + ' ' + verb, body: preview || fallback, thread, level, name, event, preview }
     }

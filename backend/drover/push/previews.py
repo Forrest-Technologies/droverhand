@@ -88,6 +88,8 @@ async def lookup(
     text = await devices.wake_text(UUID(space), kind, UUID(thread), detailed, UUID(run))
     if not text or not text["notifies"]:
         raise Problem(404)
+    if detailed and text["botId"] == text["spaceId"]:
+        text["botName"] = text["conversationTitle"] or "New chat"
     if kind != "run.failed":
         text["conversationTitle"] = None
     return {

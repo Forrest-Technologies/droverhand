@@ -304,6 +304,8 @@ picture or seeded character. The call state and captions remain available with e
 
 ## Key screens
 
+New chat opens an empty composer headed Start a chat. Chats needing a response come first in the list, followed by bots with their side chats and then Your chats. A personal chat uses its title in navigation, notifications and search. Its replies carry no portrait or author label. The usage row has no bot destination.
+
 ### 1. Conversations
 
 Use the first column for Chats, search, Runs and the inbox, with Projects, Knowledge, Crew, Skills, Connections, Computers and Settings below. Keep the selected space in view. Below 800 px switch to the dock and a single pane. The Crew destination retains the hierarchy, editing and management actions. A selected chat can show an excerpt from its visible messages. Use the inbox metadata elsewhere. Never request additional histories for the rail.

@@ -668,7 +668,7 @@ class Runtime:
             fit=fit_options(claim.run, capabilities, row["model_settings"], row["memory_settings"]),
             estimated=claim.calls.estimated,
             model=str(row["chosen_model"]),
-            read_result=result_loader(self.pool, claim),
+            read_result=None if claim.bot == claim.space else result_loader(self.pool, claim),
             load_skill=skill_loader(self.pool, claim) if has_skills else None,
             too_long=lambda message: Refused("context_too_long", message),
             refusals=(ProviderTooLong,),

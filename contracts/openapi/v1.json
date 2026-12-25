@@ -13002,6 +13002,9 @@
           "isShared": {
             "type": "boolean"
           },
+          "isYours": {
+            "type": "boolean"
+          },
           "lastActivityAt": {
             "format": "date-time",
             "type": "string"
@@ -19469,6 +19472,92 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/chats": {
+      "get": {
+        "operationId": "ListYourChats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeActivityAt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeId",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SideChatPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Page the caller's own chats.",
+        "tags": [
+          "ThreadEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "StartChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Connect a model first."
+          }
+        },
+        "tags": [
+          "ThreadEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/connectors": {
       "get": {
         "operationId": "ListConnectors",
@@ -24593,6 +24682,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Discard a personal chat only if it still has no files or messages.",
+            "in": "query",
+            "name": "onlyIfEmpty",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -24601,6 +24699,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "409": {
+            "description": "The conversation cannot be deleted."
           }
         },
         "summary": "Permanently deletes a private side chat owned by the caller when no run is active.",

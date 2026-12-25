@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from http import HTTPStatus
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import Request
 from starlette.datastructures import Headers, MutableHeaders, QueryParams
@@ -266,6 +267,15 @@ class Boundary:
                     headers["strict-transport-security"] = "max-age=15552000"
             await send(message)
 
+        # The schema reserves the space UUID for its chat host. Refuse every bot
+        # endpoint before body parsing, including uploads and routes added later.
+        if api and "/bots/" in path:
+            target = re.match(r"/api/spaces/([^/]+)/(?:usage/)?bots/([^/]+)(?:/|$)", path)
+            if target:
+                with suppress(ValueError):
+                    if UUID(target[1]) == UUID(target[2]):
+                        await Response(status_code=404)(scope, receive, respond)
+                        return
         if api and "//" in path:
             await Response(status_code=404)(scope, receive, respond)
             return

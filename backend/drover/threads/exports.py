@@ -269,9 +269,12 @@ async def _write(
     if as_json:
         yield json.dumps(header)[:-1] + ',"messages":['
     else:
-        yield f"# Conversation with {bot}\n\n"
-        if header["title"]:
-            yield _inline(header["title"]) + "\n\n"
+        if header["botId"] == str(service.space):
+            yield f"# {bot}\n\n"
+        else:
+            yield f"# Conversation with {bot}\n\n"
+            if header["title"]:
+                yield _inline(header["title"]) + "\n\n"
         yield f"Saved {_time(header['exportedAt'])}. Export format version 1.\n"
     comma = ""
     async for message in _messages(service, thread):
@@ -296,7 +299,7 @@ def export_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         service = Threads(pool, space_id, user)
         async with service.scope.begin() as work:
             row = await work.connection.fetchrow(
-                """SELECT t.bot_id,b.name,t.title,t.is_main,t.audience_user_id
+                """SELECT t.bot_id,CASE WHEN b.is_chat_host THEN coalesce(nullif(t.title,''),'New chat') ELSE b.name END AS name,t.title,t.is_main,t.audience_user_id
                 FROM threads t LEFT JOIN bots b ON b.id=t.bot_id WHERE t.id=$1""",
                 thread_id,
             )

@@ -77,7 +77,7 @@ final class NotificationService: UNNotificationServiceExtension {
             else { return self.finish() }
             content.title = message.title
             content.body = message.body
-            if let source = Bundle.main.url(forResource: "head-\(message.head)", withExtension: "png") {
+            if let head = message.head, let source = Bundle.main.url(forResource: "head-\(head)", withExtension: "png") {
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
                 if let attachment = try? Self.attach(source, file) { content.attachments = [attachment] }
             }

@@ -11,6 +11,7 @@ import type { ProjectHit } from './search'
 import type { SearchStore } from './useConversationSearch'
 
 type Props = {
+    start: () => void
     heading?: React.ReactNode
     preview?: string
     role: string
@@ -55,6 +56,7 @@ export default function Inbox(props: Props) {
             >
                 <FlatList
                     style={ringRoom?.list}
+                    ListHeaderComponent={<Button title="New chat" mark="Plus" press={props.start} style={s.listAction} />}
                     data={rows}
                     keyExtractor={(v) => v.id}
                     keyboardShouldPersistTaps="handled"
@@ -65,7 +67,7 @@ export default function Inbox(props: Props) {
                         const roleColor = r.thread?.attention?.failed ? c.error
                             : r.thread?.attention?.waitingForYou ? c.warning : c.live
                         const time = r.thread && activityTime(r.thread.lastActivityAt, new Date())
-                        const excerpt = active ? preview : undefined
+                        const excerpt = active && !r.thread?.isYours ? preview : undefined
                         const inset = Math.min(3, r.depth) * (wide ? 8 : 14)
                         const line = {
                             borderBottomWidth: wide ? 0 : 1,
@@ -105,7 +107,7 @@ export default function Inbox(props: Props) {
                                             else if (r.bot) open(r.bot)
                                         }}
                                     >
-                                        <Face
+                                        {!r.thread?.isYours && <Face
                                             bot={r.bot}
                                             pose={
                                                 r.thread?.attention?.waitingForYou
@@ -115,7 +117,7 @@ export default function Inbox(props: Props) {
                                                       : undefined
                                             }
                                             size={c.desktop?.portrait ?? layout.portrait}
-                                        />
+                                        />}
                                         <View style={{ flex: 1, gap: 3 }}>
                                             <View style={s.row}>
                                                 <View style={s.fill}><T kind="name" one>{r.title}</T></View>
@@ -140,7 +142,7 @@ export default function Inbox(props: Props) {
                     }}
                     ListEmptyComponent={
                         !loading ? (
-                            <T kind="sub">No bots in this space.</T>
+                            <T kind="sub">No conversations yet.</T>
                         ) : undefined
                     }
                 />

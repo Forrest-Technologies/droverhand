@@ -256,7 +256,7 @@ class Files:
     async def list_library(self, query: LibraryQuery) -> LibraryPage | None:
         async with self.scope.begin() as work:
             if query.bot is not None and not await work.connection.fetchval(
-                "SELECT true FROM bots WHERE id=$1", query.bot
+                "SELECT true FROM bots WHERE NOT is_chat_host AND id=$1", query.bot
             ):
                 await work.commit()
                 return None
@@ -853,8 +853,10 @@ async def _abilities(
                     WHERE x.name=ANY($2::text[]) AND x.state='available' AND g.effect<>'deny'
                   ) sandbox_granted
            FROM threads t JOIN bots b ON b.id=t.bot_id JOIN spaces s ON s.id=t.space_id
-           LEFT JOIN model_catalog c ON c.model_connection_id=b.model_connection_id
-                                    AND c.model=b.model
+           LEFT JOIN model_connections chosen ON chosen.id=t.model_connection_id
+           LEFT JOIN model_catalog c ON c.model_connection_id=coalesce(chosen.id,b.model_connection_id)
+                AND c.model=CASE WHEN t.model_connection_id IS NULL OR chosen.id IS NOT NULL
+                                 THEN coalesce(t.model,b.model) ELSE b.model END
            WHERE t.id=$1""",
         thread,
         [

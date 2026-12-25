@@ -283,7 +283,7 @@ class Connectors:
             if connector is None:
                 raise Problem(404)
             known = await work.connection.fetch(
-                "SELECT id FROM bots WHERE id=ANY($1::uuid[])", list(wanted)
+                "SELECT id FROM bots WHERE NOT is_chat_host AND id=ANY($1::uuid[])", list(wanted)
             )
             if {row["id"] for row in known} != wanted:
                 raise Problem(
