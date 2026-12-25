@@ -1,3 +1,7 @@
+import { DiscardChanges } from './AutomationControls'
+import { useBackAction } from './bridge'
+import { focusControl } from './Feedback'
+import { useEditorExit, type Guard } from './useEditorExit'
 import { useTheme } from './theme'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
@@ -10,13 +14,14 @@ import { presetAddress, providerMethod, type ProviderOption } from './providerOp
 
 type Props = {
     request: Request
+    beforeLeave?: Guard
     connection?: Connection
     personalOnly?: boolean
     cancel: () => void
     saved: (connection: Connection) => void
 }
 
-export default function ModelConnectionEditor({ request, connection, cancel, saved, personalOnly }: Props) {
+export default function ModelConnectionEditor({ request, connection, cancel, saved, personalOnly, beforeLeave }: Props) {
     const c = useTheme()
     const providers = useOptions<ProviderOption[]>(request, 'modelProviderOptions', connection ? null : {})
     const kinds = (providers.data ?? []).filter((item) => !personalOnly || item.signIn)
@@ -31,6 +36,19 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
     const [problem, report] = useState('')
     const [saving, setSaving] = useState(false)
     const pending = useRef(false)
+    const fallback = useRef<Guard['current']>(null)
+    const field = useRef<React.ComponentRef<typeof Input>>(null)
+    const [asking, ask] = useState(false)
+    const changed = !!(apiKey || blank || model)
+        || name !== (selected?.preset ? selected.displayName : '')
+        || address !== (selected?.address ?? '')
+    const { discard } = useEditorExit(beforeLeave ?? fallback, !!beforeLeave && changed, saving, cancel, () => ask(true))
+    useBackAction(asking, () => ask(false))
+    const asked = useRef(false)
+    useEffect(() => {
+        if (asked.current && !asking) focusControl(field.current)
+        asked.current = asking
+    }, [asking])
     useEffect(() => {
         // Leaving this workspace while saving must not start a test in the old scope.
         return () => {
@@ -48,6 +66,9 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
         report('')
     }
 
+    if (asking) return <DiscardChanges stay={() => ask(false)} discard={discard}>
+        Your connection changes haven’t been saved.
+    </DiscardChanges>
     if (!connection && !provider) {
         const term = query.trim().toLowerCase()
         const matches = kinds.filter((item) =>
@@ -134,6 +155,7 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
                     <View style={s.group}>
                         <T>Connection name</T>
                         <Input
+                            ref={field}
                             label="Connection name"
                             placeholder=""
                             value={name}
@@ -173,6 +195,7 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
                     {provider?.keyRule !== 'none' && <View style={s.group}>
                         <T>{keyLabel}</T>
                         <Input
+                            ref={connection ? field : undefined}
                             label={keyLabel}
                             placeholder=""
                             secureTextEntry

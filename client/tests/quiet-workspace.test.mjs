@@ -8,6 +8,7 @@ import { charactersFor } from '../src/poses.ts'
 import { contrast } from '../src/themeColor.ts'
 import { resolvePalette } from '../src/themeTokens.ts'
 import { dayHeading, timestamp } from '../src/timestamp.ts'
+import { dock, workspaceNavigation } from '../src/screenRoutes.ts'
 import { defaults, readingStyle } from '../src/typing.ts'
 
 const catalog = builtinThemes()
@@ -87,4 +88,15 @@ test('local midnight separates tool history and keeps the chosen message time fo
     assert.equal(timestamp(late, Date.parse(early), 'Relative'), '3 minutes ago')
     assert.equal(timestamp(late, Date.parse(early), 'TwentyFourHour'), '23:58')
     assert.match(timestamp(late, Date.parse(early), 'TwelveHour'), /^11:58\sPM$/)
+})
+
+test('the dock always names four places and keeps Knowledge and Skills on their phone paths', () => {
+    assert.deepEqual(dock, ['Chats', 'Jump', 'More', 'Settings'])
+    const phone = tab => workspaceNavigation(tab, false, defaults.moreOpen)
+    const places = ['Projects', 'Files', 'Pages', 'Crew', 'Connections', 'Computers']
+    assert.deepEqual(phone('Chats').places, places)
+    for (const place of places) assert.equal(phone(place).current, place)
+    assert.equal(phone('Knowledge').at, 'Settings')
+    assert.equal(phone('Skills').current, undefined)
+    assert.equal(workspaceNavigation('Chats', true, defaults.moreOpen).expanded, false)
 })

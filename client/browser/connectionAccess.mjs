@@ -1,4 +1,5 @@
 // Exercise discovery, multi-bot drafts and recovery through the normal Connections entry.
+import { openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -44,6 +45,7 @@ export async function checkConnectionAccess(context, origin, checkLayouts) {
         return route.fulfill({ status: 201, json: { connection: server, tools, problem: null } })
     })
     await page.goto(origin)
+    await openMore(page)
     await button('Connections').click()
     await button('Tools').press('Enter')
     await page.route('**/bots', route => route.fulfill({ json: bots }))

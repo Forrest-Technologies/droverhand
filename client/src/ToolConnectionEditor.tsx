@@ -20,6 +20,7 @@ type Props = {
     access?: Access
     catalog?: CatalogTool[]
     saving: boolean
+    setEdited: (value: boolean) => void
     setSaving: (value: boolean) => void
     prompt: React.ReactNode
     server?: ToolServer
@@ -29,7 +30,7 @@ type Props = {
 }
 
 export default function ToolConnectionEditor({
-    request, server, replace, cancel, saved, access, catalog, saving, setSaving, prompt,
+    request, server, replace, cancel, saved, access, catalog, saving, setSaving, setEdited, prompt,
 }: Props) {
     const c = useTheme()
     const { height, fontScale } = useWindowDimensions()
@@ -52,6 +53,14 @@ export default function ToolConnectionEditor({
     const pending = useRef(false)
     const sameSettings = !!server && !replace && protocolMode === server.protocolMode && trust === server.trust
     const unchanged = sameSettings && !access?.drafts.length
+    const edited = server
+        ? replace ? !!(headerName || headerValue) : !sameSettings
+        : !!(name || url || headerName || headerValue || clientId || issuer || clientSecret)
+            || authKind !== 'none' || protocolMode !== 'automatic' || trusted
+    React.useLayoutEffect(() => {
+        setEdited(edited)
+        return () => setEdited(false)
+    }, [edited, setEdited])
     useBackAction(true, () => { if (!pending.current) cancel() })
 
     function clearSecrets() {

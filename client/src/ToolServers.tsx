@@ -93,7 +93,8 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     const ready = server?.status === 'ready' && !discovered?.failed && !needsSignIn && !!all?.some(t => t.state === 'available')
     const showAccess = manage && !tool && editing !== 'header' && (editing === 'add' || ready)
     const access = useConnectionAccess(request, showAccess, server?.id, ready ? all : undefined)
-    const dirty = !!access.drafts.length || !!access.picked.length
+    const [edited, setEdited] = useState(false)
+    const dirty = edited || !!access.drafts.length || !!access.picked.length
     const [discarding, prompt] = useState(false)
     const [savingEditor, setSavingEditor] = useState(false)
     const fallback = useRef<Guard['current']>(null)
@@ -101,7 +102,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     const { leave, discard } = useEditorExit((dirty || savingAccess) && beforeLeave ? beforeLeave : fallback,
         dirty, savingAccess, () => { prompt(false); access.reset() }, () => prompt(true))
     const discardPrompt = discarding && <Confirmation title="Discard this draft?"
-        summary="Your bot access choices haven’t been saved." action="Discard draft" danger busy={false}
+        summary={edited ? 'Your connection changes haven’t been saved.' : 'Your bot access choices haven’t been saved.'} action="Discard draft" danger busy={false}
         cancel={() => prompt(false)} confirm={discard} />
     const locked = !!access.drafts.length || access.saving || (ready && access.loadingPicks)
     function clear() {
@@ -225,11 +226,14 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
         return (
             <OpenApiAdd
                 request={request}
+                prompt={discardPrompt}
+                setEdited={setEdited}
+                setSaving={setSavingEditor}
                 connection={editing === 'operations' ? server?.id : undefined}
-                cancel={() => {
+                cancel={() => leave(() => {
                     edit(undefined)
                     if (!server) list.refresh()
-                }}
+                })}
                 saved={(result) => {
                     edit(undefined)
                     list.refresh()
@@ -252,6 +256,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                 access={showAccess ? access : undefined}
                 catalog={ready ? all : undefined}
                 saving={savingEditor}
+                setEdited={setEdited}
                 setSaving={setSavingEditor}
                 prompt={discardPrompt}
                 cancel={() => leave(() => {

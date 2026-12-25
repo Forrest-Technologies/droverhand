@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { shellFiles } from './build.mjs'
-import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
+import { chromiumPath, contentSecurityPolicy, loadPlaywright, openMore } from './playwright.mjs'
 
 export async function checkScreenNavigation(browser, out = fileURLToPath(new URL('../dist/browser/', import.meta.url)), fresh = false) {
     const policy = await contentSecurityPolicy()
@@ -77,6 +77,9 @@ async function exercise(page, width, theme, out, policy, fresh) {
         if (name === '/api/account/appearance') return reply({
             themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker',
         })
+        if (name === '/api/model-provider-kinds') return reply([{
+            kind: 'sample', displayName: 'Sample model', keyRule: 'required', addressRule: 'fixed',
+        }])
         if (name === '/api/status') return reply({}, 503)
         if (!signed || !name.startsWith(base + '/')) {
             errors.push('Unexpected request ' + name)
@@ -130,6 +133,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
                 parts: [{ kind: 'text', text: chat.isMain ? 'Sample main reply' : 'Sample private reply' }],
             }] })
         }
+        if (endpoint === '/files' || endpoint === '/bots/' + bot.id + '/files') return reply({ entries: [], next: null })
         if (endpoint === '/skills') return reply({ skills: [], maxCharacters: null, maxSkills: null })
         if (endpoint === '/projects') return reply(empty ? [] : [project])
         if (endpoint === '/projects/' + project.id) return reply(project)
@@ -210,7 +214,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         assert.deepEqual(botReads(), beforeMenu)
         await at(chat)
         await act(menu)
-        await key('Files')
+        await button('Files').last().press('Enter')
         await at(records + '/files')
         await page.getByText('No files exchanged with ' + bot.name + ' yet.').waitFor()
         await page.goBack()
@@ -242,11 +246,57 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await composer.fill('')
         await page.reload()
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
+        const visibleFocus = name => page.waitForFunction(label => {
+            const node = document.activeElement
+            if (node.getAttribute('aria-label') !== label) return false
+            const box = node.getBoundingClientRect()
+            let parent = node.parentElement
+            while (parent) {
+                if (getComputedStyle(parent).overflowY !== 'visible') {
+                    const clip = parent.getBoundingClientRect()
+                    if (box.top < clip.top - 1 || box.bottom > clip.bottom + 1) return false
+                }
+                parent = parent.parentElement
+            }
+            return box.top >= 0 && box.bottom <= innerHeight
+        }, name)
+        const resizeMenu = async () => {
+            if (width !== 1280) return
+            await key('Collapse sidebar')
+            // Tab can reach the next control before the menu finishes measuring.
+            await button('More').evaluate(trigger => {
+                trigger.focus()
+                trigger.click()
+                document.querySelector('[aria-label="Settings"]').focus()
+            })
+            await visibleFocus('Projects')
+            await page.keyboard.press('Escape')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'More')
+            await key('More')
+            await button('Computers').focus()
+            await page.setViewportSize({ width, height: 360 })
+            await visibleFocus('Computers')
+            await page.keyboard.press('Tab')
+            await visibleFocus('Projects')
+            await page.keyboard.press('Shift+Tab')
+            await visibleFocus('Computers')
+            await page.keyboard.press('Escape')
+            await key('More')
+            await visibleFocus('Projects')
+            await page.setViewportSize({ width: 360, height: 800 })
+            await button('Show sidebar').waitFor({ state: 'hidden' })
+            await page.waitForFunction(() => document.activeElement !== document.body)
+            await page.setViewportSize({ width, height: 800 })
+            await key('Show sidebar')
+        }
         await capture('chat')
+        await resizeMenu()
+        if (width !== 360) await openMore(page, true)
         await key('Skills')
         await button('New skill').waitFor()
         await at('/skills')
         await capture('skills')
+        await resizeMenu()
         await act('Back to conversation')
         await page.getByTestId('chat-history').getByText('Sample private reply').waitFor()
         await at(chat)
@@ -264,13 +314,52 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await capture('copy-denied')
         await key('Close')
         if (width === 360) await act('Back to chats')
+        if (width !== 360) {
+            await button('Projects').waitFor()
+            assert.equal(await button('More').getAttribute('aria-expanded'), 'true')
+        }
+        await openMore(page)
         await act('Projects')
+        await button(/^Sample survey/).waitFor()
+        if (width === 360) {
+            await key('More')
+            await button('Projects').focus()
+            await page.keyboard.press('Shift+Tab')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Computers')
+            await page.keyboard.press('Tab')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Projects')
+            await page.setViewportSize({ width: 740, height: 360 })
+            await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= innerHeight)
+            await visibleFocus('Projects')
+            await page.setViewportSize({ width: 860, height: 800 })
+            await button('Knowledge').waitFor()
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Projects')
+            await page.setViewportSize({ width, height: 800 })
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'More')
+        }
+        if (width !== 360) {
+            await button('Computers').focus()
+            await page.setViewportSize({ width, height: 360 })
+            await visibleFocus('Computers')
+            await page.setViewportSize({ width, height: 800 })
+            await key('New')
+            const name = page.getByLabel('Project name', { exact: true })
+            await name.fill('Sample unsaved project')
+            await key('Crew')
+            await button('Keep editing').waitFor()
+            await page.keyboard.press('Enter')
+            assert.equal(await name.inputValue(), 'Sample unsaved project')
+            await key('Cancel')
+        }
         await key(/^Sample survey/)
         await button('All projects').waitFor()
         await at(detail)
-        await button('New chat').waitFor()
+        // The wide rail can also start a personal chat outside this project.
+        await button('New chat').nth(width === 360 ? 0 : 1).waitFor()
+        assert.equal(await button('New chat').count(), width === 360 ? 1 : 2)
         await capture('project')
-        await act('Files')
+        // On a wide screen, More also has Files for the whole space.
+        await button('Files').last().click()
         await button('Upload file').waitFor()
         await capture('project-files')
         await page.goBack()
@@ -280,6 +369,31 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Details')
         await act('Edit project')
         await page.getByLabel('Project name').fill('Sample unsaved change')
+        if (width === 360) {
+            await key('More')
+            await button('Projects').focus()
+            await page.keyboard.press('Shift+Tab')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Computers')
+            await page.keyboard.press('Tab')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Projects')
+            await page.setViewportSize({ width: 740, height: 360 })
+            await button('More').waitFor({ state: 'hidden' })
+            await page.waitForFunction(() => document.activeElement !== document.body)
+            await page.setViewportSize({ width, height: 800 })
+            await key('More')
+            await button('Connections').waitFor()
+            await page.keyboard.press('Escape')
+            await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'More')
+        }
+        await openMore(page, true)
+        await key('Connections')
+        const focused = name => page.waitForFunction(label =>
+            document.activeElement.getAttribute('aria-label') === label, name)
+        await focused('Keep editing')
+        await page.keyboard.press('Enter')
+        await focused('Project name')
+        await at(detail)
+        assert.equal(await page.getByLabel('Project name').inputValue(), 'Sample unsaved change')
         await page.goBack()
         await button('Keep editing').waitFor()
         await at(detail)
@@ -288,17 +402,72 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await page.goBack()
         await act('Discard changes')
         await at('/projects')
+        await focused(width === 360 ? 'More' : 'Projects')
+        await openMore(page, true)
         await key('Crew')
         await button('New bot').waitFor()
         await at('/crew')
         await capture('crew')
+        if (width !== 360) {
+            await page.setViewportSize({ width, height: 360 })
+            await button('New chat').click({ trial: true })
+            await button('Crew').click({ trial: true })
+            await button('Settings').click({ trial: true })
+            // A short desktop window also reserves height for the native title bar.
+            await page.setViewportSize({ width, height: 288 })
+            for (const name of ['Jump', 'New chat', 'Crew', 'Settings'])
+                await button(name).click({ trial: true })
+            const crew = await button('Crew').boundingBox()
+            const more = await button('More').boundingBox()
+            const settings = await button('Settings').boundingBox()
+            assert.ok(crew.y >= more.y + more.height && crew.y + crew.height <= settings.y)
+            await page.setViewportSize({ width, height: 800 })
+        }
+        await openMore(page)
         await act('Connections')
+        await key('Connect a model')
+        const connection = page.getByLabel('Connection name', { exact: true })
+        await connection.fill('Sample unsaved connection')
+        await openMore(page, true)
+        await key('Projects')
+        await focused('Keep editing')
+        await page.keyboard.press('Enter')
+        await focused('Connection name')
+        assert.equal(await connection.inputValue(), 'Sample unsaved connection')
+        await key('Cancel')
         await key('Tools')
         await at('/connections/tools')
         await page.reload()
+        await page.getByText('Ready tool servers', { exact: true }).waitFor()
+        await key('Connected')
         await button('Add tool server').waitFor()
         await capture('connections')
+        await key('Add from an API description')
+        const description = page.getByLabel('Or paste the description', { exact: true })
+        const preview = Promise.withResolvers()
+        await page.route('**/api-documents/preview', async route => {
+            await preview.promise
+            await route.fulfill({ status: 400, json: {} })
+        })
+        await description.fill('Sample unsaved description')
+        await key('Read description')
+        await page.getByText('Reading the API description.', { exact: true }).waitFor()
+        await openMore(page, true)
+        await key('Projects')
+        await key('Keep editing')
+        assert.equal(await description.inputValue(), 'Sample unsaved description')
+        await key('Cancel')
+        await key('Discard draft')
+        preview.resolve()
+        await key('Add tool server')
+        await connection.fill('Sample unsaved server')
+        await openMore(page, true)
+        await key('Projects')
+        await key('Keep editing')
+        assert.equal(await connection.inputValue(), 'Sample unsaved server')
+        await openMore(page)
         await act('Computers')
+        await key('Discard draft')
         await button('Add a computer').waitFor()
         if (fresh) {
             await button('Choose the bots that can use Sample desktop').waitFor()
@@ -369,7 +538,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await button('Delete side chat').waitFor()
         await key('Keep chat')
         await button('Delete ' + side.title).waitFor()
-        await key('Files')
+        await button('Files').last().press('Enter')
         await at(records + '/files')
         await page.getByText('No files exchanged with ' + bot.name + ' yet.').waitFor()
         await act('Memory')
@@ -392,6 +561,7 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await page.goto(origin + '/chats/' + pending)
         await page.getByLabel('Loading', { exact: true }).first().waitFor()
         await capture('loading')
+        await openMore(page)
         await act('Crew')
         release.resolve()
         await button('New bot').waitFor()
@@ -407,6 +577,8 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await at('/not-found')
         await act('Open chats')
         await page.goto(origin + '/tools')
+        await page.getByText('Ready tool servers', { exact: true }).waitFor()
+        await key('Connected')
         await button('Add tool server').waitFor()
         await at('/connections/tools')
         space.role = 'member'
@@ -428,9 +600,22 @@ async function exercise(page, width, theme, out, policy, fresh) {
         await key('Close status')
         await at('/settings')
         empty = true
+        if (width !== 360) {
+            await button('Projects').waitFor()
+            assert.equal(await button('More').getAttribute('aria-expanded'), 'true')
+        }
+        await openMore(page)
         await act('Projects')
         await page.getByText('Create a project to group related chats.').waitFor()
         await capture('empty')
+        for (const [place, words] of [['Files', 'No files yet'], ['Pages', 'No pages yet']]) {
+            await openMore(page, true)
+            await key(place)
+            await page.getByText(words, { exact: true }).waitFor()
+            await at('/' + place.toLowerCase())
+            if (width !== 360) assert.equal(await button('More').getAttribute('aria-expanded'), 'true')
+            await capture(place.toLowerCase())
+        }
         assert.deepEqual(errors, [])
         assert.ok(writes.every(name => name.endsWith('/seen')))
     } catch (error) {

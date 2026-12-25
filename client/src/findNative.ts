@@ -10,6 +10,11 @@ export function speak(words: string) {
 }
 /** For text that opens in its own scrolling view. Only a browser can be asked for one word's place there. */
 export function bringMark(_node: unknown) {}
+// Native focus is managed by the host. There is no DOM focus query.
+export function focusMenuItem(_scroller: unknown) {}
+export function revealFocus(_scroller: unknown) {
+    return false
+}
 export function measureRow(
     _scroller: unknown, _id: string, top: number | undefined, known: Omit<MatchView, 'y'>, done: (at?: MatchView) => void,
 ) {

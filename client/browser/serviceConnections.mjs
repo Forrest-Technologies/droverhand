@@ -1,5 +1,5 @@
 // Run with the signed-in sample context, before sign-out.
-import { reloadScreen } from './playwright.mjs'
+import { reloadScreen, openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -32,6 +32,7 @@ export async function checkServiceConnections(context, origin, checkLayouts) {
     })
     await page.route('**/model-connections', route => route.fulfill({ json: [] }))
     await page.goto(origin)
+    await openMore(page, true)
     await button('Connections').press('Enter')
     await button('Connect a model').waitFor()
     const bot = { id: randomUUID(), name: 'Sample builder', handle: 'builder', status: 'ready', model: 'sample' }
@@ -316,6 +317,7 @@ export async function checkServiceConnections(context, origin, checkLayouts) {
     allowed = true
     installed = [entry]
     await reloadScreen(page, origin, '/connections')
+    await openMore(page)
     await button('Connections').click()
     await button('Extensions').press('Enter')
     await button(pkg.name).click()

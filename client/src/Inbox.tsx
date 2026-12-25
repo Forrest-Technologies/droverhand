@@ -13,7 +13,6 @@ import type { SearchStore } from './useConversationSearch'
 type Props = {
     spaceId: string
     start: () => void
-    heading?: React.ReactNode
     preview?: string
     role: string
     bots: Bot[]
@@ -32,9 +31,11 @@ type Props = {
     openProject: (project: ProjectHit, file?: string) => void
 }
 export default function Inbox(props: Props) {
-    const { heading, preview, role, bots, threads, current, request, open, show, loading, wide, seeking, sought, search, openProject } = props
+    const { preview, role, bots, threads, current, request, open, show, loading, wide, seeking, sought, search, openProject } = props
     const c = useTheme(),
         [journal, showRuns] = useState(false)
+    const start = <Button title="New chat" mark="Plus" press={props.start}
+        style={[s.listAction, wide && { paddingHorizontal: layout.small }]} />
     const rows = useMemo(() => chatSections(inbox(bots, threads, ''), crewTree(bots)), [bots, threads])
     return (
         <>
@@ -43,7 +44,8 @@ export default function Inbox(props: Props) {
             )}
             <MessageSearch
                 store={search}
-                {...{ request, bots, threads, wide, heading, seeking, sought, show, openProject }}
+                heading={wide && start}
+                {...{ request, bots, threads, wide, seeking, sought, show, openProject }}
                 openBot={open}
                 aside={
                     <Button
@@ -57,7 +59,7 @@ export default function Inbox(props: Props) {
             >
                 <FlatList
                     style={ringRoom?.list}
-                    ListHeaderComponent={<Button title="New chat" mark="Plus" press={props.start} style={s.listAction} />}
+                    ListHeaderComponent={wide ? undefined : start}
                     data={rows}
                     keyExtractor={(v) => v.id}
                     keyboardShouldPersistTaps="handled"

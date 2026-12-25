@@ -243,6 +243,8 @@ class Journey:
         self.press("Send", "button")
         self.wait_server("message names a skill")
 
+        if not self.shows("Projects"):
+            self.press("More", "button")
         for tab in ("Projects", "Knowledge", "Crew", "Connections", "Settings", "Computers"):
             self.press(tab, "button")
             time.sleep(1)

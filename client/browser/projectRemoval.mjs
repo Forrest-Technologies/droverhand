@@ -1,4 +1,5 @@
 // Loopback Projects proof using the signed-in sample browser session.
+import { openMore } from './playwright.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -134,6 +135,7 @@ async function check(page, origin, width) {
     async function open() {
         await page.goto(origin)
         await page.getByRole('button', { name: /^Sample trail conditions,/ }).waitFor()
+        await openMore(page)
         await act('Projects')
         await act(project.name)
         await act('Files')

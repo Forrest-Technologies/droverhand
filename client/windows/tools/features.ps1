@@ -206,6 +206,8 @@ try {
         # The pages and the open page stand side by side.
         Press 'Collapse sidebar' 'Button'
         try {
+            Find 'Show sidebar' 'Button' | Out-Null
+            Press 'More' 'Button'
             Press 'Knowledge' 'Button'
             Find 'Edit page' 'Button' | Out-Null
             (Find 'trails, 3 pages' 'Button').SetFocus()
@@ -435,44 +437,48 @@ try {
     }
 
     Check 'a click on a scroll bar scrolls and presses nothing' {
-        # Without a bar, the whole row works.
-        $row = Find 'Projects' 'Button'
-        Move-Mouse ($row.Current.BoundingRectangle.Right - 3) ($row.Current.BoundingRectangle.Y + 20)
-        Push-Mouse
-        Find '*group related chats*' | Out-Null
+        # The arrow at the lower end of a bar covers a row. Another chat or place would open if the row heard it.
+        function Push-Arrow([string]$Row, [double]$Y, [string]$Picture) {
+            $element = Find $Row 'Button'
+            $before = $element.Current.BoundingRectangle
+            Move-Mouse ($before.Right - 3) $Y
+            Save-Screen $Picture
+            Push-Mouse
+            Wait-For "the list to scroll in $Picture" { $element.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
+            Start-Sleep -Seconds 1
+            Find 'Message Sample Planner' 'Edit' | Out-Null
+        }
+        # With More closed, all chats fit at this height.
         Open-Chat
-        # The list in the sidebar scrolls only in a low window, so its bar has to come back.
+        Open-More
+        Click (Find 'More' 'Button')
+        Wait-Gone 'Projects'
+        # Without a bar, the whole row works.
+        $row = (Find 'Sample Scout, *' 'Button').Current.BoundingRectangle
+        Move-Mouse ($row.Right - 3) ($row.Y + 20)
+        Push-Mouse
+        Find 'Message Sample Scout' 'Edit' | Out-Null
+        Open-Chat
+        # The same list scrolls only in a low window, so its bar has to come back.
         Set-Width 1024 400
         try {
-            $row = Find 'Projects' 'Button'
-            $before = $row.Current.BoundingRectangle
-            $settings = (Find 'Settings' 'Button').Current.BoundingRectangle
-            # The arrow at the lower end of the bar covers the last row.
-            Move-Mouse ($before.Right - 3) ($settings.Y - 14)
-            Save-Screen 'scroll-bar'
-            Push-Mouse
-            Wait-For 'the list to scroll' { $row.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
-            Start-Sleep -Seconds 1
-            Find 'Message*' 'Edit' | Out-Null
-            # The list and its place both get smaller here, and Windows hides the bar on the way.
+            Push-Arrow 'Sample Planner, *' ((Find 'More' 'Button').Current.BoundingRectangle.Y - 10) 'scroll-bar'
+            # The chat list is hidden and shown again here, and its bar has to work after that.
             Set-Width 1024 330
             Press 'Collapse sidebar' 'Button'
             Start-Sleep -Seconds 1
             Save-Screen 'scroll-bar-collapsed'
             Press 'Show sidebar' 'Button'
             Start-Sleep -Seconds 1
-            $settings = (Find 'Settings' 'Button').Current.BoundingRectangle
-            Move-Mouse ($settings.Right) ($settings.Y - 40)
+            $more = (Find 'More' 'Button').Current.BoundingRectangle
+            Move-Mouse ($more.X + $more.Width / 2) ($more.Y - 30)
             Turn-Wheel 5
             Start-Sleep -Seconds 1
-            $row = Find 'Projects' 'Button'
-            $before = $row.Current.BoundingRectangle
-            Move-Mouse ($before.Right - 3) ($settings.Y - 14)
-            Save-Screen 'scroll-bar-again'
-            Push-Mouse
-            Wait-For 'the list to scroll again' { $row.Current.BoundingRectangle.Y -lt $before.Y } | Out-Null
+            Push-Arrow 'Sample Planner, *' ($more.Y - 10) 'scroll-bar-again'
+            # The places under More have a list of their own.
+            Open-More
             Start-Sleep -Seconds 1
-            Find 'Message*' 'Edit' | Out-Null
+            Push-Arrow 'Projects' ((Find 'Settings' 'Button').Current.BoundingRectangle.Y - 14) 'scroll-bar-more'
         } finally { Set-Width 1024 }
     }
 
@@ -619,6 +625,7 @@ try {
         Save-Screen 'notifications'
         if ((Read-Value $startup 'DroverHand') -notlike '*DroverHand.exe" --background') { throw 'The app does not start with Windows.' }
         Press 'Close notifications' 'Button'
+        Open-More
         Press 'Projects' 'Button'
         $handle = [IntPtr](Get-Window).Current.NativeWindowHandle
         Close-Window $handle
@@ -637,6 +644,7 @@ try {
 
         # A click does not say which notification it was, so with two chats it opens Chats, which
         # starts with the newest chat and not with the one that sent the last notification.
+        Open-More
         Press 'Projects' 'Button'
         Wait-Gone 'Message*'
         Close-Window $handle
@@ -716,6 +724,7 @@ try {
     }
 
     Check 'a sandbox screen takes the mouse and the keyboard' {
+        Open-More
         Press 'Crew' 'Button'
         Press 'Sandbox for Sample Planner' 'Button'
         Press 'View screen' 'Button'
@@ -816,6 +825,7 @@ try {
         Press 'Close notifications' 'Button'
         $folder = New-Item (Join-Path $env:TEMP 'drover-shared') -ItemType Directory -Force
         [IO.File]::WriteAllText("$folder\shared.txt", 'words from this computer')
+        Open-More
         Press 'Computers' 'Button'
         # The journey before this one paired the computer with a server that is gone.
         Press 'Remove pairing' 'Button'

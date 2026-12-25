@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { browserHistory } from '../src/browserHistory.ts'
 import {
-    chatPath, connections, crewPath, knowledgePath, linkedChat, projectPath, readScreen, recordsPath, settingsPath, tabs,
+    chatPath, connections, crewPath, knowledgePath, linkedChat, projectPath, readScreen, recordsPath, settingsPath, tabs, workspaceNavigation,
 } from '../src/screenRoutes.ts'
 
 const bot = randomUUID()
@@ -163,4 +163,33 @@ test('history scrubs query and fragment, deduplicates visits and preserves Forwa
     assert.equal(location.pathname, '/not-found')
     stop()
     assert.equal(pop, undefined)
+})
+
+test('More follows direct addresses without changing the device choice on departure', async () => {
+    const { createChatTyping, handleTyping } = await import('../src/chatTyping.ts')
+    const { memoryStore } = await import('../src/session.ts')
+    const store = memoryStore()
+    const prefs = createChatTyping(store)
+    const places = ['Projects', 'Files', 'Pages', 'Knowledge', 'Crew', 'Skills', 'Connections', 'Computers']
+    const read = async () => (await handleTyping(createChatTyping(store), 'owner')).moreOpen
+    assert.equal(await read(), false)
+    for (const saved of [true, false]) {
+        await handleTyping(prefs, 'owner', { moreOpen: saved })
+        await handleTyping(prefs, 'owner', { sidebar: 'Narrow' })
+        assert.equal(await read(), saved)
+        for (const name of places) {
+            const { tab } = readScreen('/' + name.toLowerCase())
+            const view = workspaceNavigation(tab, true, saved)
+            assert.deepEqual(view.places, places)
+            assert.equal(view.current, name)
+            assert.equal(view.expanded, true)
+        }
+        assert.equal(workspaceNavigation(readScreen('/connections/tools').tab, true, saved).current, 'Connections')
+        for (const tab of ['Settings', 'Chats']) {
+            const view = workspaceNavigation(tab, true, await read())
+            assert.equal(view.current, undefined)
+            assert.equal(view.expanded, saved)
+        }
+    }
+    await assert.rejects(handleTyping(prefs, 'owner', { moreOpen: 'yes' }), /More/)
 })

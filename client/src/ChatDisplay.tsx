@@ -41,6 +41,7 @@ export function useChatDisplay(request: Request) {
     }, [request])
     async function select<K extends keyof ChatPreferences>(key: K, next: ChatPreferences[K]) {
         if (saving) return
+        if (key === 'moreOpen') set(current => ({ ...current, moreOpen: !!next }))
         settling(true)
         try {
             const prefs = await request<ChatPreferences>('typing', { [key]: next })
@@ -59,7 +60,7 @@ export function ChatDisplay({ value, keyboard, saving, error, select, sidebar }:
     ReturnType<typeof useChatDisplay> & { sidebar?: boolean }) {
     const { panel, choose } = useSettings(),
         c = useTheme()
-    function group<K extends Exclude<keyof ChatPreferences, 'statusBar' | 'contextRing'>>(
+    function group<K extends Exclude<keyof ChatPreferences, 'statusBar' | 'contextRing' | 'moreOpen'>>(
         name: string,
         key: K,
         choices: Record<ChatPreferences[K], string>,

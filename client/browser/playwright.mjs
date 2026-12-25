@@ -77,3 +77,11 @@ export async function reloadScreen(page, origin, pathname) {
     assert.equal(response.status(), 200)
     assert.equal(page.url(), url)
 }
+
+/** The sidebar may already be expanded from a previous visit. A phone always opens a menu. */
+export async function openMore(page, keyboard = false) {
+    const more = page.getByRole('button', { name: 'More', exact: true })
+    if (await more.getAttribute('aria-expanded') === 'true') return
+    if (keyboard) await more.press('Enter')
+    else await more.click()
+}

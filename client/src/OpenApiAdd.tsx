@@ -6,9 +6,12 @@ import { Button, Input, Problem, T, s } from './ui'
 import { readApiPreview, type ApiOperation } from './openapiDocument'
 
 export default function OpenApiAdd({
-    request, cancel, saved, connection,
+    request, cancel, saved, connection, prompt, setEdited, setSaving,
 }: {
     request: Request
+    prompt: React.ReactNode
+    setEdited: (value: boolean) => void
+    setSaving: (value: boolean) => void
     cancel: () => void
     saved: (result?: unknown) => void
     connection?: string
@@ -22,6 +25,15 @@ export default function OpenApiAdd({
     const [operations, setOperations] = useState<ApiOperation[]>()
     const [problem, setProblem] = useState('')
     const [busy, setBusy] = useState('')
+    const [original, remember] = useState<ApiOperation[]>()
+    const edited = connection
+        ? !!operations?.some((row, i) => row.picked !== original?.[i]?.picked
+            || (row.picked && row.sensitivity !== original?.[i]?.sensitivity))
+        : !!(document || url || operations)
+    React.useLayoutEffect(() => {
+        setEdited(edited)
+        return () => setEdited(false)
+    }, [edited, setEdited])
     async function preview() {
         setBusy('Reading the API description.')
         setProblem('')
@@ -35,6 +47,7 @@ export default function OpenApiAdd({
             setName(body.title || 'API')
             setBaseUrl(body.servers[0] ?? '')
             setHeaderName(body.headerName || 'Authorization')
+            if (connection) remember(body.operations)
             setOperations(body.operations)
         } catch (error) {
             setProblem(failure(error))
@@ -44,6 +57,7 @@ export default function OpenApiAdd({
     }
     async function save() {
         if (!operations) return
+        setSaving(true)
         setBusy('Saving…')
         setProblem('')
         try {
@@ -63,6 +77,7 @@ export default function OpenApiAdd({
         } catch (error) {
             setProblem(failure(error))
         } finally {
+            setSaving(false)
             setBusy('')
         }
     }
@@ -77,6 +92,7 @@ export default function OpenApiAdd({
             setName(body.title || 'API')
             setBaseUrl(body.servers[0] ?? '')
             setHeaderName(body.headerName || 'Authorization')
+            remember(body.operations)
             setOperations(body.operations)
         }).catch((error) => {
             if (!cancelled) setProblem(failure(error))
@@ -87,6 +103,7 @@ export default function OpenApiAdd({
     }, [connection, request])
     return (
         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+            {prompt}
             <View style={s.group}>
                 <T kind="name">{connection ? 'Change operations' : 'Add from an API description'}</T>
                 {!operations ? (
@@ -102,7 +119,7 @@ export default function OpenApiAdd({
                         </View>
                         {!!busy && <Pending>{busy}</Pending>}
                         {!!problem && <Problem text={problem} />}
-                        <Button title="Read description" primary press={() => void preview()} />
+                        <Button title="Read description" primary disabled={!!busy} press={() => void preview()} />
                         <Button title="Cancel" press={cancel} />
                     </>
                 ) : (
@@ -162,7 +179,7 @@ export default function OpenApiAdd({
                         )}
                         {!!busy && <Pending>{busy}</Pending>}
                         {!!problem && <Problem text={problem} />}
-                        <Button title={connection ? 'Save operations' : 'Add connection'} primary press={() => void save()} />
+                        <Button title={connection ? 'Save operations' : 'Add connection'} primary disabled={!!busy} press={() => void save()} />
                         <Button title="Cancel" press={cancel} />
                     </>
                 )}

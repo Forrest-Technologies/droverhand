@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { within } from './findHost.mjs'
-import { chromiumPath, loadPlaywright } from './playwright.mjs'
+import { chromiumPath, loadPlaywright, openMore } from './playwright.mjs'
 import { everySize, skillHost } from './skillHost.mjs'
 import { checkSkillImport } from './skillImport.mjs'
 import { checkSkillProposals } from './skillProposals.mjs'
@@ -85,6 +85,7 @@ async function exercise(page, size) {
         await page.goto(chat)
         await composer.fill('Please check the sample report.')
         await capture('chat-before-skills')
+        if (!narrow) await openMore(page)
         await act('Skills')
         await page.waitForURL(origin + '/skills')
         await text('Loading skills…').waitFor()
@@ -101,15 +102,18 @@ async function exercise(page, size) {
         await page.waitForFunction(() =>
             document.querySelector('[data-testid=chat-composer]')?.value === 'Please check the sample report.')
         await composer.fill('')
+        if (!narrow) await openMore(page, true)
         await key('Skills')
         await text('No skills yet').waitFor()
         await page.goBack()
         await page.waitForURL(chat)
         await composer.waitFor()
         if (narrow) await act('Back to chats')
+        await openMore(page, true)
         await key('Crew')
         await button('New bot').waitFor()
         await capture('crew-before-skills')
+        if (!narrow) await openMore(page, true)
         await key('Skills')
         await page.waitForURL(origin + '/skills')
         await text('No skills yet').waitFor()

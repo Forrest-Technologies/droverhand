@@ -1,5 +1,5 @@
 import { Inspector } from './ScreenNavigation'
-import { Pending } from './Feedback'
+import { focusControl, Pending } from './Feedback'
 import React, { useState } from 'react'
 import { SafeAreaView, ScrollView, View, useWindowDimensions } from 'react-native'
 import { Button, Icon, Input, Problem, T, s } from './ui'
@@ -56,6 +56,23 @@ type ConfirmationProps = Omit<Review, 'save'> & {
     cancel: () => void
     busy: boolean
     error?: string
+}
+
+export function DiscardChanges({ stay, discard, children }: {
+    stay: () => void
+    discard: () => void
+    children: string
+}) {
+    const keep = React.useRef<React.ComponentRef<typeof View>>(null)
+    React.useEffect(() => focusControl(keep.current), [])
+    return (
+        <ScrollView contentContainerStyle={s.page}>
+            <T kind="title">Discard changes?</T>
+            <T>{children}</T>
+            <Button ref={keep} title="Keep editing" primary press={stay} />
+            <Button title="Discard changes" press={discard} />
+        </ScrollView>
+    )
 }
 
 export function Confirmation(props: ConfirmationProps) {
