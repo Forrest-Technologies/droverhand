@@ -309,8 +309,8 @@ class PhoneScreen(
     ) = withContext(Dispatchers.Main) {
         val window = requireAllowedWindow(windowId, choices)
         val bounds = boundsOf(window)
-        val root = rootOf(window)
-        val passwords = root?.let(::passwordAreas).orEmpty()
+        val root = if (marks.isEmpty()) null else rootOf(window)
+        val passwords = if (root != null && marks.any { it.element == null }) passwordAreas(root) else emptyList()
         val above = windowsAbove(window, visibleWindows()).map(::boundsOf)
         fun ensureSeen(x: Int, y: Int) {
             ensurePointNotCovered(window.id, x, y)
@@ -1060,10 +1060,13 @@ class PhoneScreen(
         return false
     }
 
-    private fun passwordAreas(root: AccessibilityNodeInfo): List<RectInt> {
+    private suspend fun passwordAreas(root: AccessibilityNodeInfo): List<RectInt> {
         val stack = ArrayDeque(listOf(root))
         val found = mutableListOf<RectInt>()
+        var read = 0
         while (stack.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            if (++read > ConnectorLimits.MAX_TREE_NODES) throw ConnectorRefusedException(PhoneGuide.MARK_CROWDED_SENTENCE)
             val node = stack.removeLast()
             if (node.isPassword) found.add(boundsOf(node))
             for (i in 0 until node.childCount) node.getChild(i)?.let(stack::addLast)

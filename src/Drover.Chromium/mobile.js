@@ -464,8 +464,17 @@ async function webPage(origin, bot, input) {
             if (box ? outside(box.left + box.width / 2, box.top + box.height / 2)
                 : outside(x, y) || toX !== undefined && outside(toX, toY)) return fail("The point is outside the visible page.");
         }
-        const fields = composedElements(document.body).filter(item => item.matches("iframe,object,embed")
-            || item.matches("input,textarea,[contenteditable]") && sensitive(item)).map(item => item.getBoundingClientRect());
+        const fields = [];
+        // What is hidden from a screen reader can still be seen, so this looks at every element.
+        const left = input.marks.some(mark => !mark.element) ? [document.body] : [];
+        while (left.length) {
+            const item = left.pop();
+            if (item === state.host) continue;
+            if (item.matches("iframe,object,embed") || item.matches("input,textarea,[contenteditable]") && sensitive(item)) {
+                fields.push(item.getBoundingClientRect());
+            }
+            for (const child of childrenOf(item)) left.push(child);
+        }
         for (const { element, shape, x, y, toX = x, toY = y } of input.marks) {
             // A circle and a box at a point are 56 pixels wide.
             const room = toX === x && toY === y && ["circle", "box"].includes(shape) ? 28 : 0;
@@ -675,8 +684,12 @@ function markText(value) {
 
 // For texts that lie next to each other: a word of the first list with all of one of the second.
 const Asking = ["enter", "type", "give", "send", "share", "tell", "provide", "confirm", "paste"];
-const Secrets = ["password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc", "code",
+const Secrets = ["password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc",
     "seed phrase", "recovery key", "recovery phrase"].map(words => words.split(" "));
+// A postal code is nothing secret. These before "code" say that it is one, or nothing about it.
+const CodeKinds = ["verification", "security", "onetime", "login", "signin", "access", "authentication",
+    "confirmation", "2fa", "sms", "backup", "recovery"];
+const SmallWords = ["the", "your", "a", "this", "that", "my", "our", "in", "me", "us", "it", "here", "please", "digit", "digits"];
 
 // Accents, full-width letters and joiners must not hide a word.
 const plain = text => text.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
@@ -702,14 +715,26 @@ function* spelled(word, texts, used = []) {
 // Marks lie next to each other on the page, so together they can say what none says alone. A person reads them as
 // they lie there, so their order in the request means nothing.
 function askTogether(said) {
+    if ([said, said.toReversed()].some(texts => AsksForSecret.test(plain(texts.join(" "))))) return true;
     const texts = said.map(text => plain(text).toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim()).filter(Boolean);
-    const asking = Asking.flatMap(word => [...spelled(word, texts)]);
-    return Secrets.some(words => {
-        const secrets = words.reduce((found, word) => found.flatMap(one =>
-            ["", "s"].flatMap(end => [...spelled(word + end, texts)]).map(other => [...one, ...other])), [[]]);
-        // What one text says alone has been looked at.
-        return asking.some(ask => secrets.some(secret => new Set([...ask, ...secret]).size > 1));
-    });
+    const any = word => ["", "s"].flatMap(end => [...spelled(word + end, texts)]);
+    // What one text says alone has been looked at.
+    const several = (...used) => new Set(used.flat()).size > 1;
+    const asking = Asking.flatMap(word => [...spelled(word, texts)].map(used => ({ word, used })));
+    if (Secrets.some(words => {
+        const secrets = words.reduce((found, word) => found.flatMap(one => any(word).map(other => [...one, ...other])), [[]]);
+        return asking.some(({ used }) => secrets.some(secret => several(used, secret)));
+    })) return true;
+    const wordsOf = text => text.split(" ").filter(Boolean);
+    const isNoOtherCode = used => {
+        const last = wordsOf(texts[used[0]].split(/\bcodes?\b/u)[0]).at(-1);
+        return used.length > 1 || !last || last === "time" || [CodeKinds, SmallWords, Asking].some(words => words.includes(last));
+    };
+    const asksForNothingElse = ({ word, used }) => used.length > 1
+        || wordsOf(texts[used[0]].split(new RegExp(`\\b${word}\\b`, "u")).at(-1)).every(other => SmallWords.includes(other) || /^\d+$/u.test(other));
+    const named = texts.some(text => wordsOf(text).some(word => CodeKinds.includes(word)));
+    return any("code").some(code => isNoOtherCode(code)
+        && asking.some(ask => several(ask.used, code) && (named || asksForNothingElse(ask))));
 }
 
 function refuseSecrets(marks) {

@@ -1994,6 +1994,17 @@ async def test_fields_have_no_name_and_password_fields_no_place(tmp_path: Path) 
             assert screen.place(WINDOW, ScreenTarget(field), None) == (None, None)
         assert screen.holds_secret(WINDOW, Box(310, 210, 0, 0))
         assert not screen.holds_secret(WINDOW, Box(700, 500, 10, 10))
+
+        # A read that leaves something out does not say that the field is gone. A whole one does.
+        for part in ({"truncated": True}, {"degraded": True}, {"snapshot_id": None}):
+            left = rows if "snapshot_id" in part else rows[:1]
+            fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s2", "elements": left, **part})
+            await screen.read_tree(WINDOW)
+            await screen.find_again(WINDOW)
+            assert screen.holds_secret(WINDOW, Box(310, 210, 0, 0)), part
+        fake.answers(WINDOW_STATE_TOOL, {"snapshot_id": "s3", "elements": rows[:1]})
+        await screen.find_again(WINDOW)
+        assert not screen.holds_secret(WINDOW, Box(310, 210, 0, 0))
     finally:
         await screen.aclose()
 

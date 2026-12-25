@@ -417,8 +417,6 @@ class _Look:
     opens: frozenset[int] = frozenset()
     # Where the elements are from the corner of the window, for the person to see.
     spots: Mapping[str, _Spot] = MappingProxyType({})
-    # Where its password fields are, from the same corner. None for one that does not say it.
-    secrets: tuple[Box | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,6 +474,8 @@ class CuaDriverScreen(ScreenBase):
         self._on_end = on_end
         self._gate = threading.Lock()
         self._looks: dict[str, _Look] = {}
+        # Where the password fields of a window are from its corner. None for one that does not say.
+        self._secrets: dict[str, tuple[Box | None, ...]] = {}
         # Where text for a window and element goes, as of the last check, when that is a GTK 4
         # field. None is the one that has the keyboard.
         self._aims: dict[tuple[str, str | None], Gtk4Field | None] = {}
@@ -596,26 +596,42 @@ class CuaDriverScreen(ScreenBase):
 
     def holds_secret(self, window: str, area: Box) -> bool:
         with self._gate:
-            look = self._looks.get(window)
+            secrets = self._secrets.get(window, ())
         corner = self.bounds(window)
-        if look is None or corner is None:
+        if corner is None:
             return False
         # A point has no size, and then meets nothing.
         there = Box(area.x - corner.x, area.y - corner.y, max(area.width, 1), max(area.height, 1))
-        return any(place is None or place.meets(there) for place in look.secrets)
+        return any(place is None or place.meets(there) for place in secrets)
+
+    def _note_secrets(self, window: str, data: dict[str, object], corner: Box) -> None:
+        places = _secret_places(data, corner)
+        cut = (
+            _is_cut(data)
+            or DriverAnswer.flag(data, "observations_truncated") is True
+            or DriverAnswer.flag(data, "degraded") is True
+            or not isinstance(data.get("elements"), list)
+        )
+        with self._gate:
+            # A read that left something out does not say that a field is gone.
+            before = self._secrets.get(window, ()) if cut else ()
+            self._secrets[window] = tuple(dict.fromkeys((*before, *places)))
 
     async def find_again(self, window: str) -> None:
         with self._gate:
             look = self._looks.get(window)
         corner = self.bounds(window)
-        if look is None or corner is None:
+        if corner is None:
             return
-        read = await self._read_fields(self._target(window), look.limits)
+        read = await self._read_fields(self._target(window), {} if look is None else look.limits)
+        if read is not None:
+            self._note_secrets(window, read.data, corner)
+        if look is None:
+            return
         now: dict[str, _Spot] = {}
         if read is not None:
             mac = read_window(read.data, None)[0] if self._on_mac else MacWindow()
             now = _spots(read.data, corner, mac)
-        secrets = look.secrets if read is None else _secret_places(read.data, corner)
         # What could not be read again has no place, or a mark could lie on something else.
         kept = {
             name: spot
@@ -625,7 +641,7 @@ class CuaDriverScreen(ScreenBase):
         }
         with self._gate:
             if self._looks.get(window) is look:
-                self._looks[window] = replace(look, spots=kept, secrets=secrets)
+                self._looks[window] = replace(look, spots=kept)
 
     async def glance(self, window: str) -> bytes | None:
         limits = WHOLE_READ if self._on_mac or self._on_windows else {}
@@ -1389,13 +1405,14 @@ class CuaDriverScreen(ScreenBase):
         seen = {} if data is None else await self._seen_twice(target, _seen(data, texts), texts)
         corner = box(data, "window_bounds") or self.bounds(window)
         spots = {} if data is None or corner is None else _spots(data, corner, mac)
-        secrets = () if data is None or corner is None else _secret_places(data, corner)
+        if data is not None and corner is not None:
+            self._note_secrets(window, data, corner)
         with self._gate:
             self._scales.pop(window, None)
             snapshot = DriverAnswer.text(data, "snapshot_id")
             if data is not None and snapshot is not None and 0 < len(snapshot) <= 64:
                 self._looks[window] = _Look(
-                    snapshot, seen, limits, mac, values, set(), opens, spots, secrets
+                    snapshot, seen, limits, mac, values, set(), opens, spots
                 )
             else:
                 self._looks.pop(window, None)

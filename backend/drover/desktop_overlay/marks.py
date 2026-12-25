@@ -46,10 +46,47 @@ _ASKS_FOR_A_SECRET = re.compile(
 _ASKING: Final = ("enter", "type", "give", "send", "share", "tell", "provide", "confirm", "paste")
 _SECRETS: Final = (
     *((word,) for word in ("password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc")),
-    ("code",),
     ("seed", "phrase"),
     ("recovery", "key"),
     ("recovery", "phrase"),
+)
+# A postal code is nothing secret. These before "code" say that it is one, or nothing about it.
+_CODE_KINDS: Final = frozenset(
+    [
+        "verification",
+        "security",
+        "time",
+        "onetime",
+        "login",
+        "in",
+        "signin",
+        "access",
+        "authentication",
+        "confirmation",
+        "2fa",
+        "sms",
+        "backup",
+        "recovery",
+    ]
+)
+_SMALL_WORDS: Final = frozenset(
+    [
+        "the",
+        "your",
+        "a",
+        "this",
+        "that",
+        "my",
+        "our",
+        "in",
+        "me",
+        "us",
+        "it",
+        "here",
+        "please",
+        "digit",
+        "digits",
+    ]
 )
 
 
@@ -81,19 +118,45 @@ def read_marks(raw: object) -> tuple[Mark, ...]:
 def _ask_together(said: list[str]) -> bool:
     """Marks lie next to each other on the screen, so together they can say what none says alone.
     A person reads them as they lie there, so their order in the request means nothing."""
+    if any(_asks_for_a_secret(" ".join(texts)) for texts in (said, said[::-1])):
+        return True
     texts = [
         text for item in said if (text := re.sub("[^a-z0-9]+", " ", _plain(item).lower()).strip())
     ]
-    asking = {used for word in _ASKING for used in _spelled(word, texts)}
+    asking = [(word, used) for word in _ASKING for used in _spelled(word, texts)]
     for words in _SECRETS:
         secrets = {frozenset[int]()}
         for word in words:
-            parts = {used for end in ("", "s") for used in _spelled(word + end, texts)}
-            secrets = {one | other for one in secrets for other in parts}
+            secrets = {one | other for one in secrets for other in _spelled_any(word, texts)}
         # What one text says alone has been looked at.
-        if any(len(ask | secret) > 1 for ask in asking for secret in secrets):
+        if any(len(ask | secret) > 1 for _, ask in asking for secret in secrets):
             return True
-    return False
+    named = any(kind in text.split() for text in texts for kind in _CODE_KINDS - {"in", "time"})
+    return any(
+        len(ask | code) > 1
+        and _is_no_other_code(texts, code)
+        and (named or _asks_for_nothing_else(word, texts, ask))
+        for word, ask in asking
+        for code in _spelled_any("code", texts)
+    )
+
+
+def _is_no_other_code(texts: list[str], used: frozenset[int]) -> bool:
+    if len(used) > 1:
+        return True
+    before = re.split(r"\bcodes?\b", texts[min(used)])[0].split()
+    return not before or before[-1] in _CODE_KINDS | _SMALL_WORDS | frozenset(_ASKING)
+
+
+def _asks_for_nothing_else(word: str, texts: list[str], used: frozenset[int]) -> bool:
+    if len(used) > 1:
+        return True
+    after = re.split(rf"\b{word}\b", texts[min(used)])[-1].split()
+    return all(other in _SMALL_WORDS or other.isdigit() for other in after)
+
+
+def _spelled_any(word: str, texts: list[str]) -> set[frozenset[int]]:
+    return {used for end in ("", "s") for used in _spelled(word + end, texts)}
 
 
 def _spelled(

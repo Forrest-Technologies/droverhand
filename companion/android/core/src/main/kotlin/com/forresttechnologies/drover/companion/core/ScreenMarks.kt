@@ -97,10 +97,20 @@ object ScreenMarkText {
     /** For texts that lie next to each other: a word of the first list with all of one of the second. */
     private val asking = listOf("enter", "type", "give", "send", "share", "tell", "provide", "confirm", "paste")
     private val secrets = listOf(
-        "password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc", "code",
+        "password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc",
         "seed phrase", "recovery key", "recovery phrase",
     ).map { it.split(" ") }
     private val between = Regex("[^a-z0-9]+")
+
+    /** A postal code is nothing secret. These before "code" say that it is one, or nothing about it. */
+    private val codeKinds = setOf(
+        "verification", "security", "onetime", "login", "signin", "access", "authentication",
+        "confirmation", "2fa", "sms", "backup", "recovery",
+    )
+    private val smallWords = setOf(
+        "the", "your", "a", "this", "that", "my", "our", "in", "me", "us", "it", "here", "please", "digit", "digits",
+    )
+    private val code = Regex("\\bcodes?\\b")
 
     fun askForSecret(texts: List<String>): Boolean = texts.any(::asksForSecret) || askTogether(texts)
 
@@ -114,17 +124,35 @@ object ScreenMarkText {
      * reads them as they lie there, so their order in the request means nothing.
      */
     private fun askTogether(said: List<String>): Boolean {
+        if (listOf(said, said.reversed()).any { asksForSecret(it.joinToString(" ")) }) return true
         val texts = said.map { plain(it).lowercase(Locale.ROOT).replace(between, " ").trim() }.filter { it.isNotEmpty() }
-        val asks = asking.flatMap { spelled(it, texts) }
-        return secrets.any { words ->
+        val asks = asking.flatMap { word -> spelled(word, texts).map { word to it } }
+        fun any(word: String) = spelled(word, texts) + spelled("${word}s", texts)
+        val secret = secrets.any { words ->
             val found = words.fold(listOf(emptySet<Int>())) { sofar, word ->
-                val parts = spelled(word, texts) + spelled("${word}s", texts)
+                val parts = any(word)
                 sofar.flatMap { one -> parts.map { one + it } }
             }
             // What one text says alone has been looked at.
-            asks.any { ask -> found.any { (ask + it).size > 1 } }
+            asks.any { (_, ask) -> found.any { (ask + it).size > 1 } }
+        }
+        if (secret) return true
+        val named = texts.any { text -> wordsOf(text).any { it in codeKinds } }
+        return any("code").filter { isNoOtherCode(texts, it) }.any { used ->
+            asks.any { (word, ask) -> (ask + used).size > 1 && (named || asksForNothingElse(word, texts, ask)) }
         }
     }
+
+    private fun wordsOf(text: String) = text.split(" ").filter { it.isNotEmpty() }
+
+    private fun isNoOtherCode(texts: List<String>, used: Set<Int>): Boolean {
+        val last = wordsOf(texts[used.first()].split(code).first()).lastOrNull()
+        return used.size > 1 || last == null || last == "time" || last in codeKinds || last in smallWords || last in asking
+    }
+
+    private fun asksForNothingElse(word: String, texts: List<String>, used: Set<Int>): Boolean =
+        used.size > 1 || wordsOf(texts[used.first()].split(Regex("\\b$word\\b")).last())
+            .all { other -> other in smallWords || other.all(Char::isDigit) }
 
     /** The texts that have this word: one text, or some that have a part of it each. */
     private fun spelled(word: String, texts: List<String>, used: Set<Int> = emptySet()): List<Set<Int>> =
