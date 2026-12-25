@@ -31,6 +31,9 @@ from drover.voice.protocols import (
 _MAX_JSON = 4 * 1024 * 1024
 _MAX_AUDIO = 64 * 1024 * 1024
 _IDLE_CLIENTS = 32
+# Self-hosted speech servers commonly close a socket that has been idle for five seconds. A POST
+# sent on it as they do fails, and aiohttp does not send a POST again, so ours goes first.
+_KEPT_SOCKET_SECONDS = 4.0
 _HOSTED_SPEECH = (
     "alloy",
     "ash",
@@ -99,9 +102,11 @@ class _Http:
         allow_private: bool = False,
         limit: int = 32,
         limit_per_host: int = 16,
+        keepalive_seconds: float = 15,
     ) -> None:
         self._base = _address(base_url, allow_private=allow_private)
         self._limit, self._limit_per_host = limit, limit_per_host
+        self._keepalive_seconds = keepalive_seconds
         self._timeout = timeout
         self._allow_private = allow_private
         self._session: aiohttp.ClientSession | None = None
@@ -163,7 +168,10 @@ class _Http:
             self._session = aiohttp.ClientSession(
                 base_url=self._base,
                 connector=guarded_connector(
-                    self._allow_private, limit=self._limit, limit_per_host=self._limit_per_host
+                    self._allow_private,
+                    limit=self._limit,
+                    limit_per_host=self._limit_per_host,
+                    keepalive_seconds=self._keepalive_seconds,
                 ),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
@@ -173,27 +181,35 @@ class _Http:
 
 
 class SpeechConnections:
-    """One client, and so one pool of sockets, for each speech address that connections name.
+    """One client, and so one pool of sockets, for each speech address one space's connections name.
 
-    Every space shares it. A client holds no key, cookie or header of anyone's: each request
-    carries its own key, and the server's cookies are not kept. An address reached under the
-    rule that allows private networks has a client apart from the same address under the strict
-    one. Clients in use are kept, and at most ``_IDLE_CLIENTS`` of the others.
+    No two spaces share one. A socket is used again without a look at what the server may still
+    send on it, so a late or second answer to one call would be read as the answer to the next.
+    Within a space, a client holds no key, cookie or header of anyone's: each request carries its
+    own key, and the server's cookies are not kept. An address reached under the rule that allows
+    private networks has a client apart from the same address under the strict one. Clients in
+    use are kept, and at most ``_IDLE_CLIENTS`` of the others, over all spaces.
     """
 
     def __init__(self) -> None:
-        # By address and rule, least recently taken first: the client and its holders.
-        self._clients: dict[tuple[str, bool], tuple[_Http, int]] = {}
+        # By space, address and rule, least recently taken first: the client and its holders.
+        self._clients: dict[tuple[UUID, str, bool], tuple[_Http, int]] = {}
         self._closed = False
 
     @property
     def in_use(self) -> int:
         return sum(holders for _, holders in self._clients.values())
 
-    def take(self, address: str, *, allow_private: bool) -> _Http:
-        # No connection limit: a call of one space must not wait for the sockets of another's.
-        client = _Http(address, allow_private=allow_private, limit=0, limit_per_host=0)
-        key = (client.base, allow_private)
+    def take(self, space: UUID, address: str, *, allow_private: bool) -> _Http:
+        # No connection limit: a call must not wait for the space's other calls to end.
+        client = _Http(
+            address,
+            allow_private=allow_private,
+            limit=0,
+            limit_per_host=0,
+            keepalive_seconds=_KEPT_SOCKET_SECONDS,
+        )
+        key = (space, client.base, allow_private)
         client, holders = self._clients.pop(key, (client, 0))
         self._clients[key] = (client, holders + 1)
         return client
@@ -306,8 +322,9 @@ class OperatorSpeechProvider:
 
 class ConnectionSpeechProvider:
     def __init__(
-        self, config: ProviderConfig, connections: SpeechConnections | None = None
+        self, config: ProviderConfig, kept: tuple[SpeechConnections, UUID] | None = None
     ) -> None:
+        """``kept`` is the process's clients and the space whose connection this is."""
         if config.kind not in {"openai", "openai_compatible"}:
             raise VoiceProviderError(
                 "This server has no speech adapter for that connection.", status=409
@@ -316,12 +333,14 @@ class ConnectionSpeechProvider:
         if address is None:
             raise VoiceProviderError("The speech connection has no address.", status=409)
         # The client is borrowed where the process keeps them, and this provider's own if not.
-        self._connections = connections
-        self._http = (
-            connections.take(address, allow_private=config.allow_private_network)
-            if connections
-            else _Http(address, allow_private=config.allow_private_network)
-        )
+        self._connections: SpeechConnections | None = None
+        if kept is None:
+            self._http = _Http(address, allow_private=config.allow_private_network)
+        else:
+            self._connections, space = kept
+            self._http = self._connections.take(
+                space, address, allow_private=config.allow_private_network
+            )
         self._closed = False
         self._key = config.api_key
         self._address = address

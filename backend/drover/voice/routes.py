@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
@@ -20,7 +21,25 @@ from drover.voice.contracts import (
     VoiceSettingsRequest,
 )
 from drover.voice.providers import VoiceProviders
-from drover.voice.service import VoiceService
+from drover.voice.service import SpokenAudio, VoiceService
+
+
+class _SpokenReply(StreamingResponse):
+    """Audio read aloud. It gives the speech client back however the answer ends."""
+
+    def __init__(self, audio: SpokenAudio, media_type: str) -> None:
+        super().__init__(
+            audio,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+        self._audio = audio
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._audio.close()
 
 
 def voice_routes(
@@ -88,7 +107,7 @@ def voice_routes(
     @voice.post("/speak", response_model=None)
     async def speak(request: Request, space_id: UUID, body: SpeakRequest) -> StreamingResponse:
         user = await access(request, space_id)
-        media_type, stream = await service.prepare_speech(
+        media_type, audio = await service.prepare_speech(
             space_id,
             user,
             message_id=body.messageId,
@@ -98,11 +117,7 @@ def voice_routes(
             connection_id=body.connectionId,
             model=body.model,
         )
-        return StreamingResponse(
-            stream,
-            media_type=media_type,
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-        )
+        return _SpokenReply(audio, media_type)
 
     @voice.post("/live-sample", response_model=None)
     async def live_sample(

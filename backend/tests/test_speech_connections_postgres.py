@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, MutableMapping
 from contextlib import asynccontextmanager
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -24,19 +25,26 @@ from drover.voice.providers import ConnectionSpeechProvider, VoiceProviders
 
 class _SpeechServer:
     def __init__(self) -> None:
-        self.sockets: set[int] = set()
+        self.sockets: set[object] = set()  # kept, so that no two are taken for one
         self.keys: list[str | None] = []
         self.cookies: list[str | None] = []
         self.listing = asyncio.Event()
         self.closing = asyncio.Event()
 
     async def transcribe(self, request: web.Request) -> web.Response:
-        self.sockets.add(id(request.transport))
+        self.sockets.add(request.transport)
         self.keys.append(request.headers.get("Authorization"))
         self.cookies.append(request.headers.get("Cookie"))
         await request.read()
         answer = web.json_response({"text": "words"})
         answer.set_cookie("seen", "yes")
+        return answer
+
+    async def speak(self, request: web.Request) -> web.StreamResponse:
+        answer = web.StreamResponse()
+        await answer.prepare(request)
+        await answer.write(b"first")
+        await self.closing.wait()
         return answer
 
     async def voices(self, request: web.Request) -> web.Response:
@@ -46,12 +54,13 @@ class _SpeechServer:
 
 
 @asynccontextmanager
-async def _speech_server() -> AsyncIterator[tuple[_SpeechServer, str]]:
+async def _speech_server(idle_seconds: float = 75) -> AsyncIterator[tuple[_SpeechServer, str]]:
     served = _SpeechServer()
     app = web.Application()
     app.router.add_post("/v1/audio/transcriptions", served.transcribe)
+    app.router.add_post("/v1/audio/speech", served.speak)
     app.router.add_get("/v1/audio/voices", served.voices)
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, keepalive_timeout=idle_seconds)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
@@ -134,25 +143,92 @@ def _config(address: str, key: str, *, private: bool = True) -> ProviderConfig:
     )
 
 
-async def test_two_keys_share_a_socket_and_each_request_carries_its_own() -> None:
+async def _words(providers: VoiceProviders, space: UUID, address: str, key: str) -> str:
+    provider = ConnectionSpeechProvider(_config(address, key), (providers.connections, space))
+    try:
+        return await provider.transcribe(b"audio", "audio/wav", "speech-model")
+    finally:
+        await provider.close()
+
+
+async def test_two_keys_of_one_space_share_a_socket_and_each_request_carries_its_own() -> None:
     async with _speech_server() as (served, address):
-        providers = _providers()
+        providers, space = _providers(), uuid4()
         keys = [secrets.token_urlsafe(16) for _ in range(2)]
         for key in keys:
-            provider = ConnectionSpeechProvider(_config(address, key), providers.connections)
-            assert await provider.transcribe(b"audio", "audio/wav", "speech-model") == "words"
-            await provider.close()
+            assert await _words(providers, space, address, key) == "words"
         assert len(served.sockets) == 1
         assert served.keys == [f"Bearer {key}" for key in keys]
         assert served.cookies == [None, None]
         await providers.close()
 
 
+async def test_two_spaces_never_share_a_socket() -> None:
+    # A late answer left on a kept socket would be read as the answer to the next call on it.
+    async with _speech_server() as (served, address):
+        providers, spaces = _providers(), [uuid4(), uuid4()]
+        for space in spaces * 2:
+            assert await _words(providers, space, address, "the same key") == "words"
+        assert len(served.sockets) == 2
+        await providers.close()
+
+
+async def test_a_socket_the_server_is_about_to_close_is_not_used_again() -> None:
+    # A common server closes an idle socket after five seconds, and a POST sent as it does fails.
+    async with _speech_server(idle_seconds=5) as (served, address):
+        providers, space = _providers(), uuid4()
+        assert await _words(providers, space, address, "key") == "words"
+        await asyncio.sleep(4.5)
+        assert await _words(providers, space, address, "key") == "words"
+        assert len(served.sockets) == 2
+        await providers.close()
+
+
+@pytest.mark.parametrize("sending", ["http.response.start", "http.response.body"])
+async def test_a_reading_given_up_as_it_starts_leaves_nothing_in_use(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, sending: str
+) -> None:
+    async with _speech_server() as (_, address):
+        owner, vault, space, _ = await _connected(database, app_pool, address)
+        providers = _providers()
+        reached = asyncio.Event()
+        body = json.dumps({"text": "Read this.", "voice": "one"}).encode()
+
+        async def receive() -> dict[str, object]:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == sending:
+                reached.set()
+                await asyncio.Event().wait()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "https",
+            "path": f"/api/spaces/{space}/voice/speak",
+            "query_string": b"",
+            "headers": [(b"host", b"voice.test"), (b"content-type", b"application/json")],
+        }
+        app = _app(app_pool, vault, owner, providers)
+        reading = asyncio.create_task(app(scope, receive, send))
+        async with asyncio.timeout(30):
+            await reached.wait()
+        assert providers.connections.in_use == 1
+        reading.cancel()
+        await asyncio.gather(reading, return_exceptions=True)
+        assert providers.connections.in_use == 0
+        await providers.close()
+
+
 async def test_the_outbound_guard_is_not_shared_between_rules() -> None:
-    providers = _providers()
+    providers, space = _providers(), uuid4()
     address = "https://speech.example.test/v1/"
-    strict = ConnectionSpeechProvider(_config(address, "a", private=False), providers.connections)
-    loose = ConnectionSpeechProvider(_config(address, "b"), providers.connections)
+    kept = (providers.connections, space)
+    strict = ConnectionSpeechProvider(_config(address, "a", private=False), kept)
+    loose = ConnectionSpeechProvider(_config(address, "b"), kept)
     assert strict._http is not loose._http
     await strict.close()
     await loose.close()
@@ -163,17 +239,17 @@ async def test_the_outbound_guard_is_not_shared_between_rules() -> None:
 async def test_clients_are_closed(monkeypatch: pytest.MonkeyPatch, ending: str) -> None:
     monkeypatch.setattr(speech, "_IDLE_CLIENTS", 1)
     providers = _providers()
+    address = "https://speech.example.test/v1/"
 
-    def opened(name: str) -> tuple[ConnectionSpeechProvider, Callable[[], bool]]:
-        provider = ConnectionSpeechProvider(
-            _config(f"https://{name}.example.test/v1/", "key"), providers.connections
-        )
+    def opened() -> tuple[ConnectionSpeechProvider, Callable[[], bool]]:
+        kept = (providers.connections, uuid4())  # A space of its own, so a client of its own.
+        provider = ConnectionSpeechProvider(_config(address, "key"), kept)
         session = provider._http._client()
         return provider, lambda: session.closed
 
-    busy, busy_closed = opened("busy")
-    first, first_closed = opened("first")
-    second, second_closed = opened("second")
+    busy, busy_closed = opened()
+    first, first_closed = opened()
+    second, second_closed = opened()
     await first.close()
     await second.close()
     if ending == "idle_beyond_the_limit":
