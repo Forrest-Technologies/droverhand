@@ -4888,6 +4888,7 @@
         "client/src/toolReturn.ios.ts",
         "client/src/toolReturn.web.ts",
         "client/src/ConnectCard.tsx",
+        "client/src/ProposeCard.tsx",
         "client/src/toolCatalog.ts",
         "client/apple/Networking/DroverToolSignIn.mm"
       ],
