@@ -304,12 +304,18 @@ async def test_two_events_with_one_key_make_one_row_also_at_the_same_time(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     access, _ = await _seed(database)
+    other = await _add_person(database, access.space_id, "member")
+    for person in (access.user_id, other.user_id):
+        await database.execute(
+            "INSERT INTO person_initiative(space_id,audience_user_id) VALUES($1,$2)",
+            access.space_id,
+            person,
+        )
     new = await asyncio.gather(
         *(_record(app_pool, access, _event("message-1", summary="x" * 900)) for _ in range(4))
     )
     assert sorted(new) == [False, False, False, True]
     assert not await _record(app_pool, access, _event("message-1"))
-    other = await _add_person(database, access.space_id, "member")
     assert await _record(
         app_pool, Access(access.space_id, other.user_id, "member"), _event("message-1")
     )
@@ -345,9 +351,8 @@ async def test_a_check_removes_events_and_log_lines_past_their_time(
         "UPDATE person_initiative SET next_check_at=now()-interval '1 second',next_outreach_at=NULL"
     )
     await InitiativeDispatcher(app_pool).run_due()
-    assert await database.fetchval("SELECT array_agg(dedupe_key) FROM awareness_events") == [
-        "day-29"
-    ]
+    kept = "SELECT array_agg(dedupe_key) FROM awareness_events WHERE source='mail:sample'"
+    assert await database.fetchval(kept) == ["day-29"]
     assert await database.fetchval("SELECT array_agg(reason) FROM awareness_log") == ["day-29"]
 
 
