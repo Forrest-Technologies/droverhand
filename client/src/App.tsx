@@ -492,6 +492,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const workspace = desktop ? { ...desktopTheme(c, desktop), desktop } : c
     const canManage = space.role === 'owner' || space.role === 'admin'
     const [preview, setPreview] = useState<{ id: string; text: string }>()
+    const [starter, setStarter] = useState<{ thread: string; computer: boolean }>()
     const [guide, setGuide] = useState(firstRun && canManage)
     const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
     const pictures = useMemo(() => {
@@ -994,7 +995,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         setGuide(false)
                         load('Chats')
                     }}
-                    started={(crew, thread) => {
+                    started={(crew, thread, computer) => {
+                        setStarter({ thread: thread.id, computer })
                         setGuide(false)
                         setBots(crew)
                         show(thread)
@@ -1394,6 +1396,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Theme.Provider value={workspace}><PageLinks.Provider value={followPage}>
                                     <Chat
                                         previewText={setPreview}
+                                        starter={starter?.thread === thread.id ? starter : undefined}
                                         delivery={shared.delivery}
                                         reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
                                         prefs={display.value}
