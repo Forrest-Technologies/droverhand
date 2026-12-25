@@ -447,7 +447,9 @@ class InitiativeDispatcher:
             await db.execute(
                 """WITH events AS (
                      DELETE FROM awareness_events WHERE audience_user_id=$1 AND created_at<$7),
-                   log AS (DELETE FROM awareness_log WHERE audience_user_id=$1 AND created_at<$8)
+                   log AS (DELETE FROM awareness_log WHERE audience_user_id=$1 AND created_at<$8),
+                   closed AS (DELETE FROM awareness_items WHERE audience_user_id=$1
+                     AND state IN ('done','dismissed') AND updated_at<$8)
                    UPDATE person_initiative SET
                    next_check_at=CASE WHEN $2 THEN $3 ELSE next_check_at END,
                    next_brief_at=CASE WHEN $4 THEN $5 ELSE next_brief_at END,

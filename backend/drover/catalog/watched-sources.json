@@ -25,7 +25,8 @@
       "version": ["start.dateTime", "start.date", "end.dateTime", "end.date", "summary", "location"],
       "time": ["start.dateTime", "start.date"],
       "title": "summary",
-      "leftOut": { "status": "cancelled" }
+      "leftOut": { "status": "cancelled" },
+      "ownWords": {}
     },
     {
       "kind": "mail",
@@ -48,7 +49,8 @@
       "version": ["messages.-1.id"],
       "time": ["messages.-1.date"],
       "title": "messages.-1.subject",
-      "leftOut": {}
+      "leftOut": {},
+      "ownWords": { "messages.-1.labelIds": "SENT" }
     }
   ]
 }

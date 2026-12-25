@@ -245,6 +245,8 @@ async def review_excerpt(work: TenantWork, run: asyncpg.Record, now: datetime) -
                 marked,
             )
         }
+    # A planning pass names the message that shows what it adds to the plan.
+    thinking = run["trigger"] == "initiative"
     entries = []
     for r in rows:
         parts = json.loads(r["parts"]) if isinstance(r["parts"], str) else r["parts"]
@@ -254,7 +256,8 @@ async def review_excerpt(work: TenantWork, run: asyncpg.Record, now: datetime) -
         if not text.strip():
             continue
         entry = (
-            '{"role":'
+            ('{"id":' + dotnet_json_string(str(r["id"])) + "," if thinking else "{")
+            + '"role":'
             + dotnet_json_string("user" if r["role"] == "user" else "assistant")
             + ',"text":'
             + dotnet_json_string(_cut_units(text, REVIEW_CHARACTERS))

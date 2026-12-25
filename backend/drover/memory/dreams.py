@@ -387,6 +387,7 @@ class _Reader:
             "list": before[0]["list"],
             "entry": {
                 **first,
+                "evidence": _evidence(entries),
                 "text": text,
                 "due": min(dues).isoformat() if len(entries) > 1 and dues else first.get("due"),
                 "tainted": self.tainted or any(e.get("tainted") is True for e in entries),
@@ -425,6 +426,15 @@ def _with_offset(value: object) -> datetime | None:
         return moment.astimezone(UTC) if moment and moment.tzinfo else None
     except (ValueError, OverflowError):
         return None
+
+
+def _evidence(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """What shows that merged entries are open, each source once."""
+    kept: list[dict[str, Any]] = []
+    for shown in (shown for entry in entries for shown in entry.get("evidence") or []):
+        if all(shown.get("ref") != other.get("ref") for other in kept):
+            kept.append(shown)
+    return kept
 
 
 async def settle(

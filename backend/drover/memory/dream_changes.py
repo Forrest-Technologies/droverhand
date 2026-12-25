@@ -89,6 +89,8 @@ class Held:
     plan: dict[str, Any]
     plan_at: datetime | None
     messages: dict[str, MemoryNoteOrigin] = field(default_factory=dict)
+    # The messages something in the plan was already made of, also when it is closed by now.
+    used_up: frozenset[str] = frozenset()
 
     def entries(self, name: str) -> list[Stored]:
         return cast("list[Stored]", self.plan.setdefault(name, []))
@@ -100,7 +102,7 @@ class Held:
 
     def copy(self) -> Held:
         plan = cast("dict[str, Any]", json.loads(json.dumps(self.plan)))
-        return Held(dict(self.notes), plan, self.plan_at, self.messages)
+        return Held(dict(self.notes), plan, self.plan_at, self.messages, self.used_up)
 
 
 def note_value(row: asyncpg.Record) -> Stored:
@@ -121,7 +123,10 @@ async def read_held(
     cited = [UUID(change.message) for change in changes if change.message]
     messages = (
         await db.fetch(
-            f"""SELECT m.id,m.thread_id,t.is_main FROM messages m JOIN threads t ON t.id=m.thread_id
+            f"""SELECT m.id,m.thread_id,t.is_main,EXISTS(SELECT FROM awareness_items i
+                  WHERE i.audience_user_id=$2
+                  AND i.evidence @> jsonb_build_array(jsonb_build_object('ref',m.id::text))) AS used
+                FROM messages m JOIN threads t ON t.id=m.thread_id
                 WHERE m.id=ANY($3::uuid[]) AND t.bot_id=$1 AND {SPOKEN}""",  # noqa: S608 - fixed text.
             bot,
             user,
@@ -140,6 +145,7 @@ async def read_held(
             )
             for row in messages
         },
+        frozenset(str(row["id"]) for row in messages if row["used"]),
     )
 
 
@@ -191,7 +197,11 @@ def _make_plan(held: Held, change: Change, now: datetime) -> bool:
     after = change.after
     if change.kind == "added" and after is not None:
         said = {text_of(entry) for name in LISTS for entry in held.entries(name)}
-        if change.message not in held.messages or text_of(after) in said:
+        if (
+            change.message not in held.messages
+            or change.message in held.used_up
+            or text_of(after) in said
+        ):
             return False
     change.at = []
     for entry in change.before:

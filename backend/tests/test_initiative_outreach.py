@@ -632,21 +632,27 @@ async def test_dismissed_loop_is_not_raised_again_until_it_changes(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     space, bot, user = await _person(database)
-    loop = ("open_loop", "You promised Sam the notes.", "now", "plan:notes")
+    notes = uuid4()
+    await database.execute(
+        """INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title)
+           VALUES($1,$2,$3,'promise','Send Sam the notes')""",
+        notes,
+        space,
+        user,
+    )
+    loop = ("open_loop", "You promised Sam the notes.", "now", str(notes))
     await _pass(database, app_pool, space, bot, user, _candidates(loop))
     await database.execute(
         "UPDATE initiative_outreach SET state='dismissed',created_at=now()-interval '30 days',sent_at=now()-interval '30 days'"
     )
     await _pass(database, app_pool, space, bot, user, _candidates(loop))
     assert len(await _spoken(database)) == 1
-    await _pass(
-        database,
-        app_pool,
-        space,
-        bot,
-        user,
-        _candidates((*loop[:1], "Sam still needs the notes.", "now", "plan:other")),
-    )
+    # Other words about the same matter are no change. A new due time is.
+    other = _candidates(("open_loop", "Sam still needs the notes.", "now", str(notes)))
+    await _pass(database, app_pool, space, bot, user, other)
+    assert len(await _spoken(database)) == 1
+    await database.execute("UPDATE awareness_items SET due_at=now(),changed_at=now()")
+    await _pass(database, app_pool, space, bot, user, other)
     assert len(await _spoken(database)) == 2
 
 

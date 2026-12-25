@@ -612,6 +612,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "kind": "heads_up",
             "text": "Your review is at ten.",
             "fingerprint": "a" * 64,
+            "item_id": seed.parent("awareness_items"),
         },
         one_person=True,
     ),

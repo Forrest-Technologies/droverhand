@@ -19,7 +19,8 @@ from uuid import UUID
 
 import asyncpg
 
-from drover.awareness import items
+from drover.awareness import items, log
+from drover.awareness.evidence import CONVERSATION, MESSAGE
 from drover.awareness.sources import Kind
 from drover.catalog import stored_names
 from drover.ids import uuid7
@@ -57,6 +58,8 @@ _LEFT_WORDS = {
 }
 INTRODUCTION = "introduction"
 WATCHING = "watching:"
+_OPEN = ("open", "waiting")
+_FROM = {"mail": "your mail", "calendar": "your calendar", CONVERSATION: "your chat"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +82,34 @@ class _Saying:
     tainted: bool
     run_id: UUID | None
     draft_thread_id: UUID | None
+    matter: _Matter | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Matter:
+    """One of the person's open matters, as it is now."""
+
+    id: UUID
+    title: str
+    state: str
+    due_at: datetime | None
+    evidence: list[dict[str, Any]]
+    tainted: bool
+    changed_at: datetime
+    raised_at: datetime | None
+
+    @classmethod
+    def of(cls, row: asyncpg.Record) -> _Matter:
+        return cls(**{**dict(row), "evidence": json.loads(row["evidence"])})
+
+    @property
+    def is_news(self) -> bool:
+        """Whether the person was not told yet, or its evidence or due time changed since."""
+        return self.raised_at is None or self.changed_at > self.raised_at
+
+
+_MATTER = """SELECT id,title,state,due_at,evidence::text AS evidence,tainted,changed_at,raised_at
+  FROM awareness_items WHERE audience_user_id=$1"""
 
 
 def say_fingerprint(text: str, reference: str | None) -> str:
@@ -175,6 +206,7 @@ class Outreach:
         if await self._may_reach_out(now):
             if self.settings["introduced_at"] is None:
                 await self._introduce_itself(now)
+            await self._drop_closed(now)
             for item in [i for i in self.items if i["state"] == "held" and i["send_at"] <= now]:
                 main = main or await self._main_thread(now)
                 await self._post(item, main, now)
@@ -317,61 +349,140 @@ class Outreach:
                 run["id"],
             )
             answer = _text(reply) if reply is not None else None
-        candidates = words.read_candidates(answer)
-        recent: list[asyncpg.Record] = []
-        if any(candidate.kind == "open_loop" for candidate in candidates):
-            recent = await self.db.fetch(
-                """SELECT ref,sent_at FROM initiative_outreach WHERE audience_user_id=$1
-                   AND kind='open_loop' AND ref IS NOT NULL AND sent_at>=$2""",
-                self.user,
-                now - timedelta(hours=1),
+        for candidate in words.read_candidates(answer):
+            matter = await self._matter(candidate.ref)
+            quiet = self._stays_quiet(candidate, matter)
+            if quiet is not None:
+                await self._note(quiet, now, matter, run["id"])
+                continue
+            await self._queue(
+                _Saying(
+                    candidate.kind,
+                    candidate.text,
+                    candidate.ref,
+                    candidate.when,
+                    tainted,
+                    run["id"],
+                    None,
+                    matter,
+                ),
+                now,
             )
-        for candidate in candidates:
-            if self._wanted(candidate) and not self._repeats_loop(candidate, recent, now):
-                await self._queue(
-                    _Saying(
-                        candidate.kind,
-                        candidate.text,
-                        candidate.ref,
-                        candidate.when,
-                        tainted,
-                        run["id"],
-                        None,
-                    ),
-                    now,
-                )
         if await self._started_for_brief(run):
             await self._brief(run, tainted, words.read_brief(answer), now)
 
-    def _wanted(self, candidate: words.Candidate) -> bool:
+    def _stays_quiet(self, candidate: words.Candidate, matter: _Matter | None) -> log.Reason | None:
+        """Why this is not said, or None when it is."""
         if candidate.kind in {"heads_up", "prep"}:
             on = bool(self.kinds.get("heads_up", True))
         elif candidate.kind == "draft_ready":
             on = bool(self.kinds.get("ready_draft", True)) and self.settings["level"] != "suggest"
         else:
             on = True
-        return on and not is_muted(self.muted, candidate.text, candidate.ref)
+        if not on:
+            return "kind_off"
+        if is_muted(self.muted, candidate.text, candidate.ref):
+            return "muted"
+        if matter is None:
+            # An open loop is one of the person's matters, or nothing shows that it is one.
+            return "no_evidence" if candidate.kind == "open_loop" else None
+        return self._settled(matter)
 
-    def _repeats_loop(
-        self, candidate: words.Candidate, recent: list[asyncpg.Record], now: datetime
-    ) -> bool:
-        reference = candidate.ref
-        if candidate.kind != "open_loop" or not reference:
-            return False
-        due = candidate.when if candidate.when is not None and candidate.when > now else now
-        folded = reference.casefold()
-        return any(
-            row["sent_at"] > due - timedelta(hours=1) and row["ref"].casefold() == folded
-            for row in recent
-        ) or any(
-            item["kind"] == "open_loop"
-            and item["state"] == "held"
-            and item["send_at"] is not None
-            and abs(item["send_at"] - due) < timedelta(hours=1)
-            and (item["ref"] or "").casefold() == folded
-            and item["ref"] is not None
-            for item in self.items
+    def _settled(self, matter: _Matter) -> log.Reason | None:
+        if matter.state not in _OPEN:
+            return "dismissed" if matter.state == "dismissed" else "closed"
+        return None if matter.is_news else "already_raised"
+
+    async def _matter(self, ref: str | None) -> _Matter | None:
+        """The matter a pass named, by its id or by what shows it."""
+        if not ref:
+            return None
+        named = ref.removeprefix(MESSAGE)
+        row = await self.db.fetchrow(
+            f"""{_MATTER} AND (id::text=$2
+                  OR evidence @> jsonb_build_array(jsonb_build_object('ref',$2::text)))
+                ORDER BY state IN ('open','waiting') DESC,updated_at DESC LIMIT 1""",
+            self.user,
+            named,
         )
+        return _Matter.of(row) if row else None
+
+    async def _note(
+        self, reason: log.Reason, now: datetime, matter: _Matter | None, run: UUID | None
+    ) -> None:
+        await log.note(
+            self.db,
+            self.bot["space_id"],
+            self.user,
+            reason,
+            now,
+            item=matter.id if matter else None,
+            bot=self.bot["id"],
+            run=run,
+        )
+
+    async def _told(
+        self, matters: Sequence[_Matter], reason: log.Reason, now: datetime, run: UUID | None
+    ) -> None:
+        """The person hears about these now. No bot says it again until something changes."""
+        await self.db.execute(
+            "UPDATE awareness_items SET raised_at=$3 WHERE audience_user_id=$1 AND id=ANY($2::uuid[])",
+            self.user,
+            [matter.id for matter in matters],
+            now,
+        )
+        for matter in matters:
+            await self._note(reason, now, matter, run)
+
+    async def _drop_closed(self, now: datetime) -> None:
+        """What was closed while a message about it waited is not said anymore."""
+        held = {
+            item["item_id"]: item
+            for item in self.items
+            if item["state"] == "held" and item["item_id"] is not None
+        }
+        if not held:
+            return
+        for row in await self.db.fetch(
+            f"{_MATTER} AND id=ANY($2::uuid[]) AND NOT state=ANY($3::text[])",
+            self.user,
+            list(held),
+            list(_OPEN),
+        ):
+            matter = _Matter.of(row)
+            item = held[matter.id]
+            await self._withdraw(item, now)
+            await self._note(
+                "dismissed" if matter.state == "dismissed" else "closed",
+                now,
+                matter,
+                item["run_id"],
+            )
+
+    async def _withdraw(self, item: dict[str, Any], now: datetime) -> None:
+        await self.db.execute(
+            """UPDATE initiative_outreach SET state='dismissed',dismissed_at=$2,send_at=NULL,
+               push_at=NULL WHERE id=$1""",
+            item["id"],
+            now,
+        )
+        self.items.remove(item)
+
+    def _day(self, moment: datetime) -> str:
+        local = moment.astimezone(self.zone)
+        return f"{local:%A} {local.day} {local:%B}"
+
+    def _where_from(self, matter: _Matter) -> str:
+        """Where the matter began, as one line under a message about it."""
+        shown = next(
+            (e for e in reversed(matter.evidence) if e.get("ref") and e.get("source") in _FROM),
+            None,
+        )
+        if shown is None:
+            return ""
+        title = f': "{flatten(shown["title"])}"' if shown.get("title") else ""
+        on = f" on {self._day(datetime.fromisoformat(shown['at']))}" if shown.get("at") else ""
+        return f"\n\nFrom {_FROM[shown['source']]}{on}{title}."
 
     async def _started_for_brief(self, run: asyncpg.Record) -> bool:
         if run["trigger_message_id"] is None:
@@ -394,18 +505,17 @@ class Outreach:
             return
         since = self.settings["last_brief_at"] or now - timedelta(days=1)
         end_of_day = words.next_midnight(self.zone, now)
-        plan, _ = await items.read_plan(self.db, self.user)
-        loops = plan["loops"] if plan else []
-        due: list[dict[str, Any]] = []
-        for entry in loops:
-            at = words._parse_moment(entry.get("due")) if isinstance(entry, dict) else None
-            if (
-                at is not None
-                and at <= end_of_day
-                and not is_muted(self.muted, str(entry.get("text", "")), entry.get("source_ref"))
-            ):
-                due.append(entry)
-        due = due[:_MOST_BRIEF_LINES]
+        due = [
+            matter
+            for row in await self.db.fetch(
+                f"""{_MATTER} AND kind IN ('promise','expectation') AND state=ANY($2::text[])
+                    AND due_at<=$3 ORDER BY due_at,id""",
+                self.user,
+                list(_OPEN),
+                end_of_day,
+            )
+            if (matter := _Matter.of(row)).is_news and not is_muted(self.muted, matter.title, None)
+        ][:_MOST_BRIEF_LINES]
         approvals = await self.db.fetch(
             """SELECT c.tool_name,t.title,r.waiting_since FROM tool_calls c
                JOIN runs r ON r.id=c.run_id JOIN tools t ON t.id=c.tool_id
@@ -432,7 +542,7 @@ class Outreach:
             f"Approve {_titled(call['title'], call['tool_name'])}, "
             f"waiting {words.waited(now - (call['waiting_since'] or now))}"
             for call in approvals
-        ] + [f"Due: {entry.get('text', '')}" for entry in due]
+        ] + [f"Due: {matter.title}" for matter in due]
         prepared = [draft["text"] for draft in drafts]
         if notes:
             prepared.append(f"Updated {notes} {'note' if notes == 1 else 'notes'} about you")
@@ -450,12 +560,13 @@ class Outreach:
                     text,
                     None,
                     None,
-                    tainted or any(bool(entry.get("tainted")) for entry in due),
+                    tainted or any(matter.tainted for matter in due),
                     run["id"],
                     None,
                 ),
                 now,
             )
+            await self._told(due, "raised_in_brief", now, run["id"])
 
     # --- a draft waiting for an approval --------------------------------------------------------
 
@@ -463,7 +574,7 @@ class Outreach:
         self, run: asyncpg.Record, pass_thread: UUID, tainted: bool, now: datetime
     ) -> None:
         waiting = await self.db.fetch(
-            """SELECT c.id,c.tool_name,t.title FROM tool_calls c JOIN tools t ON t.id=c.tool_id
+            """SELECT c.id,c.tool_name,t.title,c.arguments::text AS arguments FROM tool_calls c JOIN tools t ON t.id=c.tool_id
                WHERE c.thread_id=$1 AND c.status='pending_approval' AND NOT c.tool_name=ANY($2::text[])
                ORDER BY c.id LIMIT $3""",
             pass_thread,
@@ -478,25 +589,56 @@ class Outreach:
             pass_thread,
             now,
         )
+        matters = [
+            _Matter.of(row)
+            for row in await self.db.fetch(
+                f"""{_MATTER} AND kind IN ('promise','expectation') AND state=ANY($2::text[])
+                    ORDER BY due_at NULLS LAST,id""",
+                self.user,
+                list(_OPEN),
+            )
+        ]
         for call in waiting:
+            matter = _drafted_for(call["arguments"], matters, now)
+            quiet = self._settled(matter) if matter else None
+            if quiet is not None:
+                await self._note(quiet, now, matter, run["id"])
+                continue
+            prepared = f"I prepared {_titled(call['title'], call['tool_name'])}"
             await self._queue(
                 _Saying(
                     "draft_ready",
-                    f"I prepared {_titled(call['title'], call['tool_name'])}.",
+                    f"{self._still_open(matter, now)} {prepared} for you to check."
+                    if matter
+                    else f"{prepared}.",
                     f"{_TOOL_CALL_REF}{call['id']}",
                     None,
                     tainted,
                     run["id"],
                     pass_thread,
+                    matter,
                 ),
                 now,
             )
+
+    def _still_open(self, matter: _Matter, now: datetime) -> str:
+        said = f"Still open: {matter.title.rstrip('.')}."
+        if matter.due_at is None:
+            return said
+        return (
+            f"{said} It {'was' if matter.due_at <= now else 'is'} due {self._day(matter.due_at)}."
+        )
 
     # --- holding and posting --------------------------------------------------------------------
 
     async def _queue(self, saying: _Saying, now: datetime) -> None:
         """Holds one thing to say unless it was said in seven days, is held, or was put down."""
-        fingerprint = say_fingerprint(saying.text, saying.ref)
+        matter = saying.matter
+        fingerprint = say_fingerprint(
+            saying.text,
+            # The same words are news again once the matter changed.
+            f"{matter.id} {matter.changed_at.isoformat()}" if matter else saying.ref,
+        )
         if any(item["fingerprint"] == fingerprint for item in self.items) or await self.db.fetchval(
             """SELECT true FROM initiative_outreach WHERE audience_user_id=$1
                AND fingerprint=$2 AND (state='dismissed' OR created_at>=$3) LIMIT 1""",
@@ -505,6 +647,12 @@ class Outreach:
             now - _SAY_AGAIN_AFTER,
         ):
             return
+        if matter:
+            # What waited to be said about it is out of date.
+            for item in [
+                i for i in self.items if i["state"] == "held" and i["item_id"] == matter.id
+            ]:
+                await self._withdraw(item, now)
         ready = saying.when if saying.when is not None and saying.when > now else now
         held_until = (
             words.quiet_end(self.quiet, self.zone, ready) if isinstance(self.quiet, dict) else None
@@ -516,6 +664,9 @@ class Outreach:
             (held_until or ready) if saying.kind in {"heads_up", "prep"} else ready,
             held_until or ready,
         )
+        if matter:
+            reason: log.Reason = "raised_with_draft" if saying.draft_thread_id else "raised"
+            await self._told([matter], reason, now, saying.run_id)
 
     async def _hold(
         self,
@@ -525,24 +676,26 @@ class Outreach:
         send_at: datetime,
         push_at: datetime | None,
     ) -> None:
+        matter = saying.matter
         row = await self.db.fetchrow(
             """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,kind,text,ref,
-               fingerprint,state,send_at,push_at,draft_thread_id,run_id,tainted,created_at)
-               VALUES($1,$2,$3,$4,$5,$6,$7,$8,'held',$9,$10,$11,$12,$13,$14) RETURNING *""",
+               fingerprint,state,send_at,push_at,draft_thread_id,run_id,tainted,created_at,item_id)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,'held',$9,$10,$11,$12,$13,$14,$15) RETURNING *""",
             uuid7(),
             self.bot["space_id"],
             self.bot["id"],
             self.user,
             saying.kind,
-            saying.text[:4000],
+            (saying.text + (self._where_from(matter) if matter else ""))[:4000],
             saying.ref[:400] if saying.ref is not None else None,
             fingerprint,
             send_at,
             push_at,
             saying.draft_thread_id,
             saying.run_id,
-            saying.tainted,
+            saying.tainted or matter is not None and matter.tainted,
             now,
+            matter.id if matter else None,
         )
         if row is not None:
             self.items.append(dict(row))
@@ -623,6 +776,25 @@ class Outreach:
         await self.db.execute(
             "UPDATE threads SET archived_at=coalesce(archived_at,$2) WHERE id=$1", pass_thread, now
         )
+
+
+def _drafted_for(arguments: str, matters: Sequence[_Matter], now: datetime) -> _Matter | None:
+    """The matter a prepared call is about: the one whose source the call names, such as the mail
+    thread it answers, or else the only one that is overdue and not raised yet."""
+    named = [
+        matter
+        for matter in matters
+        if any(
+            json.dumps(entry["ref"].partition(":")[2] or entry["ref"], ensure_ascii=False)
+            in arguments
+            for entry in matter.evidence
+            if entry.get("ref")
+        )
+    ]
+    if named:
+        return next((matter for matter in named if matter.is_news), named[0])
+    overdue = [m for m in matters if m.is_news and m.due_at is not None and m.due_at <= now]
+    return overdue[0] if len(overdue) == 1 else None
 
 
 def _text(parts: str) -> str:

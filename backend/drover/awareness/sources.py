@@ -60,6 +60,9 @@ class SourceReader(BaseModel):
     leftOut: dict[str, str]
     """An item with one of these values counts as not there."""
 
+    ownWords: dict[str, str]
+    """A list in the item that holds this value when the person wrote the newest part themselves."""
+
 
 class _Catalog(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
@@ -78,6 +81,12 @@ def reader_of(url: str, tool: str) -> SourceReader | None:
     """The reader for this tool of the server at this address."""
     host = urlsplit(url).hostname
     return next((known for known in readers() if (known.host, known.tool) == (host, tool)), None)
+
+
+def kind_of_server(url: str) -> Kind | None:
+    """What the server at this address keeps, when there is a reader for one of its tools."""
+    host = urlsplit(url).hostname
+    return next((known.kind for known in readers() if known.host == host), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +112,8 @@ class Item:
     version: str
     time: datetime | None
     title: str
+    own: bool = False
+    """Whether the person wrote the newest part. Known only for an item just read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +218,10 @@ def _item(reader: SourceReader, entry: object, zone: ZoneInfo) -> Item | None:
         hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()[:24],
         next((at for path in reader.time if (at := _moment(_field(entry, path), zone))), None),
         flatten(title)[:TITLE_CHARACTERS] if isinstance(title, str) else "",
+        any(
+            isinstance(held := _field(entry, path), list) and value in held
+            for path, value in reader.ownWords.items()
+        ),
     )
 
 
@@ -278,7 +293,7 @@ def compare(
         happened.append(
             Event(
                 source=reader.kind,
-                kind=f"{reader.kind}_{what}",
+                kind=f"{reader.kind}_{'sent' if item.own else what}",
                 key=hashlib.sha256(identity.encode()).hexdigest(),
                 occurred_at=now if ahead or item.time is None else min(item.time, now),
                 reference=f"{reader.kind}:{key}"[:500],

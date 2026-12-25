@@ -367,7 +367,7 @@
   {
     "name": "plan.update",
     "title": "Update the game plan",
-    "description": "Adds, changes, or removes one game plan entry by id. Use plan_read first when changing or removing an entry. Track commitments in loops and future work in upcoming. Record known deadlines with their time zone. Update existing entries instead of duplicating them. Remove resolved items. A plan is not a scheduled job.",
+    "description": "Adds, changes, or removes one game plan entry by id. Use plan_read first when changing or removing an entry. Track what was promised in loops and future work in upcoming. Set owed_by when somebody else owes it to the person. Pass evidence, and give a day as it was said, such as friday: it is counted from the date of the evidence. Update existing entries instead of duplicating them. Remove what is done. A plan is not a scheduled job.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -397,7 +397,19 @@
         },
         "due": {
           "type": "string",
-          "format": "date-time"
+          "description": "An ISO date and time, or a day as it was said, such as tomorrow or friday 15:00. Empty clears it."
+        },
+        "evidence": {
+          "type": "string",
+          "description": "The ref of the message, or the id of the item a read tool returned, that shows it. In a conversation it is the person's last message unless you pass another."
+        },
+        "owed_by": {
+          "type": "string",
+          "description": "Who owes it, for something somebody else promised the person. Leave out what the person promised."
+        },
+        "separate": {
+          "type": "boolean",
+          "description": "True when one source holds two different matters and this is the second."
         }
       },
       "required": [
@@ -405,7 +417,7 @@
         "list"
       ]
     },
-    "definitionHash": "E010E912A43433EEBA814A75A381C0447C5BC1D3024225DC97DF8817378EEF17",
+    "definitionHash": "65FBE9B4D43A9FCEF387873195FC1B1108557A3E4590BA7DBD4F558FD12EC0A3",
     "alwaysAsks": false,
     "isIdempotent": false,
     "holdsForAPerson": false,
