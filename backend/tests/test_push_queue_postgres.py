@@ -15,6 +15,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import ec
+from isolation_harness import server_dsn
 from test_push import AUTH, PUBLIC
 
 from drover.accounts.credentials import Tickets
@@ -115,6 +116,11 @@ class _Person:
             self.user,
         )
 
+    async def leave(self) -> None:
+        await self.database.execute(
+            "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", self.space, self.user
+        )
+
 
 @pytest.fixture
 async def person(database: asyncpg.Connection[Any], app_pool: DatabasePool) -> _Person:
@@ -192,7 +198,7 @@ async def test_a_retry_wait_delays_no_other_device(
     running: Callable[[PushQueue], asyncio.Task[None]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(jobs, "_DELAYS", (0.0, 60.0, 60.0), raising=False)
+    monkeypatch.setattr(jobs, "_DELAYS", (0.0, 60.0, 60.0))
     await person.devices("away", "quick")
     channel = _Sends()
     channel.record.answers["away"] = [503, 503, 503]
@@ -209,7 +215,7 @@ async def test_sends_at_once_are_bounded(
     running: Callable[[PushQueue], asyncio.Task[None]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(jobs, "_SENDS", 2, raising=False)
+    monkeypatch.setattr(jobs, "_SENDS", 2)
     names = [f"device{number}" for number in range(5)]
     await person.devices(*names)
     channel = _Sends()
@@ -255,7 +261,7 @@ async def test_a_stop_does_not_wait_for_ever(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(jobs, "_DRAIN_SECONDS", 0.2, raising=False)
+    monkeypatch.setattr(jobs, "_DRAIN_SECONDS", 0.2)
     await person.devices("stuck")
     channel = _Sends()
     channel.hold("stuck")
@@ -270,14 +276,111 @@ async def test_a_stop_does_not_wait_for_ever(
     assert not channel.record.active and "were not sent" in caplog.text
 
 
+async def test_a_stop_ends_when_the_database_fails_as_the_queue_drains(
+    person: _Person,
+    running: Callable[[PushQueue], asyncio.Task[None]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dsn = server_dsn(str(await person.database.fetchval("SELECT current_database()")))
+    role = f"{'&' if '?' in dsn else '?'}role=drover_app"
+    pool = await DatabasePool.open(dsn + role, max_size=1)
+    await person.devices("stuck")
+    channel = _Sends()
+    gate = channel.hold("stuck")
+    queue = PushQueue(pool, channel)
+    task = running(queue)
+    queue.submit(person.claim(), "completed")
+    await _until(lambda: bool(channel.record.active))
+    task.cancel()
+    await asyncio.sleep(0)
+    # asyncpg raises InterfaceError for every call on a closed pool.
+    await pool.close()
+    queue.submit(person.claim(), "failed")
+    queue.submit(person.claim(), "failed")
+    await _until(lambda: queue.pending.empty())
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(_WAIT):
+            await task
+    # The push under way was sent, and each one that could not be read is in the log.
+    assert channel.of("stuck") == ["run.finished"]
+    assert caplog.text.count("Push delivery failed (InterfaceError)") >= 2
+
+
+async def test_a_device_that_does_not_answer_keeps_its_newest_pushes(
+    person: _Person, running: Callable[[PushQueue], asyncio.Task[None]]
+) -> None:
+    await person.devices("stuck")
+    channel = _Sends()
+    gate = channel.hold("stuck")
+    queue = PushQueue(person.pool, channel)
+    running(queue)
+    # One is under way, so seven more may wait.
+    for status in ["completed"] * 3 + ["failed"] * 7:
+        queue.submit(person.claim(), status)
+    await _until(lambda: queue.pending.empty() and bool(channel.record.active))
+    # One more goes to a second device too, which shows that all before it have been taken on.
+    await person.devices("last")
+    queue.submit(person.claim(), "failed")
+    await _until(lambda: bool(channel.of("last")))
+    gate.set()
+    await _until(lambda: len(channel.of("stuck")) >= 8)
+    await asyncio.sleep(0.5)
+    # Of the ten that waited, the three oldest were dropped.
+    assert channel.of("stuck") == ["run.finished"] + ["run.failed"] * 7
+
+
+async def test_unsent_pushes_in_all_are_bounded(
+    person: _Person,
+    running: Callable[[PushQueue], asyncio.Task[None]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(jobs, "_OUTSTANDING", 2)
+    await person.devices("one", "two")
+    channel = _Sends()
+    gates = [channel.hold("one"), channel.hold("two")]
+    queue = PushQueue(person.pool, channel)
+    running(queue)
+    for _ in range(3):
+        queue.submit(person.claim(), "completed")
+    await _until(lambda: len(channel.record.active) == 2)
+    await asyncio.sleep(0.5)
+    # Two are unsent, so the others wait in the queue, and are sent once there is room.
+    assert queue.pending.qsize() == 2
+    for gate in gates:
+        gate.set()
+    await _until(lambda: len(channel.record.sent) == 6)
+
+
+async def test_one_person_cannot_take_every_send(
+    person: _Person, running: Callable[[PushQueue], asyncio.Task[None]]
+) -> None:
+    names = [f"device{number}" for number in range(6)]
+    await person.devices(*names)
+    channel = _Sends()
+    gates = [channel.hold(name) for name in names]
+    queue = PushQueue(person.pool, channel)
+    running(queue)
+    queue.submit(person.claim(), "completed")
+    await _until(lambda: len(channel.record.active) >= 4)
+    await asyncio.sleep(0.5)
+    assert len(channel.record.active) == 4
+    for gate in gates:
+        gate.set()
+    await _until(lambda: len(channel.record.sent) == 6)
+    assert max(channel.record.peaks) == 4
+
+
+@pytest.mark.parametrize("change", ["muted the bot", "left the space"])
 @pytest.mark.parametrize("waiting", ["for a retry", "behind another push"])
-async def test_a_push_that_waited_is_not_sent_to_a_person_who_muted_the_bot(
+async def test_a_push_that_waited_is_not_sent_to_a_person_it_is_no_longer_for(
     person: _Person,
     running: Callable[[PushQueue], asyncio.Task[None]],
     monkeypatch: pytest.MonkeyPatch,
     waiting: str,
+    change: str,
 ) -> None:
-    monkeypatch.setattr(jobs, "_DELAYS", (0.0, 0.2, 0.2), raising=False)
+    monkeypatch.setattr(jobs, "_DELAYS", (0.0, 0.2, 0.2))
     await person.devices("device", "other")
     channel = _Sends()
     queue = PushQueue(person.pool, channel)
@@ -293,7 +396,10 @@ async def test_a_push_that_waited_is_not_sent_to_a_person_who_muted_the_bot(
         queue.submit(person.claim(), "failed")
     await _until(lambda: bool(channel.record.active) and queue.pending.empty())
     await _until(lambda: len(channel.of("other")) == (1 if waiting == "for a retry" else 2))
-    await person.mute()
+    if change == "muted the bot":
+        await person.mute()
+    else:
+        await person.leave()
     gate.set()
     await _until(lambda: not channel.record.active)
     await asyncio.sleep(1)

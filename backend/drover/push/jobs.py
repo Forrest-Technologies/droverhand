@@ -1,18 +1,19 @@
 """Bounded, best-effort push queue. Recheck tenant access and preferences on retries.
 
 Each device has a line of its own: one that does not answer delays no other, and each gets its
-pushes one at a time, in the order they were made. Nothing is stored, so a push is lost when it is
+pushes one at a time, in the order they were made. A line that is full drops its oldest push that
+is not being sent. Nothing is stored, so a push is lost when it is
 still unsent as a stop's time runs out, or when the process is killed.
 """
 
 import asyncio
 import logging
-from collections import Counter
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import asyncpg
 
@@ -28,8 +29,9 @@ from drover.worker.ledger import Claim
 _KINDS = {"completed": "run.finished", "failed": "run.failed", "waiting": "approval.waiting"}
 _DELAYS = (0.0, 1.0, 5.0)
 _SENDS = 16  # sends to providers under way at once
+_SENDS_PER_PERSON = 4  # so that one person's devices cannot hold them all by not answering
 _READS = 2  # reads before a later turn; the worker's pool is shared with its other loops
-_WAITING = 8  # unsent pushes one device may have
+_UNSENT_PER_DEVICE = 8  # the one being sent and those behind it; the oldest behind it goes first
 _OUTSTANDING = 256  # unsent pushes in all before no more are taken from the queue
 _DRAIN_SECONDS = 8.0  # a container that is told to stop is killed after ten
 
@@ -47,6 +49,21 @@ class _Targets:
     kind: str
     web: list[asyncpg.Record]
     expo: list[asyncpg.Record]
+
+
+@dataclass(frozen=True, slots=True)
+class _Push:
+    job: Wake
+    kind: str
+    row: asyncpg.Record
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    """What waits for one device behind the push that ``sender`` is sending."""
+
+    waiting: deque[_Push]
+    sender: asyncio.Task[None]
 
 
 class PushQueue:
@@ -68,13 +85,17 @@ class PushQueue:
         self._sends = asyncio.Semaphore(_SENDS)
         self._reads = asyncio.Semaphore(_READS)
         self._stopping = asyncio.Event()
-        self._unsent: set[asyncio.Task[None]] = set()
-        self._behind: Counter[_Device] = Counter()
-        self._last: dict[_Device, asyncio.Task[None]] = {}
+        self._people: WeakValueDictionary[UUID, asyncio.Semaphore] = WeakValueDictionary()
+        self._lines: dict[_Device, _Line] = {}
+        self._sent = asyncio.Event()
 
     @property
     def _expo_on(self) -> bool:
         return self.expo is not None and self.policy.enabled("AllowExpoPush")
+
+    @property
+    def _unsent(self) -> int:
+        return sum(1 + len(line.waiting) for line in self._lines.values())
 
     def submit(self, claim: Claim, status: str) -> None:
         if status in _KINDS:
@@ -88,13 +109,18 @@ class PushQueue:
         job: Wake | None = None
         try:
             while True:
-                while len(self._unsent) >= _OUTSTANDING:
-                    await asyncio.wait(self._unsent, return_when=asyncio.FIRST_COMPLETED)
+                while self._unsent >= _OUTSTANDING:
+                    self._sent.clear()
+                    await self._sent.wait()
                 job = await self.pending.get()
                 await self._take_on(job)
                 job = None
         except asyncio.CancelledError:
-            await self._drain(job)
+            try:
+                await self._drain(job)
+            except Exception as error:  # noqa: BLE001 - it must not replace the cancel: the
+                # supervisor would start the queue again, and the stop would never end.
+                logging.getLogger(__name__).warning("Push drain failed (%s)", type(error).__name__)
             raise
 
     async def _take_on(self, job: Wake) -> None:
@@ -102,56 +128,56 @@ class PushQueue:
         leaves nothing in any line, so the push can be taken on again."""
         try:
             targets = await self._targets(job)
-        except (asyncpg.PostgresError, OSError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - one push that fails must not end the others.
             logging.getLogger(__name__).warning("Push delivery failed (%s)", type(error).__name__)
             return
         if targets is None:
             return
         for channel, rows in (("web", targets.web), ("expo", targets.expo)):
             for row in rows:
-                self._line_up((channel, row["id"]), job, targets.kind, row)
+                self._line_up((channel, row["id"]), _Push(job, targets.kind, row))
 
-    def _line_up(self, device: _Device, job: Wake, kind: str, row: asyncpg.Record) -> None:
-        if self._behind[device] >= _WAITING:
-            logging.getLogger(__name__).warning("Push queue full")
+    def _line_up(self, device: _Device, push: _Push) -> None:
+        line = self._lines.get(device)
+        if line is None:
+            waiting: deque[_Push] = deque()
+            sender = asyncio.create_task(self._send_in_turn(device, push, waiting))
+            self._lines[device] = _Line(waiting, sender)
             return
-        task = asyncio.create_task(self._push(device, job, kind, row, self._last.get(device)))
-        self._behind[device] += 1
-        self._last[device] = task
-        self._unsent.add(task)
-        task.add_done_callback(partial(self._finished, device))
+        if 1 + len(line.waiting) >= _UNSENT_PER_DEVICE:
+            logging.getLogger(__name__).warning("Push queue full for a device")
+            line.waiting.popleft()
+        line.waiting.append(push)
 
-    def _finished(self, device: _Device, task: asyncio.Task[None]) -> None:
-        self._unsent.discard(task)
-        self._behind[device] -= 1
-        if not self._behind[device]:
-            del self._behind[device], self._last[device]
+    async def _send_in_turn(self, device: _Device, push: _Push, waiting: deque[_Push]) -> None:
+        """Send one device its pushes, until none waits."""
+        # Kept for as long as one of the person's devices has a line.
+        person = self._people.setdefault(push.job.claim.user, asyncio.Semaphore(_SENDS_PER_PERSON))
+        try:
+            await self._push(device, push, person, waited=False)
+            while waiting:
+                push = waiting.popleft()
+                self._sent.set()
+                await self._push(device, push, person, waited=True)
+        finally:
+            del self._lines[device]
+            self._sent.set()
 
     async def _push(
-        self,
-        device: _Device,
-        job: Wake,
-        kind: str,
-        row: asyncpg.Record,
-        before: asyncio.Task[None] | None,
+        self, device: _Device, push: _Push, person: asyncio.Semaphore, *, waited: bool
     ) -> None:
-        """One push to one device, after the one before it, with its retries."""
+        """One push to one device, with its retries."""
+        job, kind, row = push.job, push.kind, push.row
         try:
-            if before is not None:
-                await asyncio.wait({before})
             for attempt, delay in enumerate(_DELAYS):
                 if delay:
                     await self._pause(delay)
                 # What was read as the push was taken on is used only if it did not wait.
-                waited = attempt > 0 or before is not None or self._sends.locked()
-                async with self._sends:
-                    if waited:
+                stale = waited or attempt > 0 or person.locked() or self._sends.locked()
+                async with person, self._sends:
+                    if stale:
                         async with self._reads:
-                            now = await self._targets(
-                                job,
-                                {device[1]} if device[0] == "web" else set(),
-                                {device[1]} if device[0] == "expo" else set(),
-                            )
+                            now = await self._targets(job, device)
                         if now is None or not (rows := now.web + now.expo):
                             return
                         kind, row = now.kind, rows[0]
@@ -175,49 +201,31 @@ class PushQueue:
                 if job is not None:
                     await self._take_on(job)
                 # Runs that end while the queue drains still submit to it.
-                while self._unsent or not self.pending.empty():
+                while self._lines or not self.pending.empty():
                     if not self.pending.empty():
                         await self._take_on(self.pending.get_nowait())
                     else:
-                        await asyncio.wait(self._unsent, timeout=0.1)
+                        await asyncio.wait(self._senders(), timeout=0.1)
         except TimeoutError:
             logging.getLogger(__name__).warning(
                 "%d pushes to devices were not sent before the stop, and %d queued ones",
-                len(self._unsent),
+                self._unsent,
                 self.pending.qsize(),
             )
         finally:
-            for task in self._unsent:
-                task.cancel()
-            if self._unsent:
-                await asyncio.wait(self._unsent)
+            if senders := self._senders():
+                for sender in senders:
+                    sender.cancel()
+                await asyncio.wait(senders)
+                self._lines.clear()  # A sender cancelled before it began has not cleared its own.
 
-    async def deliver(self, job: Wake, only: set[UUID] | None = None) -> set[UUID]:
-        web_retry, _ = await self.deliver_all(job, only, set())
-        return web_retry
+    def _senders(self) -> list[asyncio.Task[None]]:
+        return [line.sender for line in self._lines.values()]
 
-    async def deliver_all(
-        self,
-        job: Wake,
-        only: set[UUID] | None = None,
-        only_expo: set[UUID] | None = None,
-    ) -> tuple[set[UUID], set[UUID]]:
-        targets = await self._targets(job, only, only_expo)
-        if targets is None:
-            return set(), set()
-        results = await asyncio.gather(
-            *(self._send(job.claim, "web", targets.kind, row) for row in targets.web)
-        )
-        web_retry = {row["id"] for row, again in zip(targets.web, results, strict=True) if again}
-        expo_retry: set[UUID] = set()
-        if targets.expo:
-            expo_retry = await self._deliver_expo(job.claim, targets.kind, targets.expo)
-        return web_retry, expo_retry
-
-    async def _targets(
-        self, job: Wake, only: set[UUID] | None = None, only_expo: set[UUID] | None = None
-    ) -> _Targets | None:
-        """The devices to tell and what to tell them, or None when this push is no longer due."""
+    async def _targets(self, job: Wake, device: _Device | None = None) -> _Targets | None:
+        """The devices to tell, or the one asked about, and what to tell them. None when this
+        push is no longer due."""
+        channel, only = device or (None, None)
         c = job.claim
         kind = job.kind
         async with c.begin(self.pool) as work:
@@ -246,7 +254,7 @@ class PushQueue:
                     ORDER BY created_at DESC LIMIT 10""",
                     c.user,
                 )
-                if self.channel is not None and only != set()
+                if self.channel is not None and channel != "expo"
                 else []
             )
             expo_rows = (
@@ -254,13 +262,13 @@ class PushQueue:
                     "SELECT id, token, preview_session FROM expo_push_registrations WHERE user_id=$1 ORDER BY created_at",
                     c.user,
                 )
-                if self._expo_on and only_expo != set()
+                if self._expo_on and channel != "web"
                 else []
             )
         return _Targets(
             kind,
-            [r for r in web_rows if only is None or r["id"] in only],
-            [r for r in expo_rows if only_expo is None or r["id"] in only_expo],
+            [r for r in web_rows if only is None or r["id"] == only],
+            [r for r in expo_rows if only is None or r["id"] == only],
         )
 
     async def _send(self, claim: Claim, channel: str, kind: str, row: asyncpg.Record) -> bool:

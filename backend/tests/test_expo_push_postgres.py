@@ -16,6 +16,7 @@ import pytest
 from conftest import connect_test_database
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
+from test_push import serve_once
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
@@ -33,7 +34,7 @@ from drover.push.expo_channel import (
     PushOutcome,
 )
 from drover.push.expo_service import ExpoPushReceipts
-from drover.push.jobs import PushQueue, Wake
+from drover.push.jobs import PushQueue
 from drover.schema import (
     _INTRO,
     _STEPS,
@@ -307,9 +308,9 @@ async def test_expo_delivery_and_receipt_polling(
             run,
             json.dumps([{"type": "text", "text": text}]),
         )
-    web_retry, expo_retry = await queue.deliver_all(Wake(claim, "run.finished"))
-    assert not web_retry and not expo_retry
-    assert set(fake.sent) == {addr_ok, addr_gone}
+    await serve_once(queue, claim)
+    # Each once: neither answer asks for a retry.
+    assert sorted(fake.sent) == sorted([addr_ok, addr_gone])
 
     ref = fake.references[addr_ok]
     assert ref and str(user_id) not in ref and str(thread_id) not in ref

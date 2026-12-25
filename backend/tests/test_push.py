@@ -1,5 +1,6 @@
 """Standards vector and account/device privacy tests, with no push service traffic."""
 
+import asyncio
 import os
 import secrets
 import stat
@@ -21,13 +22,25 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.push.channel import Channel, address, decode, encode, encrypt, subscription
-from drover.push.jobs import PushQueue, Wake
+from drover.push.jobs import PushQueue
 from drover.vault import Vault
 from drover.worker.ledger import Claim
 
 # Public RFC 8291 Appendix A test inputs.
 PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
 AUTH = "BTBZMqHH6r4Tts7J_aSIgg"
+
+
+async def serve_once(queue: PushQueue, claim: Claim) -> None:
+    """Deliver one finished run as the worker does. The stop ends once everything is sent."""
+    queue.submit(claim, "completed")
+    serving = asyncio.create_task(queue.serve())
+    async with asyncio.timeout(30):
+        while not queue.pending.empty():  # noqa: ASYNC110 - the queue has no event for this.
+            await asyncio.sleep(0.01)
+        serving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await serving
 
 
 def test_rfc8291_encryption() -> None:
@@ -118,7 +131,6 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
             attempt=1,
         )
         queue = PushQueue(app_pool, push)
-        event = Wake(claim, "run.finished")
         tab = uuid4()
 
         async def focus(active: bool, page: UUID = tab) -> None:
@@ -130,14 +142,14 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
         with patch.object(Channel, "send", new_callable=AsyncMock, return_value=204) as send:
             await focus(True)
             await focus(False, uuid4())  # A previous tab blurs after the next tab got focus.
-            await queue.deliver_all(event)
+            await serve_once(queue, claim)
             send.assert_not_awaited()
             await focus(False)
-            await queue.deliver_all(event)
+            await serve_once(queue, claim)
             send.assert_awaited_once()
             await focus(True)
             await database.execute("UPDATE push_subscriptions SET focused_until=now()")
-            await queue.deliver_all(event)
+            await serve_once(queue, claim)
             assert send.await_count == 2
         await database.execute("UPDATE threads SET title='Private title' WHERE id=$1", thread)
         wake = f"/api/push/wake?kind=run.finished&thread={thread}"
