@@ -305,11 +305,9 @@ async def run_instructions(work: TenantWork, run: asyncpg.Record, origin: str | 
     if run["trigger"] != "initiative" or run["parent_run_id"] is not None:
         return None
     level = await work.connection.fetchval(
-        "SELECT level FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2",
-        run["bot_id"],
-        run["principal_user_id"],
+        "SELECT level FROM person_initiative WHERE audience_user_id=$1", run["principal_user_id"]
     )
-    feedback = await feedback_words(work.connection, run["bot_id"], run["principal_user_id"])
+    feedback = await feedback_words(work.connection, run["principal_user_id"])
     return initiative_words.instructions(level or "draft", feedback)
 
 

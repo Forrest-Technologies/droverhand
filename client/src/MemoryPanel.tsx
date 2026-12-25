@@ -7,6 +7,7 @@ import { useOptions } from './EditorChoices'
 import { Pending } from './Feedback'
 import { tooltip } from './findPlatform'
 import ImportNotes from './ImportNotes'
+import KeepPrivate from './KeepPrivate'
 import { Menu } from './KnowledgePieces'
 import {
     countLine,
@@ -130,6 +131,9 @@ export default function MemoryPanel({ bot, person, request, configure, locating,
                         </T>
                         {configure && <Button title="Edit bot behavior" press={configure} style={s.listAction} />}
                     </>
+                )}
+                {memory?.keptPrivate !== undefined && (
+                    <KeepPrivate bot={bot} request={request} value={memory.keptPrivate} {...{ disabled }} changed={notes.load} />
                 )}
                 {memory?.enabled && memory.nearlyFull && <T color={c.error}>Memory is nearly full.</T>}
                 {!!fits && <T>{fits}</T>}

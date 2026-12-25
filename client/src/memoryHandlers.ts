@@ -11,7 +11,7 @@ import {
     undoOf,
 } from './memory.ts'
 
-export const memoryActions = ['memory', 'addNote', 'changeNote', 'forgetNote', 'restoreNote'] as const
+export const memoryActions = ['memory', 'addNote', 'changeNote', 'forgetNote', 'restoreNote', 'keepBotPrivate'] as const
 
 export async function handleMemory(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     const botId = botIdOf(args)
@@ -39,6 +39,13 @@ export async function handleMemory(http: ScopedHttp, action: string, args: Recor
     }
     if (action === 'restoreNote') {
         return readNote(await call(http, 'POST', memoryPath(http, botId, '/notes/restore'), { undo: undoOf(args) }))
+    }
+    if (action === 'keepBotPrivate') {
+        await call(http, 'PUT', memoryPath(http, botId, '/private'), {
+            private: args.private === true,
+            removeShared: args.removeShared === true,
+        })
+        return
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }

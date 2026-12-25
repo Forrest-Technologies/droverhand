@@ -10,20 +10,26 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 
+from drover.awareness import items
+from drover.awareness.sources import Kind
 from drover.catalog import stored_names
 from drover.ids import uuid7
 from drover.memory.service import flatten
 from drover.policy import Policy
 from drover.runs.contracts import UserSignal
 from drover.runs.signals import USER_CHANNEL, user_signal_payload
+from drover.schedules import budget
 from drover.schedules import initiative as words
+from drover.schedules.lead import Handover
 
 type Connection = asyncpg.Connection[Any] | asyncpg.pool.PoolConnectionProxy[Any]
 
@@ -44,6 +50,15 @@ _KIND_WORDS = {
 }
 
 
+_LEFT_WORDS = {
+    "removed": "was removed",
+    "paused": "is paused",
+    "not_allowed": "had initiative turned off",
+}
+INTRODUCTION = "introduction"
+WATCHING = "watching:"
+
+
 @dataclass(frozen=True, slots=True)
 class Delivery:
     """What a transaction posted, for the caller to announce once it committed. Never what it says."""
@@ -62,7 +77,7 @@ class _Saying:
     ref: str | None
     when: datetime | None
     tainted: bool
-    run_id: UUID
+    run_id: UUID | None
     draft_thread_id: UUID | None
 
 
@@ -85,7 +100,7 @@ def _titled(title: str | None, tool_name: str) -> str:
 
 
 class Outreach:
-    """One person's outreach with one bot. Load it with :meth:`open`, then call one entry point."""
+    """What is said to one person first, by their lead. Load it with :meth:`open`, then call one entry point."""
 
     def __init__(
         self,
@@ -112,24 +127,22 @@ class Outreach:
         self.brief: tuple[datetime, bool] | None = None
 
     @classmethod
-    async def open(
-        cls, db: Connection, policy: Policy, bot_id: UUID, user_id: UUID
-    ) -> Outreach | None:
+    async def open(cls, db: Connection, policy: Policy, user_id: UUID) -> Outreach | None:
         settings = await db.fetchrow(
-            "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-            bot_id,
-            user_id,
+            "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
         )
+        if settings is None:
+            return None
         bot = await db.fetchrow(
-            "SELECT id,space_id,name,status,initiative_allowed FROM bots WHERE id=$1", bot_id
+            "SELECT id,space_id,name,status,initiative_allowed FROM bots WHERE id=$1",
+            settings["lead_bot_id"],
         )
-        if settings is None or bot is None:
+        if bot is None:
             return None
         items = await db.fetch(
-            """SELECT * FROM initiative_outreach WHERE bot_id=$1 AND audience_user_id=$2
+            """SELECT * FROM initiative_outreach WHERE audience_user_id=$1
                AND (state='held' OR state='sent' AND push_at IS NOT NULL)
                ORDER BY created_at FOR UPDATE""",
-            bot_id,
             user_id,
         )
         return cls(db, policy, dict(settings), bot, [dict(item) for item in items])
@@ -157,8 +170,11 @@ class Outreach:
     async def settle(self, now: datetime) -> Delivery | None:
         """Posts what is due, says which pushes are due, and writes the next moment anything waits."""
         main: UUID | None = None
+        earlier: tuple[UUID, UUID] | None = None
         push = False
         if await self._may_reach_out(now):
+            if self.settings["introduced_at"] is None:
+                await self._introduce_itself(now)
             for item in [i for i in self.items if i["state"] == "held" and i["send_at"] <= now]:
                 main = main or await self._main_thread(now)
                 await self._post(item, main, now)
@@ -168,7 +184,15 @@ class Outreach:
                     and item["push_at"] is not None
                     and item["push_at"] <= now
                 ):
-                    main = main or await self._main_thread(now)
+                    bot = item["bot_id"]
+                    if bot == self.bot["id"]:
+                        main = main or await self._main_thread(now)
+                    elif main is None:
+                        # Said by the lead before this one: the push opens that conversation.
+                        said = await self.db.fetchval(
+                            "SELECT thread_id FROM messages WHERE id=$1", item["message_id"]
+                        )
+                        earlier = (bot, said) if said is not None else earlier
                     item["push_at"] = None
                     push = True
                     await self.db.execute(
@@ -180,11 +204,10 @@ class Outreach:
         waiting = [moment for moment in moments if moment is not None]
         brief_at, brief_sent = self.brief or (None, None)
         await self.db.execute(
-            """UPDATE bot_initiative SET next_outreach_at=$3,
-               last_brief_at=coalesce($4,last_brief_at),
-               last_brief_sent=coalesce($5,last_brief_sent)
-               WHERE bot_id=$1 AND audience_user_id=$2""",
-            self.bot["id"],
+            """UPDATE person_initiative SET next_outreach_at=$2,
+               last_brief_at=coalesce($3,last_brief_at),
+               last_brief_sent=coalesce($4,last_brief_sent)
+               WHERE audience_user_id=$1""",
             self.user,
             min(waiting) if waiting else None,
             brief_at,
@@ -192,7 +215,87 @@ class Outreach:
         )
         if main is None and not push:
             return None
-        return Delivery(self.bot["space_id"], self.user, self.bot["id"], main, push)
+        bot_id, thread = earlier if main is None and earlier else (self.bot["id"], main)
+        return Delivery(self.bot["space_id"], self.user, bot_id, thread, push)
+
+    async def introduce(self, handover: Handover, now: datetime) -> None:
+        """Fixed words, whatever the person muted: which bot speaks to them first is theirs to know."""
+        before = f"{flatten(handover.before)} {_LEFT_WORDS[handover.left]}"
+        await self._queue(
+            _Saying(
+                "heads_up",
+                f"{before}, so I'm your lead now. I have your plan and settings. "
+                "You can pick a different lead under Initiative.",
+                # Each handover is said, also when the role goes back and forth within a week.
+                f"lead since {now.isoformat(timespec='seconds')}",
+                None,
+                False,
+                None,
+                None,
+            ),
+            now,
+        )
+        await self._plan_delivery()
+
+    async def watching(self, kinds: Sequence[Kind], now: datetime) -> None:
+        """Fixed words, once for each source that begins to be looked at: what is read and what is kept.
+        No push, because there is nothing to do about it."""
+        text, ref = words.watching(kinds), WATCHING + ",".join(kinds)
+        fingerprint = say_fingerprint(text, ref)
+        if await self.db.fetchval(
+            """SELECT true FROM initiative_outreach
+               WHERE audience_user_id=$1 AND fingerprint=$2 AND created_at>=$3 LIMIT 1""",
+            self.user,
+            fingerprint,
+            now - _SAY_AGAIN_AFTER,
+        ):
+            return
+        await self._hold(
+            _Saying("heads_up", text, ref, None, False, None, None), fingerprint, now, now, None
+        )
+        await self._plan_delivery()
+
+    async def _plan_delivery(self) -> None:
+        await self.db.execute(
+            """UPDATE person_initiative SET next_outreach_at=(SELECT min(coalesce(send_at,push_at))
+                 FROM initiative_outreach WHERE audience_user_id=$1
+                 AND (state='held' OR state='sent' AND push_at IS NOT NULL))
+               WHERE audience_user_id=$1""",
+            self.user,
+        )
+
+    async def _introduce_itself(self, now: datetime) -> None:
+        """The first thing a person's lead says, once: what it does by itself. No push and no quiet
+        hours, because the person is in this conversation or finds it there."""
+        space = await self.db.fetchval(
+            """SELECT settings->'max_initiative_daily_cost_cents' FROM spaces
+               WHERE id=sys.current_space()"""
+        )
+        limit = budget.limit_of(
+            self.policy,
+            json.loads(self.settings["daily_budget"], parse_float=Decimal),
+            budget.most(self.policy, space),
+        )
+        text = words.introduction(
+            self.settings["level"],
+            self.settings["brief_time"]
+            if self.settings["next_brief_at"] and self.kinds.get("morning_brief", True)
+            else None,
+            limit.cost,
+            limit.tokens,
+        )
+        await self._hold(
+            _Saying("heads_up", text, INTRODUCTION, None, False, None, None),
+            say_fingerprint(text, INTRODUCTION),
+            now,
+            now,
+            None,
+        )
+        await self.db.execute(
+            "UPDATE person_initiative SET introduced_at=$2 WHERE audience_user_id=$1",
+            self.user,
+            now,
+        )
 
     # --- what a pass said -----------------------------------------------------------------------
 
@@ -218,9 +321,8 @@ class Outreach:
         recent: list[asyncpg.Record] = []
         if any(candidate.kind == "open_loop" for candidate in candidates):
             recent = await self.db.fetch(
-                """SELECT ref,sent_at FROM initiative_outreach WHERE bot_id=$1 AND audience_user_id=$2
-                   AND kind='open_loop' AND ref IS NOT NULL AND sent_at>=$3""",
-                self.bot["id"],
+                """SELECT ref,sent_at FROM initiative_outreach WHERE audience_user_id=$1
+                   AND kind='open_loop' AND ref IS NOT NULL AND sent_at>=$2""",
                 self.user,
                 now - timedelta(hours=1),
             )
@@ -292,12 +394,8 @@ class Outreach:
             return
         since = self.settings["last_brief_at"] or now - timedelta(days=1)
         end_of_day = words.next_midnight(self.zone, now)
-        plan = await self.db.fetchval(
-            "SELECT content::text FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2",
-            self.bot["id"],
-            self.user,
-        )
-        loops = json.loads(plan).get("loops", []) if plan else []
+        plan, _ = await items.read_plan(self.db, self.user)
+        loops = plan["loops"] if plan else []
         due: list[dict[str, Any]] = []
         for entry in loops:
             at = words._parse_moment(entry.get("due")) if isinstance(entry, dict) else None
@@ -311,24 +409,22 @@ class Outreach:
         approvals = await self.db.fetch(
             """SELECT c.tool_name,t.title,r.waiting_since FROM tool_calls c
                JOIN runs r ON r.id=c.run_id JOIN tools t ON t.id=c.tool_id
-               WHERE c.status='pending_approval' AND r.bot_id=$1 AND r.principal_user_id=$2
-               ORDER BY r.waiting_since NULLS FIRST LIMIT $3""",
-            self.bot["id"],
+               WHERE c.status='pending_approval' AND r.principal_user_id=$1
+               ORDER BY r.waiting_since NULLS FIRST LIMIT $2""",
             self.user,
             _MOST_BRIEF_LINES,
         )
         drafts = await self.db.fetch(
-            """SELECT text FROM initiative_outreach WHERE bot_id=$1 AND audience_user_id=$2
-               AND kind='draft_ready' AND state<>'held' AND created_at>=$3
-               ORDER BY created_at LIMIT $4""",
-            self.bot["id"],
+            """SELECT text FROM initiative_outreach WHERE audience_user_id=$1
+               AND kind='draft_ready' AND state<>'held' AND created_at>=$2
+               ORDER BY created_at LIMIT $3""",
             self.user,
             since,
             _MOST_BRIEF_LINES,
         )
         notes = await self.db.fetchval(
-            "SELECT count(*) FROM memories WHERE bot_id=$1 AND audience_user_id=$2 AND updated_at>=$3",
-            self.bot["id"],
+            """SELECT count(*) FROM memories WHERE bot_id IS NOT NULL AND audience_user_id=$1
+               AND updated_at>=$2""",
             self.user,
             since,
         )
@@ -377,9 +473,9 @@ class Outreach:
         if not waiting or not self.kinds.get("ready_draft", True):
             return
         await self.db.execute(
-            "UPDATE threads SET archived_at=NULL,title=$2,last_activity_at=$3 WHERE id=$1",
+            """UPDATE threads SET archived_at=NULL,last_activity_at=$2,
+               title='Prepared by '||(SELECT name FROM bots WHERE id=threads.bot_id) WHERE id=$1""",
             pass_thread,
-            f"Prepared by {self.bot['name']}",
             now,
         )
         for call in waiting:
@@ -402,9 +498,8 @@ class Outreach:
         """Holds one thing to say unless it was said in seven days, is held, or was put down."""
         fingerprint = say_fingerprint(saying.text, saying.ref)
         if any(item["fingerprint"] == fingerprint for item in self.items) or await self.db.fetchval(
-            """SELECT true FROM initiative_outreach WHERE bot_id=$1 AND audience_user_id=$2
-               AND fingerprint=$3 AND (state='dismissed' OR created_at>=$4) LIMIT 1""",
-            self.bot["id"],
+            """SELECT true FROM initiative_outreach WHERE audience_user_id=$1
+               AND fingerprint=$2 AND (state='dismissed' OR created_at>=$3) LIMIT 1""",
             self.user,
             fingerprint,
             now - _SAY_AGAIN_AFTER,
@@ -414,6 +509,22 @@ class Outreach:
         held_until = (
             words.quiet_end(self.quiet, self.zone, ready) if isinstance(self.quiet, dict) else None
         )
+        await self._hold(
+            saying,
+            fingerprint,
+            now,
+            (held_until or ready) if saying.kind in {"heads_up", "prep"} else ready,
+            held_until or ready,
+        )
+
+    async def _hold(
+        self,
+        saying: _Saying,
+        fingerprint: str,
+        now: datetime,
+        send_at: datetime,
+        push_at: datetime | None,
+    ) -> None:
         row = await self.db.fetchrow(
             """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,kind,text,ref,
                fingerprint,state,send_at,push_at,draft_thread_id,run_id,tainted,created_at)
@@ -426,8 +537,8 @@ class Outreach:
             saying.text[:4000],
             saying.ref[:400] if saying.ref is not None else None,
             fingerprint,
-            (held_until or ready) if saying.kind in {"heads_up", "prep"} else ready,
-            held_until or ready,
+            send_at,
+            push_at,
             saying.draft_thread_id,
             saying.run_id,
             saying.tainted,
@@ -456,13 +567,16 @@ class Outreach:
         )
         await self.db.execute("UPDATE threads SET last_activity_at=$2 WHERE id=$1", main, now)
         await self.db.execute(
-            """UPDATE initiative_outreach SET state='sent',message_id=$2,sent_at=$3,send_at=NULL
-               WHERE id=$1""",
+            """UPDATE initiative_outreach SET state='sent',message_id=$2,sent_at=$3,send_at=NULL,
+               bot_id=$4 WHERE id=$1""",
             item["id"],
             message,
             now,
+            self.bot["id"],
         )
-        item.update(state="sent", message_id=message, sent_at=now, send_at=None)
+        item.update(
+            state="sent", bot_id=self.bot["id"], message_id=message, sent_at=now, send_at=None
+        )
         _LOG.info(
             "Bot %s reached out first with a %s message in thread %s",
             self.bot["id"],
@@ -533,8 +647,8 @@ async def pass_ended(
     answer: str | None = None,
 ) -> Delivery | None:
     """The run-end hook for a planning pass: accept the plan, then turn the answer into outreach."""
-    await accept_plan(db, run["bot_id"], run["principal_user_id"], now)
-    found = await Outreach.open(db, policy, run["bot_id"], run["principal_user_id"])
+    await accept_plan(db, run["principal_user_id"], now)
+    found = await Outreach.open(db, policy, run["principal_user_id"])
     if found is None:
         await db.execute(
             "UPDATE threads SET archived_at=coalesce(archived_at,$2) WHERE id=$1", pass_thread, now
@@ -544,49 +658,53 @@ async def pass_ended(
 
 
 async def deliver_due(
-    db: Connection, policy: Policy, bot_id: UUID, user_id: UUID, now: datetime
+    db: Connection, policy: Policy, user_id: UUID, now: datetime
 ) -> Delivery | None:
     """Posts what has come due for one claimed person, in their own scope."""
-    found = await Outreach.open(db, policy, bot_id, user_id)
+    found = await Outreach.open(db, policy, user_id)
     return None if found is None else await found.settle(now)
 
 
-async def accept_plan(db: Connection, bot_id: UUID, user_id: UUID, now: datetime) -> None:
+async def introduce(
+    db: Connection, policy: Policy, user_id: UUID, handover: Handover, now: datetime
+) -> None:
+    """Holds the new lead's one message that it took over, for the next delivery after quiet hours."""
+    found = await Outreach.open(db, policy, user_id)
+    if found is not None:
+        await found.introduce(handover, now)
+
+
+async def watching(
+    db: Connection, policy: Policy, user_id: UUID, kinds: Sequence[Kind], now: datetime
+) -> None:
+    """Holds the lead's one message that these sources are looked at from now on."""
+    found = await Outreach.open(db, policy, user_id)
+    if found is not None:
+        await found.watching(kinds, now)
+
+
+async def accept_plan(db: Connection, user_id: UUID, now: datetime) -> None:
     """The plan a pass leaves is the one it saw (InitiativeService.AcceptPlan)."""
     settings = await db.fetchrow(
-        "SELECT last_pass_at FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-        bot_id,
-        user_id,
+        "SELECT last_pass_at FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
     )
     if settings is None:
         return
-    plan = await db.fetchrow(
-        "SELECT updated_at,content::text content FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2",
-        bot_id,
-        user_id,
-    )
-    seen = (
-        words.plan_version(
-            plan["updated_at"], json.loads(plan["content"]), settings["last_pass_at"] or now
-        )
-        if plan
-        else None
-    )
+    plan, plan_at = await items.read_plan(db, user_id)
+    seen = words.plan_version(plan_at, plan, settings["last_pass_at"] or now)
     await db.execute(
-        "UPDATE bot_initiative SET plan_seen_at=$3 WHERE bot_id=$1 AND audience_user_id=$2",
-        bot_id,
+        "UPDATE person_initiative SET plan_seen_at=$2 WHERE audience_user_id=$1",
         user_id,
         seen,
     )
 
 
-async def feedback_words(db: Connection, bot_id: UUID, user_id: UUID) -> str | None:
-    """The person's answers to what the bot sent, as one sentence of counts, or None before any."""
+async def feedback_words(db: Connection, user_id: UUID) -> str | None:
+    """The person's answers to what was sent to them first, as one sentence of counts, or None before any."""
     rows = await db.fetch(
         """SELECT kind,count(*) FILTER (WHERE feedback='useful') useful,
            count(*) FILTER (WHERE feedback='less_of_this') less FROM initiative_outreach
-           WHERE bot_id=$1 AND audience_user_id=$2 AND feedback IS NOT NULL GROUP BY kind""",
-        bot_id,
+           WHERE audience_user_id=$1 AND feedback IS NOT NULL GROUP BY kind""",
         user_id,
     )
     order = (*words.KINDS, "morning_brief")

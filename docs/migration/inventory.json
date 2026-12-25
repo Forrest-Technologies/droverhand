@@ -3589,14 +3589,16 @@
         "ChangeSharedNote",
         "RemoveSharedNote",
         "ProposeImportedNotes",
-        "SaveImportedNotes"
+        "SaveImportedNotes",
+        "KeepBotPrivate"
       ],
       "actions": [
         "memory",
         "addNote",
         "changeNote",
         "forgetNote",
-        "restoreNote"
+        "restoreNote",
+        "keepBotPrivate"
       ],
       "legacySources": [
         "src/Drover.Native/Chat/MemoryPanel.cs"
@@ -3606,6 +3608,7 @@
         "client/src/AboutYou.tsx",
         "client/src/ImportNotes.tsx",
         "client/src/MemoryPanel.tsx",
+        "client/src/KeepPrivate.tsx",
         "client/src/NoteRow.tsx",
         "client/src/sharedMemoryHandlers.ts"
       ],
@@ -3614,7 +3617,8 @@
         "backend/tests/test_memory_postgres.py",
         "client/tests/memory-notes.test.mjs",
         "client/tests/shared-memory.test.mjs",
-        "backend/tests/test_shared_memory_postgres.py"
+        "backend/tests/test_shared_memory_postgres.py",
+        "backend/tests/test_awareness_postgres.py"
       ],
       "evidence": [
         "react-memory"
@@ -3886,6 +3890,15 @@
         "secondary.bot_initiative_and_plan"
       ],
       "operations": [
+        "GetPersonInitiative",
+        "SetPersonInitiative",
+        "PausePersonInitiative",
+        "SetInitiativeLead",
+        "WatchSource",
+        "GetPersonPlan",
+        "AddPersonPlanEntry",
+        "RemovePersonPlanEntry",
+        "ChangePersonPlanEntry",
         "GetBotInitiative",
         "SetBotInitiative",
         "PauseBotInitiative",
@@ -3906,6 +3919,8 @@
       "actions": [
         "botInitiative",
         "setBotInitiative",
+        "setInitiativeLead",
+        "watchSource",
         "pauseBotInitiative",
         "botPlan",
         "addBotPlanEntry",
@@ -3950,7 +3965,7 @@
           "role": "related"
         }
       ],
-      "gap": "Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.",
+      "gap": "Verify enabled planning, live spending and the daily limit on a running server.",
       "package": "space-automation"
     },
     {

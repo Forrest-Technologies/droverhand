@@ -202,5 +202,5 @@ async def test_a_pass_whose_person_turned_initiative_off_is_offered_nothing(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     governor = await _pass(database, app_pool, "draft")
-    await database.execute("UPDATE bot_initiative SET level='off'")
+    await database.execute("UPDATE person_initiative SET level='off'")
     assert await _effects(app_pool, governor) == {}

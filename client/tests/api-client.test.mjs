@@ -225,6 +225,8 @@ test('sign-in, restore, bots, history, send, and cancel stay on one origin and o
         if (url.pathname === '/api/spaces/space-a/threads/thread-1/messages' && req.method === 'POST') {
             assert.equal(payload.text, 'Hello')
             assert.equal(payload.whenBusy, 'queue')
+            assert.equal(req.headers['time-zone'], Intl.DateTimeFormat().resolvedOptions().timeZone)
+            assert.equal('timeZone' in payload, false)
             assert.deepEqual(payload.fileIds, ['file-1'])
             assert.deepEqual(payload.quote, { threadId: 'thread-1', messageId: 'message-1' })
             assert.equal(JSON.stringify(payload).includes(password), false)
@@ -535,7 +537,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...pageActions,
         ...chatCardActions,
         ...systemStatusActions,
-        'spaceThemes', 'deviceTheme',
+        'spaceThemes', 'deviceTheme', 'keepBotPrivate',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

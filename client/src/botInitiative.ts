@@ -1,8 +1,7 @@
-// Contract v1 initiative and plan: what the signed-in person lets one bot do unasked, and the
-// plan that bot keeps with them. Both belong to that person, not to the whole space.
+// Contract v1 initiative and plan: what the signed-in person lets their bots do unasked, the one bot
+// that leads, and the plan their bots keep with them. All of it is the person's own in this space.
 //
-// Only the contract's fields are projected, except spend and budgetSpent: the server fills both
-// with placeholders today, so no screen should be able to show them.
+// Only the contract's fields are projected.
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emptyId = '00000000-0000-0000-0000-000000000000'
@@ -20,8 +19,18 @@ export type InitiativeSource = (typeof initiativeSources)[number]
 export type BotPlanList = (typeof botPlanLists)[number]
 
 export type QuietHours = { start: string; end: string; timeZone: string }
-/** One limit at most: cost or tokens. Both null means no limit of the person's own. */
+/** One limit at most: cost or tokens. Both null means the person chose no limit. */
 export type DailyBudget = { cost: number | null; tokens: number | null }
+/** What the person's bots used today on their own. Chat and routines are not in it. */
+export type InitiativeSpend = {
+    cost: number
+    currency: string
+    tokens: number
+    /** A call that costs money had no price, which uses up a limit in cost. */
+    unpriced: boolean
+    /** A call went through a plan or the person's own server, which counts as nothing. */
+    zeroCost: boolean
+}
 export type InitiativeKinds = { morningBrief: boolean; headsUp: boolean; readyDraft: boolean }
 export type ChangeFeed = { toolId: string; name: string; connection: string; selected: boolean }
 
@@ -48,10 +57,23 @@ export type InitiativeSettings = {
     dreamApply: (typeof dreamApplyChoices)[number]
 }
 
+/** The one bot that thinks ahead for the person, or null when no bot does. */
+export type InitiativeLead = { botId: string; name: string }
+
+/** The person's calendar or mail, which the lead looks at for changes until they stop it. */
+export const watchedKinds = ['calendar', 'mail'] as const
+export type WatchedKind = (typeof watchedKinds)[number]
+export type WatchedSource = { kind: WatchedKind; on: boolean }
+
 export type BotInitiative = InitiativeSettings & {
+    watched: WatchedSource[]
+    lead: InitiativeLead | null
     botAllowed: boolean
     deploymentAllowed: boolean
     changeFeeds: ChangeFeed[]
+    spend: InitiativeSpend
+    /** When the reached limit starts again, or null while there is some left. */
+    limitedUntil: string | null
     plan: BotPlanEntry[]
     pausedUntil: string | null
     nextCheckAt: string | null
@@ -95,6 +117,14 @@ export function planEntryIdOf(args: Record<string, unknown>): string {
 /** The device's zone. Without it the server would write new quiet hours in UTC. */
 export function timeZoneOf(args: Record<string, unknown>): string {
     return argText(args.timeZone, 'Send this device’s time zone.')
+}
+
+export function watchedOf(args: Record<string, unknown>): WatchedSource {
+    const kind = watchedKinds.find((name) => name === args.kind)
+    if (!kind || typeof args.on !== 'boolean') {
+        throw new BotInitiativeProblem('Choose your calendar or mail, and whether to check it.')
+    }
+    return { kind, on: args.on }
 }
 
 export function pausedOf(args: Record<string, unknown>): boolean {
@@ -185,6 +215,8 @@ export function readBotInitiative(value: unknown): BotInitiative {
     const budget = objectOf(record.dailyBudget, 'daily budget')
     const kinds = objectOf(record.kinds, 'initiative kinds')
     return {
+        lead: readLead(record.lead),
+        watched: readWatched(record.watched),
         botAllowed: flagOf(record.botAllowed, 'bot permission'),
         deploymentAllowed: flagOf(record.deploymentAllowed, 'server permission'),
         level: choiceOf(record.level, initiativeLevels, 'initiative level'),
@@ -208,6 +240,10 @@ export function readBotInitiative(value: unknown): BotInitiative {
         },
         dreamApply: choiceOf(record.dreamApply, dreamApplyChoices, 'memory review choice'),
         changeFeeds: listOf(record.changeFeeds ?? [], 'change feeds').map(readChangeFeed),
+        spend: readSpend(record.spend),
+        limitedUntil: flagOf(record.budgetSpent, 'daily budget')
+            ? optionalText(record.budgetResetsAt, 'daily budget')
+            : null,
         plan: readBotPlan(record.plan),
         pausedUntil: optionalText(record.pausedUntil, 'pause time'),
         nextCheckAt: optionalText(record.nextCheckAt, 'next check time'),
@@ -219,6 +255,34 @@ export function readBotInitiative(value: unknown): BotInitiative {
                 ? null
                 : flagOf(record.lastBriefSent, 'last brief state'),
     }
+}
+
+function readSpend(value: unknown): InitiativeSpend {
+    const record = objectOf(value, 'spend')
+    const amount = (item: unknown) => optionalNumber(item, 'spend') ?? 0
+    return {
+        cost: amount(record.cost),
+        currency: textOf(record.currency, 'spend'),
+        tokens: amount(record.inputTokens) + amount(record.outputTokens),
+        unpriced: flagOf(record.hasUnpricedCalls, 'spend'),
+        zeroCost: flagOf(record.hasZeroCostCalls ?? false, 'spend'),
+    }
+}
+
+/** An older server sends none, and a kind this version cannot name is left out. */
+export function readWatched(value: unknown): WatchedSource[] {
+    return listOf(value ?? [], 'watched sources').flatMap((item) => {
+        const record = objectOf(item, 'watched source')
+        const kind = watchedKinds.find((name) => name === record.kind)
+        return kind ? [{ kind, on: flagOf(record.on, 'watched source') }] : []
+    })
+}
+
+function readLead(value: unknown): InitiativeLead | null {
+    if (value === undefined || value === null) return null
+    const record = objectOf(value, 'lead')
+    if (!isId(record.botId)) throw unreadable('lead')
+    return { botId: record.botId, name: textOf(record.name, 'lead') }
 }
 
 export function readBotPlan(value: unknown): BotPlanEntry[] {

@@ -64,20 +64,22 @@ _HEADING = (
 
 
 async def due(db: DbConnection, bot: UUID, user: UUID, night: datetime, sources: object) -> bool:
-    """Whether a dream starts now: none did since this night began, the bot is not already thinking
-    for this person, and a message, a note or the plan is new since the last dream looked. What a
+    """Whether a dream starts now: none did for this person since this night began, no bot is already
+    thinking for them, and a message, a note or the plan is new since the last dream looked. What a
     dream wrote itself is not new. The caller has checked that the bot may take initiative."""
     given = sources if isinstance(sources, list) else []
     return bool(
         await db.fetchval(
-            f"""SELECT NOT EXISTS(SELECT FROM dreams d WHERE d.bot_id=$1 AND d.audience_user_id=$2
+            f"""SELECT NOT EXISTS(SELECT FROM dreams d WHERE d.audience_user_id=$2
                   AND d.created_at>=$3)
-                AND NOT EXISTS(SELECT FROM runs r WHERE r.bot_id=$1 AND r.principal_user_id=$2
+                AND NOT EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$2
                   AND r.trigger='initiative' AND r.status IN ('queued','running'))
-                AND (EXISTS(SELECT FROM bot_plans p WHERE p.bot_id=$1 AND p.audience_user_id=$2
-                    AND p.updated_at>last.seen_at AND EXISTS(SELECT FROM jsonb_each(p.content) list
-                      WHERE list.value<>'[]'::jsonb OR last.seen_at>'-infinity')
-                    AND NOT EXISTS(SELECT FROM dreams d WHERE d.bot_id=$1 AND d.audience_user_id=$2
+                AND (EXISTS(SELECT FROM person_plans p WHERE p.audience_user_id=$2
+                    AND p.updated_at>last.seen_at AND (last.seen_at>'-infinity'
+                      OR EXISTS(SELECT FROM jsonb_each(p.content) list WHERE list.value<>'[]'::jsonb)
+                      OR EXISTS(SELECT FROM awareness_items i WHERE i.audience_user_id=$2
+                        AND i.state IN ('open','waiting')))
+                    AND NOT EXISTS(SELECT FROM dreams d WHERE d.audience_user_id=$2
                       AND d.decided_at=p.updated_at))
                   OR $4 AND EXISTS(SELECT FROM memories n JOIN bots b ON b.id=n.bot_id
                     AND b.memory_settings->'enabled'='true'::jsonb
@@ -181,8 +183,8 @@ async def prepare(db: DbConnection, thread: UUID) -> Dream:
     row = await db.fetchrow(
         """SELECT d.id,d.bot_id,d.audience_user_id,now() AS now,i.quiet_hours::text AS quiet,
              i.sources::text AS sources,b.memory_settings->'enabled'='true'::jsonb AS remembers
-           FROM dreams d JOIN bots b ON b.id=d.bot_id LEFT JOIN bot_initiative i
-             ON i.bot_id=d.bot_id AND i.audience_user_id=d.audience_user_id
+           FROM dreams d JOIN bots b ON b.id=d.bot_id LEFT JOIN person_initiative i
+             ON i.audience_user_id=d.audience_user_id
            WHERE d.thread_id=$1""",
         thread,
     )
@@ -411,6 +413,7 @@ class _Reader:
             "source_ref": cited,
             "tainted": self.tainted,
             "updated_at": None,
+            "bot_id": str(self.bot),
         }
         return Change("plan", "added", [], {"list": asked["list"], "entry": entry}, message=cited)
 
@@ -443,8 +446,8 @@ async def settle(
     dream = await db.fetchrow(
         """SELECT d.id,d.status,d.seen::text AS seen,d.tainted,now() AS now,
              b.memory_settings::text AS memory,
-             (SELECT i.dream_apply FROM bot_initiative i
-               WHERE i.bot_id=d.bot_id AND i.audience_user_id=d.audience_user_id) AS dream_apply,
+             (SELECT i.dream_apply FROM person_initiative i
+               WHERE i.audience_user_id=d.audience_user_id) AS dream_apply,
              (SELECT t.id FROM threads t WHERE t.bot_id=d.bot_id AND t.is_main
                AND t.owner_user_id=d.audience_user_id) AS main
            FROM dreams d JOIN bots b ON b.id=d.bot_id WHERE d.thread_id=$1 FOR UPDATE OF d""",
@@ -515,15 +518,14 @@ def _over(before: Held, after: Held, limit: int, once: Mapping[str, int]) -> boo
 
 
 async def _follow_plan(
-    db: DbConnection, access: Access, bot: UUID, before: Held, after: Held, now: datetime
+    db: DbConnection, access: Access, before: Held, after: Held, now: datetime
 ) -> None:
     """A tidier plan is no reason for a planning pass, unless the pass had still to see the old one."""
     if before.plan_at == after.plan_at:
         return
     await db.execute(
-        """UPDATE bot_initiative SET plan_seen_at=$4 WHERE bot_id=$1 AND audience_user_id=$2
-           AND plan_seen_at IS NOT DISTINCT FROM $3""",
-        bot,
+        """UPDATE person_initiative SET plan_seen_at=$3 WHERE audience_user_id=$1
+           AND plan_seen_at IS NOT DISTINCT FROM $2""",
         access.user_id,
         words.plan_version(before.plan_at, before.plan, now),
         words.plan_version(after.plan_at, after.plan, now),
@@ -546,7 +548,7 @@ async def apply(
         return "full"
     after.plan_at = now if after.plan != before.plan else before.plan_at
     await dream_changes.save(db, access, bot, before, after, after.plan_at)
-    await _follow_plan(db, access, bot, before, after, now)
+    await _follow_plan(db, access, before, after, now)
     await db.execute(
         "UPDATE dreams SET status='applied',decided_at=$2,changes=$3::jsonb,plan_at=$4 WHERE id=$1",
         dream,
@@ -582,7 +584,7 @@ async def undo(
     if after.plan != before.plan:
         after.plan_at = dream["plan_at"] if before.plan_at == dream["decided_at"] else now
     await dream_changes.save(db, access, bot, before, after, after.plan_at)
-    await _follow_plan(db, access, bot, before, after, now)
+    await _follow_plan(db, access, before, after, now)
     await db.execute(
         "UPDATE dreams SET status='undone',changes=$2::jsonb WHERE id=$1",
         dream["id"],

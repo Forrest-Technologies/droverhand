@@ -1,0 +1,134 @@
+"""The open matters of one person, one row each, and the plan they are part of.
+
+A person's plan has four lists. Goals and ideas are text in ``person_plans``. What is coming up and
+what is still open are rows of ``awareness_items``, so each can carry its evidence, who owes it and
+when to look again. Everything that reads or writes the plan sees the four lists as before.
+"""
+
+import json
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any, Final, Literal
+from uuid import UUID
+
+import asyncpg
+
+type Connection = asyncpg.Connection[Any] | asyncpg.pool.PoolConnectionProxy[Any]
+type Kind = Literal["promise", "expectation", "observation", "watch"]
+type Plan = dict[str, Any]
+
+LISTS: Final = ("goals", "upcoming", "loops", "ideas")
+_ROWS: Final = ("upcoming", "loops")
+# Which list a kind is shown in, and the kind an entry written into a list becomes.
+_LIST_OF: Final = "CASE WHEN {0}.kind IN ('promise','expectation') THEN 'loops' ELSE 'upcoming' END"
+_KIND_OF: Final = "CASE WHEN n.list='loops' THEN 'promise' ELSE 'observation' END"
+_MOMENT: Final = "(to_jsonb({0} AT TIME ZONE 'UTC')#>>'{{}}')||'+00:00'"
+
+# Every change to a person's plan or items holds this lock, so each one starts from the last.
+_LOCK: Final = (
+    "SELECT pg_advisory_xact_lock(hashtextextended(sys.current_space()::text||$1::uuid::text,$2))"
+)
+_LOCK_SEED: Final = 0x44524F564552544E
+
+
+def plan_sql(person: str, *, noticed_by: bool = False) -> str:
+    """The person's whole plan as one jsonb value, for a query where ``person`` is the parameter that
+    names them. NULL when they never had a plan. ``noticed_by`` adds the name of the bot that added
+    an entry."""
+    name = (
+        ",'noticed_by',(SELECT b.name FROM bots b WHERE b.id=i.noticed_by_bot_id)"
+        if noticed_by
+        else ""
+    )
+    return f"""(SELECT p.content||'{{"upcoming":[],"loops":[]}}'::jsonb||coalesce((
+        SELECT jsonb_object_agg(shown.list,shown.entries) FROM (
+          SELECT {_LIST_OF.format("i")} AS list,jsonb_agg(jsonb_build_object(
+              'id',i.id,'text',i.title,'due',{_MOMENT.format("i.due_at")},
+              'source',i.evidence->0->>'source','source_ref',i.evidence->0->>'ref',
+              'tainted',i.tainted,'updated_at',{_MOMENT.format("i.updated_at")},
+              'bot_id',i.noticed_by_bot_id{name}) ORDER BY i.updated_at,i.id) AS entries
+          FROM awareness_items i
+          WHERE i.audience_user_id={person} AND i.state IN ('open','waiting') GROUP BY 1) shown
+        ),'{{}}'::jsonb) FROM person_plans p WHERE p.audience_user_id={person})"""  # noqa: S608 - fixed text.
+
+
+_READ = f"""SELECT {plan_sql("$1")}::text AS content,
+    (SELECT updated_at FROM person_plans WHERE audience_user_id=$1) AS updated_at"""  # noqa: S608 - fixed text.
+
+_SAVE = f"""WITH gone AS (
+  DELETE FROM awareness_items WHERE audience_user_id=$2 AND id=ANY($5::uuid[])),
+written AS (
+  INSERT INTO awareness_items AS i (id,space_id,audience_user_id,kind,title,due_at,evidence,
+    noticed_by_bot_id,tainted,created_at,updated_at)
+  SELECT n.id,$1,$2,{_KIND_OF},n.text,n.due,
+    jsonb_build_array(jsonb_build_object('source',n.source,'ref',n.source_ref)),
+    n.bot_id,coalesce(n.tainted,false),$4,n.updated_at
+  FROM jsonb_to_recordset($6::jsonb) AS n(id uuid,list text,text text,due timestamptz,source text,
+    source_ref text,tainted boolean,bot_id uuid,updated_at timestamptz)
+  ON CONFLICT (space_id,id) DO UPDATE SET
+    kind=CASE WHEN {_LIST_OF.format("i")}={_LIST_OF.format("excluded")} THEN i.kind
+      ELSE excluded.kind END,
+    title=excluded.title,due_at=excluded.due_at,
+    evidence=CASE WHEN i.evidence->0=excluded.evidence->0 THEN i.evidence
+      ELSE excluded.evidence||(i.evidence-0) END,
+    noticed_by_bot_id=excluded.noticed_by_bot_id,tainted=excluded.tainted,
+    updated_at=excluded.updated_at)
+INSERT INTO person_plans (space_id,audience_user_id,content,updated_at) VALUES ($1,$2,$3::jsonb,$4)
+ON CONFLICT (space_id,audience_user_id)
+DO UPDATE SET content=excluded.content,updated_at=excluded.updated_at"""  # noqa: S608 - fixed text.
+
+
+async def lock_plan(db: Connection, user: UUID) -> None:
+    """One plan for each person and space, whichever of their bots writes to it."""
+    await db.execute(_LOCK, user, _LOCK_SEED)
+
+
+async def read_plan(db: Connection, user: UUID) -> tuple[Plan | None, datetime | None]:
+    """The person's plan and when it last changed."""
+    row = await db.fetchrow(_READ, user)
+    if row is None or row["content"] is None:
+        return None, None
+    return json.loads(row["content"]), row["updated_at"]
+
+
+async def save_plan(
+    db: Connection, space: UUID, user: UUID, before: Plan | None, after: Plan, at: datetime
+) -> None:
+    """Writes what differs between two readings of the plan. The caller holds the lock."""
+    old, new = _entries(before or {}), _entries(after)
+    await db.execute(
+        _SAVE,
+        space,
+        user,
+        json.dumps({name: after.get(name, []) for name in LISTS if name not in _ROWS}),
+        at,
+        [UUID(key) for key in old.keys() - new.keys()],
+        json.dumps([entry for key, entry in new.items() if old.get(key) != entry]),
+    )
+
+
+def _entries(plan: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(entry["id"]): {**entry, "list": name} for name in _ROWS for entry in plan.get(name, [])
+    }
+
+
+async def forget_bot(db: Connection, space: UUID, user: UUID, bot: UUID, at: datetime) -> None:
+    """Removes what one bot added for this person: matters, plan entries, events and log lines."""
+    await lock_plan(db, user)
+    plan, _ = await read_plan(db, user)
+    if plan is not None:
+        kept = {
+            name: [entry for entry in plan[name] if entry.get("bot_id") != str(bot)]
+            for name in LISTS
+            if name in plan
+        }
+        if kept != {name: plan[name] for name in kept}:
+            await save_plan(db, space, user, plan, kept, at)
+    await db.execute(
+        """WITH events AS (DELETE FROM awareness_events WHERE audience_user_id=$1 AND bot_id=$2),
+           log AS (DELETE FROM awareness_log WHERE audience_user_id=$1 AND bot_id=$2)
+           DELETE FROM awareness_items WHERE audience_user_id=$1 AND noticed_by_bot_id=$2""",
+        user,
+        bot,
+    )

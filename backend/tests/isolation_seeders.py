@@ -346,6 +346,9 @@ S = Ownership.SPACE
 A = Ownership.AUDIENCE
 U = Ownership.USER
 
+# The kinds of watched_sources in turn.
+_WATCHED_KINDS = itertools.cycle(("calendar", "mail"))
+
 SEEDERS: Mapping[str, Seeder] = {
     # --- Space and members ---
     "memberships": Seeder(
@@ -544,8 +547,50 @@ SEEDERS: Mapping[str, Seeder] = {
             "owns_source": False,
         },
     ),
-    "bot_initiative": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
-    "bot_plans": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
+    "person_initiative": Seeder(
+        A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
+    ),
+    "person_plans": Seeder(A, lambda seed: {}, one_person=True),
+    "watched_sources": Seeder(
+        A,
+        # A person has one row of each kind, and the suite gives one person two rows.
+        lambda seed: {"kind": next(_WATCHED_KINDS)},
+        one_person=True,
+    ),
+    "awareness_items": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "kind": "promise",
+            "title": "Sample matter",
+            "noticed_by_bot_id": seed.parent("bots"),
+        },
+        one_person=True,
+    ),
+    "awareness_events": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "source": "sample",
+            "kind": "changed",
+            "dedupe_key": str(uuid7()),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "occurred_at": datetime.now(UTC),
+        },
+        one_person=True,
+    ),
+    "awareness_log": Seeder(
+        A,
+        lambda seed: {
+            "id": uuid7(),
+            "item_id": seed.parent("awareness_items"),
+            "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
+            "reason": "sample",
+        },
+        one_person=True,
+    ),
     "dreams": Seeder(
         A,
         # Discarded, not waiting: one waiting row per bot and person is unique, and the suite

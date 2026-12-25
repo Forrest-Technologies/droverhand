@@ -388,11 +388,11 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     )
     | _columns("bot_schedules", "UPDATE", "next_run_at")
     | _columns(
-        "bot_initiative",
+        "person_initiative",
         "SELECT",
-        "space_id bot_id audience_user_id level paused_until next_check_at next_brief_at next_outreach_at",
+        "space_id audience_user_id lead_bot_id level paused_until next_check_at next_brief_at next_outreach_at",
     )
-    | _columns("bot_initiative", "UPDATE", "next_check_at next_brief_at next_outreach_at")
+    | _columns("person_initiative", "UPDATE", "next_check_at next_brief_at next_outreach_at")
     | _columns("__EFMigrationsHistory", "SELECT", "migration_id")
     | _columns("server_owner", "SELECT", "user_id")
     # Never the model or its connection: the relay reads those under the space's policy.

@@ -23,7 +23,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
 from drover.schedules import initiative as words
 from drover.schedules import outreach
-from drover.schedules.dispatch import NEWEST_MESSAGE, InitiativeDispatcher, _Feed, feed_raw_text
+from drover.schedules.dispatch import InitiativeDispatcher, _Feed, feed_raw_text
 from drover.schedules.initiative import PassReasons
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
@@ -117,10 +117,10 @@ def test_the_instructions_tell_the_pass_what_its_level_lets_it_do(
 def test_a_pass_starts_with_a_fixed_message_that_says_only_what_started_it() -> None:
     brief = words.start_text(PassReasons.BRIEF_TIME)
     assert "brief" in brief and "changed" not in brief
-    changed = words.start_text(PassReasons.INPUTS | PassReasons.PLAN)
-    assert "changed" in changed and "game plan" in changed
+    changed = words.start_text(PassReasons.EVENTS | PassReasons.PLAN)
+    assert "something happened" in changed and "game plan" in changed
     assert words.is_brief_start(brief) and not words.is_brief_start(
-        words.start_text(PassReasons.INPUTS)
+        words.start_text(PassReasons.EVENTS)
     )
 
 
@@ -220,22 +220,6 @@ def test_a_deadline_advances_the_plan_version_once() -> None:
     assert words.plan_version(None, content, due) is None
 
 
-def test_the_fingerprint_counts_dotnet_ticks_and_orders_feeds() -> None:
-    moment = datetime(2026, 12, 4, 8, 0, 0, 123456, tzinfo=UTC)
-    first, second = UUID(int=2), UUID(int=1)
-    one = words.fingerprint(moment, {first: "A", second: "B"})
-    assert one == words.fingerprint(moment, {second: "B", first: "A"})
-    assert one != words.fingerprint(moment, {first: "A", second: "C"})
-    # 2026-12-04T08:00:00.123456Z in .NET ticks.
-    expected = (
-        __import__("hashlib")
-        .sha256(f"639319680001234560|{second}=B|{first}=A".encode())
-        .hexdigest()
-        .upper()
-    )
-    assert one == expected
-
-
 # --- The change check (InitiativePassTests) -------------------------------------------------------
 
 
@@ -244,21 +228,28 @@ async def _person(
 ) -> tuple[UUID, UUID, UUID]:
     access, bot = await _seed(database)
     await database.execute(
-        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,quiet_hours,next_check_at,updated_at)
-           VALUES($1,$2,$3,$4,'{"start":"00:00","end":"00:00","time_zone":"UTC"}',now()+interval '1 hour',now())""",
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,quiet_hours,next_check_at,updated_at,
+             zone_known,introduced_at)
+           VALUES($1,$2,$3,$4,'{"start":"00:00","end":"00:00","time_zone":"UTC"}',now()+interval '1 hour',now(),
+             true,now())""",
         access.space_id,
         bot,
         access.user_id,
         level,
     )
     for name, value in columns.items():
-        await database.execute(f"UPDATE bot_initiative SET {name}=$2 WHERE bot_id=$1", bot, value)  # noqa: S608
+        await database.execute(
+            f"UPDATE person_initiative SET {name}=$2 WHERE lead_bot_id=$1",  # noqa: S608
+            bot,
+            value,
+        )
     return access.space_id, bot, access.user_id
 
 
 async def _check(database: asyncpg.Connection[Any], pool: DatabasePool, bot: UUID) -> int:
     await database.execute(
-        "UPDATE bot_initiative SET next_check_at=now()-interval '1 minute' WHERE bot_id=$1", bot
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 minute' WHERE lead_bot_id=$1",
+        bot,
     )
     return await InitiativeDispatcher(pool).run_due()
 
@@ -296,7 +287,7 @@ async def test_change_check_with_no_change_makes_no_pass_and_a_change_starts_one
     space, bot, user = await _person(database)
     await _say(database, space, bot, user, "Look at the budget.")
     assert await _check(database, app_pool, bot) == 0, "the first check only records what is there"
-    assert await database.fetchval("SELECT fingerprint FROM bot_initiative") is not None
+    assert await database.fetchval("SELECT events_seen_at FROM person_initiative") is not None
     assert await _check(database, app_pool, bot) == 0, "nothing changed"
     await _say(database, space, bot, user, "And the flights.")
     assert await _check(database, app_pool, bot) == 1
@@ -306,7 +297,7 @@ async def test_change_check_with_no_change_makes_no_pass_and_a_change_starts_one
     start = await database.fetchval(
         "SELECT parts->0->>'text' FROM messages WHERE thread_id=$1", thread["id"]
     )
-    assert start == words.start_text(PassReasons.INPUTS)
+    assert start == words.start_text(PassReasons.EVENTS)
 
 
 async def test_two_changes_within_the_pass_interval_start_one_pass(
@@ -319,7 +310,7 @@ async def test_two_changes_within_the_pass_interval_start_one_pass(
     await database.execute("UPDATE runs SET status='completed' WHERE trigger='initiative'")
     await _say(database, space, bot, user, "Two.")
     assert await _check(database, app_pool, bot) == 0, "a pass started within the interval"
-    await database.execute("UPDATE bot_initiative SET last_pass_at=now()-interval '2 hours'")
+    await database.execute("UPDATE person_initiative SET last_pass_at=now()-interval '2 hours'")
     assert await _check(database, app_pool, bot) == 1
 
 
@@ -330,7 +321,7 @@ async def test_a_pass_under_way_is_never_joined_by_another(
     await _check(database, app_pool, bot)
     await _say(database, space, bot, user, "One.")
     assert await _check(database, app_pool, bot) == 1
-    await database.execute("UPDATE bot_initiative SET last_pass_at=now()-interval '2 hours'")
+    await database.execute("UPDATE person_initiative SET last_pass_at=now()-interval '2 hours'")
     await _say(database, space, bot, user, "Two.")
     assert await _check(database, app_pool, bot) == 0
 
@@ -344,7 +335,7 @@ async def test_level_off_and_a_bot_that_may_not_take_initiative_start_no_pass(
     await database.execute("UPDATE bots SET initiative_allowed=false WHERE id=$1", bot)
     assert await _check(database, app_pool, bot) == 0
     await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", bot)
-    await database.execute("UPDATE bot_initiative SET level='off'")
+    await database.execute("UPDATE person_initiative SET level='off'")
     assert await _check(database, app_pool, bot) == 0
     assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='initiative'") == 0
 
@@ -353,7 +344,7 @@ async def test_turning_off_conversations_keeps_messages_out_of_the_check(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     space, bot, user = await _person(database)
-    await database.execute("""UPDATE bot_initiative SET sources='["notes"]'""")
+    await database.execute("""UPDATE person_initiative SET sources='["notes"]'""")
     await _check(database, app_pool, bot)
     await _say(database, space, bot, user, "Changed.")
     assert await _check(database, app_pool, bot) == 0
@@ -369,8 +360,8 @@ async def test_the_brief_time_starts_a_pass_with_no_change_and_plans_the_next_br
     # suite runs on must not decide this test.
     monkeypatch.setattr(words, "is_current_brief", lambda *_: True)
     await database.execute(
-        """UPDATE bot_initiative SET next_brief_at=now()-interval '10 seconds',
-           next_check_at=now()+interval '1 hour' WHERE bot_id=$1""",
+        """UPDATE person_initiative SET next_brief_at=now()-interval '10 seconds',
+           next_check_at=now()+interval '1 hour' WHERE lead_bot_id=$1""",
         bot,
     )
     assert await InitiativeDispatcher(app_pool).run_due() == 1
@@ -379,7 +370,7 @@ async def test_the_brief_time_starts_a_pass_with_no_change_and_plans_the_next_br
            WHERE t.origin='initiative'"""
     )
     assert words.is_brief_start(start) and "changed" not in start
-    assert await database.fetchval("SELECT next_brief_at FROM bot_initiative") > now
+    assert await database.fetchval("SELECT next_brief_at FROM person_initiative") > now
 
 
 def test_a_brief_missed_through_an_outage_is_advanced_not_fired_days_later() -> None:
@@ -400,25 +391,18 @@ async def test_a_deadline_without_an_edit_starts_one_pass_after_the_cooldown(
     space, bot, user = await _person(database)
     due = datetime.now(UTC) + timedelta(seconds=2)
     await database.execute(
-        """INSERT INTO bot_plans(space_id,bot_id,audience_user_id,content,updated_at)
-           VALUES($1,$2,$3,$4::jsonb,now()-interval '1 hour')""",
+        """WITH plan AS (INSERT INTO person_plans(space_id,audience_user_id,updated_at)
+             VALUES($1,$2,now()-interval '1 hour'))
+           INSERT INTO awareness_items(id,space_id,audience_user_id,kind,title,due_at)
+           VALUES(gen_random_uuid(),$1,$2,'observation','Review',$3)""",
         space,
-        bot,
         user,
-        json.dumps(
-            {
-                "goals": [],
-                "upcoming": [{"text": "Review", "due": due.isoformat()}],
-                "loops": [],
-                "ideas": [],
-            }
-        ),
+        due,
     )
     await _check(database, app_pool, bot)
     assert await _check(database, app_pool, bot) == 0
     await database.execute(
-        "UPDATE bot_plans SET content=jsonb_set(content,'{upcoming,0,due}',to_jsonb($1::text))",
-        (datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
+        "UPDATE awareness_items SET due_at=$1", datetime.now(UTC) - timedelta(seconds=1)
     )
     assert await _check(database, app_pool, bot) == 1
     start = await database.fetchval(
@@ -427,7 +411,7 @@ async def test_a_deadline_without_an_edit_starts_one_pass_after_the_cooldown(
     )
     assert "is due" in start
     await database.execute("UPDATE runs SET status='completed' WHERE trigger='initiative'")
-    await database.execute("UPDATE bot_initiative SET last_pass_at=now()-interval '2 hours'")
+    await database.execute("UPDATE person_initiative SET last_pass_at=now()-interval '2 hours'")
     assert await _check(database, app_pool, bot) == 0, (
         "the deadline starts one pass, not one per check"
     )
@@ -458,7 +442,7 @@ async def _pass(
         user,
         bot,
     )
-    reasons = PassReasons.BRIEF_TIME if brief else PassReasons.INPUTS
+    reasons = PassReasons.BRIEF_TIME if brief else PassReasons.EVENTS
     await database.execute(
         """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
            VALUES($1,$2,$3,$4,1,'user',$3,$5::jsonb)""",
@@ -513,7 +497,9 @@ async def _let_its_time_come(database: asyncpg.Connection[Any], pool: DatabasePo
         """UPDATE initiative_outreach SET send_at=CASE WHEN state='held' THEN now()-interval '1 minute' ELSE send_at END,
            push_at=CASE WHEN push_at IS NULL THEN NULL ELSE now()-interval '1 minute' END"""
     )
-    await database.execute("UPDATE bot_initiative SET next_outreach_at=now()-interval '1 minute'")
+    await database.execute(
+        "UPDATE person_initiative SET next_outreach_at=now()-interval '1 minute'"
+    )
     await InitiativeDispatcher(pool).deliver_due()
 
 
@@ -540,7 +526,7 @@ async def test_a_heads_up_now_goes_to_the_main_conversation_as_the_bots_own(
         await database.fetchval("SELECT archived_at FROM threads WHERE origin='initiative'")
         is not None
     )
-    assert await database.fetchval("SELECT next_outreach_at FROM bot_initiative") is None
+    assert await database.fetchval("SELECT next_outreach_at FROM person_initiative") is None
 
 
 async def test_heads_up_inside_quiet_hours_waits_until_they_end(
@@ -553,7 +539,7 @@ async def test_heads_up_inside_quiet_hours_waits_until_they_end(
         "time_zone": "UTC",
     }
     space, bot, user = await _person(database)
-    await database.execute("UPDATE bot_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet))
+    await database.execute("UPDATE person_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet))
     await _pass(
         database,
         app_pool,
@@ -567,7 +553,9 @@ async def test_heads_up_inside_quiet_hours_waits_until_they_end(
     assert held is not None
     assert held["state"] == "held" and held["send_at"] > now + timedelta(minutes=90)
     assert held["push_at"] == held["send_at"]
-    assert await database.fetchval("SELECT next_outreach_at FROM bot_initiative") == held["send_at"]
+    assert (
+        await database.fetchval("SELECT next_outreach_at FROM person_initiative") == held["send_at"]
+    )
     await _let_its_time_come(database, app_pool)
     (said,) = await _spoken(database)
     assert json.loads(said["parts"])[0]["text"] == "The sample review is at ten."
@@ -584,7 +572,7 @@ async def test_quiet_hours_hold_the_push_for_an_idea_that_goes_out_inside_them(
         "time_zone": "UTC",
     }
     space, bot, user = await _person(database)
-    await database.execute("UPDATE bot_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet))
+    await database.execute("UPDATE person_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet))
     delivery = await _pass(
         database,
         app_pool,
@@ -616,7 +604,9 @@ async def test_future_candidate_is_sent_at_its_time_and_not_before(
     held = await database.fetchrow("SELECT * FROM initiative_outreach")
     assert held is not None
     assert held["state"] == "held" and abs(held["send_at"] - at) < timedelta(seconds=2)
-    await database.execute("UPDATE bot_initiative SET next_outreach_at=now()-interval '1 minute'")
+    await database.execute(
+        "UPDATE person_initiative SET next_outreach_at=now()-interval '1 minute'"
+    )
     await InitiativeDispatcher(app_pool).deliver_due()
     assert await _spoken(database) == [], (
         "a person who is due gets nothing before the message's own time"
@@ -665,7 +655,7 @@ async def test_a_muted_topic_and_a_kind_switched_off_are_never_raised(
 ) -> None:
     space, bot, user = await _person(database)
     await database.execute(
-        """UPDATE bot_initiative SET muted_topics='["flights"]',
+        """UPDATE person_initiative SET muted_topics='["flights"]',
            kinds='{"morning_brief":true,"heads_up":false,"ready_draft":true}'"""
     )
     await _pass(
@@ -683,7 +673,7 @@ async def test_a_muted_topic_and_a_kind_switched_off_are_never_raised(
     )
     texts = [json.loads(m["parts"])[0]["text"] for m in await _spoken(database)]
     assert texts == ["A sample draft."]
-    await database.execute("UPDATE bot_initiative SET level='suggest'")
+    await database.execute("UPDATE person_initiative SET level='suggest'")
     await _pass(
         database, app_pool, space, bot, user, _candidates(("draft_ready", "Another draft.", "now"))
     )
@@ -705,11 +695,11 @@ async def test_a_person_who_turned_initiative_off_is_sent_nothing_even_for_what_
         user,
         _candidates(("prep", "Read the budget.", at.isoformat())),
     )
-    await database.execute("UPDATE bot_initiative SET paused_until=now()+interval '1 hour'")
+    await database.execute("UPDATE person_initiative SET paused_until=now()+interval '1 hour'")
     await _let_its_time_come(database, app_pool)
     assert await _spoken(database) == []
     assert await database.fetchval("SELECT state FROM initiative_outreach") == "held"
-    await database.execute("UPDATE bot_initiative SET paused_until=NULL")
+    await database.execute("UPDATE person_initiative SET paused_until=NULL")
     await _let_its_time_come(database, app_pool)
     assert len(await _spoken(database)) == 1, "what waits goes when they come back"
 
@@ -721,7 +711,9 @@ async def test_brief_with_nothing_new_sends_nothing(
     empty = '{"candidates":[],"brief":{"calendar":[],"suggestions":[]}}'
     await _pass(database, app_pool, space, bot, user, empty, brief=True)
     assert await _spoken(database) == []
-    settings = await database.fetchrow("SELECT last_brief_sent,last_brief_at FROM bot_initiative")
+    settings = await database.fetchrow(
+        "SELECT last_brief_sent,last_brief_at FROM person_initiative"
+    )
     assert settings is not None
     assert settings["last_brief_sent"] is False and settings["last_brief_at"] is not None
     assert await database.fetchval("SELECT count(*) FROM initiative_outreach") == 0
@@ -742,7 +734,7 @@ async def test_brief_with_something_to_say_is_one_message_with_its_sections(
         "Book the sample flights",
     ):
         assert expected in text
-    assert await database.fetchval("SELECT last_brief_sent FROM bot_initiative") is True
+    assert await database.fetchval("SELECT last_brief_sent FROM person_initiative") is True
     # A pass that was not started for the brief gives none, even if its reply holds one.
     await database.execute("DELETE FROM messages WHERE mark='initiative'")
     await database.execute("DELETE FROM initiative_outreach")
@@ -762,7 +754,7 @@ async def test_tainted_pass_writes_tainted_outreach_and_feedback_reaches_the_nex
     await database.execute("UPDATE initiative_outreach SET feedback='less_of_this'")
     async with TenantScope(app_pool.raw_pool, TenantContext(space, user)).begin() as work:
         assert (
-            await outreach.feedback_words(work.connection, bot, user)
+            await outreach.feedback_words(work.connection, user)
             == "ideas: 0 useful, 1 less of this"
         )
 
@@ -938,56 +930,6 @@ async def test_an_ordinary_routine_is_not_quiet(
     )
 
 
-async def _newest(database: asyncpg.Connection[Any], bot: UUID, user: UUID) -> object:
-    return await database.fetchval(f"SELECT {NEWEST_MESSAGE}", bot, user)
-
-
-async def _dotnet_newest(database: asyncpg.Connection[Any], bot: UUID, user: UUID) -> object:
-    # InitiativeRepository.FindNewestMessageAt as EF Core writes it: a join and a max.
-    return await database.fetchval(
-        """SELECT max(m.created_at) FROM messages m JOIN threads t ON t.id=m.thread_id
-           WHERE m.position IS NOT NULL AND m.deleted_at IS NULL AND t.bot_id=$1
-           AND t.audience_user_id=$2 AND t.origin<>'initiative' AND t.origin<>'delegation'""",
-        bot,
-        user,
-    )
-
-
-async def test_the_newest_message_counts_a_shelved_version_as_dotnet_does(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "First version.")
-    await _say(database, space, bot, user, "Second version.")
-    # The person switches back to the first version: the newer message is shelved, not deleted.
-    await database.execute(
-        """UPDATE messages SET created_at=now()-interval '1 hour' WHERE parts->0->>'text'='First version.';
-           UPDATE messages SET shelved_at=now() WHERE parts->0->>'text'='Second version.'"""
-    )
-    expected = await _dotnet_newest(database, bot, user)
-    assert expected == await database.fetchval(
-        "SELECT created_at FROM messages WHERE parts->0->>'text'='Second version.'"
-    )
-    assert await _newest(database, bot, user) == expected
-
-
-async def test_the_newest_message_is_by_creation_time_when_positions_disagree(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "Committed later, started first.")
-    await _say(database, space, bot, user, "Committed first.")
-    await database.execute(
-        """UPDATE messages SET created_at=now()-interval '1 hour'
-           WHERE parts->0->>'text'='Committed first.'"""
-    )
-    expected = await _dotnet_newest(database, bot, user)
-    assert expected == await database.fetchval(
-        "SELECT created_at FROM messages WHERE parts->0->>'text'='Committed later, started first.'"
-    )
-    assert await _newest(database, bot, user) == expected
-
-
 def test_a_feed_answer_is_hashed_as_dotnets_raw_result_text() -> None:
     # McpToolSource.ToJson then GetRawText: structured content as System.Text.Json writes it ...
     structured = {
@@ -1012,21 +954,5 @@ async def test_a_feed_that_cannot_be_reached_is_the_word_and_not_its_hash(
     app_pool: DatabasePool,
 ) -> None:
     # InitiativeRunner.ReadFeed returns Unavailable itself when there is no endpoint or the call throws.
-    feed = _Feed(uuid4(), "feed.read", None, ())
+    feed = _Feed(uuid4(), "feed.read", None)
     assert await InitiativeDispatcher(app_pool)._read_feed(feed) == "unavailable"
-
-
-async def test_the_newest_message_is_read_through_its_index(
-    database: asyncpg.Connection[Any],
-) -> None:
-    space, bot, user = await _person(database)
-    await _say(database, space, bot, user, "Hello.")
-    await database.execute("SET enable_seqscan=off")
-    try:
-        plan = "\n".join(
-            row[0]
-            for row in await database.fetch(f"EXPLAIN ANALYZE SELECT {NEWEST_MESSAGE}", bot, user)
-        )
-    finally:
-        await database.execute("RESET enable_seqscan")
-    assert "ix_messages_space_id_thread_id_created_at" in plan

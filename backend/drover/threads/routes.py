@@ -11,6 +11,7 @@ from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.http import Problem
 from drover.policy import Policy
+from drover.schedules.initiative import device_zone
 from drover.threads.cards import Answer
 from drover.threads.deletion import delete_side_chat
 from drover.threads.idempotency import read_request_key, send_payload_hash
@@ -189,6 +190,7 @@ def thread_routes(
             answer=body.answer,
             refs=refs,
             request_key=key,
+            time_zone=device_zone(request.headers.get("time-zone")),
             payload_hash=None
             if key is None
             else send_payload_hash(text, steer, files, body.quote, body.answer, refs),

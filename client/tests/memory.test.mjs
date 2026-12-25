@@ -165,6 +165,21 @@ test('handlers list, add, change, forget, and restore notes on v1 paths', async 
     )
 })
 
+test('keeping a bot private is sent as chosen, and an older server offers no choice', async () => {
+    const http = client(async () => ({ status: 204, value: undefined }))
+    await handleMemory(http, 'keepBotPrivate', { bot: ids.bot, private: true, removeShared: true })
+    await handleMemory(http, 'keepBotPrivate', { bot: ids.bot, private: false })
+    const path = `/api/spaces/${ids.space}/bots/${ids.bot}/memory/private`
+    assert.deepEqual(http.calls, [
+        { method: 'PUT', path, body: { private: true, removeShared: true } },
+        { method: 'PUT', path, body: { private: false, removeShared: false } },
+    ])
+    const lead = client(async () => { throw new ApiError(409, 'This is your lead bot.') })
+    await assert.rejects(handleMemory(lead, 'keepBotPrivate', { bot: ids.bot, private: true }), /lead bot/)
+    assert.equal(readMemory(memory({ keptPrivate: true })).keptPrivate, true)
+    assert.equal('keptPrivate' in readMemory(memory()), false)
+})
+
 test('the transport maps Memory screen actions through the chosen space', async () => {
     for (const action of memoryActions) {
         assert.ok(implementedActions.includes(action))

@@ -78,14 +78,16 @@ class Meter:
             db = work.connection
             # One read says which of the things a call needs is gone, so the run's error can.
             row = await db.fetchrow(
-                """SELECT b.run_limits,s.settings,t.title,b.status='active' AS bot_active,
+                """SELECT b.run_limits,s.settings,b.status='active' AS bot_active,
                   m.user_id IS NOT NULL AND t.id IS NOT NULL AS visible,
                   mc.id IS NOT DISTINCT FROM $4 AND coalesce(t.model,b.model)=$5 AS model_kept,
                   (SELECT coalesce(sum((r.usage->>'cost')::numeric),0) FROM runs r
                     WHERE r.space_id=b.space_id AND r.root_run_id=$6) AS tree_cost,
                   EXISTS(SELECT FROM messages p WHERE p.space_id=b.space_id AND p.thread_id=$3
                     AND p.position IS NULL AND p.shelved_at IS NULL AND p.steers
-                    AND p.author_user_id=$2 AND NOT p.withheld) AS steering
+                    AND p.author_user_id=$2 AND NOT p.withheld) AS steering,
+                  EXISTS(SELECT FROM runs root WHERE root.id=$6
+                    AND root.trigger='initiative') AS unasked
                 FROM bots b JOIN spaces s ON b.space_id=s.id
                 LEFT JOIN memberships m ON s.id=m.space_id AND m.user_id=$2
                 LEFT JOIN threads t ON t.id=$3 AND t.bot_id=b.id
@@ -172,10 +174,19 @@ class Meter:
                 made + 1,
             )
             await work.commit()
-        if run["trigger"] == "initiative" and not await InitiativeDispatcher(
-            self.pool, self.policy
-        ).recheck_before_inference(c.space, c.bot, c.user, brief=row["title"] == "Morning brief"):
+        if not row["unasked"]:
+            return
+        stop = await InitiativeDispatcher(self.pool, self.policy).stop_before_inference(
+            c.space, c.bot if run["trigger"] == "initiative" else None, c.user
+        )
+        if stop == "off":
             raise Refused(
                 "initiative_off",
                 "Initiative is off or paused for this person, so the planning pass did not run.",
+            )
+        if stop == "limit":
+            raise Refused(
+                "budget_exceeded",
+                "Today's limit for background work has been reached.",
+                is_reason=True,
             )

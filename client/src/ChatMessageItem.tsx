@@ -16,6 +16,7 @@ import { focusControl } from './Feedback'
 import { FoundIn, FoundWords } from './findMarks'
 import type { MatchPlace } from './findPlatform'
 import { filePart, toolPart } from './findText'
+import Initiative from './Initiative'
 import LookupCard, { type LookupLinks } from './LookupCard'
 import { canCopy, quoteDraft, reactions } from './messageActions'
 import { MessageActions, MessageRow } from './MessageRow'
@@ -646,7 +647,16 @@ function SingleMessage({
                         </T>
                     )}
                     {!quiet && buttons}
-                    {outreach && <Outreach card={outreach} {...cardControls} />}
+                    {outreach && (
+                        <Outreach
+                            card={outreach}
+                            settings={
+                                outreach.introduction &&
+                                bot && <Initiative bot={bot} request={request} label="Settings" />
+                            }
+                            {...cardControls}
+                        />
+                    )}
                 </View>
                 {quiet && buttons}
             </MessageRow>

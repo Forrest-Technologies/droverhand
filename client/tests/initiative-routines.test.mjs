@@ -18,7 +18,7 @@ const entry = {
     sourceRef: null,
     updatedAt: '2026-12-19T17:00:12Z',
 }
-const settings = readBotInitiative({
+const wire = {
     botAllowed: false,
     deploymentAllowed: true,
     level: 'off',
@@ -26,13 +26,16 @@ const settings = readBotInitiative({
     quietHours: { start: '22:00', end: '06:00', timeZone: 'Asia/Tokyo' },
     briefTime: '07:30',
     dailyBudget: { cost: '1.25' },
+    budgetSpent: false,
+    spend: { cost: 0, currency: 'USD', inputTokens: 0, outputTokens: 0, hasUnpricedCalls: false },
     actAfterUntrusted: 'ask',
     mutedTopics: ['Sample topic'],
     kinds: { morningBrief: true, headsUp: false, readyDraft: false },
     dreamApply: 'review',
     plan: [entry],
     changeFeeds: [{ toolId: feed, name: '', connection: '', selected: true }],
-})
+}
+const settings = readBotInitiative(wire)
 
 test('personal settings round trip while the bot is off and keep just one budget unit', () => {
     const draft = settingsDraft(settings)
@@ -73,10 +76,10 @@ test('a newly selected feed or changed plan entry invalidates the reviewed draft
             const value = path.endsWith('/plan')
                 ? [{ ...entry, text: 'Changed elsewhere' }]
                 : {
-                      ...settings,
+                      ...wire,
                       changeFeeds: [
-                          ...settings.changeFeeds,
-                          { ...settings.changeFeeds[0], toolId: randomUUID() },
+                          ...wire.changeFeeds,
+                          { ...wire.changeFeeds[0], toolId: randomUUID() },
                       ],
                   }
             return { value, status: 200 }

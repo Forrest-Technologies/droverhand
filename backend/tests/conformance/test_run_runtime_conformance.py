@@ -393,9 +393,9 @@ class _Worker:
         )
         await self.database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", self.bot)
         await self.database.execute(
-            """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,act_after_untrusted)
+            """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,act_after_untrusted)
                SELECT space_id,$1,principal_user_id,'act','ask' FROM runs WHERE id=$2
-               ON CONFLICT (space_id,bot_id,audience_user_id)
+               ON CONFLICT (space_id,audience_user_id)
                DO UPDATE SET level='act',act_after_untrusted='ask'""",
             self.bot,
             UUID(run.run),

@@ -48,6 +48,14 @@ class BotMemoryResponse(WireModel):
     givenCharacters: int
     allowanceCharacters: int
     notes: list[BotMemoryNote]
+    keptPrivate: bool = False
+    """The person's other bots are not told what is open from conversations with this one."""
+
+
+class KeepPrivateRequest(WireModel):
+    private: bool
+    removeShared: bool = False
+    """Also remove what this bot already told the person's other bots."""
 
 
 class SharedMemoryResponse(WireModel):

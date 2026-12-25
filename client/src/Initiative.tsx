@@ -16,21 +16,25 @@ import {
     type EntryDraft,
     type SettingsDraft,
 } from './initiativeDraft'
+import { spendWords } from './initiativeSpend'
 import { deviceZone, localTime } from './routineSchedule'
 import { useTheme } from './theme'
-import { Button, Icon, Problem, T, s } from './ui'
+import { Button, Icon, Problem, T, Toggle, s } from './ui'
 
 type Props = { bot: Bot; request: Request }
 type Draft = { settings: SettingsDraft } | { entry: EntryDraft; original?: BotPlanEntry }
 type Prompt = { title: string; summary: string; action: string; confirm: () => void }
 
-export default function Initiative(props: Props & { launch?: () => void }) {
+export default function Initiative({
+    label,
+    ...props
+}: Props & { launch?: () => void; label?: string }) {
     const c = useTheme()
     const [open, show] = useState(false)
     return (
         <>
-            <Button title={'Initiative for ' + props.bot.name} press={props.launch ?? (() => show(true))}>
-                <T color={c.sub}>Initiative</T>
+            <Button title={(label ?? 'Initiative') + ' for ' + props.bot.name} press={props.launch ?? (() => show(true))}>
+                {label ? <T>{label}</T> : <T color={c.sub}>Initiative</T>}
             </Button>
             {open && <InitiativePanel key={props.bot.id} {...props} close={() => show(false)} />}
         </>
@@ -59,7 +63,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
     useEffect(() => (dirty || busy ? guardBrowserExit() : undefined), [dirty, busy])
     useEffect(() => {
         let active = true
-        request<BotInitiative>('botInitiative', { bot: bot.id, timeZone: zone }).then(
+        request<BotInitiative>('botInitiative', { timeZone: zone }).then(
             data => {
                 if (active) set(data)
             },
@@ -70,7 +74,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
         return () => {
             active = false
         }
-    }, [bot.id, request, attempt, zone])
+    }, [request, attempt, zone])
 
     function change(next?: Draft) {
         edit(next)
@@ -90,7 +94,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
         wait(true)
         change()
         try {
-            const entries = await request<BotPlanEntry[]>('botPlan', { bot: bot.id })
+            const entries = await request<BotPlanEntry[]>('botPlan', {})
             set({ ...saved, plan: entries })
             block(false)
         } catch (e) {
@@ -129,7 +133,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
         fail('')
         report('')
         try {
-            const input = { bot: bot.id, timeZone: zone, ...args }
+            const input = { timeZone: zone, ...args }
             if (plan) {
                 const item = await request<BotPlanEntry | undefined>(action, input)
                 const entries = saved.plan.filter(row => row.id !== args.entryId)
@@ -173,9 +177,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
             ask({
                 title: 'Remove change feeds?',
                 summary:
-                    'You can’t add these feeds back here. Saving removes them from your settings for ' +
-                    bot.name +
-                    '.\n\n' +
+                    'You can’t add these feeds back here. Saving removes them from your settings.\n\n' +
                     removed.map(feed => feed.name || feed.connection || feed.toolId).join('\n'),
                 action: 'Remove and save',
                 confirm,
@@ -236,7 +238,7 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
             return (
                 <>
                     {!data.plan.length && (
-                        <T>Add a goal, deadline or idea for this bot to keep track of with you.</T>
+                        <T>Add goals, deadlines or ideas you want your bots to track.</T>
                     )}
                     <Button
                         primary
@@ -280,19 +282,44 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                     })}
                 </>
             )
-        const { quietHours: hours, dailyBudget: budget, pausedUntil } = data
+        const { quietHours: hours, pausedUntil } = data
+        const day = spendWords(data, moment => localTime(moment, hours.timeZone))
         const paused = pausedUntil && Date.parse(pausedUntil) > Date.now()
+        const leads = data.lead?.botId.toLowerCase() === bot.id.toLowerCase()
         const reason = !data.deploymentAllowed
             ? 'Initiative is off on this server.'
-            : !data.botAllowed
-              ? 'Initiative is off for this bot.'
-              : bot.status === 'paused'
-                ? 'This bot is paused.'
+            : data.lead && !data.botAllowed
+              ? data.lead.name + ' has initiative turned off.'
+              : leads && bot.status === 'paused'
+                ? 'This bot is paused. If you have another bot, it becomes your lead.'
                 : ''
         return (
             <>
-                <T kind="sub">These choices apply only to you and {bot.name}.</T>
+                <T kind="sub">These settings are just for you. You keep them if you switch leads.</T>
                 {!!reason && <T>{reason}</T>}
+                <View style={[s.panel, { backgroundColor: c.panel }]}>
+                    <T kind="sub">Lead bot</T>
+                    <T kind="chatName">{data.lead?.name ?? 'None yet'}</T>
+                    <T>
+                        {data.lead
+                            ? 'Your lead checks your plan and messages you when something needs attention.'
+                            : 'The next bot you message becomes your lead.'}
+                    </T>
+                    {!leads && bot.status === 'active' && data.deploymentAllowed && (
+                        <Button
+                            title={'Make ' + bot.name + ' my lead'}
+                            style={{ backgroundColor: c.over }}
+                            disabled={stale}
+                            press={() =>
+                                write(
+                                    'setInitiativeLead',
+                                    { bot: bot.id },
+                                    bot.name + ' is now your lead.',
+                                )
+                            }
+                        />
+                    )}
+                </View>
                 <View style={[s.panel, { backgroundColor: c.panel }]}>
                     <View style={s.row}>
                         <View style={s.fill}>
@@ -318,13 +345,9 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                         Quiet from {hours.start} to {hours.end} in {hours.timeZone}
                     </T>
                     {data.kinds.morningBrief && <T>Weekday brief at {data.briefTime}</T>}
-                    <T>
-                        {budget.cost !== null
-                            ? 'Daily budget of ' + budget.cost + ' USD'
-                            : budget.tokens !== null
-                              ? budget.tokens.toLocaleString() + ' tokens per day'
-                              : 'No personal daily limit'}
-                    </T>
+                    <T>{day.limit}</T>
+                    <T>{day.used}</T>
+                    {!!day.note && <T kind="sub">{day.note}</T>}
                     <Button
                         primary
                         title="Edit settings"
@@ -332,6 +355,29 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                         press={() => change({ settings: settingsDraft(data) })}
                     />
                 </View>
+                {!!data.watched.length && (
+                    <View style={[s.panel, { backgroundColor: c.panel }]}>
+                        <T kind="chatName">Checked for changes</T>
+                        <T kind="sub">Your lead only keeps the titles and times.</T>
+                        {data.watched.map(({ kind, on }) => (
+                            <Toggle
+                                key={kind}
+                                label={'Check my ' + kind}
+                                value={on}
+                                disabled={stale}
+                                change={next =>
+                                    write(
+                                        'watchSource',
+                                        { kind, on: next },
+                                        next
+                                            ? 'Your ' + kind + ' is checked again.'
+                                            : 'Your ' + kind + ' isn’t checked anymore.',
+                                    )
+                                }
+                            />
+                        ))}
+                    </View>
+                )}
                 <Button
                     title="See the game plan"
                     style={[s.item, { backgroundColor: c.panel }]}
@@ -394,9 +440,6 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                             )}
                             <View style={s.fill}>
                                 <T kind="name">{title}</T>
-                                <T one kind="sub">
-                                    {bot.name}
-                                </T>
                             </View>
                             {draft ? (
                                 stale ? (

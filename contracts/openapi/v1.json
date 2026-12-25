@@ -819,6 +819,13 @@
           "briefTime": {
             "type": "string"
           },
+          "budgetResetsAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "budgetSpent": {
             "type": "boolean"
           },
@@ -1075,6 +1082,10 @@
           "givenCharacters": {
             "format": "int32",
             "type": "integer"
+          },
+          "keptPrivate": {
+            "description": "The person keeps this bot's conversations from their other bots, so none of them is told what is open from it.",
+            "type": "boolean"
           },
           "nearlyFull": {
             "type": "boolean"
@@ -5541,6 +5552,22 @@
         },
         "type": "object"
       },
+      "InitiativeLeadBody": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "botId",
+          "name"
+        ],
+        "type": "object"
+      },
       "InitiativeSpendBody": {
         "properties": {
           "cost": {
@@ -5556,6 +5583,9 @@
             "type": "string"
           },
           "hasUnpricedCalls": {
+            "type": "boolean"
+          },
+          "hasZeroCostCalls": {
             "type": "boolean"
           },
           "inputTokens": {
@@ -5593,6 +5623,22 @@
         },
         "required": [
           "kept"
+        ],
+        "type": "object"
+      },
+      "KeepPrivateRequest": {
+        "description": "Whether the person keeps this bot's conversations from their other bots.",
+        "properties": {
+          "private": {
+            "type": "boolean"
+          },
+          "removeShared": {
+            "description": "Also removes what this bot already told the person's other bots. Used when private is true.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "private"
         ],
         "type": "object"
       },
@@ -7827,8 +7873,20 @@
         ],
         "type": "object"
       },
+      "OutreachIntroductionResponse": {
+        "description": "Marks the one message in which a person's lead says what it does by itself. bool OutreachIntroductionResponse.On\nis whether initiative is on for this person now.",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "OutreachResponse": {
-        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind.",
+        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind. OutreachIntroductionResponse?\nOutreachResponse.Introduction is set only on the lead's one message about itself. IReadOnlyList<WatchedSourceBody>?\nOutreachResponse.Watching is set only on the message that says a calendar or mail is looked at from now on.",
         "properties": {
           "approval": {
             "oneOf": [
@@ -7853,11 +7911,30 @@
               "string"
             ]
           },
+          "introduction": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutreachIntroductionResponse"
+              }
+            ]
+          },
           "kind": {
             "type": "string"
           },
           "state": {
             "type": "string"
+          },
+          "watching": {
+            "items": {
+              "$ref": "#/components/schemas/WatchedSourceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
           }
         },
         "required": [
@@ -8291,6 +8368,155 @@
         },
         "required": [
           "paused"
+        ],
+        "type": "object"
+      },
+      "PersonInitiativeResponse": {
+        "properties": {
+          "actAfterUntrusted": {
+            "type": "string"
+          },
+          "botAllowed": {
+            "type": "boolean"
+          },
+          "briefTime": {
+            "type": "string"
+          },
+          "budgetResetsAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "budgetSpent": {
+            "type": "boolean"
+          },
+          "changeFeeds": {
+            "items": {
+              "$ref": "#/components/schemas/FeedChoiceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "dailyBudget": {
+            "$ref": "#/components/schemas/DailyBudgetBody"
+          },
+          "deploymentAllowed": {
+            "type": "boolean"
+          },
+          "dreamApply": {
+            "type": "string"
+          },
+          "kinds": {
+            "$ref": "#/components/schemas/InitiativeKindsBody"
+          },
+          "lastBriefAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastBriefSent": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "lastPassAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lead": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InitiativeLeadBody"
+              }
+            ]
+          },
+          "level": {
+            "type": "string"
+          },
+          "mutedTopics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nextBriefAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nextCheckAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pausedUntil": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanEntryBody"
+            },
+            "type": "array"
+          },
+          "quietHours": {
+            "$ref": "#/components/schemas/QuietHoursBody"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/InitiativeSpendBody"
+          },
+          "watched": {
+            "items": {
+              "$ref": "#/components/schemas/WatchedSourceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "botAllowed",
+          "deploymentAllowed",
+          "level",
+          "sources",
+          "quietHours",
+          "briefTime",
+          "dailyBudget",
+          "budgetSpent",
+          "spend",
+          "actAfterUntrusted",
+          "mutedTopics",
+          "kinds",
+          "dreamApply",
+          "plan",
+          "lead"
         ],
         "type": "object"
       },
@@ -11442,6 +11668,24 @@
         ],
         "type": "object"
       },
+      "SetInitiativeLeadRequest": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "timeZone": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "botId"
+        ],
+        "type": "object"
+      },
       "SetModelFavoriteRequest": {
         "description": "Stars or unstars a model for the caller in this space. The caller is never named: it is always the signed-in person.",
         "properties": {
@@ -14528,6 +14772,39 @@
         ],
         "type": "object"
       },
+      "WatchSourceRequest": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "timeZone": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "WatchedSourceBody": {
+        "description": "A person's calendar or mail that their lead looks at for changes. string WatchedSourceBody.Kind is calendar\nor mail. bool WatchedSourceBody.On is false once the person stopped it.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on"
+        ],
+        "type": "object"
+      },
       "WriteNoteRequest": {
         "description": "The text of a note a person adds or rewrites.",
         "properties": {
@@ -17505,6 +17782,46 @@
           }
         },
         "summary": "Removes the note only while it still says the given text, as a conversation card showed it; 409 once it has changed.",
+        "tags": [
+          "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/bots/{botId}/memory/private": {
+      "put": {
+        "operationId": "KeepBotPrivate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "botId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPrivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "The bot is the person's lead"
+          }
+        },
         "tags": [
           "MemoryEndpoints"
         ]
@@ -21628,6 +21945,178 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/me/initiative": {
+      "get": {
+        "operationId": "GetPersonInitiative",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "zone",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SetPersonInitiative",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInitiativeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/lead": {
+      "put": {
+        "operationId": "SetInitiativeLead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetInitiativeLeadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/pause": {
+      "put": {
+        "operationId": "PausePersonInitiative",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseInitiativeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/watched/{kind}": {
+      "put": {
+        "operationId": "WatchSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/me/memory": {
       "get": {
         "operationId": "ListSharedNotes",
@@ -21816,6 +22305,132 @@
         },
         "tags": [
           "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/plan": {
+      "get": {
+        "operationId": "GetPersonPlan",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlanEntryBody"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "AddPersonPlanEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPlanEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEntryBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/plan/{entryId}": {
+      "delete": {
+        "operationId": "RemovePersonPlanEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "ChangePersonPlanEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePlanEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEntryBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
         ]
       }
     },
@@ -25240,6 +25855,15 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional IANA name of the sending device's time zone, such as America/New_York. It sets the time of the first morning brief and quiet hours, until a zone is known. A name the server does not know is ignored.",
+            "in": "header",
+            "name": "Time-Zone",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }

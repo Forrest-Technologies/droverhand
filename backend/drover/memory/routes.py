@@ -16,6 +16,7 @@ from drover.memory.contracts import (
     BotMemoryResponse,
     ChangePlanEntryRequest,
     ForgetNoteRequest,
+    KeepPrivateRequest,
     MemoryNoteResponse,
     PlanEntryBody,
     RemovedNoteResponse,
@@ -42,7 +43,7 @@ def memory_routes(
     tickets: Tickets,
     policy: Policy = DEFAULT,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
+    router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
     service = MemoryPlans(
         pool,
         policy.limit("MaxMemoryNoteCharacters"),
@@ -62,14 +63,30 @@ def memory_routes(
             raise Problem(400, "Choose goals, upcoming, loops, or ideas.")
         return cast(PlanList, lowered)
 
-    @router.get("/{bot_id:uuid}/memory", response_model=BotMemoryResponse)
+    @router.get("/bots/{bot_id:uuid}/memory", response_model=BotMemoryResponse)
     async def list_memory(request: Request, space_id: UUID, bot_id: UUID) -> BotMemoryResponse:
         found = await service.list_memory(await access(request, space_id), bot_id)
         if found is None:
             raise Problem(404)
         return found
 
-    @router.post("/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201)
+    @router.put("/bots/{bot_id:uuid}/memory/private", status_code=204)
+    async def keep_private(
+        request: Request, space_id: UUID, bot_id: UUID, body: KeepPrivateRequest
+    ) -> Response:
+        try:
+            changed = await service.keep_private(
+                await access(request, space_id), bot_id, body.private, body.removeShared
+            )
+        except MemoryProblem as error:
+            raise problem(error) from error
+        if changed is None:
+            raise Problem(404)
+        return Response(status_code=204)
+
+    @router.post(
+        "/bots/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201
+    )
     async def add_note(
         request: Request,
         response: Response,
@@ -90,7 +107,9 @@ def memory_routes(
         )
         return created
 
-    @router.put("/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=MemoryNoteResponse)
+    @router.put(
+        "/bots/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=MemoryNoteResponse
+    )
     async def change_note(
         request: Request,
         space_id: UUID,
@@ -134,14 +153,16 @@ def memory_routes(
             undoUntil=until,
         )
 
-    @router.delete("/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=RemovedNoteResponse)
+    @router.delete(
+        "/bots/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=RemovedNoteResponse
+    )
     async def remove_note(
         request: Request, space_id: UUID, bot_id: UUID, note_id: UUID
     ) -> RemovedNoteResponse:
         return await remove(request, space_id, bot_id, note_id, lambda: None)
 
     @router.post(
-        "/{bot_id:uuid}/memory/notes/{note_id:uuid}/forget",
+        "/bots/{bot_id:uuid}/memory/notes/{note_id:uuid}/forget",
         response_model=RemovedNoteResponse,
     )
     async def forget_note(
@@ -153,7 +174,7 @@ def memory_routes(
     ) -> RemovedNoteResponse:
         return await remove(request, space_id, bot_id, note_id, lambda: body.text or "")
 
-    @router.post("/{bot_id:uuid}/memory/notes/restore", response_model=MemoryNoteResponse)
+    @router.post("/bots/{bot_id:uuid}/memory/notes/restore", response_model=MemoryNoteResponse)
     async def restore_note(
         request: Request,
         space_id: UUID,
@@ -199,28 +220,23 @@ def memory_routes(
             raise Problem(404)
         return restored
 
-    @router.get("/{bot_id:uuid}/plan", response_model=list[PlanEntryBody])
-    async def list_plan(request: Request, space_id: UUID, bot_id: UUID) -> list[PlanEntryBody]:
+    # The plan is the person's own. A bot's address reaches the same one, for installed apps.
+    async def plan_of(request: Request, space_id: UUID, bot_id: UUID | None) -> list[PlanEntryBody]:
         found = await service.list_plan(await access(request, space_id), bot_id)
         if found is None:
             raise Problem(404)
         return found
 
-    @router.post("/{bot_id:uuid}/plan", response_model=PlanEntryBody, status_code=201)
-    async def add_plan(
+    async def added(
         request: Request,
         response: Response,
         space_id: UUID,
-        bot_id: UUID,
+        bot_id: UUID | None,
         body: AddPlanEntryRequest,
     ) -> PlanEntryBody:
         try:
             created = await service.add_plan(
-                await access(request, space_id),
-                bot_id,
-                plan_list(body.list),
-                body.text,
-                body.due,
+                await access(request, space_id), bot_id, plan_list(body.list), body.text, body.due
             )
         except MemoryProblem as error:
             raise problem(error) from error
@@ -229,11 +245,10 @@ def memory_routes(
         response.headers["Location"] = f"{request.url.path}/{created.id}"
         return created
 
-    @router.put("/{bot_id:uuid}/plan/{entry_id:uuid}", response_model=PlanEntryBody)
-    async def change_plan(
+    async def changed_entry(
         request: Request,
         space_id: UUID,
-        bot_id: UUID,
+        bot_id: UUID | None,
         entry_id: UUID,
         body: ChangePlanEntryRequest,
     ) -> PlanEntryBody:
@@ -253,13 +268,61 @@ def memory_routes(
             raise Problem(404)
         return changed
 
-    @router.delete("/{bot_id:uuid}/plan/{entry_id:uuid}", status_code=204)
+    async def removed_entry(
+        request: Request, space_id: UUID, bot_id: UUID | None, entry_id: UUID
+    ) -> Response:
+        if await service.remove_plan(await access(request, space_id), bot_id, entry_id) is None:
+            raise Problem(404)
+        return Response(status_code=204)
+
+    @router.get("/me/plan", response_model=list[PlanEntryBody])
+    async def list_person_plan(request: Request, space_id: UUID) -> list[PlanEntryBody]:
+        return await plan_of(request, space_id, None)
+
+    @router.get("/bots/{bot_id:uuid}/plan", response_model=list[PlanEntryBody])
+    async def list_plan(request: Request, space_id: UUID, bot_id: UUID) -> list[PlanEntryBody]:
+        return await plan_of(request, space_id, bot_id)
+
+    @router.post("/me/plan", response_model=PlanEntryBody, status_code=201)
+    async def add_person_plan(
+        request: Request, response: Response, space_id: UUID, body: AddPlanEntryRequest
+    ) -> PlanEntryBody:
+        return await added(request, response, space_id, None, body)
+
+    @router.post("/bots/{bot_id:uuid}/plan", response_model=PlanEntryBody, status_code=201)
+    async def add_plan(
+        request: Request,
+        response: Response,
+        space_id: UUID,
+        bot_id: UUID,
+        body: AddPlanEntryRequest,
+    ) -> PlanEntryBody:
+        return await added(request, response, space_id, bot_id, body)
+
+    @router.put("/me/plan/{entry_id:uuid}", response_model=PlanEntryBody)
+    async def change_person_plan(
+        request: Request, space_id: UUID, entry_id: UUID, body: ChangePlanEntryRequest
+    ) -> PlanEntryBody:
+        return await changed_entry(request, space_id, None, entry_id, body)
+
+    @router.put("/bots/{bot_id:uuid}/plan/{entry_id:uuid}", response_model=PlanEntryBody)
+    async def change_plan(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        entry_id: UUID,
+        body: ChangePlanEntryRequest,
+    ) -> PlanEntryBody:
+        return await changed_entry(request, space_id, bot_id, entry_id, body)
+
+    @router.delete("/me/plan/{entry_id:uuid}", status_code=204)
+    async def remove_person_plan(request: Request, space_id: UUID, entry_id: UUID) -> Response:
+        return await removed_entry(request, space_id, None, entry_id)
+
+    @router.delete("/bots/{bot_id:uuid}/plan/{entry_id:uuid}", status_code=204)
     async def remove_plan(
         request: Request, space_id: UUID, bot_id: UUID, entry_id: UUID
     ) -> Response:
-        removed = await service.remove_plan(await access(request, space_id), bot_id, entry_id)
-        if removed is None:
-            raise Problem(404)
-        return Response(status_code=204)
+        return await removed_entry(request, space_id, bot_id, entry_id)
 
     return router

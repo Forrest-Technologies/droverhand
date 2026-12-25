@@ -692,6 +692,8 @@ export function createSession(options: ClientOptions) {
 
 export type Session = ReturnType<typeof createSession>
 
+const messagePath = /^\/api\/spaces\/[^/]+\/threads\/[^/]+\/messages$/
+
 function allowedHeaders(path: string, headers?: Record<string, string>): Record<string, string> | undefined {
     if (!headers) return undefined
     const allowed: Record<string, string> = {}
@@ -699,6 +701,11 @@ function allowedHeaders(path: string, headers?: Record<string, string>): Record<
         const preview = path === '/api/push/preview'
         const proof = name === 'Push-Preview-Key' && (preview || path === '/api/push/expo')
         if ((proof || (preview && name === 'Push-Reference')) && typeof value === 'string' && value) {
+            allowed[name] = value
+            continue
+        }
+        // A device's zone goes with a chat message only. Older servers ignore the header.
+        if (name === 'Time-Zone' && messagePath.test(path) && /^[\w+/-]+$/.test(value)) {
             allowed[name] = value
             continue
         }
