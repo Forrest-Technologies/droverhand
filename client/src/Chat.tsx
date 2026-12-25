@@ -1663,6 +1663,16 @@ export default function Chat({
         ],
     )
 
+    if (preview)
+        return (
+            <FilePreview
+                file={preview}
+                request={request}
+                close={() => setPreview(undefined)}
+                actions={<ShareFile key={preview.id} file={preview} />}
+            />
+        )
+
     const header = (dial?: React.ReactNode) => (
         <View
             style={[
@@ -1752,26 +1762,15 @@ export default function Chat({
     const showFloatingAction = !!replyId || ((away || older) && !unconfirmed)
 
     return (
-        <View style={s.fill}>
-            {preview && (
-                <FilePreview
-                    file={preview}
-                    request={request}
-                    close={() => setPreview(undefined)}
-                    actions={<ShareFile key={preview.id} file={preview} />}
-                />
-            )}
-            <View
-                style={[s.fill, preview && { display: 'none' }]}
-                onLayout={(event) => {
-                    if (preview) return
-                    const { width: w, height: h } = event.nativeEvent.layout
-                    if (w <= 0 || h <= 0) return
-                    viewportSize.current = { width: w, height: h }
-                    const next = measureViewport(w, h, runningOrVoice, fontScale, width)
-                    setMetrics((previous) => (sameViewportMetrics(previous, next) ? previous : next))
-                }}
-            >
+        <View
+            style={s.fill}
+            onLayout={(event) => {
+                const { width: w, height: h } = event.nativeEvent.layout
+                viewportSize.current = { width: w, height: h }
+                const next = measureViewport(w, h, runningOrVoice, fontScale, width)
+                setMetrics((previous) => (sameViewportMetrics(previous, next) ? previous : next))
+            }}
+        >
             {selected && (
                 <MessagePanel
                     message={selected}
@@ -2196,7 +2195,6 @@ export default function Chat({
                     onCheckUnconfirmed={onCheckUnconfirmed}
                     onSend={handleSend}
                 />
-            </View>
             </View>
         </View>
     )
