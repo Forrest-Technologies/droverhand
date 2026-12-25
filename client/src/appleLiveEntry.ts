@@ -2,7 +2,7 @@ import { isChatPreferenceKey } from './chatTyping.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
-import type { PushHostOptions } from './api.ts'
+import type { OwnAlerts, PushHostOptions } from './api.ts'
 import { appleSocketNative } from './appleCallSocket.ts'
 import type { CallHostFactory } from './callHandlers.ts'
 import type { LiveScreenConnect } from './sandboxLiveScreen.ts'
@@ -32,6 +32,7 @@ export type AppleEntryHost = {
     sharing?: import('./fileSharing').ShareHost
     push?: PushHostOptions
     runStatus?: import('./runStatus.ts').RunStatusNative | null
+    ownAlerts?: OwnAlerts
     speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
     liveScreenConnect?: LiveScreenConnect
@@ -59,6 +60,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         sharing: host.sharing,
         push: host.push,
         runStatus: host.runStatus,
+        ownAlerts: host.ownAlerts,
         call: host.call,
         speech: host.speech,
         liveScreenConnect: host.liveScreenConnect,

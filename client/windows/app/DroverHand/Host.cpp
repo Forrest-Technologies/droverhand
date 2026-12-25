@@ -51,6 +51,12 @@ constexpr int kMaxZoom = 5;
 
 int Down(int key, int flag) { return GetKeyState(key) < 0 ? flag : 0; }
 
+/** Whether a menu of Windows is open. It sends its keys to the window that had the focus before. */
+bool InMenu() {
+    GUITHREADINFO state{sizeof(state)};
+    return GetGUIThreadInfo(GetCurrentThreadId(), &state) && (state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE));
+}
+
 /** The key of a message with the keys held beside it, as HoldKeys names them. */
 int KeyOf(const MSG &message) {
     return static_cast<int>(message.wParam) | Down(VK_SHIFT, kShift) | Down(VK_CONTROL, kControl) | Down(VK_MENU, kAlt);
@@ -195,6 +201,7 @@ void Host::Attach(HWND window) {
     window_ = window;
     SetPropW(window, kMarker, window);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    buttonCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
     SetWindowSubclass(window, OnMessage, 1, reinterpret_cast<DWORD_PTR>(this));
     // Keys go to the content island, so the window procedure never sees them.
     SetWindowsHookExW(WH_GETMESSAGE, OnQueue, nullptr, GetCurrentThreadId());
@@ -229,6 +236,8 @@ LRESULT CALLBACK Host::OnMessage(HWND window, UINT message, WPARAM word, LPARAM 
         host->notice_ = false;
         host->RetryIcon();
     }
+    // A window that opens again has a new button, which knows nothing of a run.
+    if (message == host->buttonCreated_ && host->run_ != TBPF_NOPROGRESS) host->PaintRun();
     switch (message) {
     case WM_ACTIVATE:
         // The person is here, so a waiting notice has done its job.
@@ -340,6 +349,10 @@ LRESULT CALLBACK Host::OnQueue(int code, WPARAM removed, LPARAM data) {
     const auto message = reinterpret_cast<MSG *>(data);
     if (code == HC_ACTION && removed == PM_REMOVE && message->message >= WM_KEYFIRST && message->message <= WM_KEYLAST) {
         Shared().lastKey_ = message->time;
+        if (InMenu()) {
+            if (message->wParam == VK_MENU) Shared().altUsed_ = false;
+            return CallNextHookEx(nullptr, code, removed, data);
+        }
     }
     if (code == HC_ACTION && removed == PM_REMOVE && (Shared().OnHeldKey(*message) || Shared().OnShortcut(*message))) message->message = WM_NULL;
     if (code == HC_ACTION && removed == PM_REMOVE && message->message == WM_KEYDOWN &&
@@ -632,6 +645,7 @@ void Host::SetStays(bool stays) {
     }
     stays_ = stays;
     ClearNotice();
+    if (!stays) ShowRun(false, false);
 }
 
 void Host::SetLightTheme(bool light) {
@@ -717,10 +731,15 @@ void Host::ShowSharing(bool sharing) {
 void Host::ShowRun(bool active, bool waiting) {
     if (active) SetTimer(window_, kRunTimer, kRunLifetimeMs, nullptr);
     else KillTimer(window_, kRunTimer);
+    run_ = !active ? TBPF_NOPROGRESS : waiting ? TBPF_PAUSED : TBPF_INDETERMINATE;
+    PaintRun();
+}
+
+void Host::PaintRun() {
     winrt::com_ptr<ITaskbarList3> taskbar;
     if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar.put()))) || FAILED(taskbar->HrInit())) return;
-    if (waiting) taskbar->SetProgressValue(window_, 1, 1);
-    taskbar->SetProgressState(window_, !active ? TBPF_NOPROGRESS : waiting ? TBPF_PAUSED : TBPF_INDETERMINATE);
+    if (run_ == TBPF_PAUSED) taskbar->SetProgressValue(window_, 1, 1);
+    taskbar->SetProgressState(window_, run_);
 }
 
 } // namespace drover

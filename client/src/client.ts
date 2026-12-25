@@ -142,6 +142,7 @@ export type Signal = {
     sent?: number
     total?: number
     threadId?: string
+    runId?: string
     messageId?: string
 }
 let subscription = 0

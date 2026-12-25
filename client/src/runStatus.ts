@@ -34,7 +34,8 @@ export type RunStatusOptions = {
     schedule?(task: () => void, ms: number): () => void
 }
 
-type Held = { runId: string; status: string; botId?: string }
+/** `left` is set while nobody watches the run. */
+type Held = { runId: string; status: string; botId?: string; left?: boolean }
 
 const terminal = new Set(['completed', 'failed', 'cancelled'])
 
@@ -331,8 +332,25 @@ export function createRunStatus(options: RunStatusOptions) {
          * The conversation watch also stops when the app backgrounds, so an abort
          * keeps the last shown phase. Native presentation expires a stale surface.
          */
-        abort(_runId: string): Promise<void> {
-            return enqueue(async () => undefined)
+        abort(runId: string): Promise<void> {
+            return enqueue(async () => {
+                if (held?.runId === runId) held = { ...held, left: true }
+            })
+        },
+        /** The inbox signal of a run. A run that is still watched says itself that it waits. */
+        signalled(runId: string, kind: string): Promise<void> {
+            const generation = options.session.generation
+            return enqueue(async () => {
+                if (held?.runId !== runId && shown?.runId !== runId) return
+                if (kind === 'run.finished') {
+                    const other = held?.runId === runId ? null : held
+                    await apply(runId, 'completed', generation)
+                    if (other && generation === options.session.generation) held = other
+                } else if (kind === 'approval.waiting' && held?.runId === runId && held.left) {
+                    await apply(runId, 'waiting', generation)
+                    if (held?.runId === runId) held = { ...held, left: true }
+                }
+            })
         },
         consentChanged(): Promise<void> {
             return enqueue(async () => {

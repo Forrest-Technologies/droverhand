@@ -94,6 +94,24 @@ function Save-Picture([string]$Name) {
     $bitmap.Dispose()
 }
 
+# How light a saved picture is, from 0 to 1: its title bar, and all of it.
+function Measure-Light([string]$Name) {
+    $bitmap = [Drawing.Bitmap]::new((Join-Path $Pictures "$Mode-$Name.png"))
+    $all = foreach ($x in 1..19) { foreach ($y in 1..19) { $bitmap.GetPixel($bitmap.Width * $x / 20, $bitmap.Height * $y / 20).GetBrightness() } }
+    $bitmap.GetPixel($bitmap.Width / 2, 16).GetBrightness()
+    ($all | Measure-Object -Average).Average
+    $bitmap.Dispose()
+}
+
+# Each value that the app keeps encrypted, as it is in its file and as this Windows account can read it.
+function Read-Secrets {
+    Get-ChildItem "$env:LOCALAPPDATA\DroverHand\App\Secrets" -Filter *.bin -ErrorAction SilentlyContinue | ForEach-Object {
+        $sealed = [IO.File]::ReadAllBytes($_.FullName)
+        $plain = [Security.Cryptography.ProtectedData]::Unprotect($sealed, $null, 'CurrentUser')
+        [pscustomobject]@{ Name = $_.Name; Sealed = [Text.Encoding]::Latin1.GetString($sealed); Plain = [Text.Encoding]::UTF8.GetString($plain) }
+    }
+}
+
 # A dialog and the window behind it, as a person sees them.
 function Save-Screen([string]$Name) {
     Start-Sleep -Seconds 1
@@ -104,6 +122,28 @@ function Save-Screen([string]$Name) {
     $bitmap.Save((Join-Path $Pictures "$Mode-$Name.png"))
     $graphics.Dispose()
     $bitmap.Dispose()
+}
+
+# The pixels of the taskbar without its clock and the icons beside it, below a window that reaches over its edge.
+function Read-Taskbar {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen
+    $area = [Drawing.Rectangle]::FromLTRB(0, $screen.WorkingArea.Bottom + 14, $screen.Bounds.Right - 240, $screen.Bounds.Bottom)
+    $bitmap = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $data = $bitmap.LockBits([Drawing.Rectangle]::new([Drawing.Point]::Empty, $area.Size), 'ReadOnly', 'Format32bppRgb')
+    $pixels = [int[]]::new($area.Width * $area.Height)
+    [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $pixels, 0, $pixels.Length)
+    $bitmap.UnlockBits($data)
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    , $pixels
+}
+
+function Measure-Change([int[]]$Before, [int[]]$After) {
+    $changed = 0
+    for ($at = 0; $at -lt $Before.Length; $at++) { if ($Before[$at] -ne $After[$at]) { $changed++ } }
+    $changed
 }
 
 # How many colors a control shows inside its focus ring. One means that a person sees nothing there.
