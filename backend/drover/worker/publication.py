@@ -10,5 +10,5 @@ from drover.data import TenantWork
 @dataclass(frozen=True, slots=True)
 class PendingFile:
     outcome: ToolOutcome
-    attach: Callable[[TenantWork], Awaitable[bool]]
+    attach: Callable[[TenantWork], Awaitable[bool | dict[str, object]]]
     cleanup: Callable[[], Awaitable[None]]

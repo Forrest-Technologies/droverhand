@@ -90,6 +90,7 @@ ENABLED = (
     | {
         "conversation.search",
         "conversation.show",
+        "output.write",
         "conversation.reply_to",
         "conversation.read",
         "time.now",
@@ -478,7 +479,11 @@ class Governor:
                 continue
             if tool.name == "message_bot" and not self.policy.enabled("AllowBotMessaging"):
                 continue
-            if c.root and tool.name in {"conversation.reply_to", "conversation.show"}:
+            if c.root and tool.name in {
+                "conversation.reply_to",
+                "conversation.show",
+                "output.write",
+            }:
                 continue
             if gate is not None and not gate.offers(tool.name, tool.sensitivity):
                 continue
@@ -1327,6 +1332,10 @@ class Governor:
                 result = await conversation(work, c, request, source)
             elif grant.tool.name == "conversation.show":
                 result = await show(work, c, self.policy, dict(request.arguments))
+            elif grant.tool.name == "output.write":
+                from drover.pages.write import write
+
+                result = await write(work, c, dict(request.arguments))
             elif grant.tool.name == "conversation.reply_to":
                 result = await choose(work, c, dict(request.arguments))
             elif grant.tool.name == "crew.list":
@@ -1656,9 +1665,19 @@ class Governor:
                 if decision:
                     result = await self._rule_on_result(work, call, decision, result)
                     taints = taints and decision.effect == "redact"
-                elif pending and not result.is_error and not await pending.attach(work):
-                    result = ToolOutcome({"error": "This file could not be attached."}, True)
-                    taints = False
+                elif pending and not result.is_error:
+                    attached = await pending.attach(work)
+                    if not attached:
+                        result = ToolOutcome({"error": "This file could not be attached."}, True)
+                        taints = False
+                    elif isinstance(attached, dict):
+                        held: dict[str, JsonValue] = (
+                            dict(result.result) if isinstance(result.result, dict) else {}
+                        )
+                        for key, value in attached.items():
+                            if isinstance(value, str | int | float | bool) or value is None:
+                                held[key] = value
+                        result = ToolOutcome(held, result.is_error)
                 if taints:
                     await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
             if child:

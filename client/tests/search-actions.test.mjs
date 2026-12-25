@@ -45,6 +45,11 @@ test('a search sends each filter it has and reads the marks, the origin and the 
         projects: [{ projectId: id(6), name: 'River' }], projectTotal: 12,
         projectFiles: [{ fileId: id(7), projectId: id(6), projectName: 'River', fileName: 'river.pdf', sizeBytes: 2048, uploadedAt: hit.sentAt }],
         projectFileTotal: 1,
+        conversationFiles: [{
+            fileId: id(8), threadId: id(3), messageId: id(2), botId: id(4), botName: 'Scout',
+            fileName: 'river.md', sizeBytes: 12, sharedAt: hit.sentAt, inMainConversation: true,
+        }],
+        conversationFileTotal: 1,
     })
     const found = await handleConversation(server, 'search', {
         query: 'river', mine: true, bots: [id(4)], project: id(6), since: 'a', until: 'b', from: 'Bot', before: older, more: 'projects', skip: 10,
@@ -59,6 +64,7 @@ test('a search sends each filter it has and reads the marks, the origin and the 
     assert.deepEqual(found.older, older)
     assert.deepEqual(found.projects, { rows: [{ projectId: id(6), name: 'River' }], total: 12 })
     assert.equal(found.files.rows[0].sizeBytes, 2048)
+    assert.equal(found.chatFiles.rows[0].fileName, 'river.md')
     const none = await handleConversation(http({ hits: [], window: 2000, indexed: false, older: null }), 'search', { query: 'x', bots: [] })
-    assert.deepEqual([none.indexed, none.window, none.projects, none.files], [false, 2000, undefined, undefined])
+    assert.deepEqual([none.indexed, none.window, none.projects, none.files, none.chatFiles], [false, 2000, undefined, undefined, undefined])
 })

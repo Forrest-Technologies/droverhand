@@ -238,6 +238,34 @@
         ],
         "type": "object"
       },
+      "AskOpened": {
+        "properties": {
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "runId"
+        ],
+        "type": "object"
+      },
+      "AskPage": {
+        "properties": {
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "AttachmentRules": {
         "description": "What a conversation's bot can take, so the composer can say before sending why a file cannot go. The server\ndecides again when the file is uploaded and when the message is sent. bool AttachmentRules.HasSandbox is whether files\ncan go to the bot's sandbox from this conversation: never from a private one in a space where others can reach the\nsandbox.",
         "properties": {
@@ -3115,6 +3143,55 @@
         ],
         "type": "object"
       },
+      "ConversationFileHit": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "inMainConversation": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "threadId",
+          "messageId",
+          "botId",
+          "botName",
+          "fileName",
+          "sizeBytes",
+          "sharedAt",
+          "inMainConversation"
+        ],
+        "type": "object"
+      },
       "ConversationModelChoice": {
         "description": "The models a conversation may answer with. string ConversationModelChoice.BotModel is the bot's own model, named\nstring ConversationModelChoice.BotModelName; it answers while string? ConversationModelChoice.Chosen is null. string? ConversationModelChoice.Chosen is the model the\nconversation answers with in its place. IReadOnlyList&lt;ConversationModelOption&gt; ConversationModelChoice.Models are the models it may choose. Newer clients ask for\nall connections; older clients receive the bot connection they have always received.\nstring? ConversationModelChoice.ReasoningEffort and string? ConversationModelChoice.WebSearch are the conversation's own values: null follows the bot's\nsetting, an empty effort is the model's default (no effort is sent), and any other effort is one level; web search is\n`off`, `automatic` or `on`. string? ConversationModelChoice.BotReasoningEffort and string ConversationModelChoice.BotWebSearch are the\nbot's own, so a client can show what \"follows the bot\" means. These four are filled only for a client that asked\nfor all connections.",
         "properties": {
@@ -4121,9 +4198,44 @@
         ],
         "type": "object"
       },
+      "ExchangedFilePage": {
+        "description": "One page of the newest version of each file series a person exchanged with a bot.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ExchangedFileResponse"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "next"
+        ],
+        "type": "object"
+      },
       "ExchangedFileResponse": {
         "description": "A file the caller and a bot exchanged in one of the caller's conversations with it: the file, the conversation and\nmessage that carry it, whether that conversation is the main one, whether the bot shared it, and when.",
         "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "botName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "file": {
             "$ref": "#/components/schemas/FileResponse"
           },
@@ -4144,15 +4256,20 @@
           "threadId": {
             "format": "uuid",
             "type": "string"
+          },
+          "versionCount": {
+            "format": "int32",
+            "type": "integer"
           }
         },
         "required": [
           "file",
-          "threadId",
-          "messageId",
-          "inMainConversation",
           "fromBot",
-          "sharedAt"
+          "inMainConversation",
+          "messageId",
+          "sharedAt",
+          "threadId",
+          "versionCount"
         ],
         "type": "object"
       },
@@ -4650,6 +4767,50 @@
         },
         "required": [
           "maxFileBytes"
+        ],
+        "type": "object"
+      },
+      "FileVersionResponse": {
+        "description": "One stored version of a conversation file.",
+        "properties": {
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "version": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fileId",
+          "messageId",
+          "sha256",
+          "sharedAt",
+          "size",
+          "version"
         ],
         "type": "object"
       },
@@ -5424,6 +5585,60 @@
         "type": "object"
       },
       "JsonElement": {},
+      "KeepPage": {
+        "properties": {
+          "kept": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
+      "KeptPageListed": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "botId",
+          "botName",
+          "threadId",
+          "version",
+          "changedAt"
+        ],
+        "type": "object"
+      },
       "KnowledgeBase": {
         "description": "botId is set for the base that is one bot's own, and name for a shared one. unchecked counts the pages from outside that no person has checked.",
         "properties": {
@@ -5596,6 +5811,77 @@
           "linkedFrom",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "LibraryEntryResponse": {
+        "description": "The newest version of one conversation file series the caller may read.",
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileResponse"
+          },
+          "fromBot": {
+            "type": "boolean"
+          },
+          "inMainConversation": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "versionCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "botId",
+          "botName",
+          "file",
+          "fromBot",
+          "inMainConversation",
+          "messageId",
+          "sharedAt",
+          "threadId",
+          "versionCount"
+        ],
+        "type": "object"
+      },
+      "LibraryPageResponse": {
+        "description": "One page of conversation files the caller may read, newest first.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryEntryResponse"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "next"
         ],
         "type": "object"
       },
@@ -6046,6 +6332,16 @@
               "string"
             ]
           },
+          "pageReference": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PageReferencePartResponse"
+              }
+            ]
+          },
           "quotedAuthorUserId": {
             "format": "uuid",
             "type": [
@@ -6379,6 +6675,19 @@
       "MessageSearchResult": {
         "description": "What one search found. A search looks at the newest Window messages of the conversations it covers (the caller's own and the shared ones, or only their own), or\nat the next Window before the cursor it was given. Older is null when\nevery message of those conversations has been looked at, and otherwise the cursor that continues the search into older messages.",
         "properties": {
+          "conversationFileTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "conversationFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationFileHit"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/MessageSearchHit"
@@ -7662,6 +7971,71 @@
         ],
         "type": "object"
       },
+      "PageDetail": {
+        "properties": {
+          "body": {
+            "type": "object"
+          },
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "botName": {
+            "type": "string"
+          },
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kept": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "refreshNote": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/PageVersionListed"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "botId",
+          "botName",
+          "threadId",
+          "version",
+          "changedAt",
+          "kept",
+          "body",
+          "refreshNote",
+          "versions"
+        ],
+        "type": "object"
+      },
       "PageFound": {
         "properties": {
           "id": {
@@ -7776,6 +8150,29 @@
         ],
         "type": "object"
       },
+      "PageReferencePartResponse": {
+        "description": "A page the person asked about, attached as quoted reference material.",
+        "properties": {
+          "pageId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pageId",
+          "title"
+        ],
+        "type": "object"
+      },
       "PageSource": {
         "description": "Where a page came from, as far as the reader may see it.",
         "properties": {
@@ -7835,6 +8232,22 @@
           "title",
           "text",
           "tainted"
+        ],
+        "type": "object"
+      },
+      "PageVersionListed": {
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "changedAt"
         ],
         "type": "object"
       },
@@ -16253,6 +16666,23 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -16260,10 +16690,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ExchangedFileResponse"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ExchangedFilePage"
                 }
               }
             },
@@ -16273,7 +16700,7 @@
             "description": "Not Found"
           }
         },
-        "summary": "The files the caller and the bot exchanged in the caller's conversations with it, newest first: the ones the bot shared and the ones the caller sent.",
+        "summary": "One page of the newest version of each file series the caller exchanged with the bot, newest first.",
         "tags": [
           "FileEndpoints"
         ]
@@ -19807,6 +20234,77 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/files": {
+      "get": {
+        "operationId": "ListFileLibrary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "bot",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPageResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "One page of conversation files the caller may read, newest first, one entry per series.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/files/rules": {
       "get": {
         "operationId": "GetFileRules",
@@ -19986,6 +20484,44 @@
           }
         },
         "summary": "Closes an outstanding HTML preview grant issued to the caller.",
+        "tags": [
+          "FileEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/files/{fileId}/versions": {
+      "get": {
+        "operationId": "ListFileVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileVersionResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Every version of a conversation file the caller may read, newest first.",
         "tags": [
           "FileEndpoints"
         ]
@@ -21975,6 +22511,176 @@
         "summary": "Every chat model the caller may use in the space, on every model connection, with the efforts and web search each takes and whether the caller starred it, and the connections they cannot use yet with why. No cost filter: this is the list the bot editor chooses from.",
         "tags": [
           "ModelPickerEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages": {
+      "get": {
+        "operationId": "ListPages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KeptPageListed"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        },
+        "summary": "The kept pages the caller may read, newest first.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}": {
+      "get": {
+        "operationId": "GetPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "One page the caller may read, at its current version or an earlier one.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/ask": {
+      "post": {
+        "operationId": "AskPage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskPage"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskOpened"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Open a side chat with the page as quoted reference material.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/kept": {
+      "put": {
+        "operationId": "KeepPage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Keep a page on the Pages screen, or stop keeping it.",
+        "tags": [
+          "PageEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/pages/{pageId}/refresh": {
+      "post": {
+        "operationId": "RefreshPage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "summary": "Refresh a board by rerunning its stored reads. No model is called.",
+        "tags": [
+          "PageEndpoints"
         ]
       }
     },

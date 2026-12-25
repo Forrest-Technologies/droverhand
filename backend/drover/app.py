@@ -52,6 +52,7 @@ from drover.models.discovery import discovery_routes
 from drover.models.embeddings import EmbeddingOptions, EmbeddingService
 from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
+from drover.pages import page_routes
 from drover.policy import DEFAULT, Policy
 from drover.precedence import refused_first
 from drover.projects import project_routes
@@ -389,6 +390,7 @@ def create_app(
             listening=memory_relay,
         )
     )
+    app.include_router(page_routes(auth, pool, policy))
     app.include_router(usage_routes(auth, pool))
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))

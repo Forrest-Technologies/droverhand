@@ -31,6 +31,7 @@ from drover.data.pool import (
     pool_size,
     worker_pool_size,
 )
+from drover.memory.registry import service_name as memory_service_name
 from drover.memory.relay import RelaySettings, serve_relay
 from drover.models.embeddings import EmbeddingOptions
 from drover.policy import PolicyError
@@ -110,6 +111,8 @@ async def run() -> int:
         workers = RunOptions.load(os.environ).workers
         size = pool_size(os.environ, worker_pool_size(workers) if args.worker else API_POOL_SIZE)
         EmbeddingOptions.load(os.environ)
+        # An unknown memory service stops the API and the worker here.
+        memory_service_name(policy)
     except ValueError as error:
         sys.stderr.write(f"{error}\n")
         return 1

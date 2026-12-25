@@ -160,3 +160,4 @@ async def test_mine_only_returns_no_project_hits(world: World) -> None:
     ):
         page = await world.find("lantern", **only_messages)
         assert len(page["hits"]) == 1 and not _NONE & page.keys(), only_messages
+        assert "conversationFiles" in page

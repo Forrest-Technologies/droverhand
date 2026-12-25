@@ -1,14 +1,10 @@
-// Contract v1 exchanged files: project ExchangedFileResponse into the Bot records Files list.
-// Preview text and other unused file fields stay off the screen. The server already bounds the list.
+// Contract v1 exchanged files: project ExchangedFilePage into the Bot records Files list.
 
 import type { StoredFile } from './client.ts'
 import type { Exchange } from './records.ts'
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emptyId = '00000000-0000-0000-0000-000000000000'
-
-/** Matches FileService.MaxExchangedFiles: the newest files the server will return. */
-export const exchangedFileLimit = 200
 
 export class ExchangeProblem extends Error {
     constructor(message: string) {
@@ -19,6 +15,8 @@ export class ExchangeProblem extends Error {
 
 export type { Exchange }
 
+export type ExchangePage = { entries: Exchange[]; next: string | null }
+
 export function botIdOf(args: Record<string, unknown>): string {
     const value = args.bot
     if (typeof value !== 'string' || !uuidPattern.test(value) || value === emptyId) {
@@ -27,9 +25,12 @@ export function botIdOf(args: Record<string, unknown>): string {
     return value
 }
 
-export function readExchanges(value: unknown): Exchange[] {
-    if (!Array.isArray(value)) throw unreadable('exchanges')
-    return value.slice(0, exchangedFileLimit).map(readExchange)
+export function readExchanges(value: unknown): ExchangePage {
+    const record = objectOf(value, 'exchanges')
+    if (!Array.isArray(record.entries)) throw unreadable('entries')
+    const next = record.next
+    if (next != null && typeof next !== 'string') throw unreadable('next')
+    return { entries: record.entries.map(readExchange), next: next ?? null }
 }
 
 export function readExchange(value: unknown): Exchange {
@@ -37,6 +38,7 @@ export function readExchange(value: unknown): Exchange {
     if (typeof record.fromBot !== 'boolean') throw unreadable('fromBot')
     if (typeof record.inMainConversation !== 'boolean') throw unreadable('inMainConversation')
     if (typeof record.sharedAt !== 'string' || !record.sharedAt) throw unreadable('sharedAt')
+    const versionCount = whole(record.versionCount) ?? 1
     return {
         file: readFile(record.file),
         threadId: idOf(record.threadId, 'threadId'),
@@ -44,6 +46,7 @@ export function readExchange(value: unknown): Exchange {
         fromBot: record.fromBot,
         inMainConversation: record.inMainConversation,
         sharedAt: record.sharedAt,
+        versionCount,
     }
 }
 

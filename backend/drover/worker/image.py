@@ -15,6 +15,7 @@ import asyncpg
 from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
 from drover.data import DatabasePool, TenantWork
+from drover.files.series import join_bot_share
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.limits import Limits, RunLimit
@@ -101,8 +102,9 @@ class ImageTool:
         if uploaded.file is None:
             return self._error(self._file_problem(uploaded.problem))
         stored = uploaded.file
+        discarded: list[str] = []
 
-        async def attach(work: TenantWork) -> bool:
+        async def attach(work: TenantWork) -> bool | dict[str, object]:
             return await self._attach(
                 work,
                 claim,
@@ -114,10 +116,13 @@ class ImageTool:
                 selected_model,
                 price,
                 currency,
+                discarded,
             )
 
         async def cleanup() -> None:
             await files.remove_generated_pending(stored.id, claim.bot)
+            for key in discarded:
+                await files.discard_stored(key)
 
         outcome = ToolOutcome(
             cast(
@@ -243,7 +248,8 @@ class ImageTool:
         model: str,
         price: Decimal | None,
         currency: str,
-    ) -> bool:
+        discarded: list[str],
+    ) -> bool | dict[str, object]:
         run = await claim.lock(work)
         if (
             run["cancel_requested_at"]
@@ -263,35 +269,32 @@ class ImageTool:
             or self._file_count(reply["parts"]) >= self._settings.max_files_per_message
         ):
             return False
-        stored = await work.connection.fetchrow(
-            """SELECT id FROM files WHERE id=$1 AND thread_id=$2 AND message_id IS NULL
-                AND created_by_bot_id=$3 AND created_by_user_id IS NULL FOR UPDATE""",
-            file.id,
-            claim.thread,
-            claim.bot,
+        joined = await join_bot_share(
+            work.connection,
+            pending_id=file.id,
+            thread_id=claim.thread,
+            bot_id=claim.bot,
+            message_id=reply_message_id,
+            caption=caption,
+            created_by_bot=True,
         )
-        if stored is None:
+        if joined is None:
             return False
+        kept = joined.file
+        if joined.discarded_key:
+            discarded.append(joined.discarded_key)
         part: dict[str, object] = {
             "type": "image",
-            "name": file.name,
-            "file_id": str(file.id),
-            "media_type": file.content_type,
-            "size": file.size,
+            "name": kept.name,
+            "file_id": str(kept.id),
+            "media_type": kept.content_type,
+            "size": kept.size,
             "caption": caption,
-            "width": file.width,
-            "height": file.height,
+            "width": kept.width,
+            "height": kept.height,
             "alt_text": None,
             "tool_call_id": str(tool_call_id),
         }
-        await work.connection.execute(
-            """UPDATE files SET message_id=$2,created_by_user_id=NULL,created_by_bot_id=$3,
-                   reading_note=$4 WHERE id=$1""",
-            file.id,
-            reply_message_id,
-            claim.bot,
-            caption,
-        )
         await work.connection.execute(
             "UPDATE messages SET parts=parts||$2::jsonb WHERE id=$1",
             reply_message_id,
@@ -321,6 +324,14 @@ class ImageTool:
                 claim.run,
                 price,
             )
+        if joined.unchanged:
+            return {
+                "file_id": str(kept.id),
+                "name": kept.name,
+                "media_type": kept.content_type,
+                "size": kept.size,
+                "unchanged": True,
+            }
         return True
 
     @staticmethod
@@ -353,10 +364,10 @@ class ImageTool:
         tool_call: UUID,
     ) -> StoredFile | None:
         row = await connection.fetchrow(
-            """SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id
-                WHERE f.message_id=$1 AND EXISTS(SELECT 1 FROM jsonb_array_elements(m.parts) p
-                  WHERE p->>'type'='image' AND p->>'file_id'=f.id::text
-                    AND p->>'tool_call_id'=$2)""",
+            """SELECT f.* FROM messages m
+                CROSS JOIN LATERAL jsonb_array_elements(m.parts) p
+                JOIN files f ON f.id=(p->>'file_id')::uuid
+                WHERE m.id=$1 AND p->>'type'='image' AND p->>'tool_call_id'=$2""",
             message,
             str(tool_call),
         )

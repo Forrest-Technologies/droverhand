@@ -12,7 +12,8 @@ import pytest
 from test_image_tool import _seed
 
 from drover.data import DatabasePool
-from drover.memory.honcho import Honcho, MemoryRefused, workspace
+from drover.memory.honcho import Honcho, workspace
+from drover.memory.provider import MemoryRefused
 from drover.providers.transport import SecureTransport
 from drover.worker import feed as feeds
 from drover.worker.feed import MemoryFeed, spoken, still_known
