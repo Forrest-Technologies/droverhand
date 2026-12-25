@@ -202,14 +202,16 @@ export default function LibraryScreen({ request, bots, show }: Props) {
                         <View style={{ paddingVertical: layout.gap, minHeight: layout.target, borderBottomWidth: 1, borderColor: c.line, gap: layout.small }}>
                             <Row
                                 title={item.file.name}
-                                detail={item.botName}
+                                detail={[
+                                    item.botName,
+                                    kindWords(item.file.kind),
+                                    bytes(item.file.size),
+                                    timestamp(item.sharedAt, Date.now()),
+                                    item.versionCount > 1 ? `Version ${item.versionCount}` : '',
+                                ].filter(Boolean).join(', ')}
                                 face={item.file.kind === 'image' ? <Thumb file={item.file} request={request} /> : undefined}
                                 press={() => void open(item)}
                             />
-                            <T kind="sub">{kindWords(item.file.kind)}</T>
-                            <T kind="sub">{bytes(item.file.size)}</T>
-                            <T kind="sub">{timestamp(item.sharedAt, Date.now())}</T>
-                            {item.versionCount > 1 ? <T kind="sub">{`Version ${item.versionCount}`}</T> : null}
                             <View style={[s.row, { flexWrap: 'wrap' }]}>
                                 <Button
                                     title={`Download ${item.file.name}`}

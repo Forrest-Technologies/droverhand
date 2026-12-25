@@ -1076,9 +1076,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    // On phones, Settings leads to Knowledge and both the composer and Crew lead to Skills.
-    const at = !wide && tab === 'Knowledge' ? 'Settings' : tab
-    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills')).map((t) => (
+    // On phones, Settings leads to Files and Knowledge, and both the composer and Crew lead to Skills.
+    const at = !wide && (tab === 'Knowledge' || tab === 'Files') ? 'Settings' : tab
+    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills' && t !== 'Files')).map((t) => (
         <Button
             key={t}
             active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
@@ -1291,8 +1291,12 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         }}
                     />
                     {!wide && (
-                        <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
-                            press={() => load('Knowledge')} />
+                        <>
+                            <Row title="Files" detail="Files your bots have made" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Files')} />
+                            <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Knowledge')} />
+                        </>
                     )}
                 </View>
                 <View style={[s.group, { marginTop: layout.section }]}>
@@ -1353,7 +1357,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <View style={[s.fill, compact && { display: 'none' }]}>
                                     {rows(compact ? undefined : nav[0])}
                                 </View>
-                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '42%',
+                                <ScrollView style={{ flexGrow: 0, maxHeight: compact ? undefined : '56%',
                                     borderTopWidth: layout.line, borderColor: c.line, ...ringRoom?.list }}
                                     contentContainerStyle={{ paddingVertical: layout.gap, ...ringRoom?.content }} keyboardShouldPersistTaps="handled">
                                     {compact ? nav : nav.slice(1, -1)}
