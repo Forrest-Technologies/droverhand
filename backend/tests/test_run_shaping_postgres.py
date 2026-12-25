@@ -163,6 +163,33 @@ async def _world(
         yield _World(database, app_pool, client, vault, space, prefix, bot, called, replies)
 
 
+async def test_a_run_loads_ordered_space_instructions_and_the_default_style(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    async with _world(database, app_pool) as world:
+        saved = await world.client.put(
+            world.prefix + "/instructions",
+            json={
+                "blocks": [
+                    {"name": "Zulu", "text": "Start with the result."},
+                    {"name": "Off", "text": "Skip this block.", "enabled": False},
+                    {"name": "Alpha", "text": "Give one example."},
+                ],
+                "defaultStyle": "Prefer short paragraphs.",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()
+        run = await world.run(thread["id"], "Hi")
+        assert await _events(database, run, "instructions.applied") == [
+            {"blocks": ["Zulu", "Alpha"], "style": "space"}
+        ]
+        messages = json.dumps(world.called[0]["messages"])
+        assert messages.index("Start with the result.") < messages.index("Give one example.")
+        assert "Skip this block." not in messages
+        assert "Prefer short paragraphs." in messages
+
+
 async def test_a_run_records_what_it_was_given(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:

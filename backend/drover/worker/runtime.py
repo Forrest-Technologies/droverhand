@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import replace
 from uuid import UUID
 
-from drover.accounts.preferences import load_instructions
+from drover.accounts.preferences import Instructions
 from drover.agents import (
     AgentEvent,
     AgentRuntime,
@@ -359,6 +359,12 @@ class Runtime:
                 c.id IS NOT NULL AS connected,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style,
+                (SELECT json_build_object(
+                    'defaultStyle',s.settings->'default_output_style',
+                    'blocks',(SELECT json_agg(json_build_object(
+                        'name',i.name,'text',i.text,'enabled',i.enabled) ORDER BY i.position,i.id)
+                        FROM space_instructions i WHERE i.space_id=s.id))
+                 FROM spaces s WHERE s.id=t.space_id) AS space_instructions,
                 {LISTED} AS skills,
                 {KNOWLEDGE} AS knowledge
                 FROM threads t
@@ -393,7 +399,7 @@ class Runtime:
             )
             # RunExecutor: the session's Redactor removes the run's own key wherever it shows.
             secrets.remember(config.api_key if config else None)
-            instructions = await load_instructions(work, claim.space)
+            instructions = Instructions.model_validate_json(row["space_instructions"])
             catalog = await db.fetchrow(
                 "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
                 row["id"],
