@@ -82,6 +82,7 @@ export type Message = {
     model?: string
     tools: string[]
     pages?: { id: string; title: string }[]
+    pageQuote?: { id: string; title: string; excerpt?: string }
     edited: boolean
     cards?: import('./agentCards').AgentCard[]
     skillAnswers?: import('./skillProposals').SkillAnswer[]

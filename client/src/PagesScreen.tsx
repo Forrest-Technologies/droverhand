@@ -107,11 +107,13 @@ export default function PagesScreen({ request, origin, page, open, openChat }: P
                         <View style={{ paddingVertical: layout.gap, minHeight: layout.target, borderBottomWidth: 1, borderColor: c.line }}>
                             <Row
                                 title={item.title}
-                                detail={item.botName}
+                                detail={[
+                                    item.botName,
+                                    item.kind === 'board' ? 'Board' : 'Document',
+                                    timestamp(item.changedAt, Date.now()),
+                                ].join(', ')}
                                 press={() => open(item.id)}
                             />
-                            <T kind="sub">{item.kind === 'board' ? 'Board' : 'Document'}</T>
-                            <T kind="sub">{timestamp(item.changedAt, Date.now())}</T>
                         </View>
                     )}
                 />

@@ -47,9 +47,7 @@ export default function PageView({ page, request, origin, back, openChat, change
                 <Button title="Pages" icon="‹" press={back} />
                 <View style={[s.fill, { paddingVertical: layout.gap }]}>
                     <T kind="title">{page.title}</T>
-                    <T kind="sub">{page.botName}</T>
-                    <T kind="sub">{page.kind === 'board' ? 'Board' : 'Document'}</T>
-                    <T kind="sub">{timestamp(page.changedAt, Date.now())}</T>
+                    <T kind="sub">{[page.botName, page.kind === 'board' ? 'Board' : 'Document', timestamp(page.changedAt, Date.now())].join(', ')}</T>
                 </View>
             </View>
             {error ? <Problem text={error} /> : null}

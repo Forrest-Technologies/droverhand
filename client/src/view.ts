@@ -179,13 +179,20 @@ export function projectMessage(value: unknown, userId: string): Message {
     const tools: string[] = []
     const links: { title: string; site: string; address: string }[] = []
     let quote: Message['quote']
+    let pageQuote: Message['pageQuote']
     for (const part of parts) {
         if (!part || typeof part !== 'object') continue
         const item = part as Record<string, unknown>
         if (item.kind === 'text' && typeof item.text === 'string') text.push(item.text)
         if (item.kind === 'page_reference') {
-            const page = item.pageReference as { title?: unknown } | null
-            if (typeof page?.title === 'string') text.push(page.title)
+            const page = item.pageReference as { pageId?: unknown; title?: unknown } | null
+            if (typeof page?.pageId === 'string' && typeof page.title === 'string') {
+                pageQuote = {
+                    id: page.pageId,
+                    title: page.title,
+                    excerpt: typeof item.text === 'string' ? item.text : undefined,
+                }
+            }
         }
         if (item.kind === 'skill_reference') {
             const skill = item.skillReference as { skillId?: unknown; name?: unknown } | null
@@ -236,6 +243,7 @@ export function projectMessage(value: unknown, userId: string): Message {
     if (record.withheld === true) message.withheld = true
     if (links.length) message.links = links
     if (quote) message.quote = quote
+    if (pageQuote) message.pageQuote = pageQuote
     if (skills.length) message.skills = skills
     if (Array.isArray(record.versions)) message.versions = record.versions.filter((item): item is string => typeof item === 'string')
     if (Array.isArray(record.reactions)) message.reactions = record.reactions.filter(isReaction).map(projectReaction)

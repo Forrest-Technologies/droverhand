@@ -482,6 +482,24 @@ function SingleMessage({
                               }
                     }
                 >
+                    {m.pageQuote && (
+                        <Button
+                            title={'Open page ' + m.pageQuote.title}
+                            disabled={loading}
+                            press={() => actions.openKeptPage?.(m.pageQuote!.id)}
+                            style={{ alignItems: 'stretch', paddingHorizontal: 0, paddingVertical: 4 }}
+                        >
+                            <View style={[s.row, { gap: 7 }]}>
+                                <Icon name="File" size={18} color={c.sub} />
+                                <View style={s.fill}>
+                                    <T one kind="name">
+                                        {m.pageQuote.title}
+                                    </T>
+                                    {m.pageQuote.excerpt ? <T kind="sub" one>{m.pageQuote.excerpt}</T> : null}
+                                </View>
+                            </View>
+                        </Button>
+                    )}
                     {m.quote && (
                         <Button
                             title={

@@ -1079,9 +1079,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setThread(t)
         setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
     }
-    // On phones, Settings leads to Files and Knowledge, and both the composer and Crew lead to Skills.
-    const at = !wide && (tab === 'Knowledge' || tab === 'Files') ? 'Settings' : tab
-    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills' && t !== 'Files')).map((t) => (
+    // On phones, Settings leads to Files, Pages and Knowledge, and both the composer and Crew lead to Skills.
+    const at = !wide && (tab === 'Knowledge' || tab === 'Files' || tab === 'Pages') ? 'Settings' : tab
+    const nav = choices.filter(t => wide || (t !== 'Knowledge' && t !== 'Skills' && t !== 'Files' && t !== 'Pages')).map((t) => (
         <Button
             key={t}
             active={at === t && !(wide && !compact && t === 'Chats' && !!thread)}
@@ -1297,6 +1297,8 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                         <>
                             <Row title="Files" detail="Files your bots have made" face={<Icon name="File" color={c.sub} />}
                                 press={() => load('Files')} />
+                            <Row title="Pages" detail="Dashboards and documents your bots keep" face={<Icon name="File" color={c.sub} />}
+                                press={() => load('Pages')} />
                             <Row title="Knowledge" detail="The pages your bots keep" face={<Icon name="File" color={c.sub} />}
                                 press={() => load('Knowledge')} />
                         </>

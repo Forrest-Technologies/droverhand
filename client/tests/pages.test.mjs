@@ -4,6 +4,7 @@ import { implementedActions } from '../src/actions.ts'
 import { handlePages, pageActions } from '../src/pagesHandlers.ts'
 import { readAsk, readPage, readPageLink, readPages } from '../src/pages.ts'
 import { pagesPath, readScreen } from '../src/screenRoutes.ts'
+import { projectMessage } from '../src/view.ts'
 
 const ids = {
     page: '18181818-1818-4181-8181-181818181818',
@@ -48,6 +49,25 @@ test('page projections keep the board figures and drop unread fields', () => {
     assert.equal(readPages([listed()]).length, 1)
     assert.deepEqual(readAsk({ threadId: ids.thread, runId: ids.run }), { threadId: ids.thread, runId: ids.run })
     assert.deepEqual(readPageLink({ pageId: ids.page, title: 'Weekly figures' }), { id: ids.page, title: 'Weekly figures' })
+})
+
+test('a page reference stays quoted reference material in the conversation', () => {
+    const message = projectMessage({
+        id: ids.thread,
+        role: 'user',
+        createdAt: '2026-12-18T12:00:00Z',
+        authorUserId: ids.bot,
+        parts: [
+            {
+                kind: 'page_reference',
+                text: 'Ship the notes.',
+                pageReference: { pageId: ids.page, title: 'Weekly report', version: 1 },
+            },
+            { kind: 'text', text: 'What changed?' },
+        ],
+    }, ids.bot)
+    assert.equal(message.text, 'What changed?')
+    assert.deepEqual(message.pageQuote, { id: ids.page, title: 'Weekly report', excerpt: 'Ship the notes.' })
 })
 
 test('page actions are registered and call the space routes', async () => {
