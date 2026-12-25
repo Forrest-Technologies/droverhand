@@ -191,6 +191,12 @@ A bot can also call `tools.propose_connection` with an address. The call always 
 
 The shipped entries were checked on 2026-12-25: four with no sign-in, and three that ask each person to sign in.
 
+## OpenAPI descriptions as tools
+
+A person can add a connection from an OpenAPI 3.0 or 3.1 description, given as an address or as text. `POST .../tool-connections/api-documents/preview` reads the description and stores nothing. Version 2 and a document over `MaxApiDocumentBytes` are refused with a sentence. An operation that refers to another document is not supported, and nothing is fetched for that reference. GET and HEAD start picked as Read. The person confirms the host, adjusts the pick, and may enter a credential once. Create stores the description in `tool_connection_documents` and the picked operations as tools. Unpicked operations are not tools. No bot is granted a tool.
+
+A call goes only to the confirmed host through the outbound guard. Arguments cannot set Authorization, Cookie, or Host. A redirect is not followed. The credential stays in the vault. A result taints the run. Refresh reads the description again when it was fetched from an address; a changed operation is marked for review. The same grant gate as other connected tools applies: a tool with no grant is never sent to the model.
+
 ## Catalog: listing, caching, refresh
 
 Tools are stored in the `tools` table. A run never lists tools from a server while it assembles; it reads the catalog. That keeps run start fast and gives the bot the same definitions a human reviewed.

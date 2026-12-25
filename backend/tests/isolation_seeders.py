@@ -795,6 +795,16 @@ SEEDERS: Mapping[str, Seeder] = {
             "protocol_mode": "automatic",
         },
     ),
+    "tool_connection_documents": Seeder(
+        S,
+        lambda seed: {
+            "id": uuid7(),
+            "tool_connection_id": seed.parent("tool_connections"),
+            "document": '{"openapi":"3.0.0","info":{"title":"Docs"},"paths":{}}',
+            "content_hash": "0" * 64,
+            "operations": "[]",
+        },
+    ),
     "tool_connection_credentials": Seeder(
         A,
         lambda seed: {

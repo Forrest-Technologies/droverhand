@@ -622,7 +622,7 @@ class InitiativeDispatcher:
                JOIN tools t ON t.id=g.tool_id
                JOIN tool_connections c ON c.id=t.tool_connection_id AND c.space_id=t.space_id
                JOIN spaces s ON s.id=t.space_id
-               WHERE g.effect='allow' AND t.id=ANY($2::uuid[]) AND t.source_kind='mcp'
+               WHERE g.effect='allow' AND t.id=ANY($2::uuid[]) AND t.source_kind IN ('mcp', 'openapi')
                  AND t.state='available' AND c.status<>'disabled' AND t.reviewed_definition IS NULL
                  AND NOT EXISTS (
                    SELECT 1 FROM tool_grants review

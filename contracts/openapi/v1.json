@@ -76,6 +76,91 @@
         ],
         "type": "object"
       },
+      "ApiDocumentOperation": {
+        "properties": {
+          "claimsReadOnly": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "picked": {
+            "type": "boolean"
+          },
+          "problem": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sensitivity": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ApiDocumentPick": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "sensitivity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "ApiDocumentPreview": {
+        "properties": {
+          "fetchedFrom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "headerName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/ApiDocumentOperation"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AppearanceSetting": {
         "description": "A theme, mode, accent, and liveness that follow a person's account across devices. The liveness says how a working\nbot shows it works: the trail, the ticker, the live edge, or one of the combinations of them offered.",
         "properties": {
@@ -12457,6 +12542,12 @@
           },
           "issuer": {
             "description": "The sign-in service the connection is pinned to, when an admin entered a client id. Not a secret.",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
             "type": [
               "null",
               "string"
@@ -25240,6 +25331,139 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/tool-connections/api-documents": {
+      "post": {
+        "operationId": "CreateApiDocument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "baseUrl": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "headerName": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "headerValue": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "operations": {
+                    "items": {
+                      "$ref": "#/components/schemas/ApiDocumentPick"
+                    },
+                    "type": "array"
+                  },
+                  "url": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "baseUrl",
+                  "operations"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolConnectionRefresh"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Saves an OpenAPI description and the operations a person picked. No bot is granted a tool.",
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-connections/api-documents/preview": {
+      "post": {
+        "operationId": "PreviewApiDocument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "document": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiDocumentPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Reads an OpenAPI description and lists its operations. Nothing is stored.",
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/tool-connections/{connectionId}": {
       "delete": {
         "operationId": "RemoveToolConnection",
@@ -25348,6 +25572,102 @@
             "description": "Not Found"
           }
         },
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-connections/{connectionId}/operations": {
+      "get": {
+        "operationId": "ListApiOperations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiDocumentPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Lists the operations of a saved OpenAPI connection and which ones are picked.",
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "UpdateApiOperations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "operations": {
+                    "items": {
+                      "$ref": "#/components/schemas/ApiDocumentPick"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "operations"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolConnectionRefresh"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Changes which operations of an OpenAPI connection are tools.",
         "tags": [
           "ToolConnectionEndpoints"
         ]

@@ -16,6 +16,7 @@ import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
 import { readSignInStart, type CatalogTool, type Discovery, type SignInStart, type ToolServer } from './toolConnections'
 import ConnectCard from './ConnectCard'
+import OpenApiAdd from './OpenApiAdd'
 import { readCatalog, type CatalogEntry } from './toolCatalog'
 import { listenForToolReturn, openToolSignIn } from './toolReturn'
 
@@ -55,7 +56,7 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     const pinned = height / fontScale >= layout.footerRoom
     const list = useOptions<ToolServer[]>(request, 'toolConnections', { view: 'editor' })
     const [server, select] = useState<ToolServer>()
-    const [editing, edit] = useState<'add' | 'edit' | 'header'>()
+    const [editing, edit] = useState<'add' | 'edit' | 'header' | 'api' | 'operations'>()
     const [discovered, setTools] = useState<Discovery>()
     const catalog = useOptions<CatalogTool[]>(request, 'connectionTools',
         server && !discovered ? { connection: server.id, view: 'editor' } : null)
@@ -220,6 +221,28 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
     }, [opened, connection, request])
 
     const canKeepHeader = server?.authKind === 'header' && (manage || server.signInScope === 'per_user')
+    if ((editing === 'api' || editing === 'operations') && manage) {
+        return (
+            <OpenApiAdd
+                request={request}
+                connection={editing === 'operations' ? server?.id : undefined}
+                cancel={() => {
+                    edit(undefined)
+                    if (!server) list.refresh()
+                }}
+                saved={(result) => {
+                    edit(undefined)
+                    list.refresh()
+                    if (result && typeof result === 'object' && result && 'connection' in result) {
+                        showDiscovery(result as Discovery)
+                    } else if (server) {
+                        setTools(undefined)
+                        catalog.refresh()
+                    }
+                }}
+            />
+        )
+    }
     if (editing && (manage || (editing === 'header' && canKeepHeader))) {
         return (
             <ToolConnectionEditor
@@ -299,8 +322,12 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                         </>
                                     )}
                                     {manage && !list.loading && !showBrowse && (
-                                        <Button title="Add tool server" mark="Plus" primary style={s.listAction}
-                                            press={() => { clear(); edit('add') }} />
+                                        <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                            <Button title="Add tool server" mark="Plus" primary style={s.listAction}
+                                                press={() => { clear(); edit('add') }} />
+                                            <Button title="Add from an API description" style={s.listAction}
+                                                press={() => { clear(); edit('api') }} />
+                                        </View>
                                     )}
                                     <View style={[s.row, { flexWrap: 'wrap' }]}>
                                         <Button title="Connected" active={!showBrowse} press={() => setBrowse(false)} />
@@ -566,6 +593,10 @@ export default function ToolServers({ beforeLeave, request, space, manage, tabs 
                                     <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary={!ready}
                                         disabled={discovering || locked} press={() => run(discoveryLabel, async () =>
                                             showDiscovery(await request<Discovery>('refreshToolConnection', { connection }), true))} />
+                                )}
+                                {manage && server.kind === 'openapi' && !disabled && (
+                                    <Button title="Change operations" disabled={discovering || locked}
+                                        press={() => { clear(); edit('operations') }} />
                                 )}
                                 {(manage || (canSign && server.signIn !== 'needs_sign_in') || (canHeader && server.signIn === 'signed_in')) && (
                                     <View style={[s.row, { flexWrap: 'wrap' }]}>

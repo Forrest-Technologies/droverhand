@@ -356,6 +356,11 @@ class Boundary:
             r"/api/spaces/[^/]+/(?:git/(?:sign-in|token|accounts)|searches/recent)", scope["path"]
         ):
             limit = 4 * 1024
+        elif scope["method"] == "POST" and re.fullmatch(
+            r"/api/spaces/[^/]+/tool-connections/api-documents(?:/preview)?", scope["path"]
+        ):
+            # JSON can double a document's quotes. The parser still applies MaxApiDocumentBytes.
+            limit = 2 * 16_777_216 + 65_536
         if re.fullmatch(
             r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
             scope["path"],

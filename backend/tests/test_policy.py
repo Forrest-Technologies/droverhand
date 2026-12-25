@@ -23,7 +23,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 137
+    assert len(overrides) == 138
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -36,6 +36,7 @@ MATRIX = (
     ("AllowToolConnections", "true", "false"),
     ("MaxToolResponseBytes", "8388608", "2097152"),
     ("MaxToolsPerConnection", "500", "200"),
+    ("MaxApiDocumentBytes", "16777216", "2097152"),
     ("MaxToolSignInRenewalsPerPass", "50", "20"),
     ("MaxToolSignInRenewalPassesPerHour", "12", "12"),
     ("MaxToolSignInRenewalLeadMinutes", "15", "15"),

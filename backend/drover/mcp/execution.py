@@ -61,6 +61,9 @@ class PreparedMcpInvocation:
     taints_run: bool
     tokens: KeptToolTokens | None = field(default=None, repr=False)
     """The sign-in's tokens when the call may renew them, and every token they handed out."""
+    openapi: bool = False
+    method: str = "GET"
+    path: str = "/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +97,7 @@ class GovernedMcp:
         row = await work.connection.fetchrow(
             """SELECT t.name,t.definition_hash,t.state,t.reviewed_definition,
                       c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
-                      c.status,c.trust,c.protocol_mode,c.transport,c.oauth,
+                      c.status,c.trust,c.protocol_mode,c.transport,c.oauth,c.kind,
                       g.effect,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,s.settings,
                       NOT EXISTS (
@@ -117,7 +120,7 @@ class GovernedMcp:
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4
                   AND tc.tool_id=$5 AND t.name=$6 AND tc.tool_definition_hash=$7
                   AND tc.arguments=$8::jsonb AND tc.audience_user_id=h.audience_user_id
-                  AND t.source_kind='mcp'
+                  AND t.source_kind IN ('mcp', 'openapi')
                   AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10
                   AND r.status='running' AND r.lease_owner=$11 AND r.attempt=$12
                   AND r.lease_expires_at>clock_timestamp() AND r.cancel_requested_at IS NULL
@@ -141,6 +144,11 @@ class GovernedMcp:
         if row is None or not _authorized(row, stamp):
             raise McpAuthorizationError("This tool call is no longer authorized.")
         endpoint, secrets, tokens = await self._resolve(work, context, row)
+        method, path = "GET", "/"
+        if row.get("kind") == "openapi":
+            method, path = await _openapi_route(
+                work, cast(UUID, row["connection_id"]), stamp.tool_name
+            )
         return PreparedMcpInvocation(
             stamp.tool_call_id,
             cast(str, row["name"]),
@@ -149,6 +157,9 @@ class GovernedMcp:
             secrets,
             row["trust"] == "untrusted",
             tokens,
+            row.get("kind") == "openapi",
+            method,
+            path,
         )
 
     async def invoke(self, prepared: PreparedMcpInvocation) -> McpInvocationResult:
@@ -156,6 +167,24 @@ class GovernedMcp:
         if self._pool is not None:
             # A link this call leaves kept must hear a change made in another process.
             tool_sessions().follow(self._pool.raw_pool)
+        if prepared.openapi:
+            from drover.openapi_tools.service import call_operation
+
+            try:
+                text, failed = await call_operation(
+                    base_url=prepared.endpoint.url,
+                    method=prepared.method,
+                    path=prepared.path,
+                    arguments=prepared.arguments,
+                    headers=prepared.endpoint.headers,
+                    private=prepared.endpoint.allow_private_network,
+                    limit=prepared.endpoint.max_response_bytes,
+                )
+            except (ValueError, OSError) as failure:
+                raise McpError(str(failure)) from failure
+            secrets = prepared.secrets
+            shown = model_result(_scrub(text, secrets))
+            return McpInvocationResult(shown, failed, prepared.taints_run)
         try:
             value = await McpClient(prepared.endpoint).call_tool(
                 prepared.tool_name, prepared.arguments
@@ -435,3 +464,23 @@ def _scrub(value: object, secrets: tuple[str, ...]) -> object:
 def _policy_int(policy: Policy, name: str) -> int:
     value = policy.values[name]
     return 2_147_483_647 if value == "No limit" else int(value)
+
+
+async def _openapi_route(work: TenantWork, connection_id: UUID, tool_name: str) -> tuple[str, str]:
+    from drover.openapi_tools.parser import parse_document
+
+    row = await work.connection.fetchrow(
+        "SELECT document,operations FROM tool_connection_documents WHERE tool_connection_id=$1",
+        connection_id,
+    )
+    if row is None:
+        raise McpAuthorizationError("This tool call is no longer authorized.")
+    parsed = parse_document(row["document"], limit=16 * 1024 * 1024)
+    saved = (
+        json.loads(row["operations"]) if isinstance(row["operations"], str) else row["operations"]
+    )
+    keys = {entry.get("key") for entry in saved if isinstance(entry, dict)}
+    for item in parsed.operations:
+        if item.name == tool_name and item.key in keys:
+            return item.method, item.path
+    raise McpAuthorizationError("This tool call is no longer authorized.")

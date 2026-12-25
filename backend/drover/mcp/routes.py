@@ -27,6 +27,7 @@ from drover.mcp.oauth import (
 )
 from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh, OAuthAttempt
 from drover.mcp.tool_catalog import ToolServerCatalog, entry_by_id
+from drover.openapi_tools.parser import DocumentProblem
 from drover.policy import Policy
 from drover.vault import Vault
 
@@ -60,6 +61,25 @@ class ReviewTools(BaseModel):
 class ConnectCatalog(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     headerValue: str | None = Field(default=None, repr=False)
+
+
+class PreviewApiDocument(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    url: str | None = None
+    document: str | None = None
+
+
+class CreateApiDocument(PreviewApiDocument):
+    name: str
+    baseUrl: str
+    operations: list[dict[str, object]]
+    headerName: str | None = None
+    headerValue: str | None = Field(default=None, repr=False)
+
+
+class UpdateApiOperations(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    operations: list[dict[str, object]]
 
 
 class BeginSignIn(BaseModel):
@@ -99,8 +119,11 @@ def mcp_routes(
     public_base_url: str | None = None,
 ) -> APIRouter:
     root, router = APIRouter(), APIRouter(prefix="/api/spaces/{space_id}/tool-connections")
+    from drover.openapi_tools.service import OpenApiConnections
+
     service = McpConnections(pool, vault, policy)
     catalog = ToolServerCatalog(pool, service, policy)
+    openapi = OpenApiConnections(pool, vault, policy)
     catalog_router = APIRouter(prefix="/api/spaces/{space_id}/tool-catalog")
     public_origin = _public_origin(public_base_url)
     pending: dict[str, _Pending] = {}
@@ -580,6 +603,67 @@ def mcp_routes(
             f"/api/spaces/{space_id}/tool-connections/{result.connection['id']}/tools"
         )
         return _refresh_view(result)
+
+    @router.post("/api-documents/preview")
+    async def preview_api_document(
+        request: Request, space_id: UUID, body: PreviewApiDocument
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            return await openapi.preview(space_id, user, url=body.url, document=body.document)
+        except DocumentProblem as failure:
+            raise Problem(400, str(failure)) from failure
+
+    @router.post("/api-documents", status_code=201)
+    async def create_api_document(
+        request: Request, response: Response, space_id: UUID, body: CreateApiDocument
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            result = await openapi.create(
+                space_id,
+                user,
+                name=body.name,
+                base_url=body.baseUrl,
+                url=body.url,
+                document=body.document,
+                operations=body.operations,
+                header_name=body.headerName,
+                header_value=body.headerValue,
+            )
+        except (DocumentProblem, ValueError) as failure:
+            raise Problem(400, str(failure)) from failure
+        response.headers["location"] = (
+            f"/api/spaces/{space_id}/tool-connections/{result.connection['id']}/tools"
+        )
+        return _refresh_view(result)
+
+    @router.get("/{connection_id}/operations")
+    async def list_api_operations(
+        request: Request, space_id: UUID, connection_id: UUID
+    ) -> dict[str, object]:
+        try:
+            return await openapi.operations(
+                space_id, await access(request, space_id), connection_id
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except DocumentProblem as failure:
+            raise Problem(400, str(failure)) from failure
+
+    @router.put("/{connection_id}/operations")
+    async def update_api_operations(
+        request: Request, space_id: UUID, connection_id: UUID, body: UpdateApiOperations
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            return _refresh_view(
+                await openapi.update_operations(space_id, user, connection_id, body.operations)
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except (DocumentProblem, ValueError) as failure:
+            raise Problem(400, str(failure)) from failure
 
     root.include_router(router)
     root.include_router(catalog_router)

@@ -44,6 +44,12 @@
       "enforcedBy": "Tool listing, in the tool source adapter and the tool catalog"
     },
     {
+      "rule": "MaxApiDocumentBytes",
+      "setting": "2097152",
+      "isEnforced": true,
+      "enforcedBy": "Reading an OpenAPI description, before any operation becomes a tool"
+    },
+    {
       "rule": "MaxToolSignInRenewalsPerPass",
       "setting": "20",
       "isEnforced": true,

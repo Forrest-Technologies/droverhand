@@ -76,9 +76,9 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             # Either name a row may hold for a built-in (.NET writes the model's).
             name = catalog_name(call["tool_name"])
             secret = name in SECRET_REQUESTS
-            if (name in PERSONAL_TOOLS or source == "mcp" or name.startswith("local.")) and run[
-                "acting_user"
-            ] != user:
+            if (
+                name in PERSONAL_TOOLS or source in {"mcp", "openapi"} or name.startswith("local.")
+            ) and run["acting_user"] != user:
                 raise Problem(403)
             if name == "tools.propose_connection" and role not in {"owner", "admin"}:
                 raise Problem(403)
@@ -87,7 +87,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                     409,
                     "This call asks a person to take over the screen. Answer it with done or could not.",
                 )
-            if not secret and source != "mcp" and name not in ENABLED:
+            if not secret and source not in {"mcp", "openapi"} and name not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
             timed_computer = None
             if body.approveFor15Minutes and not (

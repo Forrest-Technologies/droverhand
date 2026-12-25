@@ -221,6 +221,17 @@ class McpConnections:
             ]
 
     async def refresh(self, space: UUID, user: UUID, connection_id: UUID) -> McpRefresh:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            kind = await work.connection.fetchval(
+                "SELECT kind FROM tool_connections WHERE id=$1 AND status<>'disabled'",
+                connection_id,
+            )
+        if kind == "openapi":
+            from drover.openapi_tools.service import OpenApiConnections
+
+            return await OpenApiConnections(self._pool, self._vault, self._policy).refresh(
+                space, user, connection_id
+            )
         endpoint: McpEndpoint | None = None
         try:
             endpoint = await self.resolve(space, user, connection_id)
@@ -1035,6 +1046,8 @@ class McpConnections:
         connection_id: UUID,
         listed: list[ListedTool],
         protocol: str,
+        *,
+        source_kind: str = "mcp",
     ) -> tuple[int, int, int, int]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             connection = await work.connection.fetchrow(
@@ -1063,7 +1076,7 @@ class McpConnections:
                         """INSERT INTO tools
                            (id,space_id,source_kind,tool_connection_id,name,title,description,
                             input_schema,annotations,definition_hash,sensitivity,state,first_seen_at,last_seen_at)
-                           VALUES($1,$2,'mcp',$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,'write','available',now(),now())""",
+                           VALUES($1,$2,$10,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,'write','available',now(),now())""",
                         uuid4(),
                         space,
                         connection_id,
@@ -1073,6 +1086,7 @@ class McpConnections:
                         json.dumps(tool.input_schema),
                         json.dumps(tool.annotations) if tool.annotations is not None else None,
                         digest,
+                        source_kind,
                     )
                 else:
                     if row["definition_hash"] != digest:
@@ -1468,6 +1482,7 @@ def _connection_view(row: asyncpg.Record, sign_in: str | None = None) -> dict[st
         "lastError": item["last_error"],
         "signInScope": item["credential_scope"],
         "catalogEntryId": item.get("catalog_entry_id"),
+        "kind": item.get("kind") or "mcp",
         "signIn": (
             None if item["auth_kind"] not in {"oauth", "header"} else sign_in or "needs_sign_in"
         ),
