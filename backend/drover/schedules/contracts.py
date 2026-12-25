@@ -271,6 +271,23 @@ class BotInitiativeResponse(WireModel):
     lastBriefSent: bool | None = None
 
 
+class InitiativeLeadBody(WireModel):
+    botId: WireUuid
+    name: str
+
+
+class PersonInitiativeResponse(BotInitiativeResponse):
+    """What the person chose for all their bots. ``lead`` is null when no bot thinks ahead for them,
+    and ``botAllowed`` is about the lead."""
+
+    lead: InitiativeLeadBody | None = None
+
+
+class SetInitiativeLeadRequest(WireModel):
+    botId: WireUuid
+    timeZone: str | None = None
+
+
 class UpdateInitiativeRequest(WireModel):
     level: str | None = None
     sources: list[str | None] | None = None

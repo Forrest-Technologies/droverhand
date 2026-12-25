@@ -5369,6 +5369,22 @@
         },
         "type": "object"
       },
+      "InitiativeLeadBody": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "botId",
+          "name"
+        ],
+        "type": "object"
+      },
       "InitiativeSpendBody": {
         "properties": {
           "cost": {
@@ -7756,6 +7772,139 @@
         },
         "required": [
           "paused"
+        ],
+        "type": "object"
+      },
+      "PersonInitiativeResponse": {
+        "properties": {
+          "actAfterUntrusted": {
+            "type": "string"
+          },
+          "botAllowed": {
+            "type": "boolean"
+          },
+          "briefTime": {
+            "type": "string"
+          },
+          "budgetSpent": {
+            "type": "boolean"
+          },
+          "changeFeeds": {
+            "items": {
+              "$ref": "#/components/schemas/FeedChoiceBody"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "dailyBudget": {
+            "$ref": "#/components/schemas/DailyBudgetBody"
+          },
+          "deploymentAllowed": {
+            "type": "boolean"
+          },
+          "dreamApply": {
+            "type": "string"
+          },
+          "kinds": {
+            "$ref": "#/components/schemas/InitiativeKindsBody"
+          },
+          "lastBriefAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastBriefSent": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "lastPassAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lead": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InitiativeLeadBody"
+              }
+            ]
+          },
+          "level": {
+            "type": "string"
+          },
+          "mutedTopics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nextBriefAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nextCheckAt": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pausedUntil": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanEntryBody"
+            },
+            "type": "array"
+          },
+          "quietHours": {
+            "$ref": "#/components/schemas/QuietHoursBody"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/InitiativeSpendBody"
+          }
+        },
+        "required": [
+          "botAllowed",
+          "deploymentAllowed",
+          "level",
+          "sources",
+          "quietHours",
+          "briefTime",
+          "dailyBudget",
+          "budgetSpent",
+          "spend",
+          "actAfterUntrusted",
+          "mutedTopics",
+          "kinds",
+          "dreamApply",
+          "plan",
+          "lead"
         ],
         "type": "object"
       },
@@ -10904,6 +11053,24 @@
         },
         "required": [
           "bots"
+        ],
+        "type": "object"
+      },
+      "SetInitiativeLeadRequest": {
+        "properties": {
+          "botId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "timeZone": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "botId"
         ],
         "type": "object"
       },
@@ -20864,6 +21031,135 @@
         ]
       }
     },
+    "/api/spaces/{spaceId}/me/initiative": {
+      "get": {
+        "operationId": "GetPersonInitiative",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "zone",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "SetPersonInitiative",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInitiativeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/lead": {
+      "put": {
+        "operationId": "SetInitiativeLead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetInitiativeLeadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/initiative/pause": {
+      "put": {
+        "operationId": "PausePersonInitiative",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseInitiativeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonInitiativeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
     "/api/spaces/{spaceId}/me/memory": {
       "get": {
         "operationId": "ListSharedNotes",
@@ -21052,6 +21348,132 @@
         },
         "tags": [
           "MemoryEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/plan": {
+      "get": {
+        "operationId": "GetPersonPlan",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlanEntryBody"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "post": {
+        "operationId": "AddPersonPlanEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPlanEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEntryBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/me/plan/{entryId}": {
+      "delete": {
+        "operationId": "RemovePersonPlanEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
+        ]
+      },
+      "put": {
+        "operationId": "ChangePersonPlanEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePlanEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEntryBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "tags": [
+          "InitiativeEndpoints"
         ]
       }
     },

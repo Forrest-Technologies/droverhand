@@ -22,7 +22,7 @@ function midnight(timeZone) {
 
 // Runs the live phase against an in-memory server. `fault` breaks one server behaviour.
 async function exercise(fault) {
-    const bots = new Map()
+    const state = { settings: null, plan: [], lead: sibling }
     const seen = []
     let ids = 0
     const defaults = (zone) => ({
@@ -71,15 +71,21 @@ async function exercise(fault) {
                 return Response.json({ accessToken: 'access', refreshToken: 'refresh', expiresIn: 600 })
             }
             if (pathname === '/api/sign-out') return new Response(null, { status: 204 })
-            const [, id, area, rest] = pathname.match(/\/bots\/([^/]+)\/(initiative|plan)(?:\/([^/]+))?$/) ?? []
-            if (id !== bot && id !== sibling) return problem(404)
-            if (!bots.has(id)) bots.set(id, { settings: null, plan: [] })
-            const state = bots.get(id)
+            const [, area, rest] = pathname.match(/\/me\/(initiative|plan)(?:\/([^/]+))?$/) ?? []
+            if (!area) return problem(404)
             const body = init.body ? JSON.parse(init.body) : undefined
             const answer = () =>
-                Response.json({ ...(state.settings ?? defaults(searchParams.get('zone') ?? 'UTC')), plan: state.plan })
+                Response.json({
+                    ...(state.settings ?? defaults(searchParams.get('zone') ?? 'UTC')),
+                    lead: { botId: state.lead, name: 'Sample lead' },
+                    plan: state.plan,
+                })
             if (area === 'initiative') {
-                if (rest === 'pause') {
+                if (rest === 'lead') {
+                    if (body.botId === bot) return problem(400)
+                    if (body.botId !== sibling) return problem(404)
+                    if (fault === 'lead-resets') state.settings = null
+                } else if (rest === 'pause') {
                     const current = state.settings ?? defaults(body.timeZone)
                     const zone = fault === 'device-midnight' ? body.timeZone : current.quietHours.timeZone
                     state.settings = { ...current, pausedUntil: body.paused ? midnight(zone) : null }
@@ -120,11 +126,10 @@ async function exercise(fault) {
     return seen
 }
 
-test('the initiative phase uses only sign-in, initiative and plan routes and never writes the sibling', async () => {
+test('the initiative phase uses only sign-in and the person’s own initiative and plan routes', async () => {
     const seen = await exercise()
     const routes = seen.filter((route) => !/\/api\/(antiforgery|sign-in|sign-out|native\/session)$/.test(route))
-    assert.ok(routes.every((route) => /\/bots\/[^/]+\/(initiative(\/pause)?|plan(\/[^/]+)?)$/.test(route)))
-    assert.ok(routes.filter((route) => route.includes(sibling)).every((route) => route.startsWith('GET ')))
+    assert.ok(routes.every((route) => /\/me\/(initiative(\/(pause|lead))?|plan(\/[^/]+)?)$/.test(route)))
 })
 
 for (const [fault, failure] of [
@@ -134,13 +139,14 @@ for (const [fault, failure] of [
     ['pause-schedules', /paused scheduled nothing/],
     ['edit-drops-due', /plan text edit keeps its list and due date/],
     ['remove-ignored', /confirmed removal kept the other entry/],
+    ['lead-resets', /lead chosen again settings/],
 ]) {
     test(`the initiative phase fails on a server with the ${fault} fault`, async () => {
         await assert.rejects(exercise(fault), failure)
     })
 }
 
-test('the smoke runs all seven actions on the paused imported copy', () => {
+test('the smoke runs all eight actions beside the paused imported copy', () => {
     const phase = fs.readFileSync(new URL('../integration/bot-initiative.mjs', import.meta.url), 'utf8')
     for (const action of botInitiativeActions) assert.match(phase, new RegExp(`'${action}'`))
     assert.match(phase, /level: 'off'/)

@@ -13,7 +13,7 @@ const ids = {
     otherFeed: '55555555-5555-4555-8555-555555555555',
 }
 
-const root = `/api/spaces/${ids.space}/bots/${ids.bot}`
+const root = `/api/spaces/${ids.space}/me`
 const read = `GET ${root}/initiative?zone=Europe%2FOslo`
 const write = `PUT ${root}/initiative`
 const pause = `PUT ${root}/initiative/pause`
@@ -44,6 +44,7 @@ const wireEntry = {
 
 const wireInitiative = {
     ...settings,
+    lead: { botId: ids.bot, name: 'Sample Scout' },
     botAllowed: true,
     deploymentAllowed: true,
     budgetSpent: false,
@@ -95,8 +96,8 @@ async function signedIn(routes, { mode = 'browser' } = {}) {
     return { request, calls }
 }
 
-test('all seven actions are registered', () => {
-    assert.equal(botInitiativeActions.length, 7)
+test('all eight actions are registered', () => {
+    assert.equal(botInitiativeActions.length, 8)
     for (const action of botInitiativeActions) assert.ok(implementedActions.includes(action), action)
 })
 
@@ -111,6 +112,7 @@ test('reading projects the settings and plan and leaves the placeholder spend ou
         )
         const found = await request('botInitiative', scope)
         assert.equal(found.level, 'suggest')
+        assert.deepEqual(found.lead, { botId: ids.bot, name: 'Sample Scout' })
         assert.deepEqual(found.plan, [wireEntry])
         assert.equal(found.lastBriefSent, null)
         assert.equal('spend' in found || 'budgetSpent' in found, false)
@@ -161,7 +163,8 @@ test('bad arguments send nothing', async () => {
     const { request, calls } = await signedIn({})
     const entry = { ...scope, entryId: ids.entry }
     for (const [action, args, message] of [
-        ['botInitiative', { ...scope, bot: '../x' }, /Choose a bot/],
+        ['setInitiativeLead', { ...scope, bot: '../x' }, /Choose a bot/],
+        ['setInitiativeLead', { ...scope, bot: undefined }, /Choose a bot/],
         ['botInitiative', { ...scope, timeZone: undefined }, /time zone/],
         ['setBotInitiative', { ...scope }, /valid initiative/],
         ['setBotInitiative', { ...scope, changes: {} }, /something to change/],
@@ -202,6 +205,26 @@ test('pause, add and remove each send one request', async () => {
     ])
 })
 
+test('making a bot the lead names it once, and a refusal keeps the server’s words', async () => {
+    const paused = 'Resume this bot first. A paused bot cannot be your lead.'
+    let respond = () => Response.json({ ...wireInitiative, lead: { botId: ids.feed, name: 'Second' } })
+    const { request, calls } = await signedIn({ [`PUT ${root}/initiative/lead`]: () => respond() })
+    const moved = await request('setInitiativeLead', { ...scope, bot: ids.feed })
+    assert.deepEqual(moved.lead, { botId: ids.feed, name: 'Second' })
+    assert.deepEqual(calls[0].body, { botId: ids.feed, timeZone: 'Europe/Oslo' })
+    respond = () => problem(400, paused)
+    await assert.rejects(request('setInitiativeLead', scope), { status: 400, message: paused })
+    assert.equal(calls.length, 2)
+})
+
+test('a person with no lead is read, and a lead that cannot be read is refused', async () => {
+    let lead = null
+    const { request } = await signedIn({ [read]: () => Response.json({ ...wireInitiative, lead }) })
+    assert.equal((await request('botInitiative', scope)).lead, null)
+    lead = { botId: 'nope', name: 'Sample' }
+    await assert.rejects(request('botInitiative', scope), /lead could not be read/)
+})
+
 test('changing a plan entry starts from the current one and only sends a due date when asked', async () => {
     const { request, calls } = await signedIn({
         [`GET ${plan}`]: () => Response.json([wireEntry]),
@@ -235,7 +258,7 @@ test('refusals follow the server and nothing is retried', async () => {
     const unconfirmed = 'Couldn’t confirm the change. Reload before trying again.'
     for (const [answer, status, message] of [
         [() => problem(400, limit), 400, limit],
-        [() => problem(403, 'Forbidden'), 403, 'You cannot use this bot’s initiative or plan.'],
+        [() => problem(403, 'Forbidden'), 403, 'You cannot use initiative or the game plan here.'],
         [() => problem(404, 'Not Found'), 404, 'That bot, plan entry, or space is no longer available.'],
         [() => problem(429, 'Slow down'), 429, 'The server refused the request.'],
         [() => problem(500, 'trace'), 500, unconfirmed],

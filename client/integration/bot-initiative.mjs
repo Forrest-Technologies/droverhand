@@ -1,4 +1,4 @@
-// Initiative and plan for the #1854 smoke: the seven shared actions on one bot. The first write
+// Initiative and plan for the #1854 smoke: the eight shared actions for one person. The first write
 // turns the level off, so the server schedules no check or brief for it, and nothing here asks a
 // model for anything.
 import { isDeepStrictEqual } from 'node:util'
@@ -27,7 +27,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     const request = createApiTransport({ mode: 'device', store: memoryStore(), fetch: (url, init) => send(url, init) })
     const person = await request('login', { address: origin, ...account })
     const scope = { account: person.account, space: person.spaces[0].id }
-    const run = (action, id, args) => request(action, { ...scope, bot: id, timeZone: deviceZone, ...args })
+    const run = (action, args) => request(action, { ...scope, timeZone: deviceZone, ...args })
     const same = (actual, expected, step) => check(isDeepStrictEqual(actual, expected), step, true, false)
     const idle = (value, step) =>
         check(
@@ -37,18 +37,11 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
             false,
         )
 
-    // The other bot was enrolled by its first chat. It is only read, before and after.
-    const untouched = async () => {
-        const found = await run('botInitiative', sibling)
-        return { ...settingsOf(found), pausedUntil: found.pausedUntil, plan: await run('botPlan', sibling) }
-    }
-    const siblingBefore = await untouched()
-
-    const start = await run('botInitiative', bot)
-    check(start.quietHours.timeZone === deviceZone, 'unsaved initiative uses the device zone', true, false)
-    check(start.pausedUntil === null, 'unsaved initiative is not paused', true, false)
-    same(await run('botPlan', bot), [], 'plan starts empty')
-    idle(start, 'unsaved initiative')
+    // The first chat enrolled the person with the bot they wrote to, and that bot leads.
+    const start = await run('botInitiative')
+    check(start.lead?.botId === sibling, 'the bot of the first chat leads', true, false)
+    check(start.pausedUntil === null, 'initiative starts unpaused', true, false)
+    same(await run('botPlan'), [], 'plan starts empty')
 
     let expected = {
         level: 'off',
@@ -68,33 +61,34 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
         same(settingsOf(value), expected, `${step} settings`)
         same(value.plan, plan, `${step} plan`)
         check(value.pausedUntil === pausedUntil, `${step} pause`, true, false)
+        check(value.lead?.botId === sibling, `${step} lead`, true, false)
         idle(value, step)
     }
-    const reads = async (step) => holds(await run('botInitiative', bot), step)
+    const reads = async (step) => holds(await run('botInitiative'), step)
     const edit = async (changes, step) => {
         const quietHours = { ...expected.quietHours, ...changes.quietHours }
         const kinds = { ...expected.kinds, ...changes.kinds }
         expected = { ...expected, ...changes, quietHours, kinds }
-        holds(await run('setBotInitiative', bot, { changes }), step)
+        holds(await run('setBotInitiative', { changes }), step)
         await reads(`${step} reread`)
     }
 
     const { changeFeeds: noFeeds, ...first } = expected
-    holds(await run('setBotInitiative', bot, { changes: first }), 'saved initiative with a decimal budget')
+    holds(await run('setBotInitiative', { changes: first }), 'saved initiative with a decimal budget')
     await reads('saved initiative reread')
     await edit({ quietHours: { end: '06:30' } }, 'quiet end edit')
     await edit({ kinds: { headsUp: false } }, 'kind edit')
     await edit({ dailyBudget: { cost: null, tokens: 150000 } }, 'token budget edit')
     await edit({ briefTime: '08:05' }, 'brief time edit')
     await refuse(
-        run('setBotInitiative', bot, { changes: { dailyBudget: { cost: 1.5, tokens: 10 } } }),
+        run('setBotInitiative', { changes: { dailyBudget: { cost: 1.5, tokens: 10 } } }),
         'budget in both cost and tokens refused',
         { status: 400 },
     )
     await reads('refused budget')
 
     const add = async (entry) => {
-        const added = await run('addBotPlanEntry', bot, entry)
+        const added = await run('addBotPlanEntry', entry)
         same(
             added,
             { id: added.id, due: null, ...entry, source: 'person', sourceRef: null, updatedAt: added.updatedAt },
@@ -103,7 +97,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
         return added
     }
     const planReads = async (step) => {
-        same(await run('botPlan', bot), plan, step)
+        same(await run('botPlan'), plan, step)
         await reads(step)
     }
     const goal = await add({ list: 'goals', text: 'Sample 1854 goal' })
@@ -112,7 +106,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     await planReads('populated plan')
 
     const change = async (changes, step) => {
-        const changed = await run('changeBotPlanEntry', bot, { entryId: entry.id, ...changes })
+        const changed = await run('changeBotPlanEntry', { entryId: entry.id, ...changes })
         same(changed, { ...entry, ...changes, updatedAt: changed.updatedAt }, step)
         entry = changed
         plan = [goal, entry]
@@ -123,7 +117,7 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     await change({ due: null }, 'plan due date cleared')
     await change({ due: '2026-12-23T10:30:00+01:00' }, 'plan due date set again')
 
-    const paused = await run('pauseBotInitiative', bot, { paused: true })
+    const paused = await run('pauseBotInitiative', { paused: true })
     pausedUntil = paused.pausedUntil
     const ahead = Date.parse(pausedUntil) - Date.now()
     check(ahead > 0 && ahead <= 26 * 3600000, 'pause ends within a day', true, false)
@@ -134,25 +128,24 @@ export async function exerciseBotInitiative({ origin, account, bot, sibling, che
     await edit({ briefTime: '09:15' }, 'edit while paused')
 
     pausedUntil = null
-    holds(await run('pauseBotInitiative', bot, { paused: false }), 'resumed')
+    holds(await run('pauseBotInitiative', { paused: false }), 'resumed')
     await reads('resumed reread')
 
-    await refuse(run('removeBotPlanEntry', bot, { entryId: entry.id }), 'unconfirmed plan removal refused')
+    await refuse(run('removeBotPlanEntry', { entryId: entry.id }), 'unconfirmed plan removal refused')
     await planReads('unconfirmed removal kept the plan')
-    await run('removeBotPlanEntry', bot, { entryId: entry.id, confirmed: true })
+    await run('removeBotPlanEntry', { entryId: entry.id, confirmed: true })
     plan = [goal]
     await planReads('confirmed removal kept the other entry')
     await refuse(
-        run('removeBotPlanEntry', bot, { entryId: entry.id, confirmed: true }),
+        run('removeBotPlanEntry', { entryId: entry.id, confirmed: true }),
         'repeated plan removal refused',
         { status: 404 },
     )
-    await refuse(run('changeBotPlanEntry', bot, { entryId: entry.id, text: 'gone' }), 'removed entry edit refused', {
+    await refuse(run('changeBotPlanEntry', { entryId: entry.id, text: 'gone' }), 'removed entry edit refused', {
         status: 404,
     })
-    await refuse(run('botInitiative', missingBot), 'missing bot initiative refused', { status: 404 })
-    await refuse(run('botPlan', missingBot), 'missing bot plan refused', { status: 404 })
-
-    same(await untouched(), siblingBefore, 'sibling bot initiative and plan unchanged')
+    await refuse(run('setInitiativeLead', { bot: missingBot }), 'missing bot refused as lead', { status: 404 })
+    await refuse(run('setInitiativeLead', { bot }), 'paused bot refused as lead', { status: 400 })
+    holds(await run('setInitiativeLead', { bot: sibling }), 'lead chosen again')
     await request('logout')
 }

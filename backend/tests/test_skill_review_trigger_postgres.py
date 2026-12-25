@@ -98,8 +98,8 @@ async def test_off_paused_and_member_conversations_start_no_review(
         await quiet(world)
         paused = await database.fetchval("SELECT now()+interval '1 hour'")
         for change, off, back in (
-            ("bot_initiative SET level", "off", "draft"),
-            ("bot_initiative SET paused_until", paused, None),
+            ("person_initiative SET level", "off", "draft"),
+            ("person_initiative SET paused_until", paused, None),
             ("bots SET initiative_allowed", False, True),
             ("memberships SET role", "member", "owner"),
             (

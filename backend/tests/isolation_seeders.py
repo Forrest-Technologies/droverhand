@@ -531,8 +531,10 @@ SEEDERS: Mapping[str, Seeder] = {
             "owns_source": False,
         },
     ),
-    "bot_initiative": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
-    "bot_plans": Seeder(A, lambda seed: {"bot_id": seed.parent("bots")}, one_person=True),
+    "person_initiative": Seeder(
+        A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
+    ),
+    "person_plans": Seeder(A, lambda seed: {}, one_person=True),
     "dreams": Seeder(
         A,
         # Discarded, not waiting: one waiting row per bot and person is unique, and the suite

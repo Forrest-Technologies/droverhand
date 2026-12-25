@@ -1,5 +1,5 @@
-// Contract v1 initiative and plan: what the signed-in person lets one bot do unasked, and the
-// plan that bot keeps with them. Both belong to that person, not to the whole space.
+// Contract v1 initiative and plan: what the signed-in person lets their bots do unasked, the one bot
+// that leads, and the plan their bots keep with them. All of it is the person's own in this space.
 //
 // Only the contract's fields are projected, except spend and budgetSpent: the server fills both
 // with placeholders today, so no screen should be able to show them.
@@ -48,7 +48,11 @@ export type InitiativeSettings = {
     dreamApply: (typeof dreamApplyChoices)[number]
 }
 
+/** The one bot that thinks ahead for the person, or null when no bot does. */
+export type InitiativeLead = { botId: string; name: string }
+
 export type BotInitiative = InitiativeSettings & {
+    lead: InitiativeLead | null
     botAllowed: boolean
     deploymentAllowed: boolean
     changeFeeds: ChangeFeed[]
@@ -185,6 +189,7 @@ export function readBotInitiative(value: unknown): BotInitiative {
     const budget = objectOf(record.dailyBudget, 'daily budget')
     const kinds = objectOf(record.kinds, 'initiative kinds')
     return {
+        lead: readLead(record.lead),
         botAllowed: flagOf(record.botAllowed, 'bot permission'),
         deploymentAllowed: flagOf(record.deploymentAllowed, 'server permission'),
         level: choiceOf(record.level, initiativeLevels, 'initiative level'),
@@ -219,6 +224,13 @@ export function readBotInitiative(value: unknown): BotInitiative {
                 ? null
                 : flagOf(record.lastBriefSent, 'last brief state'),
     }
+}
+
+function readLead(value: unknown): InitiativeLead | null {
+    if (value === undefined || value === null) return null
+    const record = objectOf(value, 'lead')
+    if (!isId(record.botId)) throw unreadable('lead')
+    return { botId: record.botId, name: textOf(record.name, 'lead') }
 }
 
 export function readBotPlan(value: unknown): BotPlanEntry[] {

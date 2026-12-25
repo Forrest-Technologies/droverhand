@@ -21,12 +21,12 @@ class TypegenTests(unittest.TestCase):
     def test_v1_dialect_inspection_counts_and_constructs(self):
         stats = inspect_dialect(self.baseline)
         self.assertEqual("3.2.0", stats["openapi"])
-        self.assertEqual(298, stats["path_count"])
-        self.assertEqual(362, stats["operation_count"])
-        self.assertEqual(407, stats["schema_count"])
+        self.assertEqual(303, stats["path_count"])
+        self.assertEqual(370, stats["operation_count"])
+        self.assertEqual(410, stats["schema_count"])
         self.assertGreater(stats["type_arrays"], 500)
         self.assertGreater(stats["numeric_string_unions"], 100)
-        self.assertEqual(84, stats["nullable_oneof_refs"])
+        self.assertEqual(85, stats["nullable_oneof_refs"])
         self.assertEqual(8, stats["ref_siblings"])
         self.assertEqual(1, stats["empty_schemas"])
 
@@ -85,7 +85,7 @@ class TypegenTests(unittest.TestCase):
 
     def test_audit_gaps_matches_known_v1_schema_gaps(self):
         gaps = audit_gaps(self.baseline)
-        self.assertEqual(298, len(gaps["unlisted_path_parameters"]["spaceId"]))
+        self.assertEqual(306, len(gaps["unlisted_path_parameters"]["spaceId"]))
         self.assertEqual(11, len(gaps["unlisted_path_parameters"]["botId"]))
         self.assertEqual(["JsonElement"], gaps["empty_component_schemas"])
         self.assertFalse(gaps["has_security_schemes"])

@@ -124,19 +124,24 @@ LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
 # thread update returns. Two of their locks can wait for another transaction: the one on a new
 # initiative, and the key share the send key's reference takes on the run, which waits for
 # whoever holds that run for update. Each post locks its own thread and bot before this
-# statement, and a new initiative is the only row two posts compete for, so posts at the same
+# statement, and the person's initiative is the only row two posts compete for, so posts at the same
 # time cannot wait in a circle.
-# A first private turn ($7) enrolls the person once and never resets a pause or an opt-out.
+# A first private turn ($7) enrolls the person once, with this bot as their lead, and never resets a
+# pause or an opt-out. A later bot takes the role only when no bot holds it.
 _POSTED = """
 WITH touched AS (
     UPDATE threads SET last_activity_at=clock_timestamp(),
       title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(nullif(title,''),nullif($3,'')) END
     WHERE id=$1 RETURNING id),
   enrolled AS (
-    INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
-    SELECT space_id,id,$5,now()+make_interval(mins=>$8) FROM bots
+    INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,next_check_at)
+    SELECT space_id,$5,id,now()+make_interval(mins=>$8) FROM bots
      WHERE $7 AND id=$6 AND initiative_allowed
-    ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING),
+    ON CONFLICT(space_id,audience_user_id) DO NOTHING),
+  led AS (
+    UPDATE person_initiative SET lead_bot_id=$6
+     WHERE $7 AND audience_user_id=$5 AND lead_bot_id IS NULL
+       AND EXISTS(SELECT FROM bots WHERE id=$6 AND initiative_allowed)),
   keyed AS (
     INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,payload_hash,
       message_id,run_id)

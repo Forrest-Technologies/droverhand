@@ -185,9 +185,9 @@ async def test_notes_are_read_only_for_runs_that_may_know_them(
     await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", c.bot)
     for sources, texts in (("[]", ()), ('["notes"]', ("Likes tea.",))):
         await database.execute(
-            """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,sources)
+            """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources)
                VALUES($1,$2,$3,'suggest',$4::jsonb)
-               ON CONFLICT(space_id,bot_id,audience_user_id) DO UPDATE SET sources=$4::jsonb""",
+               ON CONFLICT(space_id,audience_user_id) DO UPDATE SET sources=$4::jsonb""",
             c.space,
             c.bot,
             c.user,

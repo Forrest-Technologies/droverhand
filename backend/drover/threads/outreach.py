@@ -63,8 +63,7 @@ async def respond(
             if body.stopReminding:
                 topic = " ".join((item["ref"] or item["text"]).split())[:100]
                 topics = await db.fetchval(
-                    "SELECT muted_topics FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-                    item["bot_id"],
+                    "SELECT muted_topics FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE",
                     service.user,
                 )
                 if (
@@ -73,9 +72,9 @@ async def respond(
                     and all(t.casefold() != topic.casefold() for t in json.loads(topics))
                 ):
                     await db.execute(
-                        """UPDATE bot_initiative SET muted_topics=muted_topics||jsonb_build_array($3::text),
-                        updated_at=now() WHERE bot_id=$1 AND audience_user_id=$2""",
-                        item["bot_id"],
+                        """UPDATE person_initiative SET updated_at=now(),
+                        muted_topics=muted_topics||jsonb_build_array($2::text)
+                        WHERE audience_user_id=$1""",
                         service.user,
                         topic,
                     )

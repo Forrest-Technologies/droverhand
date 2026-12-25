@@ -53,7 +53,7 @@ async def dream_world(
         await plan(world, "loops", "Ask Sam about the budget")
         await world.run(await _thread(world), "I will send Ana the numbers")
         await database.execute(
-            """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id)
+            """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id)
                SELECT $1,$2,id FROM users ON CONFLICT DO NOTHING""",
             world.space,
             UUID(world.bot),
@@ -70,7 +70,7 @@ async def night(world: _World, *, inside: bool = True) -> None:
         "time_zone": "UTC",
     }
     await world.database.execute(
-        "UPDATE bot_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet)
+        "UPDATE person_initiative SET quiet_hours=$1::jsonb", json.dumps(quiet)
     )
 
 
@@ -97,7 +97,7 @@ async def check(world: _World) -> list[UUID]:
     """The next check of the initiative loop, and the runs that wait after it. The check is the
     person's first, so no planning pass starts beside the dream."""
     await world.database.execute(
-        "UPDATE bot_initiative SET next_check_at=now()-interval '1 minute',fingerprint=NULL"
+        "UPDATE person_initiative SET next_check_at=now()-interval '1 minute',fingerprint=NULL"
     )
     await InitiativeDispatcher(world.pool).run_due()
     return [
@@ -148,7 +148,7 @@ async def kept(world: _World) -> dict[str, Any]:
     """Every column of every note and of the plan."""
     rows = await world.database.fetchrow(
         """SELECT (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.created_at,m.id) FROM memories m)::text n,
-             (SELECT jsonb_agg(to_jsonb(p)) FROM bot_plans p)::text p"""
+             (SELECT jsonb_agg(to_jsonb(p)) FROM person_plans p)::text p"""
     )
     assert rows is not None
     return {"notes": json.loads(rows["n"] or "[]"), "plan": json.loads(rows["p"] or "[]")}
@@ -229,9 +229,9 @@ async def test_a_dream_starts_once_a_night_and_only_in_quiet_hours(
         await night(world, inside=False)
         assert await check(world) == []
         await night(world)
-        await database.execute("UPDATE bot_initiative SET level='off'")
+        await database.execute("UPDATE person_initiative SET level='off'")
         assert await check(world) == []
-        await database.execute("UPDATE bot_initiative SET level='draft'")
+        await database.execute("UPDATE person_initiative SET level='draft'")
         await database.execute("UPDATE bots SET initiative_allowed=false")
         assert await check(world) == []
         await database.execute("UPDATE bots SET initiative_allowed=true")
@@ -474,7 +474,7 @@ async def test_a_person_chooses_what_a_dream_reads(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
     async with dream_world(database, app_pool) as world:
-        await database.execute("""UPDATE bot_initiative SET sources='["tool_reads"]'""")
+        await database.execute("""UPDATE person_initiative SET sources='["tool_reads"]'""")
         told = sent(await dream(world, ALL))
         assert "Ana" not in told and "Ship the site" in told
         [waiting] = await listed(world)
@@ -491,9 +491,9 @@ async def test_dream_never_touches_rules_routines_grants_or_settings(
                ON CONFLICT DO NOTHING""",
             UUID(world.bot),
         )
-        await database.execute("UPDATE bot_initiative SET dream_apply='auto'")
+        await database.execute("UPDATE person_initiative SET dream_apply='auto'")
         may_change = {
-            "agent_sessions", "bot_initiative", "bot_plans", "dreams", "memories",
+            "agent_sessions", "person_initiative", "person_plans", "dreams", "memories",
             "memory_vectors", "messages", "runs", "search_entries", "threads", "thread_reads",
             "usage_records", "worker_status",
         }  # fmt: skip
@@ -517,7 +517,7 @@ async def test_dream_never_touches_rules_routines_grants_or_settings(
             }
             found["initiative"] = await database.fetchval(
                 """SELECT (to_jsonb(i)-'{fingerprint,plan_seen_at,next_check_at}'::text[])::text
-                   FROM bot_initiative i"""
+                   FROM person_initiative i"""
             )
             return found
 
@@ -567,14 +567,14 @@ async def test_undo_restores_the_previous_notes_and_plan_exactly(
                 {"from": ["p3"], "text": None},
             ]
         }
-        seen_plan = await database.fetchval("SELECT plan_seen_at FROM bot_initiative")
+        seen_plan = await database.fetchval("SELECT plan_seen_at FROM person_initiative")
         applied = await decide(world, await proposed(world, answer))
         assert await kept(world) != before
         undone = await undo(world, applied)
         assert (undone["status"], undone["kept"], undone["canUndo"]) == ("undone", 0, False)
         assert await kept(world) == before
         assert seen_plan is None or seen_plan == await database.fetchval(
-            "SELECT plan_seen_at FROM bot_initiative"
+            "SELECT plan_seen_at FROM person_initiative"
         )
         assert "already undone" in await refused(world, f"/dreams/{applied['id']}/undo")
 
@@ -583,7 +583,7 @@ async def test_undo_leaves_no_plan_where_there_was_none(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
     async with dream_world(database, app_pool) as world:
-        await database.execute("DELETE FROM bot_plans")
+        await database.execute("DELETE FROM person_plans")
         before = await kept(world)
         waiting = await proposed(world, {"notes": [], "plan": [ALL["plan"][1]]})
         await undo(world, await decide(world, waiting))
@@ -665,7 +665,7 @@ async def test_auto_apply_offers_undo_for_7_days(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
     async with dream_world(database, app_pool) as world:
-        await database.execute("UPDATE bot_initiative SET dream_apply='auto'")
+        await database.execute("UPDATE person_initiative SET dream_apply='auto'")
         before = await kept(world)
         await dream(world, ALL)
         [applied] = await listed(world)

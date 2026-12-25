@@ -20,7 +20,7 @@ const levelDetail = {
     off: 'Stop planning and reaching out on your behalf.',
     suggest: 'Read, update the plan and suggest next steps.',
     draft: 'Prepare drafts. Connected tools can still act within their grants.',
-    act: 'Take action on your behalf within the bot’s permissions and rules.',
+    act: 'Take action on your behalf within your lead’s permissions and rules.',
 }
 const sources: Record<InitiativeSource, string> = {
     change_feeds: 'Change feeds',
@@ -203,7 +203,7 @@ export function SettingsFields({
                 )}
             </View>
             <View style={card}>
-                <T kind="chatName">What the bot can read</T>
+                <T kind="chatName">What your lead can read</T>
                 {(Object.keys(sources) as InitiativeSource[]).map(key => (
                     <Toggle
                         key={key}

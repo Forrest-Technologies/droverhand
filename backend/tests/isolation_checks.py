@@ -198,8 +198,9 @@ async def space_cannot_reference_other_space_parent(harness: Harness, name: str)
             table, Placement.shared(world.space_a, _in_a(table, world)), pointing
         )
         async with harness.session(world.space_a, _in_a(table, world)) as as_a:
-            if table.shape.primary_key == (SPACE_ID,):
-                # A space has one such row. The seeded one would be refused as a second first.
+            if table.shape.primary_key == (SPACE_ID,) or _one_row_per_person(table):
+                # A space or a person has one such row. The seeded one would be refused as a second
+                # first.
                 await as_a.execute(f"DELETE FROM {table.quoted}")  # noqa: S608 - names from pg_catalog
             await expect_refused(
                 f"Space A inserting a row into '{name}' that points at space B's row in "
@@ -245,12 +246,19 @@ async def _refuse_mutation(
 # ---------------------------------------------------------------- audience (members of one space)
 
 
+def _one_row_per_person(table: Table) -> bool:
+    return table.seeder.one_person and table.shape.primary_key == (SPACE_ID, AUDIENCE_USER_ID)
+
+
 async def _arrange_audience(
     harness: Harness, name: str
 ) -> tuple[Table, World, SeededRow, SeededRow]:
     table = harness.table(name)
     world = await harness.new_world()
     mine = await harness.seed(table, Placement.private(world.space_a, world.user_a1))
+    if _one_row_per_person(table):
+        # Such a table is never shared, and a person's second row is refused by its key.
+        return table, world, mine, mine
     shared = await harness.seed(table, Placement.shared(world.space_a, world.user_a1))
     return table, world, mine, shared
 

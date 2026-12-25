@@ -22,6 +22,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.service import MemoryPlans
 from drover.policy import Policy
+from drover.schedules import lead as leads
 from drover.schedules.contracts import (
     BotInitiativeResponse,
     BotScheduleBody,
@@ -29,7 +30,9 @@ from drover.schedules.contracts import (
     DailyBudgetBody,
     FeedChoiceBody,
     InitiativeKindsBody,
+    InitiativeLeadBody,
     InitiativeSpendBody,
+    PersonInitiativeResponse,
     QuietHoursBody,
     RoutineCallAuth,
     RoutineCallRefusal,
@@ -40,6 +43,7 @@ from drover.schedules.contracts import (
     ScheduleCheckBody,
     ScheduleCheckResponse,
     SchedulePage,
+    SetInitiativeLeadRequest,
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
@@ -1503,26 +1507,47 @@ class Initiative:
     async def get(
         self, access: Access, bot_id: UUID, requested_zone: str
     ) -> BotInitiativeResponse | None:
+        """The person's settings as a bot's page of an installed app asks for them."""
         async with self._scope(access).begin() as work:
             db = work.connection
-            bot = await db.fetchrow(
+            allowed = await db.fetchval(
                 "SELECT initiative_allowed FROM bots WHERE id=$1 AND status<>'removed'", bot_id
             )
-            if not bot:
+            if allowed is None:
                 return None
-            row = await db.fetchrow(
-                """SELECT *,sources::text sources_text,quiet_hours::text quiet_text,daily_budget::text budget_text,
-                   muted_topics::text muted_text,kinds::text kinds_text,change_feeds::text feeds_text
-                   FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2""",
-                bot_id,
-                access.user_id,
-            )
-            plan = await db.fetchval(
-                "SELECT content::text FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2",
-                bot_id,
-                access.user_id,
-            )
-        return self._response(bool(bot["initiative_allowed"]), row, requested_zone, plan)
+            row, plan = await self._read(db, access.user_id)
+        return self._response(allowed, row, requested_zone, plan)
+
+    async def get_person(self, access: Access, requested_zone: str) -> PersonInitiativeResponse:
+        async with self._scope(access).begin() as work:
+            row, plan = await self._read(work.connection, access.user_id)
+        leads = row is not None and row["lead_name"] is not None
+        found = self._response(
+            row["lead_allowed"] if row and leads else True, row, requested_zone, plan
+        )
+        return PersonInitiativeResponse(
+            **dict(found),
+            lead=InitiativeLeadBody(botId=row["lead_bot_id"], name=row["lead_name"])
+            if row and leads
+            else None,
+        )
+
+    @staticmethod
+    async def _read(
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record], user_id: UUID
+    ) -> tuple[asyncpg.Record | None, str | None]:
+        row = await db.fetchrow(
+            """SELECT i.*,i.sources::text sources_text,i.quiet_hours::text quiet_text,
+                 i.daily_budget::text budget_text,i.muted_topics::text muted_text,i.kinds::text kinds_text,
+                 i.change_feeds::text feeds_text,b.name lead_name,b.initiative_allowed lead_allowed
+               FROM person_initiative i LEFT JOIN bots b ON b.id=i.lead_bot_id AND b.status<>'removed'
+               WHERE i.audience_user_id=$1""",
+            user_id,
+        )
+        plan = await db.fetchval(
+            "SELECT content::text FROM person_plans WHERE audience_user_id=$1", user_id
+        )
+        return row, plan
 
     def _response(
         self, allowed: bool, row: asyncpg.Record | None, requested_zone: str, plan_raw: str | None
@@ -1590,6 +1615,20 @@ class Initiative:
     async def set(
         self, access: Access, bot_id: UUID, body: UpdateInitiativeRequest
     ) -> BotInitiativeResponse | None:
+        saved = await self._save(access, bot_id, body)
+        return await self.get(access, bot_id, saved) if saved else None
+
+    async def set_person(
+        self, access: Access, body: UpdateInitiativeRequest
+    ) -> PersonInitiativeResponse:
+        saved = await self._save(access, None, body)
+        return await self.get_person(access, saved or "UTC")
+
+    async def _save(
+        self, access: Access, bot_id: UUID | None, body: UpdateInitiativeRequest
+    ) -> str | None:
+        """Saves what the person chose, and answers their zone, or None for an unknown bot. A first
+        save from a bot's page makes that bot the lead when it may be."""
         level = body.level or ""
         sources = list(dict.fromkeys(value for value in (body.sources or []) if value))
         if (
@@ -1640,15 +1679,16 @@ class Initiative:
         next_brief = None if level == "off" else _next_brief(quiet.timeZone, brief, now)
         async with self._scope(access).begin() as work:
             db = work.connection
-            if not await db.fetchval(
+            if bot_id is not None and not await db.fetchval(
                 "SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id
             ):
                 return None
             await db.execute(
-                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,sources,quiet_hours,
+                """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,sources,quiet_hours,
                    brief_time,daily_budget,next_check_at,next_brief_at,act_after_untrusted,muted_topics,kinds,dream_apply,change_feeds)
-                   VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15::jsonb)
-                   ON CONFLICT(space_id,bot_id,audience_user_id) DO UPDATE SET level=excluded.level,
+                   VALUES($1,(SELECT id FROM bots WHERE id=$2 AND status='active' AND initiative_allowed),
+                   $3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15::jsonb)
+                   ON CONFLICT(space_id,audience_user_id) DO UPDATE SET level=excluded.level,
                    sources=excluded.sources,quiet_hours=excluded.quiet_hours,brief_time=excluded.brief_time,
                    daily_budget=excluded.daily_budget,next_check_at=excluded.next_check_at,next_brief_at=excluded.next_brief_at,
                    act_after_untrusted=excluded.act_after_untrusted,muted_topics=excluded.muted_topics,kinds=excluded.kinds,
@@ -1676,7 +1716,38 @@ class Initiative:
                 json.dumps([str(value) for value in body.changeFeeds or []]),
             )
             await work.commit()
-        return await self.get(access, bot_id, quiet.timeZone)
+        return quiet.timeZone
+
+    async def lead(
+        self, access: Access, body: SetInitiativeLeadRequest
+    ) -> PersonInitiativeResponse | None:
+        """Makes one bot the person's lead, in place of the one that is. The next check is its."""
+        if not self.policy.enabled("AllowInitiative"):
+            raise ScheduleProblem("Initiative is off on this server.")
+        async with self._scope(access).begin() as work:
+            db = work.connection
+            bot = await db.fetchrow(
+                "SELECT status,initiative_allowed FROM bots WHERE id=$1 AND status<>'removed'",
+                body.botId,
+            )
+            if bot is None:
+                return None
+            if bot["status"] != "active":
+                raise ScheduleProblem("Resume this bot first. A paused bot cannot be your lead.")
+            if not bot["initiative_allowed"]:
+                raise ScheduleProblem(
+                    "This bot may not take initiative, so it cannot be your lead."
+                )
+            await db.execute(
+                """INSERT INTO person_initiative(space_id,audience_user_id,next_check_at)
+                   VALUES($1,$2,$3) ON CONFLICT(space_id,audience_user_id) DO NOTHING""",
+                access.space_id,
+                access.user_id,
+                datetime.now(UTC) + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
+            )
+            await leads.give(db, access.user_id, body.botId)
+            await work.commit()
+        return await self.get_person(access, body.timeZone or "UTC")
 
     async def pause(
         self, access: Access, bot_id: UUID, paused: bool, time_zone: str | None
@@ -1684,6 +1755,26 @@ class Initiative:
         existing = await self.get(access, bot_id, time_zone or "UTC")
         if existing is None:
             return None
+        selected = await self._pause(access, bot_id, existing, paused, time_zone)
+        return await self.get(access, bot_id, selected)
+
+    async def pause_person(
+        self, access: Access, paused: bool, time_zone: str | None
+    ) -> PersonInitiativeResponse:
+        existing = await self.get_person(access, time_zone or "UTC")
+        return await self.get_person(
+            access, await self._pause(access, None, existing, paused, time_zone)
+        )
+
+    async def _pause(
+        self,
+        access: Access,
+        bot_id: UUID | None,
+        existing: BotInitiativeResponse,
+        paused: bool,
+        time_zone: str | None,
+    ) -> str:
+        """Pauses until midnight or goes on again, and answers the zone that ends the day."""
         quiet = existing.quietHours
         selected = quiet.timeZone
         # A row nobody saved settings over holds only the default zone, so the device's ends the day.
@@ -1706,13 +1797,14 @@ class Initiative:
         )
         async with self._scope(access).begin() as work:
             await work.connection.execute(
-                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,paused_until,
+                """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,paused_until,
                    quiet_hours,next_check_at)
-                   VALUES($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT(space_id,bot_id,audience_user_id)
+                   VALUES($1,(SELECT id FROM bots WHERE id=$2 AND status='active' AND initiative_allowed),
+                   $3,$4,$5::jsonb,$6) ON CONFLICT(space_id,audience_user_id)
                    DO UPDATE SET paused_until=excluded.paused_until,updated_at=now(),
-                   next_check_at=CASE WHEN bot_initiative.level <> 'off'
-                       THEN coalesce(bot_initiative.next_check_at,excluded.next_check_at)
-                       ELSE bot_initiative.next_check_at END""",
+                   next_check_at=CASE WHEN person_initiative.level <> 'off'
+                       THEN coalesce(person_initiative.next_check_at,excluded.next_check_at)
+                       ELSE person_initiative.next_check_at END""",
                 access.space_id,
                 bot_id,
                 access.user_id,
@@ -1722,7 +1814,7 @@ class Initiative:
                 now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
             )
             await work.commit()
-        return await self.get(access, bot_id, selected)
+        return selected
 
 
 def _budget_json(budget: DailyBudgetBody) -> str:

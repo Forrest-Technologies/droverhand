@@ -433,10 +433,10 @@ async def find_gate(
     if not allowed:
         return None
     row = await db.fetchrow(
-        """SELECT i.level,i.sources::text sources,i.act_after_untrusted FROM bot_initiative i
-           JOIN bots b ON b.id=i.bot_id AND b.initiative_allowed
+        """SELECT i.level,i.sources::text sources,i.act_after_untrusted FROM person_initiative i
+           JOIN bots b ON b.id=$1 AND b.initiative_allowed
            JOIN threads h ON h.id=$3 AND h.origin='initiative'
-           WHERE i.bot_id=$1 AND i.audience_user_id=$2 AND i.level<>'off'
+           WHERE i.audience_user_id=$2 AND i.level<>'off'
            AND (i.paused_until IS NULL OR i.paused_until<=now())""",
         bot,
         user,

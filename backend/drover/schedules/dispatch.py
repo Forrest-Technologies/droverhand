@@ -21,7 +21,7 @@ from drover.memory import dreams
 from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue, Wake
 from drover.schedules import initiative as words
-from drover.schedules import outreach
+from drover.schedules import lead, outreach
 from drover.schedules.cron import CronProblem, UnknownTimeZone, next_occurrences
 from drover.schedules.service import Schedules, _queue
 from drover.skills import reviews as skill_reviews
@@ -302,9 +302,7 @@ class InitiativeDispatcher:
             self.pool.raw_pool, TenantContext(space_id, user_id)
         ).begin() as work:
             settings = await work.connection.fetchrow(
-                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2",
-                bot_id,
-                user_id,
+                "SELECT * FROM person_initiative WHERE audience_user_id=$1", user_id
             )
             return bool(
                 settings
@@ -319,7 +317,7 @@ class InitiativeDispatcher:
         user_id: UUID,
         now: datetime,
     ) -> bool:
-        """InitiativeChecks.FindEligibleBot: reads only."""
+        """Whether this bot may think ahead for this person now: reads only."""
         paused = settings["paused_until"]
         if (
             not self.policy.enabled("AllowInitiative")
@@ -360,6 +358,19 @@ class InitiativeDispatcher:
             and (bool(spend["unpriced"]) or Decimal(spend["cost"]) >= Decimal(str(cost)))
         ) or (tokens is not None and int(spend["tokens"]) >= int(tokens))
         return not spent
+
+    async def _still_leads(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        settings: asyncpg.Record,
+        bot_id: UUID,
+        user_id: UUID,
+        now: datetime,
+    ) -> bool:
+        """Whether the bot this check began for is still the lead: the person may have moved it."""
+        return settings["lead_bot_id"] == bot_id and await self._eligible(
+            db, settings, bot_id, user_id, now
+        )
 
     # --- the pass -------------------------------------------------------------------------------
 
@@ -414,15 +425,13 @@ class InitiativeDispatcher:
             return False
 
     async def _begin(self, due: asyncpg.Record, claim_until: datetime) -> _Pending | None:
-        space_id, bot_id, user_id = due["space_id"], due["bot_id"], due["audience_user_id"]
+        space_id, user_id = due["space_id"], due["audience_user_id"]
         async with TenantScope(
             self.pool.raw_pool, TenantContext(space_id, user_id)
         ).begin() as work:
             db = work.connection
             settings = await db.fetchrow(
-                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-                bot_id,
-                user_id,
+                "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
             )
             if settings is None or (
                 settings["next_check_at"] != claim_until
@@ -440,12 +449,11 @@ class InitiativeDispatcher:
             )
             holds_check = settings["next_check_at"] == claim_until
             await db.execute(
-                """UPDATE bot_initiative SET
-                   next_check_at=CASE WHEN $3 THEN $4 ELSE next_check_at END,
-                   next_brief_at=CASE WHEN $5 THEN $6 ELSE next_brief_at END,
-                   updated_at=CASE WHEN $5 THEN $7 ELSE updated_at END
-                   WHERE bot_id=$1 AND audience_user_id=$2""",
-                bot_id,
+                """UPDATE person_initiative SET
+                   next_check_at=CASE WHEN $2 THEN $3 ELSE next_check_at END,
+                   next_brief_at=CASE WHEN $4 THEN $5 ELSE next_brief_at END,
+                   updated_at=CASE WHEN $4 THEN $6 ELSE updated_at END
+                   WHERE audience_user_id=$1""",
                 user_id,
                 holds_check,
                 now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
@@ -453,7 +461,12 @@ class InitiativeDispatcher:
                 words.next_brief(settings["brief_time"], zone, now),
                 now,
             )
-            if not await self._eligible(db, settings, bot_id, user_id, now):
+            bot_id = settings["lead_bot_id"]
+            if bot_id is not None:
+                bot_id, handover = await lead.hand_over(db, user_id, bot_id)
+                if handover is not None:
+                    await outreach.introduce(db, self.policy, user_id, handover, now)
+            if bot_id is None or not await self._eligible(db, settings, bot_id, user_id, now):
                 await work.commit()
                 return None
             feeds = await self._feeds(work, settings, bot_id, user_id)
@@ -468,12 +481,10 @@ class InitiativeDispatcher:
         ).begin() as work:
             db = work.connection
             settings = await db.fetchrow(
-                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-                bot_id,
-                user_id,
+                "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
             )
             now = self.clock()
-            if settings is None or not await self._eligible(db, settings, bot_id, user_id, now):
+            if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return False
             sources = words.json_value(settings["sources"], [])
             # One round trip for the newest message, the plan and whether a pass is under way.
@@ -481,9 +492,9 @@ class InitiativeDispatcher:
                 f"""SELECT
                    CASE WHEN $3 THEN {NEWEST_MESSAGE} END newest,
                    p.updated_at plan_at,p.content::text plan,
-                   EXISTS(SELECT FROM runs r WHERE r.bot_id=$1 AND r.principal_user_id=$2
+                   EXISTS(SELECT FROM runs r WHERE r.principal_user_id=$2
                      AND r.trigger='initiative' AND r.status IN ('queued','running','waiting')) underway
-                   FROM (SELECT 1) seed LEFT JOIN bot_plans p ON p.bot_id=$1 AND p.audience_user_id=$2""",  # noqa: S608 - joins a module constant; every value is a parameter
+                   FROM (SELECT 1) seed LEFT JOIN person_plans p ON p.audience_user_id=$2""",  # noqa: S608 - joins a module constant; every value is a parameter
                 bot_id,
                 user_id,
                 isinstance(sources, list) and "conversations" in sources,
@@ -512,9 +523,8 @@ class InitiativeDispatcher:
             if reasons == words.PassReasons.NONE or facts["underway"]:
                 if settings["fingerprint"] is None:
                     await db.execute(
-                        """UPDATE bot_initiative SET fingerprint=$3,plan_seen_at=$4
-                           WHERE bot_id=$1 AND audience_user_id=$2""",
-                        bot_id,
+                        """UPDATE person_initiative SET fingerprint=$2,plan_seen_at=$3
+                           WHERE audience_user_id=$1""",
                         user_id,
                         fingerprint,
                         plan_at,
@@ -529,9 +539,8 @@ class InitiativeDispatcher:
             ):
                 return False
             await db.execute(
-                """UPDATE bot_initiative SET fingerprint=$3,plan_seen_at=$4,last_pass_at=$5
-                   WHERE bot_id=$1 AND audience_user_id=$2""",
-                bot_id,
+                """UPDATE person_initiative SET fingerprint=$2,plan_seen_at=$3,last_pass_at=$4
+                   WHERE audience_user_id=$1""",
                 user_id,
                 fingerprint,
                 plan_at,
@@ -543,33 +552,41 @@ class InitiativeDispatcher:
             return True
 
     async def _review_skills(self, pending: _Pending) -> None:
-        """Starts one review of each conversation that went quiet after its bot used tools or skills."""
+        """Starts one review of each conversation that went quiet after its bot used tools or skills.
+        A review is about one bot's own conversations, so each of the person's bots has its own."""
         if not self.policy.enabled("AllowBotsProposingSkills"):
             return
-        space_id, bot_id, user_id = pending.space_id, pending.bot_id, pending.user_id
+        space_id, user_id = pending.space_id, pending.user_id
         async with TenantScope(
             self.pool.raw_pool, TenantContext(space_id, user_id)
         ).begin() as work:
             db = work.connection
             settings = await db.fetchrow(
-                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-                bot_id,
+                "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
+            )
+            if settings is None:
+                return
+            now = self.clock()
+            bots = await db.fetch(
+                """SELECT b.id FROM bots b WHERE b.status='active' AND b.initiative_allowed
+                   AND EXISTS(SELECT FROM threads t WHERE t.bot_id=b.id AND t.owner_user_id=$1
+                     AND t.audience_user_id=$1 AND t.origin='chat') ORDER BY b.id""",
                 user_id,
             )
-            now = self.clock()
-            if settings is None or not await self._eligible(db, settings, bot_id, user_id, now):
-                return
-            for quiet in await skill_reviews.due(db, bot_id, user_id, now):
-                await _start_hidden(
-                    db,
-                    space_id,
-                    bot_id,
-                    user_id,
-                    skill_reviews.TITLE,
-                    skill_reviews.START,
-                    now,
-                    quiet,
-                )
+            for bot in bots:
+                if not await self._eligible(db, settings, bot["id"], user_id, now):
+                    continue
+                for quiet in await skill_reviews.due(db, bot["id"], user_id, now):
+                    await _start_hidden(
+                        db,
+                        space_id,
+                        bot["id"],
+                        user_id,
+                        skill_reviews.TITLE,
+                        skill_reviews.START,
+                        now,
+                        quiet,
+                    )
             await work.commit()
 
     async def _dream(self, pending: _Pending) -> None:
@@ -583,12 +600,10 @@ class InitiativeDispatcher:
         ).begin() as work:
             db = work.connection
             settings = await db.fetchrow(
-                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
-                bot_id,
-                user_id,
+                "SELECT * FROM person_initiative WHERE audience_user_id=$1 FOR UPDATE", user_id
             )
             now = self.clock()
-            if settings is None or not await self._eligible(db, settings, bot_id, user_id, now):
+            if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return
             sources = words.json_value(settings["sources"], [])
             if not await dreams.due(db, bot_id, user_id, pending.night, sources):
@@ -701,7 +716,6 @@ class InitiativeDispatcher:
                 delivery = await outreach.deliver_due(
                     work.connection,
                     self.policy,
-                    due["bot_id"],
                     due["audience_user_id"],
                     self.clock(),
                 )

@@ -774,8 +774,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/Initiative.tsx](../../client/src/Initiative.tsx), [client/src/InitiativeFields.tsx](../../client/src/InitiativeFields.tsx), [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts), [client/src/DreamLine.tsx](../../client/src/DreamLine.tsx), [client/src/dreamHandlers.ts](../../client/src/dreamHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
-- Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`, `ListDreams`, `DecideDream`, `UndoDream`
-- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`, `dreams`, `answerDream`, `undoDream`
+- Server operations: `GetPersonInitiative`, `SetPersonInitiative`, `PausePersonInitiative`, `SetInitiativeLead`, `GetPersonPlan`, `AddPersonPlanEntry`, `RemovePersonPlanEntry`, `ChangePersonPlanEntry`, `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`, `ListDreams`, `DecideDream`, `UndoDream`
+- Client actions: `botInitiative`, `setBotInitiative`, `setInitiativeLead`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`, `dreams`, `answerDream`, `undoDream`
 - Bot settings: `secondary.bot_initiative_and_plan`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 

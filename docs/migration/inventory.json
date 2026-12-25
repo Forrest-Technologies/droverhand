@@ -3804,6 +3804,14 @@
         "secondary.bot_initiative_and_plan"
       ],
       "operations": [
+        "GetPersonInitiative",
+        "SetPersonInitiative",
+        "PausePersonInitiative",
+        "SetInitiativeLead",
+        "GetPersonPlan",
+        "AddPersonPlanEntry",
+        "RemovePersonPlanEntry",
+        "ChangePersonPlanEntry",
         "GetBotInitiative",
         "SetBotInitiative",
         "PauseBotInitiative",
@@ -3824,6 +3832,7 @@
       "actions": [
         "botInitiative",
         "setBotInitiative",
+        "setInitiativeLead",
         "pauseBotInitiative",
         "botPlan",
         "addBotPlanEntry",

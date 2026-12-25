@@ -9,7 +9,6 @@ from drover.agents import ToolCallRequest, ToolOutcome
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.memory.service import (
-    _PLAN_LOCK_SEED,
     Access,
     MemoryPlans,
     _memory_limits,
@@ -41,8 +40,8 @@ async def plan(
     raw = await db.fetchval(
         """SELECT b.memory_settings FROM bots b JOIN threads t ON t.bot_id=b.id
         WHERE t.id=$1 AND b.id=$2 AND t.audience_user_id=$3 AND b.initiative_allowed
-        AND NOT EXISTS(SELECT 1 FROM bot_initiative i WHERE i.bot_id=b.id AND i.audience_user_id=$3
-          AND level='off') FOR SHARE OF b""",
+        AND NOT EXISTS(SELECT 1 FROM person_initiative i WHERE i.audience_user_id=$3
+          AND i.level='off') FOR SHARE OF b""",
         claim.thread,
         claim.bot,
         claim.user,
@@ -56,8 +55,8 @@ async def plan(
         policy.limit("MaxMemoryNoteCharacters"),
         policy.limit("MaxMemoryCharactersPerPerson"),
     )
-    await MemoryPlans._lock(db, claim.bot, claim.user, _PLAN_LOCK_SEED)
-    current = await MemoryPlans._find_plan(db, claim.bot, claim.user) or {}
+    await MemoryPlans._lock_plan(db, claim.user)
+    current = await MemoryPlans._find_plan(db, claim.user) or {}
     content: dict[str, Any] = {key: current.get(key, []) for key in _LISTS}
     used = MemoryPlans._plan_used(content)
     limits: dict[str, Any] = {"characters_allowed": allowed, "longest_entry": longest}
@@ -139,10 +138,11 @@ async def plan(
             "source_ref": str(source),
             "tainted": bool(tainted or (before and before.get("tainted"))),
             "updated_at": now.isoformat(),
+            "bot_id": str(claim.bot),
         }
         content[key].append(entry)
         used += length
-    await MemoryPlans._save_plan(db, Access(claim.space, claim.user), claim.bot, content, now)
+    await MemoryPlans._save_plan(db, Access(claim.space, claim.user), content, now)
     return ToolOutcome(
         {
             **limits,

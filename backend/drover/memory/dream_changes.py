@@ -16,7 +16,6 @@ import asyncpg
 from drover.memory.contracts import MemoryNoteOrigin
 from drover.memory.service import (
     _NOTE_LOCK_SEED,
-    _PLAN_LOCK_SEED,
     Access,
     DbConnection,
     MemoryPlans,
@@ -110,8 +109,8 @@ def note_value(row: asyncpg.Record) -> Stored:
 
 async def hold(db: DbConnection, bot: UUID, user: UUID) -> None:
     """Keeps every other change to these notes and this plan out until the transaction ends."""
-    for seed in (_NOTE_LOCK_SEED, _PLAN_LOCK_SEED):
-        await MemoryPlans._lock(db, bot, user, seed)
+    await MemoryPlans._lock(db, bot, user, _NOTE_LOCK_SEED)
+    await MemoryPlans._lock_plan(db, user)
 
 
 async def read_held(
@@ -119,9 +118,7 @@ async def read_held(
 ) -> Held:
     notes = await MemoryPlans._notes(db, bot, user)
     plan = await db.fetchrow(
-        """SELECT content::text AS content,updated_at FROM bot_plans
-           WHERE bot_id=$1 AND audience_user_id=$2""",
-        bot,
+        "SELECT content::text AS content,updated_at FROM person_plans WHERE audience_user_id=$1",
         user,
     )
     cited = [UUID(change.message) for change in changes if change.message]
@@ -150,8 +147,13 @@ async def read_held(
 
 
 def _find(held: Held, stored: Stored) -> int | None:
-    entries = held.entries(stored["list"])
-    return entries.index(stored["entry"]) if stored["entry"] in entries else None
+    """Where the entry is as the dream saw it. A dream kept before the plan was the person's own does
+    not name the bot that wrote an entry."""
+    wanted = {"bot_id": None, **stored["entry"]}
+    for place, entry in enumerate(held.entries(stored["list"])):
+        if {**entry, "bot_id": wanted["bot_id"] and entry.get("bot_id")} == wanted:
+            return place
+    return None
 
 
 def _same_note(held: Held, note: Stored) -> bool:
@@ -180,8 +182,9 @@ def _make_plan(held: Held, change: Change, now: datetime) -> bool:
             return False
     change.at = []
     for entry in change.before:
-        place = held.entries(entry["list"]).index(entry["entry"])
-        held.entries(entry["list"]).pop(place)
+        place = cast("int", _find(held, entry))
+        # What is taken away is kept as it stood, so an undo puts back exactly that.
+        entry["entry"] = held.entries(entry["list"]).pop(place)
         change.at.append(place)
     if after is not None:
         after["entry"]["updated_at"] = now.isoformat()
@@ -270,8 +273,6 @@ async def save(
     if after.plan == before.plan:
         return
     if plan_at is None:
-        await db.execute(
-            "DELETE FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2", bot, access.user_id
-        )
+        await db.execute("DELETE FROM person_plans WHERE audience_user_id=$1", access.user_id)
     else:
-        await MemoryPlans._save_plan(db, access, bot, after.plan, plan_at)
+        await MemoryPlans._save_plan(db, access, after.plan, plan_at)
