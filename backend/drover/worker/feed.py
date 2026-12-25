@@ -91,6 +91,8 @@ def spoken(parts: str) -> str:
         elif kind == "skill_reference":
             # Never its steps, which the person did not say.
             said.append(f"@{part.get('name')}")
+        elif kind == "page_reference":
+            said.append(str(part.get("title") or ""))
     return "\n".join(text for text in said if isinstance(text, str) and text).strip()
 
 

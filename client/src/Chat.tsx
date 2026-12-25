@@ -152,6 +152,7 @@ type Props = {
     updated: (t: Thread) => void
     openSkill: (id?: string) => void
     openPage: LookupLinks['openPage']
+    openKeptPage?: (id: string) => void
     openMessage: LookupLinks['openMessage']
     shortcuts: FindShortcuts
     /** A search result's words and message, to open find on. */
@@ -183,6 +184,7 @@ export default function Chat({
     updated,
     openSkill,
     openPage,
+    openKeptPage,
     openMessage,
     shortcuts,
     wanted,
@@ -1440,6 +1442,10 @@ export default function Chat({
             dismissKeyboard()
             openPage(place)
         },
+        openKeptPage: (id) => {
+            dismissKeyboard()
+            openKeptPage?.(id)
+        },
         openMessage: (place) => {
             dismissKeyboard()
             openMessage(place)
@@ -1479,6 +1485,7 @@ export default function Chat({
             openMessageActions: (messageId) => latestActions.current.openMessageActions(messageId),
             openSkill: (skillId) => latestActions.current.openSkill(skillId),
             openPage: (place) => latestActions.current.openPage(place),
+            openKeptPage: (id) => latestActions.current.openKeptPage?.(id),
             openMessage: (place) => latestActions.current.openMessage(place),
             openWork: (selection) => latestActions.current.openWork(selection),
             chooseCard: (m, intent) => latestActions.current.chooseCard(m, intent),

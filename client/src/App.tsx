@@ -51,6 +51,7 @@ import About from './About'
 import Connections from './Connections'
 import Skills from './SkillScreens'
 import LibraryScreen from './LibraryScreen'
+import PagesScreen from './PagesScreen'
 import { alertsFor, appAlerts, prepareAlert, sendAlert, whileHidden, type Notice } from './appAlerts'
 import Computers from './Computers'
 import { desktopSharing } from './desktopSharing'
@@ -81,7 +82,7 @@ import { linux } from './hostPlatform'
 import { addresses } from './browserHistory'
 import { ScreenNavigation } from './ScreenNavigation'
 import {
-    chatPath, connections, crewPath, knowledgePath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
+    chatPath, connections, crewPath, knowledgePath, pagesPath, projectPath, linkedChat, readScreen, recordsPath, settingsPath, tabs as choices,
     type ConnectionTab, type RecordsTab, type Screen, type Setting, type Tab,
 } from './screenRoutes'
 
@@ -530,6 +531,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
     const search = useConversationSearch(request)
     const [removedProject, setRemovedProject] = useState('')
     const [book, setBook] = useState<KnowledgePlace>({})
+    const [kept, setKept] = useState<string>()
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
@@ -620,6 +622,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         setLoading(false)
         visit(next === 'Skills' ? '/skills' : path ?? '/' + next.toLowerCase(), replace)
         setBook(incoming?.tab === 'Knowledge' ? { base: incoming.base, page: incoming.page } : {})
+        setKept(incoming?.tab === 'Pages' ? incoming.page : undefined)
         if (incoming?.tab === 'Settings') {
             if (incoming.panel === 'rules' && !canManage) setUnavailable('These settings aren’t available in this space.')
             else setPanel(incoming.panel)
@@ -1098,7 +1101,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
             }
         >
             <Icon
-                name={t === 'Knowledge' || t === 'Files' ? 'File' : t === 'Skills' ? 'Pencil' : t}
+                name={t === 'Knowledge' || t === 'Files' || t === 'Pages' ? 'File' : t === 'Skills' ? 'Pencil' : t}
                 color={at === t ? c.ink : c.sub}
                 size={desktop?.icon ?? 22}
             />
@@ -1422,6 +1425,17 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                 <Skills {...{ beforeLeave, skill, request, backToChat }} space={space.name} manage={canManage} />
                             ) : tab === 'Files' ? (
                                 <LibraryScreen request={request} bots={bots} show={(thread, focus) => navigate(() => show(thread, focus))} />
+                            ) : tab === 'Pages' ? (
+                                <PagesScreen
+                                    request={request}
+                                    origin={address}
+                                    page={kept}
+                                    open={id => navigate(() => {
+                                        setKept(id)
+                                        visit(pagesPath(id))
+                                    })}
+                                    openChat={thread => navigate(() => show(thread))}
+                                />
                             ) : tab === 'Knowledge' ? (
                                 <KnowledgeScreen
                                     request={request}
@@ -1487,6 +1501,9 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                                         botMenu={bot && botMenu(bot, thread.id)}
                                         openSkill={openSkills}
                                         openPage={openKnowledge}
+                                        openKeptPage={id => navigate(() => {
+                                            load('Pages', { tab: 'Pages', page: id }, pagesPath(id))
+                                        })}
                                         openMessage={openMessage}
                                     />
                                 </PageLinks.Provider></Theme.Provider>

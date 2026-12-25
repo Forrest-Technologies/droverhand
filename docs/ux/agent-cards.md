@@ -587,3 +587,14 @@ Built bottom up. Each issue is one pull request.
 - [ ] At 360 px every kind fits with no sideways scroll of the conversation, by keyboard and touch, at 200 percent text (`tests/Drover.Native.UITests`, `AgentCardChecks.Every_kind_fits_at_360_and_works_by_keyboard`).
 - [ ] No card uses `ion` or `violet`, and nothing on a card animates.
 - [ ] Every sentence in this file appears exactly as written.
+
+## Pages
+
+A page is a kept output: a document or a board a person can reopen without finding the conversation that made it.
+
+- The Pages screen lists the pages the person may read: title, the bot that made it, kind, and when it last changed. Search is by title.
+- A page opens full screen with its title, Refresh on a board, Ask, and a menu for Open conversation, Earlier versions, Copy link, and Stop keeping.
+- Refresh reruns the stored reads. A figure that could not be refreshed stays as it was, and the page says so in words.
+- Ask opens a side chat with the page as quoted reference material.
+- The line in the conversation that names a page opens the same full-screen view.
+

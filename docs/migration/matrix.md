@@ -49,6 +49,7 @@ Audited 2026-12-20. [What the words mean](README.md#words). Each title opens the
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [settings-status](work-packages.md#settings-status) |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Partial | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
 | [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Implemented | Running server | From source, web | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Pages a bot keeps, that open full screen, refresh, and can be asked about](capabilities.md#chatpages) | Missing | Missing | Implemented | Offline tests | From source, web | [#1428](https://github.com/Forrest-Technologies/droverhand/issues/1428) | None |
 
 ## Files and sharing
 

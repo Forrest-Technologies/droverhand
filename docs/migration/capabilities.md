@@ -359,6 +359,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Client actions: `transcribeRecording`
 - Related issues: [#1823](https://github.com/Forrest-Technologies/droverhand/issues/1823), [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
+### chat.pages
+
+**Pages a bot keeps, that open full screen, refresh, and can be asked about.** .NET: missing. Wave 4: missing. develop: implemented. Tested: offline tests.
+
+- Tests: [client/tests/pages.test.mjs](../../client/tests/pages.test.mjs), [backend/tests/test_pages_postgres.py](../../backend/tests/test_pages_postgres.py)
+- Current source: [client/src/PagesScreen.tsx](../../client/src/PagesScreen.tsx), [client/src/PageView.tsx](../../client/src/PageView.tsx), [client/src/pages.ts](../../client/src/pages.ts), [client/src/pagesHandlers.ts](../../client/src/pagesHandlers.ts)
+- Server operations: `ListPages`, `GetPage`, `KeepPage`, `RefreshPage`, `AskPage`
+- Client actions: `pages`, `page`, `keepPage`, `refreshPage`, `askPage`
+- Tracking issues: [#1428](https://github.com/Forrest-Technologies/droverhand/issues/1428)
+
 ## Files and sharing
 
 ### files.attachments

@@ -81,6 +81,7 @@ export type Message = {
     scheduled: boolean
     model?: string
     tools: string[]
+    pages?: { id: string; title: string }[]
     edited: boolean
     cards?: import('./agentCards').AgentCard[]
     skillAnswers?: import('./skillProposals').SkillAnswer[]
