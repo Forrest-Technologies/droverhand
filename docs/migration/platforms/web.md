@@ -6,7 +6,7 @@ Browser build served by the server. From source on develop.
 
 Shared features use one implementation. Host evidence is blank where nobody recorded a check on Web itself.
 
-30 of 94 capabilities have a gap here.
+30 of 95 capabilities have a gap here.
 
 ## Gaps
 
@@ -69,6 +69,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Implemented | Sample in an app |  |
 | [Dictate a message](../capabilities.md#chatdictation) | Implemented | Running server |  |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Offline tests |  |
+| [Files library of what bots made, with earlier versions](../capabilities.md#fileslibrary) | Implemented | Offline tests |  |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Offline tests |  |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Offline tests |  |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Running server |  |

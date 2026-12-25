@@ -5,7 +5,6 @@ import { ApiError } from '../src/http.ts'
 import {
     ExchangeProblem,
     botIdOf,
-    exchangedFileLimit,
     readExchange,
     readExchanges,
 } from '../src/exchanges.ts'
@@ -86,8 +85,8 @@ function client(respond) {
 
 test('exchange projections keep the Files screen shapes and drop preview text', () => {
     assert.equal(botIdOf({ bot: ids.bot }), ids.bot)
-    const listed = readExchanges([exchange()])
-    assert.deepEqual(listed[0], {
+    const listed = readExchanges({ entries: [exchange({ versionCount: 1 })], next: null })
+    assert.deepEqual(listed.entries[0], {
         file: {
             id: ids.file,
             name: 'notes.txt',
@@ -101,8 +100,9 @@ test('exchange projections keep the Files screen shapes and drop preview text', 
         fromBot: true,
         inMainConversation: true,
         sharedAt: '2026-12-18T12:00:00Z',
+        versionCount: 1,
     })
-    assert.equal('preview' in listed[0].file, false)
+    assert.equal('preview' in listed.entries[0].file, false)
     const picture = readExchange(
         exchange({
             fromBot: false,
@@ -116,20 +116,22 @@ test('exchange projections keep the Files screen shapes and drop preview text', 
 })
 
 test('handlers list exchanged files on the v1 path and keep the server bound', async () => {
-    const extra = Array.from({ length: exchangedFileLimit + 3 }, (_, index) =>
+    const extra = Array.from({ length: 3 }, (_, index) =>
         exchange({
             file: file({ id: `18181818-1818-4181-8181-${String(index).padStart(12, '0')}`, name: `file-${index}.txt` }),
+            versionCount: 1,
         }),
     )
     const http = client(async ({ method, path }) => {
         if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/files` && method === 'GET') {
-            return { status: 200, value: extra }
+            return { status: 200, value: { entries: extra, next: 'cursor' } }
         }
         throw new Error(`unexpected ${method} ${path}`)
     })
     const listed = await handleExchanges(http, 'exchanges', { bot: ids.bot })
-    assert.equal(listed.length, exchangedFileLimit)
-    assert.equal(listed[0].file.name, 'file-0.txt')
+    assert.equal(listed.entries.length, 3)
+    assert.equal(listed.next, 'cursor')
+    assert.equal(listed.entries[0].file.name, 'file-0.txt')
     assert.deepEqual(
         http.calls.map((call) => `${call.method} ${call.path}`),
         [`GET /api/spaces/${ids.space}/bots/${ids.bot}/files`],
@@ -147,12 +149,12 @@ test('the transport maps Files screen exchanges through the chosen space', async
         seen.push(`${init.method} ${path}${new URL(url).search}`)
         if (path === '/api/antiforgery') return Response.json({})
         if (path === '/api/sign-in') return Response.json(ownerSession())
-        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/files`) return Response.json([exchange()])
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/files`) return Response.json({ entries: [exchange({ versionCount: 1 })], next: null })
         throw new Error(`unexpected ${init.method} ${path}`)
     })
     const listed = await request('exchanges', { ...scope, bot: ids.bot })
-    assert.equal(listed[0].file.name, 'notes.txt')
-    assert.equal(listed[0].fromBot, true)
+    assert.equal(listed.entries[0].file.name, 'notes.txt')
+    assert.equal(listed.entries[0].fromBot, true)
     assert.ok(seen.every((entry) => !entry.includes(ids.otherSpace)))
     assert.ok(seen.every((entry) => !entry.includes('?')))
 })
@@ -182,10 +184,10 @@ test('tenant switching keeps exchanged files inside the chosen space', async () 
         if (path === '/api/sign-in') return Response.json(ownerSession())
         if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/files`) {
             await held
-            return Response.json([exchange()])
+            return Response.json({ entries: [exchange({ versionCount: 1 })], next: null })
         }
         if (path === `/api/spaces/${ids.otherSpace}/bots/${ids.bot}/files`) {
-            return Response.json([exchange({ file: file({ name: 'other.txt' }), fromBot: false })])
+            return Response.json({ entries: [exchange({ file: file({ name: 'other.txt' }), fromBot: false, versionCount: 1 })], next: null })
         }
         throw new Error(`unexpected ${init.method} ${path}`)
     })
@@ -196,12 +198,12 @@ test('tenant switching keeps exchanged files inside the chosen space', async () 
     release()
     await assert.rejects(pending, /session changed/)
     const listed = await switched
-    assert.equal(listed[0].file.name, 'other.txt')
+    assert.equal(listed.entries[0].file.name, 'other.txt')
 })
 
 test('unreadable exchange answers fail closed and unknown actions stay unmapped', async () => {
     const http = client(async ({ path }) => {
-        if (path.endsWith('/files')) return { status: 200, value: [{ file: file() }] }
+        if (path.endsWith('/files')) return { status: 200, value: { entries: [{ file: file() }], next: null } }
         throw new Error(`unexpected ${path}`)
     })
     await assert.rejects(handleExchanges(http, 'exchanges', { bot: ids.bot }), ExchangeProblem)

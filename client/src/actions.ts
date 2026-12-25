@@ -28,6 +28,7 @@ import { decisionModelActions, decisionModelWrites } from './decisionModelHandle
 import { botDefaultsActions, botDefaultsAdminActions } from './botDefaultsHandlers.ts'
 import { crewUsageActions } from './crewUsageHandlers.ts'
 import { exchangeActions } from './exchangeHandlers.ts'
+import { libraryActions } from './libraryHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
@@ -93,6 +94,7 @@ export const implementedActions = [
     ...botDefaultsActions,
     ...crewUsageActions,
     ...exchangeActions,
+    ...libraryActions,
     ...runDetailActions,
     ...waitingResponseActions,
     ...screenAccessActions,
@@ -322,6 +324,7 @@ async function dispatch(
     if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
+    if (libraryActions.some((name) => name === action)) return client.library(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)

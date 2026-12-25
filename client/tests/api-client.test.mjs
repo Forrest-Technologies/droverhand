@@ -27,6 +27,7 @@ import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
 import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
 import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
+import { libraryActions } from '../src/libraryHandlers.ts'
 import { chatCardActions } from '../src/chatCardHandlers.ts'
 import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
@@ -527,6 +528,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...extensionActions,
         ...catalogSettingsActions,
         ...projectRemovalActions,
+        ...libraryActions,
         ...chatCardActions,
         ...systemStatusActions,
         'spaceThemes', 'deviceTheme',

@@ -2406,6 +2406,40 @@
       ]
     },
     {
+      "id": "files.library",
+      "title": "Files library of what bots made, with earlier versions",
+      "scope": "shared",
+      "states": {
+        "dotnet": "missing",
+        "develop": "implemented",
+        "wave4": "missing"
+      },
+      "tested": "offline",
+      "operations": [
+        "ListFileLibrary",
+        "ListFileVersions"
+      ],
+      "actions": [
+        "fileLibrary",
+        "fileVersions"
+      ],
+      "sources": [
+        "client/src/LibraryScreen.tsx",
+        "client/src/library.ts",
+        "client/src/libraryHandlers.ts"
+      ],
+      "tests": [
+        "client/tests/library.test.mjs",
+        "backend/tests/test_file_library_postgres.py"
+      ],
+      "issues": [
+        {
+          "number": 497,
+          "role": "tracks"
+        }
+      ]
+    },
+    {
       "id": "files.exchanged",
       "title": "Files exchanged with a bot",
       "scope": "shared",
