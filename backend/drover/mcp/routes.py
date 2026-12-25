@@ -201,13 +201,15 @@ def mcp_routes(
         try:
             return await service.replace_header(
                 space_id,
-                await access(request, space_id, admin=True),
+                await access(request, space_id),
                 connection_id,
                 body.headerName,
                 body.headerValue,
             )
         except LookupError as failure:
             raise Problem(404) from failure
+        except PermissionError as failure:
+            raise Problem(403, str(failure)) from failure
         except ValueError as failure:
             raise Problem(400, str(failure)) from failure
 

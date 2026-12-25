@@ -102,7 +102,6 @@
  "ReplaceDecisionModelKey": 403,
  "ReplaceModelKey": 403,
  "ReplacePhoneConnectionKey": 403,
- "ReplaceToolHeader": 403,
  "RestartBotSandbox": 403,
  "ResumeBot": 403,
  "ResumeBotSandbox": 403,
