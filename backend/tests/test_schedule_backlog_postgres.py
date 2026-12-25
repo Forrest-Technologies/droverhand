@@ -102,7 +102,7 @@ async def test_a_pass_is_bounded_and_the_next_takes_up_the_rest(
     access, bot = await _seed(database)
     await _due(database, app_pool, access, bot, 7)
     first = 4 if bound == "MAX_BATCHES" else 2
-    monkeypatch.setattr(ScheduleDispatcher, bound, held, raising=False)
+    monkeypatch.setattr(ScheduleDispatcher, bound, held)
     dispatcher = ScheduleDispatcher(app_pool)
     assert await dispatcher.run_due(limit=2) == first
     monkeypatch.undo()
