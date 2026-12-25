@@ -143,15 +143,22 @@ def _config(address: str, key: str, *, private: bool = True) -> ProviderConfig:
     )
 
 
-async def _words(providers: VoiceProviders, space: UUID, address: str, key: str) -> str:
-    provider = ConnectionSpeechProvider(_config(address, key), (providers.connections, space))
+_PERSON = UUID(int=1)
+
+
+async def _words(
+    providers: VoiceProviders, space: UUID, address: str, key: str, person: UUID = _PERSON
+) -> str:
+    provider = ConnectionSpeechProvider(
+        _config(address, key), (providers.connections, space, person)
+    )
     try:
         return await provider.transcribe(b"audio", "audio/wav", "speech-model")
     finally:
         await provider.close()
 
 
-async def test_two_keys_of_one_space_share_a_socket_and_each_request_carries_its_own() -> None:
+async def test_two_keys_of_one_person_share_a_socket_and_each_request_carries_its_own() -> None:
     async with _speech_server() as (served, address):
         providers, space = _providers(), uuid4()
         keys = [secrets.token_urlsafe(16) for _ in range(2)]
@@ -169,6 +176,16 @@ async def test_two_spaces_never_share_a_socket() -> None:
         providers, spaces = _providers(), [uuid4(), uuid4()]
         for space in spaces * 2:
             assert await _words(providers, space, address, "the same key") == "words"
+        assert len(served.sockets) == 2
+        await providers.close()
+
+
+async def test_two_people_of_one_space_never_share_a_socket() -> None:
+    # What one person dictates in a private conversation is not for the space's other members.
+    async with _speech_server() as (served, address):
+        providers, space, people = _providers(), uuid4(), [uuid4(), uuid4()]
+        for person in people * 2:
+            assert await _words(providers, space, address, "the same key", person) == "words"
         assert len(served.sockets) == 2
         await providers.close()
 
@@ -226,7 +243,7 @@ async def test_a_reading_given_up_as_it_starts_leaves_nothing_in_use(
 async def test_the_outbound_guard_is_not_shared_between_rules() -> None:
     providers, space = _providers(), uuid4()
     address = "https://speech.example.test/v1/"
-    kept = (providers.connections, space)
+    kept = (providers.connections, space, _PERSON)
     strict = ConnectionSpeechProvider(_config(address, "a", private=False), kept)
     loose = ConnectionSpeechProvider(_config(address, "b"), kept)
     assert strict._http is not loose._http
@@ -242,7 +259,8 @@ async def test_clients_are_closed(monkeypatch: pytest.MonkeyPatch, ending: str) 
     address = "https://speech.example.test/v1/"
 
     def opened() -> tuple[ConnectionSpeechProvider, Callable[[], bool]]:
-        kept = (providers.connections, uuid4())  # A space of its own, so a client of its own.
+        # A space of its own, so a client of its own.
+        kept = (providers.connections, uuid4(), _PERSON)
         provider = ConnectionSpeechProvider(_config(address, "key"), kept)
         session = provider._http._client()
         return provider, lambda: session.closed

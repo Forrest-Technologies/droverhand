@@ -181,27 +181,30 @@ class _Http:
 
 
 class SpeechConnections:
-    """One client, and so one pool of sockets, for each speech address one space's connections name.
+    """One client, and so one pool of sockets, for each speech address one person's calls in one
+    space reach.
 
-    No two spaces share one. A socket is used again without a look at what the server may still
-    send on it, so a late or second answer to one call would be read as the answer to the next.
-    Within a space, a client holds no key, cookie or header of anyone's: each request carries its
-    own key, and the server's cookies are not kept. An address reached under the rule that allows
+    No two spaces share one, and no two people of a space. A socket is used again without a look
+    at what the server may still send on it, so a late or second answer to one call would be read
+    as the answer to the next, and what a person dictates in a private conversation is not for
+    the space's other members. A client holds no key, cookie or header of anyone's: each request
+    carries its own key, and the server's cookies are not kept. An address reached under the rule that allows
     private networks has a client apart from the same address under the strict one. Clients in
     use are kept, and at most ``_IDLE_CLIENTS`` of the others, over all spaces.
     """
 
     def __init__(self) -> None:
-        # By space, address and rule, least recently taken first: the client and its holders.
-        self._clients: dict[tuple[UUID, str, bool], tuple[_Http, int]] = {}
+        # By space, person, address and rule, least recently taken first: the client and its
+        # holders.
+        self._clients: dict[tuple[UUID, UUID, str, bool], tuple[_Http, int]] = {}
         self._closed = False
 
     @property
     def in_use(self) -> int:
         return sum(holders for _, holders in self._clients.values())
 
-    def take(self, space: UUID, address: str, *, allow_private: bool) -> _Http:
-        # No connection limit: a call must not wait for the space's other calls to end.
+    def take(self, space: UUID, person: UUID, address: str, *, allow_private: bool) -> _Http:
+        # No connection limit: a call must not wait for the person's other calls to end.
         client = _Http(
             address,
             allow_private=allow_private,
@@ -209,7 +212,7 @@ class SpeechConnections:
             limit_per_host=0,
             keepalive_seconds=_KEPT_SOCKET_SECONDS,
         )
-        key = (space, client.base, allow_private)
+        key = (space, person, client.base, allow_private)
         client, holders = self._clients.pop(key, (client, 0))
         self._clients[key] = (client, holders + 1)
         return client
@@ -322,9 +325,10 @@ class OperatorSpeechProvider:
 
 class ConnectionSpeechProvider:
     def __init__(
-        self, config: ProviderConfig, kept: tuple[SpeechConnections, UUID] | None = None
+        self, config: ProviderConfig, kept: tuple[SpeechConnections, UUID, UUID] | None = None
     ) -> None:
-        """``kept`` is the process's clients and the space whose connection this is."""
+        """``kept`` is the process's clients, the space whose connection this is, and the person
+        the call is for."""
         if config.kind not in {"openai", "openai_compatible"}:
             raise VoiceProviderError(
                 "This server has no speech adapter for that connection.", status=409
@@ -337,9 +341,9 @@ class ConnectionSpeechProvider:
         if kept is None:
             self._http = _Http(address, allow_private=config.allow_private_network)
         else:
-            self._connections, space = kept
+            self._connections, space, person = kept
             self._http = self._connections.take(
-                space, address, allow_private=config.allow_private_network
+                space, person, address, allow_private=config.allow_private_network
             )
         self._closed = False
         self._key = config.api_key

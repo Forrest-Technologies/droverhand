@@ -145,8 +145,12 @@ class PushQueue:
             self._lines[device] = _Line(waiting, sender)
             return
         if 1 + len(line.waiting) >= _UNSENT_PER_DEVICE:
-            logging.getLogger(__name__).warning("Push queue full for a device")
-            line.waiting.popleft()
+            dropped = line.waiting.popleft()
+            logging.getLogger(__name__).warning(
+                "Push queue full for a device: dropped %s for run %s",
+                dropped.kind,
+                dropped.job.claim.run,
+            )
         line.waiting.append(push)
 
     async def _send_in_turn(self, device: _Device, push: _Push, waiting: deque[_Push]) -> None:

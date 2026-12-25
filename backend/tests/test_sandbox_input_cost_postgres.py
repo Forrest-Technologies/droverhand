@@ -229,3 +229,9 @@ async def test_messages_do_not_put_off_the_access_check(
             while (await screen.socket.receive()).type not in _GONE:
                 pass
         assert await database.fetchval("SELECT count(*) FROM sandbox_screen_controls") == 0
+
+
+def test_the_shipped_bounds_are_the_documented_ones() -> None:
+    # The other tests replace these, so they would not notice a change to the real values.
+    assert screen_routes._CHECK_SECONDS <= 15, "a signed-out person is cut off within 15 s"
+    assert screen_routes._RENEW_SECONDS <= 2, "an input starts its wait with 18 s of control left"

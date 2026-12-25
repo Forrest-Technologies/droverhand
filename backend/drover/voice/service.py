@@ -434,7 +434,7 @@ class VoiceService:
             except (ProviderError, ValueError) as error:
                 raise Problem(409, f"This model's {label} connection is not ready.") from error
         try:
-            return ConnectionSpeechProvider(config, (self._connections, space)), True
+            return ConnectionSpeechProvider(config, (self._connections, space, user)), True
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
 
