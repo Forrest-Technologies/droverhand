@@ -24,6 +24,7 @@ from drover.schedules.service import Access, ScheduleProblem, Schedules
 from drover.skills import reviews as skill_reviews
 from drover.threads.handoff import dotnet_json_string
 from drover.timestamps import format_offset
+from drover.worker import bot_lookup
 
 ROUTINES = {"routine.list", "routine.manage_own", "routine.manage_descendant"}
 _FIELDS = {
@@ -290,7 +291,7 @@ def review_instructions(context: str, quiet: bool) -> str:
 
 
 async def run_instructions(work: TenantWork, run: asyncpg.Record, origin: str | None) -> str | None:
-    """Words added after the bot's own for a quiet routine or a planning pass, or None.
+    """Words added after the bot's own for a quiet routine, a planning pass or a lookup, or None.
 
     A daily review's words replace the bot's instructions entirely; the caller checks ``is_review``.
     """
@@ -302,6 +303,8 @@ async def run_instructions(work: TenantWork, run: asyncpg.Record, origin: str | 
         return review_instructions(context, bool(archived))
     if is_quiet(run["trigger"], origin):
         return QUIET_INSTRUCTIONS
+    if run["started_by_tool"] == bot_lookup.NAME:
+        return bot_lookup.INSTRUCTIONS
     if run["trigger"] != "initiative" or run["parent_run_id"] is not None:
         return None
     level = await work.connection.fetchval(

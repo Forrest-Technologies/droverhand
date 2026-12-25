@@ -122,7 +122,11 @@ class Claim:
         ):
             raise LeaseLost()
         row = await work.connection.fetchrow(
-            """SELECT * FROM runs WHERE id=$1 AND lease_owner=$2 AND attempt=$3 AND status='running'
+            # started_by_tool is the tool whose call made this run, which decides what a lookup
+            # may do. It is read from the call itself, so an execution that resumes finds the same.
+            """SELECT *,(SELECT c.tool_name FROM tool_calls c WHERE c.id=runs.parent_tool_call_id)
+                 AS started_by_tool FROM runs
+               WHERE id=$1 AND lease_owner=$2 AND attempt=$3 AND status='running'
                AND lease_expires_at>clock_timestamp() AND principal_user_id=$4 FOR UPDATE""",
             self.run,
             self.owner,

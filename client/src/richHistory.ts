@@ -23,7 +23,7 @@ export function isCard(name: unknown) {
 }
 
 export function isHandoff(name: unknown) {
-    return name === 'delegate' || name === 'message_bot'
+    return name === 'delegate' || name === 'message_bot' || name === 'ask_bot_to_look_up'
 }
 
 function noteFor(value: unknown, thread: Thread): Handoff | undefined {
@@ -46,12 +46,14 @@ function plainNote(note: Handoff) {
 }
 
 export function outgoing(args: unknown, result: unknown, outcome: string): Handoff | undefined {
-    const { task, bot_id } = record(decode(args))
+    const given = record(decode(args))
+    const task = given.task ?? given.question
     if (typeof task !== 'string' || !task.trim()) return
     const reply = decode(result)
-    const error = record(reply).error
-    return { task, outcome, bot: validId(bot_id) ? bot_id : undefined,
-        answer: typeof reply === 'string' ? reply : typeof error === 'string' ? error : undefined }
+    // A lookup's answer comes with its source around it.
+    const { error, answer } = record(reply)
+    return { task, outcome, bot: validId(given.bot_id) ? given.bot_id : undefined,
+        answer: [reply, answer, error].find(words => typeof words === 'string') }
 }
 
 export function answerId(parts: unknown[]) {

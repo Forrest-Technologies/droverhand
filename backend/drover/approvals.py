@@ -1,6 +1,7 @@
 """Resolve deployment, space and ancestor approval restrictions on each call."""
 
 import json
+from collections.abc import Mapping, Sequence
 from uuid import UUID
 
 from fastapi import APIRouter, Request
@@ -46,6 +47,28 @@ def describe(settings: dict[str, object], policy: Policy) -> dict[str, object]:
     }
 
 
+def _ancestor_limit(space: int, ancestors: Sequence[str | None]) -> int:
+    return min((space if item is None else rank(item) for item in ancestors), default=2)
+
+
+def limit_in_force(
+    settings: Mapping[str, object],
+    level: str | None,
+    ancestors: Sequence[str | None],
+    policy: Policy,
+) -> int:
+    """The approval level a bot works at: its own or its space's, narrowed by everything above."""
+    space = rank(settings.get("approval_level"))
+    chosen = space if level is None else rank(level)
+    locked = settings.get("approval_level_locked") is True
+    return min(
+        chosen,
+        _ancestor_limit(space, ancestors),
+        rank(policy.values["LoosestApprovalLevel"]),
+        space if locked else 2,
+    )
+
+
 async def bot_limit(
     work: TenantWork, bot: UUID, policy: Policy, *, requested: str | None = None
 ) -> int:
@@ -61,7 +84,7 @@ async def bot_limit(
     settings = json.loads(row["settings"])
     space = rank(settings.get("approval_level"))
     ceiling = rank(policy.values["LoosestApprovalLevel"])
-    ancestor = min((space if item is None else rank(item) for item in row["ancestors"]), default=2)
+    ancestor = _ancestor_limit(space, row["ancestors"])
     locked = settings.get("approval_level_locked") is True
     if requested is not None:
         selected = rank(requested)
@@ -77,8 +100,7 @@ async def bot_limit(
                 400,
                 f'This space keeps every bot at "{_TITLES[space]}" or stricter. An owner or admin can change that on the Approvals page.',
             )
-    chosen = space if row["approval_level"] is None else rank(row["approval_level"])
-    return min(chosen, ancestor, ceiling, space if locked else 2)
+    return limit_in_force(settings, row["approval_level"], row["ancestors"], policy)
 
 
 def effect(tool: Builtin, granted: str, level: int, *, reviewed: bool, force: bool) -> str:

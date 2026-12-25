@@ -667,6 +667,16 @@ If a child needs an approval, the whole tree pauses on it: the child's request i
 
 A lease is held on the root run and covers its tree. Child runs are rows with their own status, usage, and events, executed by the worker that holds the root. Every write a child makes is fenced by the root's claim, and a child's end locks the root's row first. Each child's row is watched while it works, so a cancel aimed at the child alone reaches it.
 
+### Looking something up
+
+`ask_bot_to_look_up` lets a person's lead ask another bot a question and get the answer with its source. It takes `bot_id` and `question`, and uses the child run described above: the same loop check, depth, run count, handoff and cost limits, the same events, handoff note and recovery. Who is offered it, who can be asked, and what the other bot may use are in [04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#looking-something-up).
+
+- The child's fixed instructions, added after the bot's own, say that it can only read and that nobody can approve a call.
+- The result is reference material: a note that says so, the bot's name, the titles of the tools whose calls succeeded, and the answer. The title is preceded by the connection's name for a connected tool.
+- When the child read untrusted text, the lead's run is tainted when the answer comes back.
+- In a planning pass the child is in the pass's tree, so its cost counts toward the person's daily limit.
+- The child never waits for a person, so a lookup never holds up the lead's run for an approval.
+
 ### Teams
 
 Beyond one-to-one delegation, a parent bot can lead its children with one of the framework's orchestration patterns: sequential, concurrent, handoff, group chat, or a planner-led pattern. The pattern is data on the parent bot. The owner chose option A on 2026-11-21 ([issue 155](https://github.com/Forrest-Technologies/droverhand/issues/155), [ADR 0019](../adr/0019-rooms-are-the-leads-conversation.md)). This is decided and not built: the lead's conversation will be the room, the person will be able to mention any member bot to address it directly there, and no new kind of conversation will be added. Between two messages from the person, bots will take at most four turns by default, with the cap configurable per space under a deployment ceiling. The layers that build it are tracked in issue 155. A team run is a framework workflow:
@@ -814,7 +824,7 @@ With the first successful read, the lead posts one message that says what is loo
 
 | Level | Offered | A call needs |
 | --- | --- | --- |
-| `suggest` | Tools that only read, and the plan tools | What the grant says |
+| `suggest` | Tools that only read, `ask_bot_to_look_up` among them, and the plan tools | What the grant says |
 | `draft` | Those, and every other tool the bot is granted | Read, plan, and connected tools follow the grant. Other built-in actions are refused when they would need ordinary approval. |
 | `act` | Whatever the grants give | What the grant says, except that once the pass has read untrusted text changing calls that would need ordinary approval are refused, unless the person chose to let them go on (`act_after_untrusted = allow`). An allow never turns an ask into an allow |
 
