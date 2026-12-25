@@ -363,6 +363,8 @@ Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQ
 
 ### Approval levels
 
+In a person's own chats, the four note tools act only on that person's About you notes in the current space. The grant query checks this thread's run history for outside text and the membership's `saves_chat_notes_without_asking` choice. The tool gate checks again at call time. A personal fork carries forward the taint of outside-derived answers it copies, even though their original runs stay in the source chat. Once any run has read outside text, writes wait even under Never ask. Only the principal may choose Always allow with approval of a pending note write. That also approves other waiting note writes in the run unless a rule requires a decision. Space rules apply independently. Leaving the space removes the preference.
+
 A grant of `ask` means a call needs a person. The space's approval level says which of those calls still do, once for every bot, so a person does not have to change grant after grant. It never grants a tool, never shows one, and never changes a grant, a rule, or what `allow` and `deny` mean. The levels, strictest first:
 
 | Level | What a tool set to Ask does |

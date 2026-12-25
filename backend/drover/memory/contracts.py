@@ -50,8 +50,16 @@ class BotMemoryResponse(WireModel):
     notes: list[BotMemoryNote]
 
 
-class SharedMemoryResponse(WireModel):
-    notes: list[MemoryNoteResponse]
+class ChatNotePreference(WireModel):
+    savesChatNotesWithoutAsking: bool
+
+
+class SharedNote(MemoryNoteResponse):
+    tainted: bool
+
+
+class SharedMemoryResponse(ChatNotePreference):
+    notes: list[SharedNote]
     used: int
     limit: int
 

@@ -1,5 +1,6 @@
 import { Inspector } from './ScreenNavigation'
 import { TimestampLabel, useTimestamp } from './TimestampLabel'
+import { reviewInChat } from './chatNotes'
 import { ApprovalDetails } from './ApprovalDetails'
 import React, { useEffect, useState } from 'react'
 import { focusControl, Pending as Progress } from './Feedback'
@@ -67,6 +68,7 @@ type Tool = {
     outcome?: string
 }
 type Journal = {
+    spaceId: string
     role: string
     bots: Bot[]
     request: Request
@@ -81,7 +83,7 @@ type Details = {
     retried?: (id: string) => void
 }
 const controls = { flexDirection: 'row', flexWrap: 'wrap', gap: 5 } as const
-export default function Runs({ role, request, show, bots, close }: Journal) {
+export default function Runs({ spaceId, role, request, show, bots, close }: Journal) {
     const c = useTheme()
     const [filter, change] = useState<Filter>('All'),
         [selected, inspect] = useState<string>()
@@ -146,6 +148,7 @@ export default function Runs({ role, request, show, bots, close }: Journal) {
                 {call ? (
                     <Decision
                         key={call.id}
+                        inChat={reviewInChat(call, spaceId)}
                         role={role}
                         call={call}
                         request={request}
@@ -615,6 +618,7 @@ function Entry({
     )
 }
 function Decision({
+    inChat,
     role,
     call,
     request,
@@ -622,6 +626,7 @@ function Decision({
     close,
     settled,
 }: {
+    inChat: boolean
     role: string
     call: Call
     request: Request
@@ -661,7 +666,9 @@ function Decision({
             <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" scrollEnabled={!held}>
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
                 {!!call.since && <TimestampLabel prefix="Waiting since " at={call.since} />}
-                {proposesSkill(call.toolName) ? (
+                {inChat ? (
+                    <T>Review the note and decide in your chat.</T>
+                ) : proposesSkill(call.toolName) ? (
                     <SkillProposal call={call.id} bot={call.botName} waiting request={request} />
                 ) : call.kind === 'approval' ? (
                     <ApprovalDetails key={call.id} tool={call.toolName} raw={call.arguments} />
@@ -677,7 +684,7 @@ function Decision({
                     <T>
                         This request is not a sandbox screen handover. Answer it where the bot asked.
                     </T>
-                ) : proposesSkill(call.toolName) ? null : call.kind === 'approval' ? (
+                ) : inChat || proposesSkill(call.toolName) ? null : call.kind === 'approval' ? (
                     <View style={controls}>
                         <Button title="Deny" disabled={busy} press={() => decide(false)} />
                         <Button

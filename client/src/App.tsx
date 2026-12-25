@@ -1070,6 +1070,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
         )
     const rows = (heading?: React.ReactNode) => (
         <Inbox
+            spaceId={space.id}
             start={() => navigate(() => startChat())}
             heading={heading}
             preview={preview?.id === thread?.id && tab === 'Chats' ? preview?.text : undefined}
@@ -1263,6 +1264,7 @@ function Workspace({ firstRun, passwordReset, setPasswordReset, person, space, s
                     </T>
                 )}
                 <PersonalPreferences request={request} space={space.name}
+                    locate={({ threadId }) => openMessage({ thread: threadId })}
                     crew={bots.length ? () => load('Crew') : undefined} />
                 <ChatDisplay {...display} sidebar={desktop?.wide} />
                 <About />

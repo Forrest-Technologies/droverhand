@@ -3,7 +3,7 @@
 
 import { botIdOf, MemoryProblem, objectOf, readNote, unreadable, type Note } from './memory.ts'
 
-export type SharedMemory = { notes: Note[]; used: number; limit: number }
+export type SharedMemory = { notes: Note[]; used: number; limit: number; savesChatNotesWithoutAsking?: boolean }
 /** `limit` is the most characters one note may hold, or absent when the server sets none. */
 export type Proposal = { candidates: { text: string; fits: boolean }[]; limit?: number }
 export type Kept = { saved: Note[]; refused: { text: string; reason: string }[] }
@@ -19,7 +19,9 @@ export function targetOf(args: Record<string, unknown>): string {
 export function readSharedMemory(value: unknown): SharedMemory {
     const record = objectOf(value, 'notes')
     if (!Array.isArray(record.notes)) throw unreadable('notes')
-    return { notes: record.notes.map(readNote), used: count(record.used, 'used'), limit: count(record.limit, 'limit') }
+    return {
+        ...(typeof record.savesChatNotesWithoutAsking === 'boolean' ? { savesChatNotesWithoutAsking: record.savesChatNotesWithoutAsking } : {}),
+        notes: record.notes.map(readNote), used: count(record.used, 'used'), limit: count(record.limit, 'limit') }
 }
 
 export function readProposal(value: unknown): Proposal {

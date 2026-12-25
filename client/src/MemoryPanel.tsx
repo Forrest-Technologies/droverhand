@@ -116,7 +116,7 @@ export default function MemoryPanel({ bot, person, request, configure, locating,
     )
     const header = (
         <View style={{ gap: layout.section }}>
-            <AboutYou notes={about} locked={!!notes.draft || notes.busy || locating}
+            <AboutYou notes={about} locate={locate} locked={!!notes.draft || notes.busy || locating}
                 withheld={withheldSentence(bot.name, memory, takes)} />
             <View style={s.group}>
                 {heading}

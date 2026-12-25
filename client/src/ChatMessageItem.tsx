@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native'
 import AgentCardView from './AgentCard'
 import type { AgentCard, CardAnswer } from './agentCards'
 import type { Activity, Bot, Message, Request, StoredFile, Thread } from './client'
+import { ChatNoteLine } from './ChatNoteLine'
 import ConnectCard from './ConnectCard'
 import { Outreach, SuggestedRule } from './ConversationCard'
 import ProposeCard from './ProposeCard'
@@ -575,6 +576,7 @@ function SingleMessage({
                             openMessage={actions.openMessage}
                         />
                     ))}
+                    {m.chatNotes?.map(note => <ChatNoteLine key={note.call} note={note} request={request} />)}
                     {m.connectOffers?.map((offer) => (
                         <ConnectCard
                             key={offer.toolCallId}

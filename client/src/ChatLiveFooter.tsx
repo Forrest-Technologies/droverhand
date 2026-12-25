@@ -4,6 +4,7 @@ import AgentCardView from './AgentCard'
 import type { AgentCard } from './agentCards'
 import { ApprovalDetails } from './ApprovalDetails'
 import type { Activity, Bot, Message, Request } from './client'
+import { AskAboutNote, ChatNoteLine } from './ChatNoteLine'
 import ConnectCard from './ConnectCard'
 import { SuggestedRule } from './ConversationCard'
 import type { Decision, PlacedSuggestion } from './conversationDecisions'
@@ -72,7 +73,7 @@ type Props = {
     openWork: (work: WorkSelection) => void
     openFixMessage: (target: string) => void
     openDreamMessage: (place: { threadId: string; messageId: string }) => void
-    answerApproval: (call: string, approve: boolean, for15Minutes?: boolean) => void
+    answerApproval: (call: string, approve: boolean, for15Minutes?: boolean, always?: boolean) => void
     onFooterHeight: (height: number) => void
     onLiveReplyLayout: (y: number, height: number) => void
 }
@@ -191,6 +192,8 @@ export default React.memo(function ChatLiveFooter({
                     />
                     {liveCardViews}
                     {activity?.tools.map((tool) => {
+                        if (tool.chatNote && !messages.some(m => m.chatNotes?.some(n => n.call === tool.toolCallId)))
+                            return <ChatNoteLine key={tool.toolCallId} note={tool.chatNote} request={request} />
                         if (
                             tool.handoff &&
                             !messages.some((m) =>
@@ -275,7 +278,9 @@ export default React.memo(function ChatLiveFooter({
                         }
                         return null
                     })}
-                    {approval &&
+                    {approval?.noteApproval && <AskAboutNote note={approval.noteApproval} disabled={sending}
+                        answer={(approve, always) => answerApproval(approval.toolCallId, approve, false, always)} />}
+                    {approval && !approval.noteApproval &&
                         !proposesSkill(approval.toolName) &&
                         approval.toolName !== 'tools.propose_connection' &&
                         approval.toolName !== 'tools_propose_connection' && (

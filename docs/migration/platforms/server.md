@@ -74,7 +74,7 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Write skills and give them to bots](../capabilities.md#botsskills) | 19 | Missing |
 | [Knowledge bases of linked pages](../capabilities.md#botsknowledge) | 19 | Missing |
 | [Memory, compaction and note limits](../capabilities.md#botsmemory-settings) | 1 | Implemented |
-| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 12 | Implemented |
+| [Read, change, forget and restore memory notes](../capabilities.md#botsmemory-notes) | 14 | Implemented |
 | [Create, run and stop routines, including ones started by a call](../capabilities.md#botsroutines) | 11 | Implemented |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | 3 | Missing |
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | 1 | Implemented |

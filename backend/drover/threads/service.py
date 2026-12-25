@@ -18,7 +18,7 @@ from drover.runs.repository import Runs
 from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
-from drover.threads.host import chat_host
+from drover.threads.host import CHAT_TOOLS, chat_host
 from drover.threads.parts import Quote, Reference, assemble
 from drover.timestamps import format_offset
 
@@ -215,6 +215,7 @@ def summary(
 
 def message_view(row: asyncpg.Record) -> dict[str, object]:
     parts = []
+    receipts = json.loads(row.get("pending_receipts") or "{}")
     for item in json.loads(row["parts"]):
         kind = item["type"]
         if kind not in {
@@ -338,6 +339,16 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
         elif kind in {"text", "reasoning", "source"}:
             part.update(text=item.get("text", item.get("title")), url=item.get("url"))
         else:
+            # A failed reply can leave a committed note without a tool message.
+            if kind == "tool_call" and item.get("tool_call_id") in receipts:
+                item["result"] = {"aboutYou": receipts[item["tool_call_id"]]}
+            # Reflect a later Undo without rewriting the stored conversation or model input.
+            if kind == "tool_result" and item.get("tool_call_id") in (
+                row.get("undone_notes") or ()
+            ):
+                about = item["result"].get("aboutYou")
+                if isinstance(about, dict):
+                    about["undone"] = True
             part.update(
                 toolCallId=item.get("tool_call_id"),
                 toolName=item.get("tool_name"),
@@ -613,6 +624,21 @@ class Threads:
                     earlier = bool(earlier)
             rows = await db.fetch(
                 """SELECT m.*,r.principal_user_id,
+                  CASE WHEN r.bot_id=r.space_id AND m.role='tool' THEN
+                    ARRAY(SELECT c.id::text FROM tool_calls c
+                          WHERE c.space_id=r.space_id AND c.run_id=r.id AND c.chat_note->>'undone'='true')
+                  END AS undone_notes,
+                  CASE WHEN r.bot_id=r.space_id AND m.role='assistant' AND NOT m.withheld
+                    AND r.status IN ('failed','cancelled','completed') THEN
+                    (SELECT jsonb_object_agg(c.id::text,(c.result->'aboutYou') ||
+                             jsonb_build_object('undone',coalesce(c.chat_note->>'undone'='true',false)))
+                       FROM tool_calls c WHERE c.space_id=r.space_id AND c.run_id=r.id
+                        AND c.status='completed' AND c.chat_note IS NOT NULL AND c.result ? 'aboutYou'
+                        AND m.parts @> jsonb_build_array(jsonb_build_object('type','tool_call','tool_call_id',c.id::text))
+                        AND NOT EXISTS(SELECT FROM messages t WHERE t.thread_id=m.thread_id AND t.run_id=r.id
+                            AND t.role='tool' AND t.parts @> jsonb_build_array(
+                                  jsonb_build_object('type','tool_result','tool_call_id',c.id::text))))
+                  END AS pending_receipts,
                   CASE WHEN m.author_user_id=sys.current_user_id() AND m.role='user'
                     AND m.position IS NULL AND m.run_id IS NULL AND m.schedule_id IS NULL
                     AND m.mark IS NULL AND NOT m.withheld AND m.deleted_at IS NULL AND NOT m.steers
@@ -692,10 +718,19 @@ class Threads:
         """Store the run and its first event and wake the worker on commit, in one statement."""
         run = uuid7()
         await work.connection.execute(
-            """WITH queued AS (
+            # A chat may predate a new fixed grant. Fill missing rows before the
+            # worker reads effective grants, including on the first turn after an upgrade.
+            """WITH missing AS (
+                 INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+                 SELECT $2,$4,t.id,'allow','current' FROM tools t
+                 WHERE $2::uuid=$4::uuid AND t.space_id=$2 AND t.source_kind='builtin'
+                   AND t.state='available' AND t.name=ANY($9::text[])
+                   AND NOT EXISTS (SELECT FROM tool_grants g WHERE g.bot_id=$4 AND g.tool_id=t.id)
+                 ORDER BY t.id ON CONFLICT DO NOTHING),
+               queued AS (
                  INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
                  trigger_message_id,root_run_id,depth,status,tainted,attempt,last_event_seq)
-                 VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',false,0,1)),
+                 VALUES ($1,$2,$3,$4,$5,'message',$6,$1,0,'queued',$10,0,1)),
                logged AS (
                  INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,
                  type,data) VALUES ($2,$1,1,$1,$3,$7,'run.queued',$8))
@@ -710,6 +745,8 @@ class Threads:
             json.dumps(
                 {"status": "queued", "reason": None, "error": None, "attempt": 0, "usage": None}
             ),
+            sorted(CHAT_TOOLS) if thread["bot_id"] == self.space else [],
+            thread["inherited_chat_taint"],
         )
         return run
 

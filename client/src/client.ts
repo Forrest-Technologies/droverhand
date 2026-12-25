@@ -88,6 +88,7 @@ export type Message = {
     cards?: import('./agentCards').AgentCard[]
     skillAnswers?: import('./skillProposals').SkillAnswer[]
     lookups?: import('./lookups').Lookup[]
+    chatNotes?: import('./chatNotes').ChatNote[]
     connectOffers?: import('./toolCatalog').ConnectOffer[]
     proposals?: { toolCallId: string; proposal: import('./proposal').Proposal; connection?: string }[]
     answerTo?: string
@@ -139,6 +140,8 @@ export type Activity = {
         connectOffer?: import('./toolCatalog').ConnectOffer
         proposedConnection?: string
         approvalRequestedAt?: string
+        noteApproval?: import('./chatNotes').NoteApproval
+        chatNote?: import('./chatNotes').ChatNote
         canApproveFor15Minutes?: boolean
         consent?: string
     }[]

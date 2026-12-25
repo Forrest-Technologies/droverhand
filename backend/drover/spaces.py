@@ -15,9 +15,13 @@ from drover.http import Problem
 from drover.precedence import admitted
 
 
-async def lock_membership(work: TenantWork, space: UUID, user: UUID) -> str:
+async def lock_membership(
+    work: TenantWork, space: UUID, user: UUID, *, updating: bool = False
+) -> str:
     role = await work.connection.fetchval(
-        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR UPDATE"
+        if updating
+        else "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
         space,
         user,
     )
