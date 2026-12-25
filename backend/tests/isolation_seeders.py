@@ -333,6 +333,9 @@ S = Ownership.SPACE
 A = Ownership.AUDIENCE
 U = Ownership.USER
 
+# The kinds of watched_sources in turn.
+_WATCHED_KINDS = itertools.cycle(("calendar", "mail"))
+
 SEEDERS: Mapping[str, Seeder] = {
     # --- Space and members ---
     "memberships": Seeder(
@@ -535,6 +538,12 @@ SEEDERS: Mapping[str, Seeder] = {
         A, lambda seed: {"lead_bot_id": seed.parent("bots")}, one_person=True
     ),
     "person_plans": Seeder(A, lambda seed: {}, one_person=True),
+    "watched_sources": Seeder(
+        A,
+        # A person has one row of each kind, and the suite gives one person two rows.
+        lambda seed: {"kind": next(_WATCHED_KINDS)},
+        one_person=True,
+    ),
     "awareness_items": Seeder(
         A,
         lambda seed: {
@@ -553,6 +562,7 @@ SEEDERS: Mapping[str, Seeder] = {
             "kind": "changed",
             "dedupe_key": str(uuid7()),
             "bot_id": seed.parent("bots"),
+            "run_id": seed.parent("runs"),
             "occurred_at": datetime.now(UTC),
         },
         one_person=True,

@@ -5,6 +5,8 @@
 // no silent clearing of outreach feedback). Every response and chat projection is copied field
 // by field and rejects secret-like keys.
 
+import { readWatched, type WatchedSource } from './botInitiative.ts'
+
 export const outreachKinds = [
     'heads_up',
     'prep',
@@ -61,6 +63,8 @@ export type OutreachCard = {
     approval: OutreachApproval | null
     /** Set on the lead's one message about itself: whether initiative is on for this person. */
     introduction: { on: boolean } | null
+    /** Set on the message that says the lead looks at the person's calendar or mail from now on. */
+    watching: WatchedSource[] | null
 }
 
 /** Safe projection of RuleSuggestionResponse on a message or answer response. */
@@ -209,6 +213,7 @@ export function readOutreachCard(value: unknown): OutreachCard {
         draftThreadId,
         approval,
         introduction: introduction && { on: introduction.on as boolean },
+        watching: record.watching === undefined || record.watching === null ? null : readWatched(record.watching),
     }
 }
 

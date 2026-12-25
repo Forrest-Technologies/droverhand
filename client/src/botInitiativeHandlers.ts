@@ -1,5 +1,5 @@
 // Shared TypeScript transport for bots.initiative:
-// GetPersonInitiative, SetPersonInitiative, PausePersonInitiative, SetInitiativeLead, GetPersonPlan,
+// GetPersonInitiative, SetPersonInitiative, PausePersonInitiative, SetInitiativeLead, WatchSource, GetPersonPlan,
 // AddPersonPlanEntry, ChangePersonPlanEntry, and RemovePersonPlanEntry.
 //
 // Nothing is retried. A change to part of the settings or of a plan entry reads the current one
@@ -23,6 +23,7 @@ import {
     readBotPlanEntry,
     requireInitiativeConfirmed,
     timeZoneOf,
+    watchedOf,
 } from './botInitiative.ts'
 
 // The migration register reads these names from the literal list, so none of them is spread in.
@@ -31,6 +32,7 @@ export const botInitiativeActions = [
     'setBotInitiative',
     'pauseBotInitiative',
     'setInitiativeLead',
+    'watchSource',
     'botPlan',
     'addBotPlanEntry',
     'changeBotPlanEntry',
@@ -73,6 +75,12 @@ export async function handleBotInitiative(
     if (action === 'setInitiativeLead') {
         const body = { botId: initiativeBotIdOf(args), timeZone: timeZoneOf(args) }
         return readBotInitiative(await call(http, 'PUT', `${initiative}/lead`, body))
+    }
+    if (action === 'watchSource') {
+        const { kind, on } = watchedOf(args)
+        return readBotInitiative(
+            await call(http, 'PUT', `${initiative}/watched/${kind}`, { on, timeZone: timeZoneOf(args) }),
+        )
     }
     if (action === 'botPlan') {
         return readBotPlan(await call(http, 'GET', plan))

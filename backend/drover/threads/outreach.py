@@ -9,7 +9,7 @@ import asyncpg
 from pydantic import BaseModel, StrictBool
 
 from drover.http import Problem
-from drover.schedules.outreach import INTRODUCTION
+from drover.schedules.outreach import INTRODUCTION, WATCHING
 from drover.threads.service import Threads
 
 _SUFFIX = " It waits for your approval, and nothing is sent until you approve it."
@@ -23,7 +23,11 @@ class Dismiss(BaseModel):
     stopReminding: StrictBool = False
 
 
-def view(item: asyncpg.Record, on: bool = True) -> dict[str, object]:
+def view(
+    item: asyncpg.Record, on: bool = True, sources: dict[str, bool] | None = None
+) -> dict[str, object]:
+    ref = item["ref"] or ""
+    named = ref.removeprefix(WATCHING).split(",") if ref.startswith(WATCHING) else None
     return {
         "kind": item["kind"],
         "state": item["state"],
@@ -31,7 +35,13 @@ def view(item: asyncpg.Record, on: bool = True) -> dict[str, object]:
         "draftThreadId": item["draft_thread_id"],
         "approval": None,
         # The lead's one message about itself, and whether initiative is on for this person now.
-        "introduction": {"on": on} if item["ref"] == INTRODUCTION else None,
+        "introduction": {"on": on} if ref == INTRODUCTION else None,
+        # The message that a calendar or mailbox is looked at now, and whether each still is.
+        "watching": [
+            {"kind": kind, "on": sources[kind]} for kind in named if sources and kind in sources
+        ]
+        if named
+        else None,
     }
 
 
@@ -96,7 +106,10 @@ async def attach(
     if not by_id:
         return
     rows = await db.fetch(
-        """SELECT o.*,coalesce(i.level<>'off',false) AS initiative_on FROM initiative_outreach o
+        """SELECT o.*,coalesce(i.level<>'off',false) AS initiative_on,
+             (SELECT jsonb_object_agg(w.kind,w.stopped_at IS NULL) FROM watched_sources w
+               WHERE w.audience_user_id=o.audience_user_id AND o.ref LIKE 'watching:%')::text AS watched
+           FROM initiative_outreach o
            LEFT JOIN person_initiative i ON i.audience_user_id=o.audience_user_id
            WHERE o.message_id=ANY($1::uuid[]) AND o.audience_user_id=$2""",
         list(by_id),
@@ -104,7 +117,9 @@ async def attach(
     )
     drafts: dict[UUID, asyncpg.Record] = {}
     for row in rows:
-        by_id[row["message_id"]]["outreach"] = view(row, row["initiative_on"])
+        by_id[row["message_id"]]["outreach"] = view(
+            row, row["initiative_on"], json.loads(row["watched"]) if row["watched"] else None
+        )
         ref = row["ref"] or ""
         if row["kind"] == "draft_ready" and row["draft_thread_id"] and ref.startswith("tool-call:"):
             try:

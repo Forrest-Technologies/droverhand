@@ -19,7 +19,7 @@ import {
 import { spendWords } from './initiativeSpend'
 import { deviceZone, localTime } from './routineSchedule'
 import { useTheme } from './theme'
-import { Button, Icon, Problem, T, s } from './ui'
+import { Button, Icon, Problem, T, Toggle, s } from './ui'
 
 type Props = { bot: Bot; request: Request }
 type Draft = { settings: SettingsDraft } | { entry: EntryDraft; original?: BotPlanEntry }
@@ -355,6 +355,29 @@ export function InitiativePanel({ bot, request, close }: Props & { close: () => 
                         press={() => change({ settings: settingsDraft(data) })}
                     />
                 </View>
+                {!!data.watched.length && (
+                    <View style={[s.panel, { backgroundColor: c.panel }]}>
+                        <T kind="chatName">Checked for changes</T>
+                        <T kind="sub">Your lead only keeps the titles and times.</T>
+                        {data.watched.map(({ kind, on }) => (
+                            <Toggle
+                                key={kind}
+                                label={'Check my ' + kind}
+                                value={on}
+                                disabled={stale}
+                                change={next =>
+                                    write(
+                                        'watchSource',
+                                        { kind, on: next },
+                                        next
+                                            ? 'Your ' + kind + ' is checked again.'
+                                            : 'Your ' + kind + ' isn’t checked anymore.',
+                                    )
+                                }
+                            />
+                        ))}
+                    </View>
+                )}
                 <Button
                     title="See the game plan"
                     style={[s.item, { backgroundColor: c.panel }]}

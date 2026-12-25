@@ -954,5 +954,5 @@ async def test_a_feed_that_cannot_be_reached_is_the_word_and_not_its_hash(
     app_pool: DatabasePool,
 ) -> None:
     # InitiativeRunner.ReadFeed returns Unavailable itself when there is no endpoint or the call throws.
-    feed = _Feed(uuid4(), "feed.read", None, ())
+    feed = _Feed(uuid4(), "feed.read", None)
     assert await InitiativeDispatcher(app_pool)._read_feed(feed) == "unavailable"

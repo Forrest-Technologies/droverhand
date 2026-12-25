@@ -9,15 +9,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from drover.awareness import events
+from drover.awareness import events, sources
 from drover.awareness.items import plan_sql
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
-from drover.mcp.client import McpClient, McpEndpoint, McpError
+from drover.mcp.client import McpClient, McpEndpoint, McpError, McpFailure
 from drover.mcp.execution import GovernedMcp, McpAuthorizationError, McpRunContext, _sensitivity
+from drover.mcp.service import KeptToolTokens
+from drover.mcp.source import tool_sessions
 from drover.memory import dreams
 from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue, Wake
@@ -224,7 +227,11 @@ class _Feed:
     tool_id: UUID
     tool_name: str
     endpoint: McpEndpoint | None
-    secrets: tuple[str, ...]
+    tokens: KeptToolTokens | None = None
+    reader: sources.SourceReader | None = None
+    """Set for a calendar or mailbox, which is looked at item by item."""
+
+    window: sources.Window | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +245,8 @@ class _Pending:
 
 
 _UNAVAILABLE = "unavailable"
+type _Answer = str | sources.Reading
+"""A hash of the whole answer, ``_UNAVAILABLE``, or what a calendar or mailbox lists."""
 
 
 class InitiativeDispatcher:
@@ -396,8 +405,8 @@ class InitiativeDispatcher:
             pending = await self._begin(due, claim_until)
             if pending is None:
                 return False
-            hashes = {feed.tool_id: await self._read_feed(feed) for feed in pending.feeds}
-            started = await self._finish(pending, hashes)
+            answers = {feed.tool_id: await self._read_feed(feed) for feed in pending.feeds}
+            started = await self._finish(pending, answers)
             await self._review_skills(pending)
             await self._dream(pending)
             return started
@@ -461,12 +470,12 @@ class InitiativeDispatcher:
             if bot_id is None or not await self._eligible(db, settings, bot_id, user_id, now):
                 await work.commit()
                 return None
-            feeds = await self._feeds(work, settings, bot_id, user_id)
+            feeds = await self._feeds(work, settings, bot_id, user_id, zone, now)
             await work.commit()
         night = words.night_start(quiet if isinstance(quiet, dict) else {}, zone, now)
         return _Pending(space_id, bot_id, user_id, holds_brief, feeds, night)
 
-    async def _finish(self, pending: _Pending, hashes: dict[UUID, str]) -> bool:
+    async def _finish(self, pending: _Pending, answers: dict[UUID, _Answer]) -> bool:
         bot_id, user_id = pending.bot_id, pending.user_id
         async with TenantScope(
             self.pool.raw_pool, TenantContext(pending.space_id, user_id)
@@ -479,7 +488,8 @@ class InitiativeDispatcher:
             if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return False
             seen_at = settings["events_seen_at"]
-            await self._notice(db, pending, settings, hashes, now)
+            await self._notice(db, pending, settings, answers, now)
+            await self._watch(db, pending, answers, now)
             # One round trip for the events, the plan and whether a pass is under way.
             facts = await db.fetchrow(
                 f"""SELECT
@@ -541,19 +551,19 @@ class InitiativeDispatcher:
         db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
         pending: _Pending,
         settings: asyncpg.Record,
-        hashes: dict[UUID, str],
+        answers: dict[UUID, _Answer],
         now: datetime,
     ) -> None:
         """Notes what happened since the last check: in the person's own conversations and runs, and at
         the feeds they marked. The first look, at the person or at a feed, only notes where it began."""
         user_id = pending.user_id
-        sources = words.json_value(settings["sources"], [])
+        may_read = words.json_value(settings["sources"], [])
         await events.notice_activity(
             db,
             user_id,
             settings["events_seen_at"],
             now,
-            conversations=isinstance(sources, list) and "conversations" in sources,
+            conversations=isinstance(may_read, list) and "conversations" in may_read,
         )
         before = words.json_value(settings["feeds_seen"], {})
         marked = words.json_value(settings["change_feeds"], [])
@@ -563,8 +573,8 @@ class InitiativeDispatcher:
             else {}
         )
         for feed in pending.feeds:
-            key, answer = str(feed.tool_id), hashes[feed.tool_id]
-            if answer == _UNAVAILABLE:
+            key, answer = str(feed.tool_id), answers[feed.tool_id]
+            if feed.reader or answer == _UNAVAILABLE:
                 continue
             if key in seen and seen[key] != answer:
                 await events.record_event(
@@ -589,6 +599,79 @@ class InitiativeDispatcher:
             now,
             json.dumps(seen),
         )
+
+    async def _watch(
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        pending: _Pending,
+        answers: dict[UUID, _Answer],
+        now: datetime,
+    ) -> None:
+        """Notes each item that is new, changed or gone in the person's calendar and mailbox. The first
+        read of one says nothing but that it is looked at now, which the person is told once."""
+        user_id = pending.user_id
+        rows = {
+            row["kind"]: row
+            for row in await db.fetch(
+                """SELECT kind,seen::text,stopped_at FROM watched_sources
+                   WHERE audience_user_id=$1 FOR UPDATE""",
+                user_id,
+            )
+        }
+        watched: dict[sources.Kind, list[tuple[sources.SourceReader, _Feed]]] = {}
+        for feed in pending.feeds:
+            if feed.reader:
+                watched.setdefault(feed.reader.kind, []).append((feed.reader, feed))
+        lost = [
+            kind for kind, row in rows.items() if row["stopped_at"] is None and kind not in watched
+        ]
+        if lost:
+            await db.execute(
+                "DELETE FROM watched_sources WHERE audience_user_id=$1 AND kind=ANY($2::text[])",
+                user_id,
+                lost,
+            )
+        begun: list[sources.Kind] = []
+        for kind, feeds in watched.items():
+            row = rows.get(kind)
+            if row is not None and row["stopped_at"] is not None:
+                continue
+            stored = json.loads(row["seen"]) if row else {}
+            seen: dict[str, object] = {}
+            for reader, feed in feeds:
+                key, answer = str(feed.tool_id), answers[feed.tool_id]
+                if isinstance(answer, str):
+                    if key in stored:
+                        seen[key] = stored[key]
+                    continue
+                account = feed.endpoint and feed.endpoint.credential_key
+                happened, left = sources.compare(
+                    reader,
+                    feed.tool_id,
+                    str(account) if account else None,
+                    sources.Seen.load(stored.get(key)),
+                    answer,
+                    now,
+                )
+                for event in happened:
+                    await events.record_event(db, pending.space_id, user_id, event)
+                seen[key] = left.dump()
+            if row is None and not seen:
+                continue
+            if row is None:
+                begun.append(kind)
+            if seen != stored:
+                await db.execute(
+                    """INSERT INTO watched_sources(space_id,audience_user_id,kind,seen)
+                       VALUES($1,$2,$3,$4::jsonb)
+                       ON CONFLICT(space_id,audience_user_id,kind) DO UPDATE SET seen=excluded.seen""",
+                    pending.space_id,
+                    user_id,
+                    kind,
+                    json.dumps(seen),
+                )
+        if begun:
+            await outreach.watching(db, self.policy, user_id, sorted(begun), now)
 
     async def _review_skills(self, pending: _Pending) -> None:
         """Starts one review of each conversation that went quiet after its bot used tools or skills.
@@ -644,8 +727,8 @@ class InitiativeDispatcher:
             now = self.clock()
             if settings is None or not await self._still_leads(db, settings, bot_id, user_id, now):
                 return
-            sources = words.json_value(settings["sources"], [])
-            if not await dreams.due(db, bot_id, user_id, pending.night, sources):
+            may_read = words.json_value(settings["sources"], [])
+            if not await dreams.due(db, bot_id, user_id, pending.night, may_read):
                 return
             run = await _start_hidden(
                 db, space_id, bot_id, user_id, dreams.TITLE, dreams.START, now
@@ -656,27 +739,40 @@ class InitiativeDispatcher:
     # --- change feeds ---------------------------------------------------------------------------
 
     async def _feeds(
-        self, work: TenantWork, settings: asyncpg.Record, bot_id: UUID, user_id: UUID
+        self,
+        work: TenantWork,
+        settings: asyncpg.Record,
+        bot_id: UUID,
+        user_id: UUID,
+        zone: ZoneInfo,
+        now: datetime,
     ) -> list[_Feed]:
-        """The read tools the person marked as change feeds that may be read now, and how to reach each."""
+        """The read tools that may be read now, and how to reach each: those the person marked as change
+        feeds, and the calendars and mailboxes they signed in to and did not stop."""
         chosen = words.json_value(settings["change_feeds"], [])
-        sources = words.json_value(settings["sources"], [])
+        may_read = words.json_value(settings["sources"], [])
         if (
             not isinstance(chosen, list)
-            or not chosen
-            or not isinstance(sources, list)
-            or "tool_reads" not in sources
+            or not isinstance(may_read, list)
+            or "tool_reads" not in may_read
             or not self.policy.enabled("AllowToolConnections")
         ):
             return []
+        # A sign-in the whole space shares is somebody else's mailbox to everyone but one, so only a
+        # person's own is looked at unasked.
         rows = await work.connection.fetch(
             """SELECT t.id,t.name,t.sensitivity,t.annotations,t.reviewed_definition,
-                      c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,c.trust,s.settings
+                      c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,c.trust,
+                      c.protocol_mode,c.transport,c.oauth,s.settings,t.id=ANY($2::uuid[]) AS marked,
+                      ARRAY(SELECT w.kind FROM watched_sources w
+                        WHERE w.audience_user_id=$3 AND w.stopped_at IS NOT NULL) AS stopped
                FROM effective_grants($1) g
                JOIN tools t ON t.id=g.tool_id
                JOIN tool_connections c ON c.id=t.tool_connection_id AND c.space_id=t.space_id
                JOIN spaces s ON s.id=t.space_id
-               WHERE g.effect='allow' AND t.id=ANY($2::uuid[]) AND t.source_kind IN ('mcp', 'openapi')
+               WHERE g.effect='allow' AND t.source_kind IN ('mcp', 'openapi')
+                 AND (t.id=ANY($2::uuid[]) OR t.source_kind='mcp' AND t.name=ANY($4::text[])
+                   AND c.credential_scope='per_user' AND c.auth_kind<>'none')
                  AND t.state='available' AND c.status<>'disabled' AND t.reviewed_definition IS NULL
                  AND NOT EXISTS (
                    SELECT 1 FROM tool_grants review
@@ -687,38 +783,62 @@ class InitiativeDispatcher:
                ORDER BY t.id""",
             bot_id,
             [UUID(str(value)) for value in chosen],
+            user_id,
+            [reader.tool for reader in sources.readers()],
         )
         context = McpRunContext(
             UUID(int=0), bot_id, UUID(int=0), settings["space_id"], user_id, "", 0
         )
-        resolver = GovernedMcp(cast(Vault, self.vault), self.policy)
+        # With the pool, a sign-in that ran out is renewed by the read, as in a chat.
+        resolver = GovernedMcp(cast(Vault, self.vault), self.policy, self.pool)
         feeds: list[_Feed] = []
         for row in rows:
             if _sensitivity(dict(row)) != "read":
                 continue
-            # A credential is read only through the vault; without one the feed counts as unavailable.
-            if row["auth_kind"] != "none" and self.vault is None:
-                feeds.append(_Feed(row["id"], row["name"], None, ()))
+            reader = (
+                sources.reader_of(row["url"], row["name"])
+                if row["credential_scope"] == "per_user" and row["auth_kind"] != "none"
+                else None
+            )
+            if reader.kind in row["stopped"] if reader else not row["marked"]:
                 continue
-            try:
-                endpoint, secrets = await resolver._resolve_endpoint(work, context, row)
-            except McpAuthorizationError:
-                endpoint, secrets = None, ()
-            feeds.append(_Feed(row["id"], row["name"], endpoint, secrets))
+            endpoint, tokens = None, None
+            # A credential is read only through the vault; without one the feed counts as unavailable.
+            if row["auth_kind"] == "none" or self.vault is not None:
+                try:
+                    endpoint, _, tokens = await resolver._resolve(work, context, row)
+                except McpAuthorizationError:
+                    endpoint, tokens = None, None
+            window = sources.Window.of(reader, zone, now) if reader else None
+            feeds.append(_Feed(row["id"], row["name"], endpoint, tokens, reader, window))
         return feeds
 
-    async def _read_feed(self, feed: _Feed) -> str:
-        """What a feed answers now, as a hash (InitiativeRunner.ReadFeed).
+    async def _read_feed(self, feed: _Feed) -> _Answer:
+        """What a feed answers now, as a hash (InitiativeRunner.ReadFeed), or what a calendar or mailbox
+        lists.
 
         A feed that cannot be reached, or answers with an error, says nothing about what it watches.
         """
         if feed.endpoint is None:
             return _UNAVAILABLE
         try:
+            tool_sessions().follow(self.pool.raw_pool)
             async with asyncio.timeout(self.FEED_TIMEOUT), McpClient(feed.endpoint) as client:
-                value = await client.call_tool(feed.tool_name, {})
+
+                async def call(arguments: dict[str, object]) -> Mapping[str, object]:
+                    return await client.call_tool(feed.tool_name, arguments)
+
+                if feed.reader and feed.window:
+                    return await sources.read(feed.reader, call, feed.window) or _UNAVAILABLE
+                value = await call({})
         except (McpError, OSError, TimeoutError, ValueError) as failure:
             _LOG.info("A change feed could not be read: %s", type(failure).__name__)
+            if (
+                feed.tokens is not None
+                and isinstance(failure, McpError)
+                and failure.failure is McpFailure.SIGN_IN_REQUIRED
+            ):
+                await feed.tokens.needs_reconnect()
             return _UNAVAILABLE
         if value.get("isError") is True:
             return _UNAVAILABLE

@@ -384,7 +384,9 @@ async def test_every_bots_page_and_the_persons_own_route_answer_the_same_setting
     assert saved.status_code == 200, saved.text
     for bot in bots:
         seen = (await mine.get(f"{space}/bots/{bot}/initiative")).json()
-        assert seen == {key: value for key, value in saved.json().items() if key != "lead"}
+        assert seen == {
+            key: value for key, value in saved.json().items() if key not in {"lead", "watched"}
+        }
     paused = await mine.put(f"{space}/me/initiative/pause", json={"paused": True})
     assert paused.json()["pausedUntil"] is not None
     # An installed app saves on one bot's page. The role stays where it is.

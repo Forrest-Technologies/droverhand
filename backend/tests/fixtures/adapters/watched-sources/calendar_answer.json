@@ -1,0 +1,98 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the output schema in calendar_definition.json. No account was read, so no real answer is recorded here.",
+  "answer": {
+    "summary": "Sample",
+    "timeZone": "America/New_York",
+    "accessRole": "owner",
+    "updated": "2026-12-28T09:00:00Z",
+    "events": [
+      {
+        "id": "standup",
+        "status": "confirmed",
+        "eventType": "default",
+        "summary": "Barn check",
+        "created": "2026-12-01T09:00:00Z",
+        "updated": "2026-12-20T09:00:00Z",
+        "start": {
+          "dateTime": "2026-12-28T09:00:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "end": {
+          "dateTime": "2026-12-28T09:15:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "organizer": {
+          "email": "morgan@farm.example"
+        },
+        "description": "SECRET BODY of Barn check",
+        "recurringEventId": "standup-all"
+      },
+      {
+        "id": "vet",
+        "status": "confirmed",
+        "eventType": "default",
+        "summary": "Vet visit",
+        "created": "2026-12-01T09:00:00Z",
+        "updated": "2026-12-20T09:00:00Z",
+        "start": {
+          "dateTime": "2026-12-29T14:00:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "end": {
+          "dateTime": "2026-12-29T15:00:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "organizer": {
+          "email": "morgan@farm.example"
+        },
+        "description": "SECRET BODY of Vet visit",
+        "location": "North barn"
+      },
+      {
+        "id": "market",
+        "status": "confirmed",
+        "eventType": "default",
+        "summary": "Market day",
+        "created": "2026-12-01T09:00:00Z",
+        "updated": "2026-12-20T09:00:00Z",
+        "start": {
+          "date": "2026-12-31"
+        },
+        "end": {
+          "date": "2027-01-01"
+        },
+        "organizer": {
+          "email": "morgan@farm.example"
+        },
+        "description": "SECRET BODY of Market day"
+      },
+      {
+        "id": "review",
+        "status": "confirmed",
+        "eventType": "default",
+        "summary": "Feed order review",
+        "created": "2026-12-01T09:00:00Z",
+        "updated": "2026-12-20T09:00:00Z",
+        "start": {
+          "dateTime": "2027-01-02T10:00:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "end": {
+          "dateTime": "2027-01-02T10:30:00-05:00",
+          "timeZone": "America/New_York"
+        },
+        "organizer": {
+          "email": "morgan@farm.example"
+        },
+        "description": "SECRET BODY of Feed order review",
+        "attendees": [
+          {
+            "email": "kim@farm.example",
+            "responseStatus": "needsAction"
+          }
+        ]
+      }
+    ]
+  }
+}

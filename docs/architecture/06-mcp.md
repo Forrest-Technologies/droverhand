@@ -229,6 +229,19 @@ For `per_user` connections, the catalog is the union of tools seen across users'
 - Outbound calls have a timeout, and a circuit breaker stops repeated calls to a dead server for a short while.
 - The connection's status and last error show on the connections screen and the status page.
 
+## Calendar and mail servers the server reads itself
+
+The change check calls a few tools without a model, to notice a new message or a moved meeting ([03-run-lifecycle.md](03-run-lifecycle.md#calendar-and-mail)). `backend/drover/catalog/watched-sources.json` lists them. A connection matches by the host of its address and the tool's name, so it does not matter whether it came from the catalog or was added by hand. A tool of the same name on another host is left alone, because its arguments and answers are unknown.
+
+| Kind | Host | Tool |
+| --- | --- | --- |
+| `calendar` | `calendarmcp.googleapis.com` | `list_events` |
+| `mail` | `gmailmcp.googleapis.com` | `search_threads` |
+
+A sign-in that ran out is renewed by the read, and one that was withdrawn is marked for a new sign-in, as in a chat.
+
+To add a server, record its tool definition and write a sample answer in `backend/tests/fixtures/adapters/watched-sources/`, then add the description. `backend/tests/conformance/test_watched_sources_conformance.py` checks that every argument, path and sample field exists in the recorded definition. The definitions of both tools were recorded from the servers on 2026-12-25. Their sample answers are written by hand from the recorded output schema, because a real answer needs somebody's account.
+
 ## Local process servers
 
 A stdio server is an arbitrary command. It runs only inside a sandbox, started through `ISandboxProvider`, with its input and output streamed through the sandbox's process channel. The engine sees it as another `IToolSource`. It is never started on the host: there is no host process launcher in the codebase to misuse, and `System.Diagnostics.Process` is listed in `BannedSymbols.txt` for every shipping project. This is Phase 2, with the Docker adapter.

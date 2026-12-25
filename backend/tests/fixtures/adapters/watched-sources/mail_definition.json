@@ -1,0 +1,251 @@
+{
+  "provenance": "recorded",
+  "note": "Recorded on 2026-12-25 from https://gmailmcp.googleapis.com/mcp/v1 with tools/list, which the server answers without a sign-in. Descriptions and titles are left out.",
+  "tool": {
+    "name": "search_threads",
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "properties": {
+        "includeTrash": {
+          "type": "boolean"
+        },
+        "pageSize": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "pageToken": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "view": {
+          "enum": [
+            "THREAD_VIEW_UNSPECIFIED",
+            "THREAD_VIEW_METADATA_ONLY",
+            "THREAD_VIEW_MINIMAL",
+            "THREAD_VIEW_IDS_ONLY",
+            "THREAD_VIEW_SUMMARY"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "AddressDisplayName": {
+          "properties": {
+            "displayName": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "emailAddress": {
+              "readOnly": true,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "AttachmentMetadata": {
+          "properties": {
+            "filename": {
+              "type": "string"
+            },
+            "id": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "partId": {
+              "readOnly": true,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "Message": {
+          "properties": {
+            "addressDisplayNames": {
+              "items": {
+                "$ref": "#/$defs/AddressDisplayName"
+              },
+              "readOnly": true,
+              "type": "array"
+            },
+            "attachmentIds": {
+              "items": {
+                "type": "string"
+              },
+              "readOnly": true,
+              "type": "array"
+            },
+            "attachments": {
+              "items": {
+                "$ref": "#/$defs/AttachmentMetadata"
+              },
+              "readOnly": true,
+              "type": "array"
+            },
+            "bccRecipients": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "ccRecipients": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "date": {
+              "type": "string"
+            },
+            "historyId": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "htmlBody": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "internalDate": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "labelIds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "originalMessageId": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "plaintextBody": {
+              "type": "string"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "sender": {
+              "type": "string"
+            },
+            "sizeEstimate": {
+              "format": "int32",
+              "readOnly": true,
+              "type": "integer"
+            },
+            "snippet": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "threadId": {
+              "readOnly": true,
+              "type": "string"
+            },
+            "toRecipients": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "viewUrl": {
+              "readOnly": true,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "OmittedContentSummary": {
+          "properties": {
+            "omittedReasonCounts": {
+              "items": {
+                "$ref": "#/$defs/OmittedReasonCount"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "OmittedReasonCount": {
+          "properties": {
+            "omittedCount": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "reason": {
+              "enum": [
+                "OMISSION_REASON_UNSPECIFIED",
+                "SPAM",
+                "CONFIDENTIAL",
+                "ENCRYPTED",
+                "SUSPICIOUS_SENDER",
+                "SUSPICIOUS_CONTENT",
+                "PROMPT_INJECTION_SUSPECTED",
+                "DATA_PROTECTION_POLICY"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "Thread": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "messageCount": {
+              "format": "int32",
+              "readOnly": true,
+              "type": "integer"
+            },
+            "messages": {
+              "items": {
+                "$ref": "#/$defs/Message"
+              },
+              "type": "array"
+            },
+            "viewUrl": {
+              "readOnly": true,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "properties": {
+        "nextPageToken": {
+          "type": "string"
+        },
+        "omittedContent": {
+          "$ref": "#/$defs/OmittedContentSummary"
+        },
+        "resultCountEstimate": {
+          "format": "int64",
+          "type": "string"
+        },
+        "threads": {
+          "items": {
+            "$ref": "#/$defs/Thread"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  }
+}

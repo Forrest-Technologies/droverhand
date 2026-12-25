@@ -96,8 +96,8 @@ async function signedIn(routes, { mode = 'browser' } = {}) {
     return { request, calls }
 }
 
-test('all eight actions are registered', () => {
-    assert.equal(botInitiativeActions.length, 8)
+test('all nine actions are registered', () => {
+    assert.equal(botInitiativeActions.length, 9)
     for (const action of botInitiativeActions) assert.ok(implementedActions.includes(action), action)
 })
 
@@ -166,6 +166,8 @@ test('bad arguments send nothing', async () => {
     for (const [action, args, message] of [
         ['setInitiativeLead', { ...scope, bot: '../x' }, /Choose a bot/],
         ['setInitiativeLead', { ...scope, bot: undefined }, /Choose a bot/],
+        ['watchSource', { ...scope, kind: '../mail', on: false }, /Choose your calendar or mail/],
+        ['watchSource', { ...scope, kind: 'mail' }, /Choose your calendar or mail/],
         ['botInitiative', { ...scope, timeZone: undefined }, /time zone/],
         ['setBotInitiative', { ...scope }, /valid initiative/],
         ['setBotInitiative', { ...scope, changes: {} }, /something to change/],
@@ -216,6 +218,21 @@ test('making a bot the lead names it once, and a refusal keeps the server’s wo
     respond = () => problem(400, paused)
     await assert.rejects(request('setInitiativeLead', scope), { status: 400, message: paused })
     assert.equal(calls.length, 2)
+})
+
+test('stopping one source names only it, and an older server sends none', async () => {
+    let watched
+    const { request, calls } = await signedIn({
+        [read]: () => Response.json({ ...wireInitiative, watched }),
+        [`PUT ${root}/initiative/watched/mail`]: () => {
+            watched = [{ kind: 'calendar', on: true }, { kind: 'mail', on: false }, { kind: 'tides', on: true }]
+            return Response.json({ ...wireInitiative, watched })
+        },
+    })
+    assert.deepEqual((await request('botInitiative', scope)).watched, [])
+    const saved = await request('watchSource', { ...scope, kind: 'mail', on: false })
+    assert.deepEqual(saved.watched, [{ kind: 'calendar', on: true }, { kind: 'mail', on: false }])
+    assert.deepEqual(calls.at(-1).body, { on: false, timeZone: 'Europe/Oslo' })
 })
 
 test('a person with no lead is read, and a lead that cannot be read is refused', async () => {
