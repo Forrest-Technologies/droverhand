@@ -85,6 +85,7 @@ export type Message = {
     cards?: import('./agentCards').AgentCard[]
     skillAnswers?: import('./skillProposals').SkillAnswer[]
     lookups?: import('./lookups').Lookup[]
+    connectOffers?: import('./toolCatalog').ConnectOffer[]
     answerTo?: string
     handoffs?: import('./richHistory').Handoff[]
     outreach?: OutreachCard
@@ -131,6 +132,7 @@ export type Activity = {
         handoff?: import('./richHistory').Handoff
         card?: import('./agentCards').AgentCard
         lookup?: import('./lookups').Lookup
+        connectOffer?: import('./toolCatalog').ConnectOffer
         approvalRequestedAt?: string
         canApproveFor15Minutes?: boolean
         consent?: string

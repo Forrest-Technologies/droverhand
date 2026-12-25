@@ -12445,6 +12445,12 @@
           "authKind": {
             "type": "string"
           },
+          "catalogEntryId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -25086,6 +25092,99 @@
         "summary": "Records that a person took over a bot's screen because its call asked them to. An owner or admin who can see the call may.",
         "tags": [
           "RunEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-catalog": {
+      "get": {
+        "operationId": "ListToolCatalog",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Lists ready tool servers a person can connect without typing an address.",
+        "tags": [
+          "ToolConnectionEndpoints"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/tool-catalog/{entryId}/connect": {
+      "post": {
+        "operationId": "ConnectToolCatalog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "headerValue": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolConnectionRefresh"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Connects a catalog tool server. The request cannot carry an address.",
+        "tags": [
+          "ToolConnectionEndpoints"
         ]
       }
     },

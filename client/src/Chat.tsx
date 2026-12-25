@@ -56,6 +56,7 @@ import { createSeek } from './seek'
 import DreamLine, { DreamsUnread } from './DreamLine'
 import SkillFixLine, { FixesUnread } from './SkillFixLine'
 import SkillProposal, { AnsweredSkill } from './SkillProposal'
+import ConnectCard from './ConnectCard'
 import { placeFixes, proposesSkill, type SkillFix } from './skillProposals'
 import { useConversationFind } from './useConversationFind'
 import { useDreams } from './useDreams'
@@ -183,6 +184,7 @@ type Props = {
     took: () => void
     /** Where the bot's memory is set up, for the link beside what fills its context. */
     memory?: { title: string; open: () => void }
+    manage?: boolean
 }
 export default function Chat({
     starter,
@@ -209,6 +211,7 @@ export default function Chat({
     wanted,
     took,
     memory,
+    manage = false,
 }: Props) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions()
@@ -1476,6 +1479,9 @@ export default function Chat({
                     {m.lookups?.map((item, i) => (
                         <LookupCard key={item.toolCallId} index={i} {...{ item, request, openPage, openMessage }} />
                     ))}
+                    {m.connectOffers?.map((offer) => (
+                        <ConnectCard key={offer.toolCallId} offer={offer} request={request} manage={manage} />
+                    ))}
                     {m.cards?.map((card, i) => {
                         const state = response?.call === card.toolCallId ? response : undefined
                         return <AgentCardView key={card.toolCallId} card={card} index={i}
@@ -1635,6 +1641,9 @@ export default function Chat({
                             !messages.some(m => m.skillAnswers?.some(answer => answer.toolCallId === tool.toolCallId)))
                             return <SkillProposal key={tool.toolCallId} call={tool.toolCallId} bot={name} request={request}
                                 waiting={tool.state === 'awaiting_approval'} openSkill={openSkill} drafts={fixes.drafts} />
+                        if (tool.connectOffer
+                            && !messages.some(m => m.connectOffers?.some(offer => offer.toolCallId === tool.toolCallId)))
+                            return <ConnectCard key={tool.toolCallId} offer={tool.connectOffer} request={request} manage={manage} />
                         return null
                     })}
                     {approval && !proposesSkill(approval.toolName) && (

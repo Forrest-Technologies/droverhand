@@ -26,6 +26,7 @@ from drover.mcp.oauth import (
     register_client,
 )
 from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh, OAuthAttempt
+from drover.mcp.tool_catalog import ToolServerCatalog, entry_by_id
 from drover.policy import Policy
 from drover.vault import Vault
 
@@ -54,6 +55,11 @@ class ReviewVersion(ReviewTool):
 class ReviewTools(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     tools: list[ReviewVersion] = Field(min_length=1)
+
+
+class ConnectCatalog(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    headerValue: str | None = Field(default=None, repr=False)
 
 
 class BeginSignIn(BaseModel):
@@ -94,6 +100,8 @@ def mcp_routes(
 ) -> APIRouter:
     root, router = APIRouter(), APIRouter(prefix="/api/spaces/{space_id}/tool-connections")
     service = McpConnections(pool, vault, policy)
+    catalog = ToolServerCatalog(pool, service, policy)
+    catalog_router = APIRouter(prefix="/api/spaces/{space_id}/tool-catalog")
     public_origin = _public_origin(public_base_url)
     pending: dict[str, _Pending] = {}
     tickets: dict[str, tuple[_Pending, str, str | None, str | None, str | None]] = {}
@@ -533,7 +541,48 @@ def mcp_routes(
             "token_endpoint_auth_method": "none",
         }
 
+    @catalog_router.get("")
+    async def list_catalog(
+        request: Request, space_id: UUID, q: str | None = None
+    ) -> list[dict[str, object]]:
+        try:
+            return await catalog.list_entries(space_id, await access(request, space_id), q)
+        except ValueError as failure:
+            raise Problem(400, str(failure)) from failure
+
+    @catalog_router.post("/{entry_id}/connect", status_code=201)
+    async def connect_catalog(
+        request: Request,
+        response: Response,
+        space_id: UUID,
+        entry_id: str,
+        body: ConnectCatalog | None = None,
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            entry = entry_by_id(policy, entry_id)
+            if entry is not None and entry.auth == "oauth" and public_origin is None:
+                raise ValueError(
+                    "Signing in to a tool server needs this server's public address. "
+                    "Set DROVER_PUBLIC_URL to the address people open DroverHand at."
+                )
+            result = await catalog.connect(
+                space_id,
+                user,
+                entry_id,
+                header_value=None if body is None else body.headerValue,
+            )
+        except LookupError as failure:
+            raise Problem(404, str(failure)) from failure
+        except ValueError as failure:
+            raise Problem(400, str(failure)) from failure
+        response.headers["location"] = (
+            f"/api/spaces/{space_id}/tool-connections/{result.connection['id']}/tools"
+        )
+        return _refresh_view(result)
+
     root.include_router(router)
+    root.include_router(catalog_router)
     return root
 
 

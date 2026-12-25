@@ -2,6 +2,7 @@
  "AcceptBotAnimation": 403,
  "ApplyBotDefaults": 403,
  "ChangeSandboxSecretBinding": 403,
+ "ConnectToolCatalog": 403,
  "ChangeSandboxSecretDescription": 403,
  "ChangeSandboxSecretScope": 403,
  "CheckBotSchedule": 403,

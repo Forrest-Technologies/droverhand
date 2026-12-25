@@ -95,6 +95,7 @@ class McpConnections:
         *,
         install_id: UUID | None = None,
         settings: dict[str, str] | None = None,
+        catalog_entry_id: str | None = None,
     ) -> McpRefresh:
         name, url, auth_kind, trust, protocol_mode, credential_scope = _validate(body, self._policy)
         identifier = uuid4()
@@ -117,8 +118,8 @@ class McpConnections:
             await work.connection.execute(
                 """INSERT INTO tool_connections
                    (id,space_id,name,slug,url,transport,auth_kind,credential_scope,oauth,
-                    trust,status,protocol_mode)
-                   VALUES($1,$2,$3,$4,$5,'streamable_http',$6,$7,$8::jsonb,$9,'pending',$10)""",
+                    trust,status,protocol_mode,catalog_entry_id)
+                   VALUES($1,$2,$3,$4,$5,'streamable_http',$6,$7,$8::jsonb,$9,'pending',$10,$11)""",
                 identifier,
                 space,
                 name,
@@ -129,6 +130,7 @@ class McpConnections:
                 json.dumps(oauth) if oauth is not None else None,
                 trust,
                 protocol_mode,
+                catalog_entry_id,
             )
             if auth_kind == "header":
                 audience = user if credential_scope == "per_user" else _SHARED
@@ -1465,6 +1467,7 @@ def _connection_view(row: asyncpg.Record, sign_in: str | None = None) -> dict[st
         "lastListedAt": item["last_listed_at"],
         "lastError": item["last_error"],
         "signInScope": item["credential_scope"],
+        "catalogEntryId": item.get("catalog_entry_id"),
         "signIn": (
             None if item["auth_kind"] not in {"oauth", "header"} else sign_in or "needs_sign_in"
         ),

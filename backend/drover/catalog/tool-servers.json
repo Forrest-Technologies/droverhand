@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "checkedOn": "2026-12-25",
+  "entries": [
+    {
+      "id": "learn-docs",
+      "name": "Product documentation",
+      "purpose": "Look up product documentation and how-to pages.",
+      "publisher": "Microsoft",
+      "homepage": "https://learn.microsoft.com",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "transport": "streamable_http",
+      "auth": "none",
+      "credentialScope": "space",
+      "knownTools": [
+        { "name": "docs", "purpose": "Search and read documentation pages." }
+      ]
+    },
+    {
+      "id": "cloudflare-docs",
+      "name": "Network documentation",
+      "purpose": "Look up documentation for a content and DNS network.",
+      "publisher": "Cloudflare",
+      "homepage": "https://developers.cloudflare.com",
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "transport": "streamable_http",
+      "auth": "none",
+      "credentialScope": "space",
+      "knownTools": [
+        { "name": "docs", "purpose": "Search and read documentation pages." }
+      ]
+    },
+    {
+      "id": "repository-docs",
+      "name": "Repository documentation",
+      "purpose": "Read documentation generated from a public code repository.",
+      "publisher": "DeepWiki",
+      "homepage": "https://deepwiki.com",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "transport": "streamable_http",
+      "auth": "none",
+      "credentialScope": "space",
+      "knownTools": [
+        { "name": "ask", "purpose": "Ask a question about a public repository." }
+      ]
+    },
+    {
+      "id": "library-docs",
+      "name": "Library documentation",
+      "purpose": "Look up documentation for a software library.",
+      "publisher": "Context7",
+      "homepage": "https://context7.com",
+      "url": "https://mcp.context7.com/mcp",
+      "transport": "streamable_http",
+      "auth": "none",
+      "credentialScope": "space",
+      "knownTools": [
+        { "name": "docs", "purpose": "Find and read library documentation." }
+      ]
+    },
+    {
+      "id": "linear",
+      "name": "Issue tracker",
+      "purpose": "Read and update issues in a tracker each person signs in to.",
+      "publisher": "Linear",
+      "homepage": "https://linear.app",
+      "url": "https://mcp.linear.app/mcp",
+      "transport": "streamable_http",
+      "auth": "oauth",
+      "credentialScope": "per_user",
+      "knownTools": [
+        { "name": "issues", "purpose": "Find and update issues." }
+      ]
+    },
+    {
+      "id": "notion",
+      "name": "Workspace pages",
+      "purpose": "Read and update pages in a workspace each person signs in to.",
+      "publisher": "Notion",
+      "homepage": "https://www.notion.so",
+      "url": "https://mcp.notion.com/mcp",
+      "transport": "streamable_http",
+      "auth": "oauth",
+      "credentialScope": "per_user",
+      "knownTools": [
+        { "name": "pages", "purpose": "Find and update pages." }
+      ]
+    },
+    {
+      "id": "sentry",
+      "name": "Error reports",
+      "purpose": "Read error reports each person signs in to.",
+      "publisher": "Sentry",
+      "homepage": "https://sentry.io",
+      "url": "https://mcp.sentry.dev/mcp",
+      "transport": "streamable_http",
+      "auth": "oauth",
+      "credentialScope": "per_user",
+      "knownTools": [
+        { "name": "issues", "purpose": "Find and read error reports." }
+      ]
+    }
+  ]
+}
