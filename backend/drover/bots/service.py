@@ -30,7 +30,7 @@ from drover.bots.contracts import (
     ToolGrantChange,
     UpdateBotRequest,
 )
-from drover.catalog import builtins
+from drover.catalog import builtins, sync_builtins_if_changed
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
@@ -1024,6 +1024,7 @@ class Bots:
             if bot is None:
                 await work.commit()
                 return None
+            await sync_builtins_if_changed(work, access.space_id)
             if self.sandbox:
                 await ensure_sandbox_tools(work, access.space_id, self.sandbox, self.policy)
             await ensure_search_tool(work, access.space_id, web_search_configured())

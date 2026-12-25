@@ -450,10 +450,13 @@ async def test_production_http_bot_editor_routes_match_contracts(
             f"{root}/{child_id}/tools/{seed.builtin_tool_id}", json={"grant": "allow"}
         )
         assert tools.status_code == 200
-        assert {item["toolId"] for item in tools.json()} == {
-            str(seed.builtin_tool_id),
-            str(seed.connected_tool_id),
+        listed = {item["name"]: item for item in tools.json()}
+        assert set(listed) == {t.name for t in builtins() if t.name != "local.pilot"} | {
+            "connected.read"
         }
+        assert listed["connected.read"]["toolId"] == str(seed.connected_tool_id)
+        assert str(seed.builtin_tool_id) in {item["toolId"] for item in listed.values()}
+        assert listed["local.browser"]["grant"] == "off"
         assert missing_grant.status_code == 400
         assert missing_grant.json()["title"] == "Set a tool to off, ask, or allow."
         assert granted.status_code == 200 and granted.json()["grant"] == "allow"
