@@ -87,6 +87,7 @@ export type ToolServer = ToolSource & {
     url: string
     authKind: 'none' | 'header' | 'oauth'
     signIn?: 'signed_in' | 'needs_sign_in' | 'needs_reconnect'
+    kind?: 'mcp' | 'openapi'
 }
 export function serverHint(value: unknown) {
     if (value === 'read_only' || value === 'destructive' || value === 'unspecified') return value
@@ -139,6 +140,7 @@ export function readToolServer(value: unknown, expected?: string): ToolServer {
     if (expected && server.id !== expected) throw unreadable('connection')
     if (authKind !== 'none' && authKind !== 'header' && authKind !== 'oauth') throw unreadable('authentication')
     const result: ToolServer = { ...server, url: address(item.url, 'server address'), authKind }
+    if (item.kind === 'openapi' || item.kind === 'mcp') result.kind = item.kind
     if (authKind === 'oauth' || authKind === 'header') {
         if (signInScope !== 'per_user' && signInScope !== 'space') throw unreadable('sign-in scope')
         if (signIn !== 'signed_in' && signIn !== 'needs_sign_in' && signIn !== 'needs_reconnect') {

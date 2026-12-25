@@ -77,7 +77,7 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
             JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
             JOIN threads h ON h.id=$3 AND h.bot_id=b.id
             LEFT JOIN effective_grants($1) g ON g.tool_id=t.id
-            WHERE t.source_kind='mcp' AND conn.status='ready'
+            WHERE t.source_kind IN ('mcp', 'openapi') AND conn.status='ready'
             ORDER BY conn.slug,t.first_seen_at,t.name COLLATE "C" """,
         c.bot,
         c.user,

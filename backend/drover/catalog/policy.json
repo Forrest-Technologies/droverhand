@@ -56,6 +56,14 @@
     "type": "Limit"
   },
   {
+    "name": "MaxApiDocumentBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
     "name": "MaxToolSignInRenewalsPerPass",
     "isLocked": true,
     "isLimit": true,

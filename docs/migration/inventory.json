@@ -4865,7 +4865,11 @@
         "ListConnectionTools",
         "FinishToolSignIn",
         "ListToolCatalog",
-        "ConnectToolCatalog"
+        "ConnectToolCatalog",
+        "PreviewApiDocument",
+        "CreateApiDocument",
+        "ListApiOperations",
+        "UpdateApiOperations"
       ],
       "actions": [
         "toolConnections",
@@ -4881,7 +4885,11 @@
         "reviewConnectionTool",
         "reviewConnectionTools",
         "toolCatalog",
-        "connectToolCatalog"
+        "connectToolCatalog",
+        "previewApiDocument",
+        "createApiDocument",
+        "listApiOperations",
+        "updateApiOperations"
       ],
       "legacyRoutes": [
         "/tools"
@@ -4903,6 +4911,7 @@
         "client/src/toolReturn.web.ts",
         "client/src/ConnectCard.tsx",
         "client/src/ProposeCard.tsx",
+        "client/src/OpenApiAdd.tsx",
         "client/src/toolCatalog.ts",
         "client/apple/Networking/DroverToolSignIn.mm"
       ],

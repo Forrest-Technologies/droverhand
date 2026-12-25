@@ -7,16 +7,19 @@ import {
     readToolServer, settingsBody, ToolConnectionProblem, toolScheme,
 } from './toolConnections.ts'
 import { readCatalog } from './toolCatalog.ts'
+import { readApiPreview } from './openapiDocument.ts'
 
 export const toolConnectionActions = [
     'toolConnections', 'connectionTools', 'createToolConnection', 'updateToolConnection',
     'replaceToolHeader', 'refreshToolConnection', 'removeToolConnection', 'beginToolSignIn',
     'finishToolSignIn', 'removeToolSignIn', 'reviewConnectionTool', 'reviewConnectionTools',
-    'toolCatalog', 'connectToolCatalog',
+    'toolCatalog', 'connectToolCatalog', 'previewApiDocument', 'createApiDocument',
+    'listApiOperations', 'updateApiOperations',
 ] as const
 
 export const toolConnectionWrites = toolConnectionActions.filter(
-    (action) => action !== 'toolConnections' && action !== 'connectionTools' && action !== 'toolCatalog',
+    (action) => action !== 'toolConnections' && action !== 'connectionTools'
+        && action !== 'toolCatalog' && action !== 'listApiOperations',
 )
 
 export async function handleToolConnections(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
@@ -40,6 +43,12 @@ export async function handleToolConnections(http: ScopedHttp, action: string, ar
     }
     if (action === 'createToolConnection') {
         return readDiscovery(await call(http, 'POST', root, createServerBody(args)))
+    }
+    if (action === 'previewApiDocument') {
+        return readApiPreview(await call(http, 'POST', root + '/api-documents/preview', apiDocumentBody(args)))
+    }
+    if (action === 'createApiDocument') {
+        return readDiscovery(await call(http, 'POST', root + '/api-documents', apiCreateBody(args)))
     }
     if (!toolConnectionActions.some((name) => name === action)) {
         throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
@@ -89,6 +98,14 @@ export async function handleToolConnections(http: ScopedHttp, action: string, ar
             await call(http, 'POST', path + '/tools/review', { tools })
             return
         }
+        case 'listApiOperations':
+            return readApiPreview(await call(http, 'GET', path + '/operations'))
+        case 'updateApiOperations': {
+            if (!Array.isArray(args.operations)) {
+                throw new ToolConnectionProblem('Pick the operations to keep.')
+            }
+            return readDiscovery(await call(http, 'PUT', path + '/operations', { operations: args.operations }), connection)
+        }
         case 'reviewConnectionTool': {
             const id = toolIdOf(args)
             const definitionHash = definitionHashOf(args)
@@ -98,6 +115,35 @@ export async function handleToolConnections(http: ScopedHttp, action: string, ar
             return tool
         }
     }
+}
+
+function apiDocumentBody(args: Record<string, unknown>) {
+    const url = typeof args.url === 'string' ? args.url.trim() : ''
+    const document = typeof args.document === 'string' ? args.document : ''
+    if (url) return { url }
+    if (document.trim()) return { document }
+    throw new ToolConnectionProblem('Give the description as an address or as text.')
+}
+
+function apiCreateBody(args: Record<string, unknown>) {
+    const name = typeof args.name === 'string' ? args.name.trim() : ''
+    const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : ''
+    if (!name) throw new ToolConnectionProblem('Give the connection a name.')
+    if (!baseUrl) throw new ToolConnectionProblem('Confirm the host calls go to.')
+    if (!Array.isArray(args.operations)) throw new ToolConnectionProblem('Pick the operations to keep.')
+    const body: Record<string, unknown> = {
+        ...apiDocumentBody(args),
+        name,
+        baseUrl,
+        operations: args.operations,
+    }
+    if (typeof args.headerValue === 'string' && args.headerValue) {
+        body.headerName = typeof args.headerName === 'string' && args.headerName.trim()
+            ? args.headerName.trim()
+            : 'Authorization'
+        body.headerValue = args.headerValue
+    }
+    return body
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {
