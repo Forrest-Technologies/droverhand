@@ -38,11 +38,11 @@ from drover.connector_cli.store import (
     credential_text,
     read_credential,
 )
-from drover.desktop_screen.checks import ScreenFinding, ScreenFix
+from drover.desktop_screen.checks import ScreenFinding, ScreenFix, ScreenReport
 from drover.desktop_screen.connector import DesktopConnector
 from drover.desktop_screen.host import DesktopScreenHost
 from drover.desktop_screen.models import ScreenAppAnswer
-from drover.desktop_screen.platform_host import create_host
+from drover.desktop_screen.platform_host import ask_mac_permission, create_host, mac_report
 from drover.desktop_screen.sentences import MACOS_TOO_OLD_SENTENCE
 
 MAX_LINE = 64 * 1024
@@ -68,6 +68,18 @@ PERMISSIONS = {
         "Screen Recording",
         ScreenFix.SCREEN_RECORDING_SETTINGS,
     ),
+}
+PERMISSION_FIRST = "macOS needs your permission first."
+# Why this Mac cannot offer its screen, whatever the person allows.
+MAC_BLOCKS = {
+    ScreenFinding.SYSTEM_TOO_OLD: "tooOld",
+    ScreenFinding.UNSIGNED_BUILD: "unsigned",
+    ScreenFinding.NO_DESKTOP_SESSION: "noSession",
+}
+# The permissions as the app names them.
+PAGES = {
+    "accessibility": ScreenFix.ACCESSIBILITY_SETTINGS,
+    "recording": ScreenFix.SCREEN_RECORDING_SETTINGS,
 }
 ACCESSIBILITY_OFF = (
     "A bot reads windows through your desktop's accessibility service, which is off. "
@@ -264,6 +276,13 @@ class Desktop:
         self.phase = "loading"
         self.notice = ""
         self.folders: tuple[ConnectorFolder, ...] = ()
+        # What a Mac still needs before it can offer its screen. Other systems have no such setup.
+        self.setup: dict[str, object] | None = (
+            {"state": "checking", "accessibility": False, "recording": False}
+            if sys.platform == "darwin"
+            else None
+        )
+        self.checks: set[asyncio.Task[None]] = set()
         self._send = send
         self._sent = ""
 
@@ -306,6 +325,7 @@ class Desktop:
             },
             "folders": [folder.path for folder in self.folders],
             "screen": self._screen(),
+            "setup": self.setup,
         }
 
     def _screen(self) -> dict[str, object] | None:
@@ -343,6 +363,11 @@ class Desktop:
                 self._start(command)
             case "stop":
                 self.stop()
+            # The app sends this each second while its setup is open, so one check at a time.
+            case "check" if self.setup and not self.checks:
+                self._check()
+            case "allow" if self.setup and (page := PAGES.get(str(command.get("permission")))):
+                self._check(page)
             case "pause" if self.host:
                 self.host.pause()
             case "resume" if self.host:
@@ -360,7 +385,29 @@ class Desktop:
             self.phase = "stopping"
             self.task.cancel()
 
+    def _check(self, page: ScreenFix | None = None) -> None:
+        task = asyncio.create_task(self._read_setup(page))
+        self.checks.add(task)
+        task.add_done_callback(self.checks.discard)
+
+    async def _read_setup(self, page: ScreenFix | None) -> None:
+        """Reads what the screen still needs, after it asked macOS for one permission."""
+        try:
+            if page:
+                await ask_mac_permission(page)
+            self.setup = setup_state(await mac_report(screen_recording))
+            if self.setup["accessibility"] and self.setup["recording"]:
+                # That notice asked for what the person has now given.
+                self.notice = "" if self.notice.startswith(PERMISSION_FIRST) else self.notice
+        except OSError:
+            # The app asks again while its setup is open.
+            return
+        self.show()
+
     async def close(self) -> None:
+        for check in list(self.checks):
+            check.cancel()
+        await asyncio.gather(*self.checks, return_exceptions=True)
         self.stop()
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
@@ -514,7 +561,7 @@ class Desktop:
         self.asked.update(fix for _name, fix in missing)
         names = " and ".join(name for name, _fix in missing)
         return (
-            f"macOS needs your permission first. In System Settings, open Privacy & Security and "
+            f"{PERMISSION_FIRST} In System Settings, open Privacy & Security and "
             f"turn on DroverHand under {names}. Then start sharing again."
         )
 
@@ -525,6 +572,16 @@ class Desktop:
                 await host.close()
             finally:
                 host.dispose()
+
+
+def setup_state(report: ScreenReport) -> dict[str, object]:
+    found = {check.finding for check in report.checks}
+    blocks = [name for finding, name in MAC_BLOCKS.items() if finding in found]
+    return {
+        "state": blocks[0] if blocks else "open",
+        "accessibility": not blocks and ScreenFinding.ACCESSIBILITY_MISSING not in found,
+        "recording": not blocks and ScreenFinding.SCREEN_RECORDING_MISSING not in found,
+    }
 
 
 def named(paths: list[str]) -> list[ConnectorFolder]:

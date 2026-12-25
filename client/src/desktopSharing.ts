@@ -20,12 +20,24 @@ export type DesktopScreenState = {
 
 export type DesktopPerson = { computer: string; name: string; account: string; space: string; origin: string }
 
+/** What a Mac needs before it can offer its screen. */
+export type DesktopSetup = {
+    state: 'checking' | 'open' | 'tooOld' | 'unsigned' | 'noSession'
+    accessibility: boolean
+    recording: boolean
+}
+
+export type DesktopPermission = 'accessibility' | 'recording'
+export type SetupStep = 'pair' | DesktopPermission | 'share' | 'done'
+
 export type DesktopState = {
     phase: DesktopPhase
     notice: string
     person: DesktopPerson | null
     folders: string[]
     screen: DesktopScreenState | null
+    /** Null on a system that needs no such setup. */
+    setup: DesktopSetup | null
 }
 
 export type DesktopAnswer = 'deny' | 'once' | 'session'
@@ -42,7 +54,7 @@ export type DesktopHostPorts = {
     notify(title: string, body: string): void
 }
 
-const closed: DesktopState = { phase: 'closed', notice: '', person: null, folders: [], screen: null }
+const closed: DesktopState = { phase: 'closed', notice: '', person: null, folders: [], screen: null, setup: null }
 const stopped = 'Desktop control stopped, so nothing is shared.'
 const ended = 'Desktop control stopped. Try again.'
 const busy = 'Another desktop control program is open. Close it, then try again.'
@@ -95,6 +107,16 @@ export class DesktopSharing {
 
     unpair() {
         return this.command({ do: 'unpair' })
+    }
+
+    /** Reads the permissions of this Mac again. */
+    check() {
+        return this.command({ do: 'check' })
+    }
+
+    /** Asks macOS for one permission and opens its page in System Settings. */
+    allow(permission: DesktopPermission) {
+        return this.command({ do: 'allow', permission })
     }
 
     start(share: DesktopShare) {
@@ -152,6 +174,35 @@ export function bindDesktopSharing(ports: DesktopHostPorts) {
 
 export function desktopSharing(): DesktopSharing | undefined {
     return bound
+}
+
+const blocks: Partial<Record<DesktopSetup['state'], string>> = {
+    tooOld: 'Sharing this screen needs macOS 14.4 or later. You can still share folders.',
+    unsigned: 'This build of DroverHand is not signed, so macOS does not keep its permissions. Install a signed build to share the screen. You can still share folders.',
+    noSession: 'This Mac is locked or another person is using it. Sign in to its desktop, then continue.',
+}
+
+/** Why this Mac cannot offer its screen, whatever the person allows. */
+export function setupBlock({ setup }: DesktopState): string {
+    return (setup && blocks[setup.state]) ?? ''
+}
+
+/** Whether the setup can go on. A session that is locked or away can come back. */
+export function canSetUp({ setup }: DesktopState): boolean {
+    return setup?.state === 'open' || setup?.state === 'noSession'
+}
+
+/** The first step of the setup that is still open. */
+export function setupStep({ person, screen, phase, setup }: DesktopState): SetupStep {
+    if (!person) return 'pair'
+    if (screen && phase === 'sharing') return 'done'
+    if (!setup?.accessibility) return 'accessibility'
+    return setup.recording ? 'share' : 'recording'
+}
+
+/** The screen cannot be shared yet, and the setup says what is missing. */
+export function needsSetup({ setup }: DesktopState): boolean {
+    return !!setup && setup.state !== 'checking' && !(setup.accessibility && setup.recording)
 }
 
 /** What the session is doing now, in one sentence. */

@@ -1,5 +1,6 @@
 """What the memory service is asked, and how its answer reads to a bot. Offline."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from drover.memory.honcho import Honcho, MemoryRefused, bounded, observations
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.providers.transport import SecureTransport
 
 SPACE, PERSON, BOT, THREAD = (uuid4() for _ in range(4))
@@ -157,3 +158,38 @@ async def test_an_empty_key_means_none_and_a_missing_address_names_its_setting(
     service = Honcho.load(DEFAULT)
     assert service is not None and service.key is None
     await service.transport.aclose()
+
+
+async def test_no_call_is_sent_on_a_connection_another_persons_call_was_sent_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One transport serves every space. An answer that comes late on a connection lying idle would
+    be read by the next call on it, and give one person's facts to another's bot."""
+    accepted = 0
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal accepted
+        accepted += 1
+        try:
+            while True:
+                head = (await reader.readuntil(b"\r\n\r\n")).lower()
+                await reader.readexactly(int(head.split(b"content-length:")[1].split(b"\r\n")[0]))
+                writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 22\r\n\r\n{"representation": ""}')
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server, asyncio.timeout(30):
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("Drover__Memory__Provider", "honcho")
+        monkeypatch.setenv("Drover__Memory__Honcho__BaseUrl", f"http://127.0.0.1:{port}")
+        service = Honcho.load(Policy.resolve(overrides={"AllowPrivateAddresses": "true"}))
+        assert service is not None
+        try:
+            for person in (uuid4(), uuid4()):
+                await service.recall(SPACE, person, BOT, [THREAD], "", 4000)
+        finally:
+            await service.transport.aclose()
+    assert accepted == 2

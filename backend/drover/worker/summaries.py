@@ -20,7 +20,7 @@ from drover.models.catalog import project
 from drover.models.connections import uses_sign_in
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
-from drover.providers import ProviderClientFactory, ProviderConfig
+from drover.providers import OutboundConnections, ProviderClientFactory, ProviderConfig
 from drover.redaction import Secrets, redact
 from drover.signins import load_signed_in_provider
 from drover.threads.handoff import reference_text
@@ -84,6 +84,8 @@ class _Pending:
     context_tokens: int | None
     root_run: UUID
     space: UUID
+    thread: UUID
+    bot: UUID
 
 
 type SummaryAsk = Callable[[_Pending, str, UUID], Awaitable[SummaryAnswer]]
@@ -103,12 +105,14 @@ class ConversationSummarizer:
         *,
         options: RunOptions | None = None,
         ask: SummaryAsk | None = None,
+        connections: OutboundConnections | None = None,
     ) -> None:
         self._pool = pool
         self._vault = vault
         self._policy = policy
         self._options = options or RunOptions()
         self._ask_override = ask
+        self._connections = connections
         self._logger = logging.getLogger(__name__)
 
     async def summarize(self, claim: Claim) -> None:
@@ -285,12 +289,27 @@ class ConversationSummarizer:
                 _optional_int(capabilities.get("contextSize")),
                 row["root_run_id"],
                 claim.space,
+                claim.thread,
+                claim.bot,
             )
 
     async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
         # new Redactor([pending.Key]): the connection's key, or for a sign-in its access token
         # and each one renewed for the call, is removed from what is sent and what comes back.
         secrets = Secrets([pending.config.api_key] if pending.config is not None else [])
+        # A thread's summaries take turns on connections of their own, apart from its replies.
+        connections = (
+            self._connections.of(
+                pending.space,
+                pending.thread,
+                pending.connection,
+                person=user,
+                bot=pending.bot,
+                use="summary",
+            )
+            if self._connections
+            else None
+        )
         provider = (
             await load_signed_in_provider(
                 self._pool,
@@ -301,9 +320,10 @@ class ConversationSummarizer:
                 pending.connection,
                 pending.model,
                 revealed=secrets.remember,
+                connections=connections,
             )
             if pending.sign_in
-            else ProviderClientFactory.create(cast("ProviderConfig", pending.config))
+            else ProviderClientFactory.create(cast("ProviderConfig", pending.config), connections)
         )
         async with provider as client:
             answer = await summarize(

@@ -121,3 +121,25 @@ async def test_macos_asks_for_each_missing_permission_and_opens_its_settings(
         ("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",)
     ]
     source.dispose()
+
+
+async def test_macos_setup_asks_for_one_permission_and_always_opens_its_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened, accessibility, recording = AsyncMock(), AsyncMock(), AsyncMock()
+    probe = AsyncMock(return_value=False)
+    probes = posix_host.MacScreenProbes(probe, probe, probe, accessibility, recording)
+    monkeypatch.setattr(posix_host, "macos_probes", lambda: probes)
+    monkeypatch.setattr(platform_host, "_open_settings", opened)
+
+    await platform_host.ask_mac_permission(ScreenFix.ACCESSIBILITY_SETTINGS)
+    accessibility.assert_awaited_once()
+    recording.assert_not_awaited()
+    await platform_host.ask_mac_permission(ScreenFix.SCREEN_RECORDING_SETTINGS)
+    await platform_host.ask_mac_permission(ScreenFix.SCREEN_RECORDING_SETTINGS)
+    accessibility.assert_awaited_once()
+    assert [call.args[0].rpartition("?")[2] for call in opened.await_args_list] == [
+        "Privacy_Accessibility",
+        "Privacy_ScreenCapture",
+        "Privacy_ScreenCapture",
+    ]

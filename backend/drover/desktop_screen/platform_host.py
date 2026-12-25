@@ -16,8 +16,10 @@ from drover.desktop_screen.checks import (
     ScreenCheck,
     ScreenCheckKind,
     ScreenFinding,
+    ScreenFix,
     ScreenReport,
     current_system,
+    screen_fix_link,
 )
 from drover.desktop_screen.codec import as_jpeg, as_png
 from drover.desktop_screen.driver_pin import DriverPin
@@ -145,7 +147,11 @@ async def _open_settings(url: str) -> None:
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    await process.wait()
+    try:
+        await asyncio.wait_for(process.wait(), 5)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,33 +159,9 @@ class _MacSource(DriverScreenSource):
     screen_recording: ScreenRecordingProbe | None = None
 
     async def check(self) -> ScreenReport:
-        from drover.desktop_screen.posix_host import macos_probes
-
         if self.store.artifact is None:
             return NOT_IN_THIS_BUILD
-        # First, so that nobody gives permissions or downloads a driver for nothing.
-        if not can_start_checked():
-            return _mac_build(ScreenFinding.SYSTEM_TOO_OLD)
-        if not await _signed_runtime():
-            return _mac_build(ScreenFinding.UNSIGNED_BUILD)
-        probes = macos_probes()
-        if not await probes.session_active():
-            return _mac_build(ScreenFinding.NO_DESKTOP_SESSION)
-        accessibility = await probes.accessibility()
-        recording = await self._records(probes)
-        return ScreenReport(
-            (
-                ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.PASSED),
-                ScreenCheck(
-                    ScreenCheckKind.MAC_ACCESSIBILITY,
-                    ScreenFinding.PASSED if accessibility else ScreenFinding.ACCESSIBILITY_MISSING,
-                ),
-                ScreenCheck(
-                    ScreenCheckKind.MAC_SCREEN_RECORDING,
-                    ScreenFinding.PASSED if recording else ScreenFinding.SCREEN_RECORDING_MISSING,
-                ),
-            )
-        )
+        return await mac_report(self.screen_recording)
 
     async def request(self) -> None:
         """Shows the system's own prompt for each missing permission. macOS shows each one once."""
@@ -188,7 +170,7 @@ class _MacSource(DriverScreenSource):
         probes = macos_probes()
         if not await probes.accessibility():
             await probes.request_accessibility()
-        if not await self._records(probes):
+        if not await _records(probes, self.screen_recording):
             await probes.request_screen_recording()
 
     async def _launch(self, program: str) -> DriverProcess:
@@ -205,10 +187,58 @@ class _MacSource(DriverScreenSource):
             raise ScreenStartError(MACOS_TOO_OLD_SENTENCE) from None
         return DriverProcess(reader, writer, process, self.logger)
 
-    async def _records(self, probes: MacScreenProbes) -> bool:
-        if await probes.screen_recording():
-            return True
-        return self.screen_recording is not None and await self.screen_recording()
+
+async def mac_report(screen_recording: ScreenRecordingProbe | None = None) -> ScreenReport:
+    """What this Mac still needs before it can offer its screen. It asks the person nothing."""
+    from drover.desktop_screen.posix_host import macos_probes
+
+    # First, so that nobody gives permissions or downloads a driver for nothing.
+    if not can_start_checked():
+        return _mac_build(ScreenFinding.SYSTEM_TOO_OLD)
+    if not await _signed_runtime():
+        return _mac_build(ScreenFinding.UNSIGNED_BUILD)
+    probes = macos_probes()
+    if not await probes.session_active():
+        return _mac_build(ScreenFinding.NO_DESKTOP_SESSION)
+    accessibility = await probes.accessibility()
+    recording = await _records(probes, screen_recording)
+    return ScreenReport(
+        (
+            ScreenCheck(ScreenCheckKind.MAC_BUILD, ScreenFinding.PASSED),
+            ScreenCheck(
+                ScreenCheckKind.MAC_ACCESSIBILITY,
+                ScreenFinding.PASSED if accessibility else ScreenFinding.ACCESSIBILITY_MISSING,
+            ),
+            ScreenCheck(
+                ScreenCheckKind.MAC_SCREEN_RECORDING,
+                ScreenFinding.PASSED if recording else ScreenFinding.SCREEN_RECORDING_MISSING,
+            ),
+        )
+    )
+
+
+async def ask_mac_permission(page: ScreenFix) -> None:
+    """Asks macOS for one permission, then opens the settings page that holds its switch.
+
+    The request puts the app in the list on that page. macOS shows its own prompt at most once, so
+    the page opens each time.
+    """
+    from drover.desktop_screen.posix_host import macos_probes
+
+    probes = macos_probes()
+    if page is ScreenFix.ACCESSIBILITY_SETTINGS:
+        await probes.request_accessibility()
+    elif page is ScreenFix.SCREEN_RECORDING_SETTINGS:
+        await probes.request_screen_recording()
+    # The screen needs a later version than the first one with these pages.
+    if link := screen_fix_link("macos", (14, 4), page):
+        await _open_settings(link)
+
+
+async def _records(probes: MacScreenProbes, screen_recording: ScreenRecordingProbe | None) -> bool:
+    if await probes.screen_recording():
+        return True
+    return screen_recording is not None and await screen_recording()
 
 
 def _mac_build(finding: ScreenFinding) -> ScreenReport:

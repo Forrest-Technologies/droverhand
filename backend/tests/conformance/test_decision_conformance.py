@@ -28,7 +28,7 @@ from decision_suite import (
     Scenario,
     Start,
 )
-from standin_tls import recorded_at
+from standin_tls import connector_settings, recorded_at
 
 from drover.decisions.client import KINDS, Client
 from drover.providers import transport
@@ -78,8 +78,7 @@ def _rig(kind: str, stack: AsyncExitStack, patch: pytest.MonkeyPatch) -> Start:
         if scenario == Scenario.PRIVATE_ADDRESS:
 
             def refusing(_: bool, **options: Any) -> aiohttp.TCPConnector:
-                options.pop("ttl_dns_cache", None)
-                return aiohttp.TCPConnector(resolver=_Refusing(), **options)
+                return aiohttp.TCPConnector(resolver=_Refusing(), **connector_settings(options))
 
             patch.setattr(transport, "guarded_connector", refusing)
             return DecisionUnderTest(_client(kind, scenario), list)

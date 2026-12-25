@@ -112,6 +112,7 @@ export const editor = {
 }
 
 export const feedback = {
+    recheck: 1000,
     slow: 4000,
     step: 120,
     curve: [0.2, 0.8, 0.2, 1] as const,

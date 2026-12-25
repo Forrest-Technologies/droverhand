@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DesktopSharing, desktopActivity, desktopPlace } from '../src/desktopSharing.ts'
+import { DesktopSharing, canSetUp, desktopActivity, desktopPlace, needsSetup, setupBlock, setupStep } from '../src/desktopSharing.ts'
 
 const screen = { control: false, paused: false, inUse: false, bot: null, app: null, escStops: true, problem: null, asking: null }
 const asking = { id: 'q1', bot: 'Rowan', app: 'Notepad', canRemember: true }
-const state = (phase, more = {}) => ({ phase, notice: '', person: null, folders: [], screen: null, ...more })
+const state = (phase, more = {}) => ({ phase, notice: '', person: null, folders: [], screen: null, setup: null, ...more })
 
 function host({ fail } = {}) {
     const sent = []
@@ -113,4 +113,38 @@ test('a pairing with another server names that server', () => {
     const person = { computer: '1', name: 'PC', account: 'Sam', space: 'Home', origin: 'https://drover.example' }
     assert.equal(desktopPlace(person, 'https://Drover.example/'), 'Sam in Home')
     assert.equal(desktopPlace(person, 'https://other.example'), 'Sam in Home on https://drover.example')
+})
+
+const person = { computer: '1', name: 'Mac', account: 'Sam', space: 'Home', origin: 'https://drover.example' }
+const setup = (accessibility, recording, value = 'open') => ({ state: value, accessibility, recording })
+
+test('the setup opens the first step that is missing and resumes there', () => {
+    assert.equal(setupStep(state('unpaired', { setup: setup(true, true) })), 'pair')
+    assert.equal(setupStep(state('ready', { person, setup: setup(false, true) })), 'accessibility')
+    assert.equal(setupStep(state('ready', { person, setup: setup(true, false) })), 'recording')
+    assert.equal(setupStep(state('ready', { person, setup: setup(true, true) })), 'share')
+    assert.equal(setupStep(state('starting', { person, screen, setup: setup(true, true) })), 'share')
+    assert.equal(setupStep(state('sharing', { person, screen, setup: setup(true, true) })), 'done')
+    assert.equal(setupStep(state('sharing', { person, setup: setup(true, true) })), 'share')
+})
+
+test('only a Mac with a missing permission needs the setup', () => {
+    assert.equal(needsSetup(state('ready')), false)
+    assert.equal(needsSetup(state('ready', { setup: setup(false, false, 'checking') })), false)
+    assert.equal(needsSetup(state('ready', { setup: setup(true, true) })), false)
+    assert.equal(needsSetup(state('ready', { setup: setup(true, false) })), true)
+    assert.equal(setupBlock(state('ready', { setup: setup(false, false) })), '')
+    assert.match(setupBlock(state('ready', { setup: setup(false, false, 'tooOld') })), /14\.4/)
+    assert.match(setupBlock(state('ready', { setup: setup(false, false, 'unsigned') })), /signed build/)
+    for (const [value, expected] of [['open', true], ['noSession', true], ['tooOld', false], ['unsigned', false], ['checking', false]])
+        assert.equal(canSetUp(state('ready', { setup: setup(false, false, value) })), expected)
+})
+
+test('the setup sends one command for a check and for each permission', async () => {
+    const { desktop, sent, report } = host()
+    await desktop.open()
+    report(state('ready', { setup: setup(false, false) }))
+    await desktop.check()
+    await desktop.allow('recording')
+    assert.deepEqual(sent, ['open', { do: 'check' }, { do: 'allow', permission: 'recording' }])
 })

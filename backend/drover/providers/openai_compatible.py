@@ -1,9 +1,11 @@
 """OpenAI-compatible Microsoft Agent Framework client."""
 
+import asyncio
 import json
 import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
@@ -43,6 +45,9 @@ from drover.providers.failures import (
 from drover.providers.multimodal import ModelInputError, inline_image
 from drover.providers.resilience import CircuitBreaker, breaker_for
 from drover.providers.transport import SecureTransport
+
+# How long the end of a body may take after its last line.
+_END_SECONDS = 0.05
 
 # Re-exported: callers import these names from here.
 __all__ = [
@@ -214,6 +219,8 @@ class OpenAICompatibleChatClient(
                             contents=contents,
                             finish_reason=cast("Any", finish),
                         )
+                if done:
+                    await _read_out(response)
         except CancelledError:
             raise
         except ProviderError:
@@ -269,6 +276,16 @@ class OpenAICompatibleChatClient(
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
+
+
+async def _read_out(response: aiohttp.ClientResponse) -> None:
+    """Wait a moment for the end of a body whose last line was read. It often comes in a packet of
+    its own, and only a connection whose answer was read to its end can serve another call. A
+    provider that does not send it loses the connection, and the answer is whole either way."""
+    with suppress(TimeoutError, aiohttp.ClientError):
+        async with asyncio.timeout(_END_SECONDS):
+            while not response.content.at_eof():
+                await response.content.readany()
 
 
 async def answer_lines(response: aiohttp.ClientResponse) -> AsyncIterator[bytes]:

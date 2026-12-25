@@ -9,7 +9,7 @@ from uuid import UUID
 from drover.agents.history import CanonicalMessage, ImagePart, TextPart
 from drover.agents.images import ImageBudget, ImagePermissionCheck
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.files.reading import extract
+from drover.files.prepared import PreparedFiles
 from drover.files.service import StoredFile
 from drover.files.settings import FileSettings
 from drover.files.storage import LocalFiles
@@ -100,6 +100,7 @@ async def hydrate_documents(
     user: UUID,
     thread: UUID,
     image_budget: ImageBudget | None = None,
+    prepared: PreparedFiles | None = None,
 ) -> tuple[list[CanonicalMessage], DocumentCheck | None]:
     refs: dict[tuple[UUID, UUID], tuple[int, int]] = {}
     for i in reversed(range(len(history))):
@@ -121,6 +122,7 @@ async def hydrate_documents(
     available = await check.load()
     retained: dict[tuple[UUID, UUID], str] = {}
     store = LocalFiles(settings.root)
+    prepared = prepared or PreparedFiles()
     remaining = 400000
     additions: dict[int, list[ImagePart]] = {}
     for key, (i, j) in refs.items():
@@ -134,7 +136,8 @@ async def hydrate_documents(
         if file.content_type == "application/pdf" or file.content_type.startswith(
             "application/vnd.openxmlformats-officedocument."
         ):
-            reading = await extract(
+            reading = await prepared.document(
+                space,
                 path,
                 file.content_type,
                 settings.max_file_bytes,
