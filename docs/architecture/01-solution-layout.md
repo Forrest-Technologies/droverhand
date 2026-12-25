@@ -9,7 +9,7 @@ backend/
   drover/
     accounts/           authentication, sessions, antiforgery, preferences
     agents/             Microsoft Agent Framework integration (framework types stay here)
-    approvals/          tool approval queue and decisions
+    approvals.py        tool approval queue and decisions
     bots/               bot definitions, defaults, looks, crew tree
     catalog/            deployment policy rules, presets (self_hosted, hosted), provider kinds
     claude_runner/      Claude Code CLI sidecar (ADR 0040)
@@ -33,7 +33,7 @@ backend/
     schedules/          cron schedules and initiative dispatch
     schema/             SQL schema history, Python migrations, GlobalTables/SystemFunctions manifests
     signins/            provider sign-in flows and renewal
-    spaces/             space membership and settings
+    spaces.py           space membership and settings
     standalone/         single-container platform entrypoint (upgrade + API + worker)
     threads/            conversations, messages, versions, exports, activity
     upgrade/            one-time upgrade from older installs (backup + secret re-sealing)
@@ -47,6 +47,8 @@ client/
   browser/              static browser bundle build (npm run browser -> client/dist/browser)
   android/              React Native Android host
   apple/                React Native iOS / macOS Catalyst host
+  windows/              Windows host and desktop sharing
+  linux/                Linux host and desktop sharing
   tests/                client unit, transport, and parity tests
 contracts/
   openapi/              v1.json (OpenAPI 3.2.0), typegen, and SSE cursor/replay fixtures
