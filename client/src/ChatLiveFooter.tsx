@@ -20,6 +20,7 @@ import type { Pose } from './poses'
 import ProposeCard from './ProposeCard'
 import { readProposal } from './proposal'
 import Reply from './Reply'
+import { liveCards, showLiveCards, waitingForReply } from './richHistory'
 import { screenStep } from './screenSteps'
 import SkillFixLine, { FixesUnread } from './SkillFixLine'
 import SkillProposal from './SkillProposal'
@@ -124,9 +125,15 @@ export default React.memo(function ChatLiveFooter({
     const c = useTheme()
     const groupY = useRef(0)
     const delegation = { request, bots, thread: threadId, open: openWork }
-    const shownDeferredIds = new Set(deferredCards.map((card) => card.toolCallId))
+    const cards = liveCards(activity?.tools, messages, deferredCards)
+    const drawCards = showLiveCards(run, liveText, cards)
     const workingTitle =
         working && (screenStep(working.toolName, working.arguments) ?? working.title)
+    const liveCardViews = drawCards
+        ? cards.map((card) => (
+              <AgentCardView key={card.toolCallId} card={card} pending={waitingForReply} />
+          ))
+        : null
 
     const liveReply = !!liveText && (
         <FoundIn marks={liveMarks} place={matchPlace}>
@@ -182,26 +189,8 @@ export default React.memo(function ChatLiveFooter({
                         heading={workingTitle}
                         paused={paused}
                     />
-                    {deferredCards.map((card) => (
-                        <AgentCardView
-                            key={card.toolCallId}
-                            card={card}
-                            locked="Waiting for the reply to finish"
-                        />
-                    ))}
+                    {liveCardViews}
                     {activity?.tools.map((tool) => {
-                        if (
-                            tool.card &&
-                            !shownDeferredIds.has(tool.toolCallId) &&
-                            !messages.some((m) => m.cards?.some((card) => card.toolCallId === tool.toolCallId))
-                        )
-                            return (
-                                <AgentCardView
-                                    key={tool.toolCallId}
-                                    card={tool.card}
-                                    locked="Waiting for the reply to finish"
-                                />
-                            )
                         if (
                             tool.handoff &&
                             !messages.some((m) =>
@@ -334,7 +323,10 @@ export default React.memo(function ChatLiveFooter({
                     )}
                 </View>
             ) : (
-                liveReply
+                <>
+                    {liveReply}
+                    {liveCardViews}
+                </>
             )}
             {suggestions.map(({ source, rule }) => {
                 const active = cardAction?.id === source.id ? cardAction : undefined

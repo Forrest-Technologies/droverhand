@@ -33,6 +33,7 @@ function Status({ state }: { state: string }) {
 
 type Controls = {
     locked?: string
+    pending?: string
     disabled?: boolean
     sending?: boolean
     error?: string
@@ -111,7 +112,7 @@ export default React.memo(function AgentCardView({ card, index, ...controls }: C
     )
 })
 
-function Answer({ question, call, part, send, disabled, sending, locked, error }: Controls & {
+function Answer({ question, call, part, send, disabled, sending, locked, pending, error }: Controls & {
     question: Question; call: string; part: PartOf
 }) {
     const c = useTheme()
@@ -121,7 +122,7 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
         report('')
         setDraft({ ...draft, ...patch })
     }
-    if (locked || !send) return (
+    if (!pending && (locked || !send)) return (
         <View style={s.group}>
             <T select>
                 {(question.kind === 'form' ? question.fields.map(f => f.label) : question.options).map((text, i) => (
@@ -131,10 +132,11 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
             <T kind="sub">{locked ?? 'Read only'}</T>
         </View>
     )
+    const blocked = disabled || !!pending || !!sending
     function option(title: string, active: boolean, press: () => void, multiple = false, place?: string) {
         const color = active ? c.intent : c.edge
         return (
-            <Button key={title} title={'Choose ' + title} active={active} disabled={disabled} press={press}
+            <Button key={title} title={'Choose ' + title} active={active} disabled={blocked} press={press}
                 style={[s.row, { paddingVertical: layout.space, backgroundColor: active ? c.over : c.card }]}>
                 <View style={[s.center, { width: layout.mark, height: layout.mark, borderWidth: layout.focus,
                     borderColor: color, borderRadius: multiple ? layout.radius : layout.mark }]}>
@@ -176,7 +178,7 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                                 {field.options && option(customLabel(field.options), !!input?.other, () => set('', !input?.other))}
                                 {(!field.options || input?.other) && (
                                     <Input label={input?.other ? 'Another answer for ' + label : label}
-                                        placeholder="" value={input?.value ?? ''} editable={!disabled}
+                                        placeholder="" value={input?.value ?? ''} editable={!blocked}
                                         autoComplete="off" inputMode={type === 'number' ? 'decimal' : 'text'}
                                         onChangeText={value => set(value, input?.other)} />
                                 )}
@@ -200,13 +202,14 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                             selected: question.multiple ? draft.selected : [] }), question.multiple)}
                     {draft.other != null && <Input label="Your answer" multiline
                         {...(Platform.OS !== 'web' ? { scrollEnabled: false } : {})}
-                        value={draft.other} editable={!disabled}
+                        value={draft.other} editable={!blocked}
                         onChangeText={other => update({ other })} />}
                 </>
             )}
             {!!issue && <View accessibilityRole="alert"><T color={c.error}>{issue}</T></View>}
-            <Button title={sending ? 'Sending answer…' : 'Send answer'} disabled={disabled}
+            <Button title={sending ? 'Sending answer…' : 'Send answer'} disabled={blocked}
                 style={{ alignSelf: 'flex-start', backgroundColor: c.over }} press={() => {
+                    if (!send || pending) return
                     dismissSoft()
                     const answer = prepareAnswer(call, question, draft)
                     if (typeof answer === 'string') report(answer)
@@ -214,6 +217,7 @@ function Answer({ question, call, part, send, disabled, sending, locked, error }
                 }}>
                 <T kind="name" color={c.intent}>{sending ? 'Sending answer…' : 'Send answer'}</T>
             </Button>
+            {!!pending && <T kind="sub">{pending}</T>}
         </View>
     )
 }
