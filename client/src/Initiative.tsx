@@ -25,13 +25,16 @@ type Props = { bot: Bot; request: Request }
 type Draft = { settings: SettingsDraft } | { entry: EntryDraft; original?: BotPlanEntry }
 type Prompt = { title: string; summary: string; action: string; confirm: () => void }
 
-export default function Initiative(props: Props & { launch?: () => void }) {
+export default function Initiative({
+    label,
+    ...props
+}: Props & { launch?: () => void; label?: string }) {
     const c = useTheme()
     const [open, show] = useState(false)
     return (
         <>
-            <Button title={'Initiative for ' + props.bot.name} press={props.launch ?? (() => show(true))}>
-                <T color={c.sub}>Initiative</T>
+            <Button title={(label ?? 'Initiative') + ' for ' + props.bot.name} press={props.launch ?? (() => show(true))}>
+                {label ? <T>{label}</T> : <T color={c.sub}>Initiative</T>}
             </Button>
             {open && <InitiativePanel key={props.bot.id} {...props} close={() => show(false)} />}
         </>

@@ -1,7 +1,7 @@
 """Thread reads and single-writer queue transitions."""
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 import asyncpg
@@ -16,6 +16,7 @@ from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import USER_CHANNEL, signal_users, user_signal_payload
+from drover.schedules.initiative import first_brief
 from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
@@ -127,21 +128,36 @@ LEFT JOIN (SELECT parent_id, array_agg(id ORDER BY created_at,id) AS versions
 # statement, and the person's initiative is the only row two posts compete for, so posts at the same
 # time cannot wait in a circle.
 # A first private turn ($7) enrolls the person once, with this bot as their lead, and never resets a
-# pause or an opt-out. A later bot takes the role only when no bot holds it.
+# pause or an opt-out. A later bot takes the role only when no bot holds it. The device's zone ($15,
+# with the first brief $16 in it) is taken once, until a device or the person gave one. The lead then
+# introduces itself with the next delivery, after the answer to this message had time to arrive.
 _POSTED = """
 WITH touched AS (
     UPDATE threads SET last_activity_at=clock_timestamp(),
       title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(nullif(title,''),nullif($3,'')) END
     WHERE id=$1 RETURNING id),
   enrolled AS (
-    INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,next_check_at)
-    SELECT space_id,$5,id,now()+make_interval(mins=>$8) FROM bots
+    INSERT INTO person_initiative(space_id,audience_user_id,lead_bot_id,next_check_at,quiet_hours,
+      next_brief_at,zone_known,next_outreach_at)
+    SELECT space_id,$5,id,now()+make_interval(mins=>$8),
+      '{"start":"21:00:00","end":"07:00:00"}'::jsonb
+        ||jsonb_build_object('time_zone',coalesce($15::text,'UTC')),
+      $16,$15::text IS NOT NULL,now()+interval '1 minute' FROM bots
      WHERE $7 AND id=$6 AND initiative_allowed
     ON CONFLICT(space_id,audience_user_id) DO NOTHING),
-  led AS (
-    UPDATE person_initiative SET lead_bot_id=$6
-     WHERE $7 AND audience_user_id=$5 AND lead_bot_id IS NULL
-       AND EXISTS(SELECT FROM bots WHERE id=$6 AND initiative_allowed)),
+  known AS (
+    UPDATE person_initiative SET
+      lead_bot_id=coalesce(lead_bot_id,(SELECT id FROM bots WHERE id=$6 AND initiative_allowed)),
+      quiet_hours=CASE WHEN zone_known OR $15::text IS NULL THEN quiet_hours
+        ELSE quiet_hours||jsonb_build_object('time_zone',$15::text) END,
+      next_brief_at=CASE WHEN zone_known OR $15::text IS NULL THEN next_brief_at ELSE $16 END,
+      zone_known=zone_known OR $15::text IS NOT NULL,
+      next_outreach_at=CASE WHEN introduced_at IS NULL
+        THEN coalesce(next_outreach_at,now()+interval '1 minute') ELSE next_outreach_at END
+     WHERE $7 AND audience_user_id=$5 AND (
+       lead_bot_id IS NULL AND EXISTS(SELECT FROM bots WHERE id=$6 AND initiative_allowed)
+       OR NOT zone_known AND $15::text IS NOT NULL
+       OR introduced_at IS NULL AND next_outreach_at IS NULL)),
   keyed AS (
     INSERT INTO message_send_keys(space_id,audience_user_id,thread_id,request_key,payload_hash,
       message_id,run_id)
@@ -708,9 +724,10 @@ class Threads:
         summary: bool = True,
         request_key: UUID | None = None,
         payload_hash: bytes | None = None,
+        time_zone: str | None = None,
     ) -> tuple[UUID, dict[str, object]]:
         """``summary=False`` leaves out the run's view and gives only its ``lastEventSeq`` (a live
-        call's hand-over)."""
+        call's hand-over). ``time_zone`` is the sending device's, when this server knows it."""
         if files and (not settings or len(files) > settings.max_files_per_message):
             raise Problem(400, "Attach up to 10 files.")
         if files and len(files) != len(set(files)):
@@ -854,6 +871,8 @@ class Threads:
                         self.user,
                         UserSignal(kind="thread.changed", threadId=thread, runId=run),
                     ),
+                    time_zone,
+                    first_brief(time_zone, datetime.now(UTC)),
                 )
                 view = await Runs.read(work, self.user, run) if summary else None
                 await work.commit()

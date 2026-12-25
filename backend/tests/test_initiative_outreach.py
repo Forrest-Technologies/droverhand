@@ -244,8 +244,10 @@ async def _person(
 ) -> tuple[UUID, UUID, UUID]:
     access, bot = await _seed(database)
     await database.execute(
-        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,quiet_hours,next_check_at,updated_at)
-           VALUES($1,$2,$3,$4,'{"start":"00:00","end":"00:00","time_zone":"UTC"}',now()+interval '1 hour',now())""",
+        """INSERT INTO person_initiative(space_id,lead_bot_id,audience_user_id,level,quiet_hours,next_check_at,updated_at,
+             zone_known,introduced_at)
+           VALUES($1,$2,$3,$4,'{"start":"00:00","end":"00:00","time_zone":"UTC"}',now()+interval '1 hour',now(),
+             true,now())""",
         access.space_id,
         bot,
         access.user_id,

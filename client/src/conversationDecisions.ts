@@ -1,11 +1,14 @@
+import type { BotInitiative } from './botInitiative.ts'
 import type { Message, Request, Thread } from './client.ts'
 import type { OutreachCard, OutreachFeedback, RuleSuggestion } from './chatCards.ts'
+import { deviceZone } from './routineSchedule.ts'
 
 export type Decision =
     | { action: 'feedback'; feedback: OutreachFeedback | null }
     | { action: 'dismiss'; stopReminding: boolean }
     | { action: 'approve'; approve: boolean }
     | { action: 'open' }
+    | { action: 'initiativeOff' }
     | { action: 'decline' }
     | { action: 'add'; allBots: boolean }
 
@@ -35,6 +38,7 @@ const failures = {
     feedback: 'Couldn’t save your feedback. Try again.',
     dismiss: 'Couldn’t dismiss this reminder. Try again.',
     open: 'Couldn’t open the side chat. Reload the conversation.',
+    initiativeOff: 'Couldn’t turn off background work. Try again.',
     approve: 'Couldn’t confirm the decision. Check the draft before trying again.',
     add: 'Couldn’t add the rule. Review the suggestion and try again.',
     decline: 'Couldn’t decline the suggestion. Try again.',
@@ -92,6 +96,14 @@ export async function decide(
         await request('answer', { call: card.approval.toolCallId, approve: intent.approve })
         // The decision returns a run. Only message history can confirm the outcome.
         return { reload: true }
+    }
+    if (intent.action === 'initiativeOff') {
+        if (!card.introduction?.on) throw new Error(stale)
+        const saved = await request<BotInitiative>('setBotInitiative', {
+            timeZone: deviceZone(),
+            changes: { level: 'off' },
+        })
+        return { outreach: { ...card, introduction: { on: saved.level !== 'off' } } }
     }
     if (intent.action === 'dismiss' && card.kind !== 'open_loop') throw new Error(stale)
     const target = { thread: thread.id, message: message.id }

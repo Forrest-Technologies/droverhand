@@ -214,8 +214,9 @@ async def test_pause_before_any_save_ends_at_the_device_midnight(
     paused = await client.put(f"{url}/pause", json={"paused": True, "timeZone": "Asia/Kolkata"})
     assert paused.status_code == 200, paused.text
     _assert_midnight(paused.json()["pausedUntil"], "Asia/Kolkata")
-    # Pausing is not saving settings: the stored quiet hours are left as they were.
-    assert paused.json()["quietHours"]["timeZone"] == "UTC"
+    # Nobody chose UTC, so the device's zone is kept from here on, with the first brief in it.
+    assert paused.json()["quietHours"]["timeZone"] == "Asia/Kolkata"
+    assert paused.json()["nextBriefAt"] is not None
 
 
 async def test_pause_after_a_save_keeps_the_saved_zone(seeded: Seeded) -> None:

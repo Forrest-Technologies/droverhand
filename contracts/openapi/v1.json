@@ -7422,8 +7422,20 @@
         ],
         "type": "object"
       },
+      "OutreachIntroductionResponse": {
+        "description": "Marks the one message in which a person's lead says what it does by itself. bool OutreachIntroductionResponse.On\nis whether initiative is on for this person now.",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "OutreachResponse": {
-        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind.",
+        "description": "What a message a bot wrote on its own is, for the person it was written to. string OutreachResponse.Kind is heads_up, prep,\ndraft_ready, open_loop, idea or morning_brief. string OutreachResponse.State is sent or dismissed. string? OutreachResponse.Feedback is\nuseful or less_of_this once the person answered, and null before. Guid? OutreachResponse.DraftThreadId is the conversation that\nholds the approval card for a prepared draft, and null on every other kind. OutreachIntroductionResponse?\nOutreachResponse.Introduction is set only on the lead's one message about itself.",
         "properties": {
           "approval": {
             "oneOf": [
@@ -7446,6 +7458,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "introduction": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutreachIntroductionResponse"
+              }
             ]
           },
           "kind": {
@@ -24745,6 +24767,15 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional IANA name of the sending device's time zone, such as America/New_York. It sets the time of the first morning brief and quiet hours, until a zone is known. A name the server does not know is ignored.",
+            "in": "header",
+            "name": "Time-Zone",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }

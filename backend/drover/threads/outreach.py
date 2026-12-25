@@ -9,6 +9,7 @@ import asyncpg
 from pydantic import BaseModel, StrictBool
 
 from drover.http import Problem
+from drover.schedules.outreach import INTRODUCTION
 from drover.threads.service import Threads
 
 _SUFFIX = " It waits for your approval, and nothing is sent until you approve it."
@@ -22,13 +23,15 @@ class Dismiss(BaseModel):
     stopReminding: StrictBool = False
 
 
-def view(item: asyncpg.Record) -> dict[str, object]:
+def view(item: asyncpg.Record, on: bool = True) -> dict[str, object]:
     return {
         "kind": item["kind"],
         "state": item["state"],
         "feedback": item["feedback"],
         "draftThreadId": item["draft_thread_id"],
         "approval": None,
+        # The lead's one message about itself, and whether initiative is on for this person now.
+        "introduction": {"on": on} if item["ref"] == INTRODUCTION else None,
     }
 
 
@@ -93,13 +96,15 @@ async def attach(
     if not by_id:
         return
     rows = await db.fetch(
-        """SELECT * FROM initiative_outreach WHERE message_id=ANY($1::uuid[]) AND audience_user_id=$2""",
+        """SELECT o.*,coalesce(i.level<>'off',false) AS initiative_on FROM initiative_outreach o
+           LEFT JOIN person_initiative i ON i.audience_user_id=o.audience_user_id
+           WHERE o.message_id=ANY($1::uuid[]) AND o.audience_user_id=$2""",
         list(by_id),
         user,
     )
     drafts: dict[UUID, asyncpg.Record] = {}
     for row in rows:
-        by_id[row["message_id"]]["outreach"] = view(row)
+        by_id[row["message_id"]]["outreach"] = view(row, row["initiative_on"])
         ref = row["ref"] or ""
         if row["kind"] == "draft_ready" and row["draft_thread_id"] and ref.startswith("tool-call:"):
             try:

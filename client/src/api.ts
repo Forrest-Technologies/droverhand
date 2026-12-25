@@ -1,4 +1,5 @@
 import { answerBody, validId } from './agentCards.ts'
+import { deviceZone } from './routineSchedule.ts'
 import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
 import type { Registration, PasswordReset, PasswordChange } from './accountAccess.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
@@ -1331,7 +1332,7 @@ export function createDroverClient(options: DroverClientOptions) {
             bound.check()
         }
         const path = `/api/spaces/${encodeURIComponent(bound.scope.spaceId)}/threads/${encodeURIComponent(threadId)}/messages`
-        const result = await session.request('POST', path, body)
+        const result = await session.request('POST', path, body, { 'Time-Zone': deviceZone() })
         bound.check()
         const record = result.value
         if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
