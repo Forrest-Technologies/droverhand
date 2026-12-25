@@ -54,7 +54,7 @@ from model_signin_suite import (
     browser_scenarios_for,
     poll_scenarios_for,
 )
-from standin_tls import certificate
+from standin_tls import certificate, connector_settings
 
 from drover.providers import transport
 from drover.signins import protocols, service
@@ -385,9 +385,8 @@ async def _provider(answer: Answer, ended: str | None) -> AsyncIterator[Provider
     port = cast("Any", site._server).sockets[0].getsockname()[1]
 
     def connector(_: bool, **options: Any) -> aiohttp.TCPConnector:
-        options.pop("ttl_dns_cache", None)
         return aiohttp.TCPConnector(
-            resolver=_Loopback(provider, port), ssl=client_context, **options
+            resolver=_Loopback(provider, port), ssl=client_context, **connector_settings(options)
         )
 
     try:

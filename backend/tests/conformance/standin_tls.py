@@ -93,6 +93,16 @@ class _Loopback(AbstractResolver):
         return None
 
 
+def connector_settings(options: dict[str, Any]) -> dict[str, Any]:
+    """What ``guarded_connector`` was asked for, as a stand-in's ``aiohttp.TCPConnector`` takes
+    it. ``reuse`` is the guarded connector's own word, passed on as the real one passes it."""
+    settings = dict(options)
+    settings.pop("ttl_dns_cache", None)
+    if not settings.pop("reuse", True):
+        settings.update(keepalive_timeout=None, force_close=True)
+    return settings
+
+
 @contextmanager
 def answered_by(
     hosts: tuple[str, ...], port: int, adapter: ModuleType, client: ssl.SSLContext
@@ -103,8 +113,9 @@ def answered_by(
     side by side."""
 
     def connector(_: bool, **options: Any) -> aiohttp.TCPConnector:
-        options.pop("ttl_dns_cache", None)
-        return aiohttp.TCPConnector(resolver=_Loopback(hosts, port), ssl=client, **options)
+        return aiohttp.TCPConnector(
+            resolver=_Loopback(hosts, port), ssl=client, **connector_settings(options)
+        )
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(adapter, "guarded_connector", connector)
