@@ -2753,6 +2753,24 @@
         ],
         "type": "object"
       },
+      "ConnectorJobFrameRequest": {
+        "description": "The picture of a finished screen job for the person's conversation, posted to `POST /api/connector/jobs/{id}/frame`.\nIt can show the bot's pointer and marks. The bot never gets it and the server never stores it.",
+        "properties": {
+          "claimId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "picture": {
+            "format": "byte",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claimId",
+          "picture"
+        ],
+        "type": "object"
+      },
       "ConnectorJobHeartbeatRequest": {
         "description": "Sent by a connector to renew a claimed job's lease and check whether to cancel it.",
         "properties": {
@@ -14094,6 +14112,40 @@
         ]
       }
     },
+    "/api/connector/jobs/{jobId}/frame": {
+      "post": {
+        "operationId": "PostConnectorJobFrame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorJobFrameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "tags": [
+          "ConnectorEndpoints"
+        ]
+      }
+    },
     "/api/connector/jobs/{jobId}/heartbeat": {
       "post": {
         "operationId": "HeartbeatConnectorJob",
@@ -18753,6 +18805,13 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shown",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

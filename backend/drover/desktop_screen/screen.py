@@ -8,9 +8,10 @@ limit. It holds platform, picture and driver code; this package holds none of th
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen.errors import ConnectorRefusedError
 from drover.desktop_screen.models import (
     ScreenAct,
@@ -114,6 +115,40 @@ class Screen(Protocol):
 
     async def release(self) -> None: ...
 
+    def overlook(self, process: Callable[[], int | None]) -> None:
+        """Leaves the windows of this program out of every list. It draws the bot's pointer."""
+        ...
+
+    def bounds(self, window: str) -> Box | None:
+        """Where the window was in the last list."""
+        ...
+
+    def covered(self, window: str, point: tuple[float, float]) -> bool:
+        """Whether the last list had another window over this place of the screen."""
+        ...
+
+    def overlapped(self, window: str) -> bool:
+        """Whether the last list had another window over any part of this one, or cannot say."""
+        ...
+
+    def place(
+        self, window: str, target: ScreenTarget, picture: ScreenSize | None
+    ) -> tuple[Box | None, str | None]:
+        """Where a target is on the screen, and its name, as of the last look and list."""
+        ...
+
+    def holds_secret(self, window: str, area: Box) -> bool:
+        """Whether a password field is in this part of the screen, or could be."""
+        ...
+
+    async def find_again(self, window: str) -> None:
+        """Reads where the elements of the last look are now. One that is gone has no place."""
+        ...
+
+    async def glance(self, window: str) -> bytes | None:
+        """A picture for the person's conversation, or None when the window asks for a password."""
+        ...
+
     def close(self) -> None: ...
 
     async def aclose(self) -> None: ...
@@ -178,6 +213,38 @@ class ScreenBase:
         raise ConnectorRefusedError(NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE)
 
     async def release(self) -> None:
+        return None
+
+    def overlook(self, process: Callable[[], int | None]) -> None:
+        del process
+
+    def bounds(self, window: str) -> Box | None:
+        del window
+        return None
+
+    def covered(self, window: str, point: tuple[float, float]) -> bool:
+        del window, point
+        return False
+
+    def overlapped(self, window: str) -> bool:
+        del window
+        return True
+
+    def place(
+        self, window: str, target: ScreenTarget, picture: ScreenSize | None
+    ) -> tuple[Box | None, str | None]:
+        del window, target, picture
+        return None, None
+
+    def holds_secret(self, window: str, area: Box) -> bool:
+        del window, area
+        return False
+
+    async def find_again(self, window: str) -> None:
+        del window
+
+    async def glance(self, window: str) -> bytes | None:
+        del window
         return None
 
     def close(self) -> None:

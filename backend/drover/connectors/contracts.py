@@ -130,6 +130,11 @@ class ConnectorJobResultRequest(WireModel):
     picture: WireBytes | None = None
 
 
+class ConnectorJobFrameRequest(WireModel):
+    claimId: WireUuid
+    picture: WireBytes
+
+
 class FastComputerUseSetting(WireModel):
     enabled: StrictBool
 

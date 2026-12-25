@@ -1675,7 +1675,8 @@ class _BrokerTransport:
             self._prepared.computer.id,
             context.tool_call,
             kind,
-            dict(request),
+            # Each step is also shown to the person in the conversation, see ConnectorExecution.
+            {**request, "frame": True},
             bot_id=context.bot,
             unattended=context.unattended,
             shared=context.shared,

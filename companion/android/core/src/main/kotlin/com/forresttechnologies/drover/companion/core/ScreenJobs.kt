@@ -85,6 +85,13 @@ interface ScreenDriver {
 
     /** Drops the geometry of the last picture of a window when a tree read replaces it. */
     suspend fun clearPicture(windowId: String) {}
+
+    /** Shows the person that the bot read the screen. Actions show themselves where they act. */
+    fun showReading() {}
+
+    /** Replaces the marks on the screen with [marks]. It acts on nothing and moves no window. */
+    suspend fun showMarks(windowId: String, marks: List<ScreenMark>, seconds: Int, choices: ScreenChoices): Unit =
+        throw ConnectorRefusedException(PhoneGuide.FAILED_SENTENCE)
 }
 
 /**
@@ -115,6 +122,8 @@ class CompanionJobRouter(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val onControl: () -> Unit = {},
+    /** Marks hold the screen for their conversation, but a touch while only they are up is no taking back. */
+    private val onShow: () -> Unit = {},
     private val memory: ScreenMemory = ScreenMemory(),
 ) {
     private data class QueueEnd(val stop: String, val note: String?, val reason: String? = null)
@@ -158,6 +167,7 @@ class CompanionJobRouter(
             )
         }
         if (kind == "screen_queue") return executeScreenQueue(driver, req)
+        if (kind == "screen_show") return executeScreenShow(driver, req)
         // Any other action changes the screen without counting itself, so what was read is too old.
         if (kind !in READS) memory.clear()
         if (kind == "screen_repeat") return executeScreenRepeat(driver, req)
@@ -206,6 +216,7 @@ class CompanionJobRouter(
                 val find = req.str("find")
                 val tree = onceThere { driver.readTree(windowId, find, choices) }
                 if (find == null) memory.seen = ScreenMemory.SeenTree(windowId, tree)
+                driver.showReading()
                 okJson(buildJsonObject { put("window", windowId); put("tree", tree) })
             }
             "screen_look" -> {
@@ -217,6 +228,7 @@ class CompanionJobRouter(
                 val res = onceThere { driver.look(windowId, treeOnly, req.str("find"), maxSide, quality, choices) }
                 memory.seen = res.tree?.takeIf { windowId != null && req.str("find") == null }
                     ?.let { ScreenMemory.SeenTree(requireNotNull(windowId), it) }
+                driver.showReading()
                 LocalJobOutcome(
                     result = buildJsonObject {
                         res.windowId?.let { put("window", it) }
@@ -306,6 +318,37 @@ class CompanionJobRouter(
                 okJson(ConnectorApi.wireJson.encodeToJsonElement(result))
             }
             else -> FolderTreeJobs.error("This phone does not support job kind '$kind'.")
+        }
+    }
+
+    /** Marks are for a person who goes on using the phone, so this neither asks them nor takes control. */
+    private suspend fun executeScreenShow(driver: ScreenDriver, req: JsonObject): LocalJobOutcome {
+        if (driver.isPaused) {
+            return actionOutcome(false, PhoneGuide.PAUSED_SENTENCE, ConnectorRefusalCodes.PAUSED)
+        }
+        if (driver.isLocked) {
+            return actionOutcome(false, "${driver.phoneName} is locked.", ConnectorRefusalCodes.NEEDS_PERSON)
+        }
+        return try {
+            val spec = ScreenShowRequest.parse(req)
+            // Nobody is asked here, but a "Don't allow" already given still stands.
+            if (driver.conversationDecision(req.str("conversation").orEmpty()) == false) {
+                val botName = req.str("bot").orEmpty().ifBlank { "A bot" }
+                throw ConnectorRefusedException(
+                    "You did not allow $botName to use ${driver.phoneName}.",
+                    ConnectorRefusalCodes.NEEDS_PERSON,
+                )
+            }
+            onShow()
+            val choices = choicesProvider()
+            onceThere { driver.showMarks(spec.window, spec.marks, spec.seconds, choices) }
+            actionOutcome(true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (refused: ConnectorRefusedException) {
+            actionOutcome(false, refused.message ?: PhoneGuide.FAILED_SENTENCE, refused.reason)
+        } catch (_: Exception) {
+            actionOutcome(false, PhoneGuide.FAILED_SENTENCE)
         }
     }
 
@@ -553,15 +596,15 @@ class CompanionJobRouter(
         when (step.action) {
             ScreenQueueActions.CLICK -> {
                 if (element != null && (step.x != null || step.y != null)) {
-                    return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.ONE_PLACE_SENTENCE)
                 }
                 if ((step.x == null) != (step.y == null)) {
-                    return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.WHOLE_POINT_SENTENCE)
                 }
                 if (element == null && step.x == null) {
                     return QueueEnd(
                         ScreenQueueStops.REFUSED,
-                        "Give element from the window's tree, or both x and y in the last picture's pixels.",
+                        PhoneGuide.NO_PLACE_SENTENCE,
                     )
                 }
                 val button = step.button?.lowercase() ?: "left"
@@ -614,10 +657,10 @@ class CompanionJobRouter(
                     )
                 }
                 if (element != null && (step.x != null || step.y != null)) {
-                    return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.ONE_PLACE_SENTENCE)
                 }
                 if ((step.x == null) != (step.y == null)) {
-                    return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                    return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.WHOLE_POINT_SENTENCE)
                 }
                 driver.scroll(window, direction, amount, element, step.x, step.y, choices)
             }
@@ -657,10 +700,10 @@ class CompanionJobRouter(
                             target.element != null &&
                             (target.x != null || target.y != null)
                         ) {
-                            return QueueEnd(ScreenQueueStops.REFUSED, "Give element, or x and y, not both.")
+                            return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.ONE_PLACE_SENTENCE)
                         }
                         if ((target.x == null) != (target.y == null)) {
-                            return QueueEnd(ScreenQueueStops.REFUSED, "Give both x and y for a point, or neither.")
+                            return QueueEnd(ScreenQueueStops.REFUSED, PhoneGuide.WHOLE_POINT_SENTENCE)
                         }
                         places.add(target)
                     }
@@ -942,7 +985,7 @@ class CompanionJobRouter(
 
     private companion object {
         /** The jobs that look and leave the screen as it is. */
-        val READS = setOf("screen_look", "screen_tree", "screen_windows", "screen_notifications")
+        val READS = setOf("screen_look", "screen_tree", "screen_windows", "screen_notifications", "screen_show")
 
         /** How soon a window that has not changed yet is read again. */
         const val LOOK_AGAIN_MS = 40L
