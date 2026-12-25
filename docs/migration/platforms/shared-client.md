@@ -37,6 +37,7 @@ One implementation serves every host. A cell shows the state on that host on dev
 | [Dictate a message](../capabilities.md#chatdictation) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Sample in an app |
+| [Files library of what bots made, with earlier versions](../capabilities.md#fileslibrary) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Implemented | Implemented | Implemented | Offline tests |

@@ -385,6 +385,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Client actions: `preview`, `saveAttachment`, `openHtmlPreview`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669)
 
+### files.library
+
+**Files library of what bots made, with earlier versions.** .NET: missing. Wave 4: missing. develop: implemented. Tested: offline tests.
+
+- Tests: [client/tests/library.test.mjs](../../client/tests/library.test.mjs), [backend/tests/test_file_library_postgres.py](../../backend/tests/test_file_library_postgres.py)
+- Current source: [client/src/LibraryScreen.tsx](../../client/src/LibraryScreen.tsx), [client/src/library.ts](../../client/src/library.ts), [client/src/libraryHandlers.ts](../../client/src/libraryHandlers.ts)
+- Server operations: `ListFileLibrary`, `ListFileVersions`
+- Client actions: `fileLibrary`, `fileVersions`
+- Tracking issues: [#497](https://github.com/Forrest-Technologies/droverhand/issues/497)
+
 ### files.exchanged
 
 **Files exchanged with a bot.** .NET: implemented. Wave 4: implemented. develop: implemented. Tested: offline tests.
