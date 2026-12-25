@@ -14,6 +14,7 @@ import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import wraps
 from typing import Any, Protocol, cast
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -200,6 +201,11 @@ _MAX_LISTING = 16 * 1024 * 1024
 _MAX_ERROR = 4096
 _EXIT_POLLS = 40
 _EXIT_POLL_EVERY = 0.05
+# How long a container seen running is taken to be running still, and how many are remembered.
+# Every change this process makes, and every command of its that fails, forgets it at once. A
+# change another process makes shows when a command cannot start, or after this long.
+_SEEN_SECONDS = 5.0
+_SEEN_LIMIT = 512
 _KINDS: dict[str, EntryKind] = {"f": "file", "d": "directory", "l": "symlink"}
 
 
@@ -416,6 +422,22 @@ class DockerSettings:
 type EgressIssuer = Callable[[UUID], str]
 
 
+def _changes_the_container[M: Callable[..., Awaitable[object]]](method: M) -> M:
+    """Run a method that changes a container with nothing remembered of it, before or after."""
+
+    @wraps(method)
+    async def changing(
+        provider: DockerSandboxProvider, handle: Handle, *rest: object, **named: object
+    ) -> object:
+        provider._forget(handle.provider_id)
+        try:
+            return await method(provider, handle, *rest, **named)
+        finally:
+            provider._forget(handle.provider_id)
+
+    return cast(M, changing)
+
+
 class DockerSandboxProvider:
     kind = "docker"
 
@@ -441,6 +463,9 @@ class DockerSandboxProvider:
         self._create_lock = asyncio.Lock()
         self._recent: dict[str, str] = {}
         self._displays = desktop.Displays(clock)
+        # The inspect answer of each container last seen running, and until when it is used.
+        self._seen: dict[str, tuple[Mapping[str, Any], float]] = {}
+        self._changes = 0
         self._terminals: dict[str, dict[str, _DockerTerminal]] = {}
 
     def _capabilities(self, networked: bool) -> Capabilities:
@@ -535,6 +560,7 @@ class DockerSandboxProvider:
             self._recent[name] = token
             return handle
 
+    @_changes_the_container
     async def pause(self, handle: Handle) -> None:
         self._displays.forget(handle.provider_id)
         try:
@@ -552,6 +578,7 @@ class DockerSandboxProvider:
             {204, 304},
         )
 
+    @_changes_the_container
     async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
         found = await self._verified(handle)
@@ -572,6 +599,7 @@ class DockerSandboxProvider:
             was_paused=not running,
         )
 
+    @_changes_the_container
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
         await self._verified(handle)
@@ -591,6 +619,7 @@ class DockerSandboxProvider:
         _check(found, handle)
         return SandboxInfo("running" if _running(found) else "stopped")
 
+    @_changes_the_container
     async def destroy(self, handle: Handle) -> None:
         found = await self._inspect(handle.provider_id)
         if found is not None:
@@ -605,6 +634,7 @@ class DockerSandboxProvider:
         await self._networks.remove(handle.provider_id)
         self._recent.pop(handle.provider_id, None)
 
+    @_changes_the_container
     async def set_network_policy(
         self,
         handle: Handle,
@@ -759,7 +789,9 @@ class DockerSandboxProvider:
         }
 
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
-        await self._verified(handle, running=True)
+        remembered = self._seen_running(handle)
+        if not remembered:
+            await self._look(handle)
         run_token = secrets.token_hex(16)
         wrapped = (
             _SETSID,
@@ -770,7 +802,14 @@ class DockerSandboxProvider:
             command.program,
             *command.arguments,
         )
-        exec_id = await self._create_exec(handle, wrapped, command)
+        try:
+            exec_id = await self._create_exec(handle, wrapped, command)
+        except Exception:
+            self._forget(handle.provider_id)
+            if remembered:
+                # Another process may have stopped or removed it: say so as a fresh look would.
+                await self._verified(handle, running=True)
+            raise
         # CommandRun.Next: past the time limit the command is killed and the call says so.
         deadline = (
             asyncio.get_running_loop().time() + command.timeout_seconds
@@ -812,12 +851,18 @@ class DockerSandboxProvider:
                 raise HeldButtonsError
             exit_code = await _within(deadline, self._exit_code(exec_id))
             complete = True
+            if exit_code != 0:
+                self._forget(handle.provider_id)
             yield Output("exit", exit_code=exit_code)
         except _PastTheLimit:
+            self._forget(handle.provider_id)
             await frames.aclose()
             await self._kill_quietly(handle, run_token)
             complete = True
             yield Output("exit", timed_out=True)
+        except BaseException:
+            self._forget(handle.provider_id)
+            raise
         finally:
             if not complete:
                 await self._kill_quietly(handle, run_token)
@@ -1094,6 +1139,30 @@ class DockerSandboxProvider:
         if running and not _running(found):
             raise _not_running()
         return found
+
+    def _seen_running(self, handle: Handle) -> bool:
+        """Whether the container was seen running lately, checked against this handle."""
+        seen = self._seen.get(handle.provider_id)
+        if seen is None or self._clock() >= seen[1]:
+            return False
+        _check(seen[0], handle)
+        return True
+
+    async def _look(self, handle: Handle) -> None:
+        """Ask the engine for a running container, and remember it unless a container was
+        changed or forgotten while the engine answered."""
+        changes, asked = self._changes, self._clock()
+        found = await self._verified(handle, running=True)
+        if changes != self._changes:
+            return
+        self._seen.pop(handle.provider_id, None)
+        while len(self._seen) >= _SEEN_LIMIT:
+            del self._seen[next(iter(self._seen))]
+        self._seen[handle.provider_id] = (found, asked + _SEEN_SECONDS)
+
+    def _forget(self, name: str) -> None:
+        self._changes += 1
+        self._seen.pop(name, None)
 
     async def _inspect(self, name: str) -> dict[str, Any] | None:
         reply = await self._engine.request("GET", f"{_API}/containers/{_segment(name)}/json")

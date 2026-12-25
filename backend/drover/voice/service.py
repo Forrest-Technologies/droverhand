@@ -21,6 +21,7 @@ from drover.voice.protocols import LiveCallProvider, SpeechProvider, SpeechReque
 from drover.voice.providers import (
     ConnectionSpeechProvider,
     OperatorSpeechProvider,
+    SpeechConnections,
     VoiceProviderError,
 )
 from drover.voice.speech_text import plain, text_of
@@ -66,6 +67,37 @@ class Candidate:
     default_voice: str | None = None
 
 
+class SpokenAudio:
+    """Audio as it is made, its first piece already here.
+
+    Whoever reads it must call ``close`` however the reading ends, also when it never began: a
+    generator that was not started runs none of its own cleanup, and the speech client would
+    count as in use for ever.
+    """
+
+    def __init__(
+        self,
+        first: bytes,
+        rest: AsyncGenerator[bytes],
+        owned: SpeechProvider | None,
+    ) -> None:
+        self._first = first
+        self._rest = rest
+        self._owned = owned
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self._first
+        async for chunk in self._rest:
+            yield chunk
+
+    async def close(self) -> None:
+        try:
+            await self._rest.aclose()
+        finally:
+            if self._owned is not None:
+                await self._owned.close()
+
+
 class VoiceService:
     def __init__(
         self,
@@ -74,12 +106,14 @@ class VoiceService:
         policy: Policy,
         speech: OperatorSpeechProvider | None,
         realtime: LiveCallProvider | None,
+        connections: SpeechConnections,
     ) -> None:
         self._pool = pool
         self._vault = vault
         self._policy = policy
         self._speech = speech
         self._realtime = realtime
+        self._connections = connections
 
     def _scope(self, space: UUID, user: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space, user))
@@ -216,7 +250,7 @@ class VoiceService:
         format_name: str | None,
         connection_id: UUID | None,
         model: str | None,
-    ) -> tuple[str, AsyncIterator[bytes]]:
+    ) -> tuple[str, SpokenAudio]:
         if (message_id is None) == (text is None):
             raise Problem(400, "Give a message or text to read aloud, but not both.")
         if message_id is not None and (connection_id is not None or model is not None):
@@ -267,6 +301,10 @@ class VoiceService:
                 if owned:
                     await provider.close()
                 raise Problem(error.status, str(error)) from error
+            except BaseException:
+                if owned:
+                    await provider.close()
+                raise
             spoken = choices[0].id if choices else None
         if spoken is None:
             if owned:
@@ -293,17 +331,7 @@ class VoiceService:
                 await provider.close()
             raise
 
-        async def started() -> AsyncIterator[bytes]:
-            yield first
-            try:
-                async for chunk in stream:
-                    yield chunk
-            finally:
-                await stream.aclose()
-                if owned:
-                    await provider.close()
-
-        return media_type, started()
+        return media_type, SpokenAudio(first, stream, provider if owned else None)
 
     async def live_sample(
         self, space: UUID, user: UUID, choice: VoiceChoice | LiveSampleRequest | None
@@ -406,7 +434,7 @@ class VoiceService:
             except (ProviderError, ValueError) as error:
                 raise Problem(409, f"This model's {label} connection is not ready.") from error
         try:
-            return ConnectionSpeechProvider(config), True
+            return ConnectionSpeechProvider(config, (self._connections, space, user)), True
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
 

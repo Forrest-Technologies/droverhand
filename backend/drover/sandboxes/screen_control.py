@@ -13,6 +13,13 @@ NOT_HELD = "Take control of this screen before sending input."
 _HELD_BOT = "A person has control of this screen."
 
 
+class ControlLost(SandboxRefusal):
+    """A screen socket's input found that the socket no longer holds control."""
+
+    def __init__(self) -> None:
+        super().__init__(409, NOT_HELD)
+
+
 def blocks(holder: UUID | None, user: UUID, *, of_a_run: bool) -> bool:
     return holder is not None and (of_a_run or holder != user)
 
@@ -88,25 +95,6 @@ async def renew(
         )
         await work.commit()
     return updated is not None
-
-
-async def holds(
-    pool: DatabasePool,
-    space: UUID,
-    user: UUID,
-    sandbox: UUID,
-    viewer: UUID,
-) -> bool:
-    async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
-        found = await work.connection.fetchval(
-            """SELECT true FROM sandbox_screen_controls
-               WHERE sandbox_id=$1 AND user_id=$2 AND viewer_id=$3 AND expires_at > now()""",
-            sandbox,
-            user,
-            viewer,
-        )
-        await work.commit()
-    return bool(found)
 
 
 async def held_for_bot(work: TenantWork, run_id: UUID) -> bool:

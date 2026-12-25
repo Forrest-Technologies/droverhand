@@ -13,6 +13,9 @@ from drover.sandboxes.protocol import Picture
 from drover.sandboxes.screen_wire import encode_frame
 
 _LOG = logging.getLogger(__name__)
+# A screen that has not changed is sent again this often, well inside the idle time after which a
+# proxy or a device closes a quiet connection (usually 60 s or more).
+_REPEAT_SECONDS = 15.0
 
 Capture = Callable[[], Awaitable[Picture]]
 Keep = Callable[[], Awaitable[None]]
@@ -25,6 +28,8 @@ class Viewer:
     send: Callable[[bytes | dict[str, object]], Awaitable[None]]
     close: Closed
     pending: bytes | None = None
+    sent: bytes | None = None
+    sent_at: float = 0.0
     sending: bool = False
     control: bool = False
     last_use: float = field(default_factory=time.monotonic)
@@ -92,7 +97,11 @@ class ScreenHub:
             while viewer.pending is not None and viewer.key in self._viewers:
                 payload = viewer.pending
                 viewer.pending = None
+                now = self._clock()
+                if payload == viewer.sent and now - viewer.sent_at < _REPEAT_SECONDS:
+                    continue
                 await viewer.send(payload)
+                viewer.sent, viewer.sent_at = payload, now
         except Exception:  # noqa: BLE001 - one viewer ending must not end the shared hub.
             _LOG.info("A live sandbox screen viewer send ended.")
             await self._drop(viewer, "The screen stream ended.")

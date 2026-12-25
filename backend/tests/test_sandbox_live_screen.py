@@ -249,3 +249,64 @@ async def test_the_last_viewer_failing_stops_the_hub_without_cancelling_its_own_
     assert closed == ["The screen stream ended."]
     assert hub.stopped and not hub.viewers
     assert sends[0].done() and not sends[0].cancelled()
+
+
+async def test_an_unchanged_screen_is_sent_again_only_to_keep_the_stream_open() -> None:
+    now = [0.0]
+    pictures = [_png()]
+    captures = 0
+
+    async def capture() -> Picture:
+        nonlocal captures
+        captures += 1
+        return pictures[-1]
+
+    async def keep() -> None:
+        return None
+
+    async def captured() -> None:
+        wanted = captures + 5
+        async with asyncio.timeout(30):
+            while captures < wanted:  # noqa: ASYNC110 - the capture counts; nothing to await.
+                await asyncio.sleep(0.01)
+
+    def viewer(frames: list[bytes]) -> Viewer:
+        async def send(payload: bytes | dict[str, object]) -> None:
+            if isinstance(payload, bytes):
+                frames.append(payload)
+
+        async def closed(problem: str) -> None:
+            del problem
+
+        return Viewer(uuid4(), send, closed)
+
+    hub = ScreenHub(
+        capture,
+        keep,
+        updates_per_second=100,
+        watch_seconds=3600,
+        viewers_limit=8,
+        clock=lambda: now[0],
+    )
+    first: list[bytes] = []
+    late: list[bytes] = []
+    watching = viewer(first)
+    await hub.attach(watching)
+    await captured()
+    assert len(first) == 1
+    now[0] = 14.0
+    await captured()
+    assert len(first) == 1
+    now[0] = 15.0
+    await captured()
+    assert first == [first[0]] * 2
+    pictures.append(_png(4, 5))
+    await captured()
+    assert len(first) == 3 and first[2] != first[1]
+    joined = viewer(late)
+    await hub.attach(joined)
+    await captured()
+    assert late == [first[2]]
+    assert len(first) == 3
+    await hub.detach(watching.key)
+    await hub.detach(joined.key)
