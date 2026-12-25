@@ -69,6 +69,7 @@ _CODE_KINDS: Final = frozenset(
         "recovery",
     ]
 )
+_JOINED_CODE = re.compile(rf"\b({'|'.join(sorted(_CODE_KINDS - {'in', 'time'}))})(codes?)\b")
 _SMALL_WORDS: Final = frozenset(
     [
         "the",
@@ -120,9 +121,8 @@ def _ask_together(said: list[str]) -> bool:
     A person reads them as they lie there, so their order in the request means nothing."""
     if any(_asks_for_a_secret(" ".join(texts)) for texts in (said, said[::-1])):
         return True
-    texts = [
-        text for item in said if (text := re.sub("[^a-z0-9]+", " ", _plain(item).lower()).strip())
-    ]
+    plain = (re.sub("[^a-z0-9]+", " ", _plain(item).lower()).strip() for item in said)
+    texts = [_JOINED_CODE.sub(r"\1 \2", text) for text in plain if text]
     asking = [(word, used) for word in _ASKING for used in _spelled(word, texts)]
     for words in _SECRETS:
         secrets = {frozenset[int]()}

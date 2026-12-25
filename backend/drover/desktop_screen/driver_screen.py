@@ -611,6 +611,7 @@ class CuaDriverScreen(ScreenBase):
             or DriverAnswer.flag(data, "observations_truncated") is True
             or DriverAnswer.flag(data, "degraded") is True
             or not isinstance(data.get("elements"), list)
+            or (self._on_linux and not isinstance(data.get("observations"), list))
         )
         with self._gate:
             # A read that left something out does not say that a field is gone.

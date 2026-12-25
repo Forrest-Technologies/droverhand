@@ -689,6 +689,7 @@ const Secrets = ["password", "passcode", "passphrase", "pin", "otp", "cvv", "cvc
 // A postal code is nothing secret. These before "code" say that it is one, or nothing about it.
 const CodeKinds = ["verification", "security", "onetime", "login", "signin", "access", "authentication",
     "confirmation", "2fa", "sms", "backup", "recovery"];
+const JoinedCode = new RegExp(`\\b(${CodeKinds.join("|")})(codes?)\\b`, "gu");
 const SmallWords = ["the", "your", "a", "this", "that", "my", "our", "in", "me", "us", "it", "here", "please", "digit", "digits"];
 
 // Accents, full-width letters and joiners must not hide a word.
@@ -716,7 +717,8 @@ function* spelled(word, texts, used = []) {
 // they lie there, so their order in the request means nothing.
 function askTogether(said) {
     if ([said, said.toReversed()].some(texts => AsksForSecret.test(plain(texts.join(" "))))) return true;
-    const texts = said.map(text => plain(text).toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim()).filter(Boolean);
+    const texts = said.map(text => plain(text).toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim())
+        .filter(Boolean).map(text => text.replace(JoinedCode, "$1 $2"));
     const any = word => ["", "s"].flatMap(end => [...spelled(word + end, texts)]);
     // What one text says alone has been looked at.
     const several = (...used) => new Set(used.flat()).size > 1;

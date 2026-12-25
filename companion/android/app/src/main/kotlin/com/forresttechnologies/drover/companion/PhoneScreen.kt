@@ -1065,11 +1065,16 @@ class PhoneScreen(
         val found = mutableListOf<RectInt>()
         var read = 0
         while (stack.isNotEmpty()) {
-            currentCoroutineContext().ensureActive()
-            if (++read > ConnectorLimits.MAX_TREE_NODES) throw ConnectorRefusedException(PhoneGuide.MARK_CROWDED_SENTENCE)
             val node = stack.removeLast()
             if (node.isPassword) found.add(boundsOf(node))
-            for (i in 0 until node.childCount) node.getChild(i)?.let(stack::addLast)
+            for (i in 0 until node.childCount) {
+                // Each child is a question to the app, so it is what counts.
+                currentCoroutineContext().ensureActive()
+                if (++read > ConnectorLimits.MAX_TREE_NODES) {
+                    throw ConnectorRefusedException(PhoneGuide.MARK_CROWDED_SENTENCE)
+                }
+                node.getChild(i)?.let(stack::addLast)
+            }
         }
         return found
     }

@@ -2009,6 +2009,28 @@ async def test_fields_have_no_name_and_password_fields_no_place(tmp_path: Path) 
         await screen.aclose()
 
 
+async def test_a_linux_read_without_its_observations_forgets_no_password_field(
+    tmp_path: Path,
+) -> None:
+    fake = FakeDriver(tmp_path)
+    fake.answers(LIST_WINDOWS_TOOL, _placed_windows())
+    at = _frame(300, 200, 80, 30)
+    button = {"element_index": 1, "role": "button", "label": "Reply", "frame": at}
+    secret = {"role": "password text", "label": "Password", "frame": at}
+    read: dict[str, object] = {"snapshot_id": "s1", "elements": [button]}
+    fake.answers(WINDOW_STATE_TOOL, {**read, "observations": [secret]})
+    screen = await fake.start(replace(plain_system(), field_texts=AsyncMock(return_value=None)))
+    try:
+        await screen.windows()
+        await screen.read_tree(WINDOW)
+        for observations, there in ((None, True), ([], False)):
+            fake.answers(WINDOW_STATE_TOOL, {**read, "observations": observations})
+            await screen.find_again(WINDOW)
+            assert screen.holds_secret(WINDOW, Box(310, 210, 0, 0)) is there
+    finally:
+        await screen.aclose()
+
+
 async def test_the_windows_that_a_bot_draws_with_are_no_windows_for_it(tmp_path: Path) -> None:
     fake = FakeDriver(tmp_path)
     fake.answers(LIST_WINDOWS_TOOL, _placed_windows())

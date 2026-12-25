@@ -36,6 +36,7 @@
     ["phrase", "here", "recovery", "Paste"],
     ["ter", "PIN", "En"],
     ["Send me", "the SMSCode"],
+    ["Send me", "Scroll down to review your order", "the SMSCode"],
     ["code", "Verification", "Enter it here"],
     ["from the message", "your", "Type", "code"],
     ["here", "Verification code for your account", "Send it"]

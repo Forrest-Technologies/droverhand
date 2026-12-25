@@ -111,6 +111,7 @@ object ScreenMarkText {
         "the", "your", "a", "this", "that", "my", "our", "in", "me", "us", "it", "here", "please", "digit", "digits",
     )
     private val code = Regex("\\bcodes?\\b")
+    private val joinedCode = Regex("\\b(${codeKinds.joinToString("|")})(codes?)\\b")
 
     fun askForSecret(texts: List<String>): Boolean = texts.any(::asksForSecret) || askTogether(texts)
 
@@ -125,7 +126,8 @@ object ScreenMarkText {
      */
     private fun askTogether(said: List<String>): Boolean {
         if (listOf(said, said.reversed()).any { asksForSecret(it.joinToString(" ")) }) return true
-        val texts = said.map { plain(it).lowercase(Locale.ROOT).replace(between, " ").trim() }.filter { it.isNotEmpty() }
+        val texts = said.map { plain(it).lowercase(Locale.ROOT).replace(between, " ").trim() }
+            .filter { it.isNotEmpty() }.map { it.replace(joinedCode, "$1 $2") }
         val asks = asking.flatMap { word -> spelled(word, texts).map { word to it } }
         fun any(word: String) = spelled(word, texts) + spelled("${word}s", texts)
         val secret = secrets.any { words ->
