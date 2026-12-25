@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen.checks import (
     LinuxAccessibility,
     LinuxDesktop,
@@ -47,7 +48,7 @@ from drover.desktop_screen.driver_screen import (
     Written,
 )
 from drover.desktop_screen.driver_source import NoStopKey, StopKey
-from drover.desktop_screen.mac_window import Box, FilledLine
+from drover.desktop_screen.mac_window import FilledLine
 
 _LOGGER = logging.getLogger(__name__)
 

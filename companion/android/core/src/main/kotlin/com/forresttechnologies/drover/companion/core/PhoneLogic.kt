@@ -34,6 +34,20 @@ object PhoneGuide {
     const val TREE_CUT_LINE = "(The rest of the tree was left out.)"
     const val LOCKED_GUIDE_SENTENCE = "The screen locked. Look again before continuing."
     const val DIRECTION_SENTENCE = "The direction is up, down, left or right."
+    const val ONE_PLACE_SENTENCE = "Give element, or x and y, not both."
+    const val WHOLE_POINT_SENTENCE = "Give both x and y for a point, or neither."
+    const val NO_PLACE_SENTENCE =
+        "Give element from the window's tree, or both x and y in the last picture's pixels."
+    const val MARK_COUNT_SENTENCE = "Give at most ${ConnectorLimits.MAX_MARKS} marks."
+    const val MARK_SECONDS_SENTENCE = "Marks stay for 1 to ${ConnectorLimits.MAX_MARK_SECONDS} seconds."
+    const val MARK_SHAPE_SENTENCE = "A mark is a circle, a box, an arrow or a label."
+    const val MARK_CORNER_SENTENCE = "Give both toX and toY, and only for a circle or a box that starts at x and y."
+    const val MARK_TEXT_SENTENCE =
+        "A mark's text is one line of 1 to ${ConnectorLimits.MAX_MARK_CHARACTERS} characters, and a label needs it."
+    const val MARK_SECRET_SENTENCE = "A mark cannot ask for a password or a code."
+    const val MARK_PASSWORD_SENTENCE = "Bots cannot mark a password field."
+    const val MARK_CROWDED_SENTENCE =
+        "This window has too much in it to tell where its password fields are. Mark an element of its tree instead."
 }
 
 @Serializable

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 function fakeChrome(options = {}) {
@@ -74,6 +75,7 @@ function fakeChrome(options = {}) {
             sessionStored = {};
             for (const kind of Object.values(listeners)) kind.length = 0;
         },
+        answerSecret(there) { options.secret = there; },
         debugger: {
             onDetach: { addListener: listener => listeners.detach.push(listener) },
             onEvent: { addListener: listener => listeners.event.push(listener) },
@@ -885,7 +887,7 @@ test("a picture nobody asked for never shows a filled protected field", async ()
     });
     assert.equal(typeof (await rooted.run({ action: "click", x: 20, y: 20, read: true, picture: true })).picture, "string");
     const check = rooted.chrome.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
-    assert.deepEqual(check[2].arguments.slice(2), Array(3).fill({ objectId: "field" }));
+    assert.deepEqual(check[2].arguments.slice(4), Array(3).fill({ objectId: "field" }));
     const handed = rooted.chrome.calls.filter(call => call[0] === "DOM.resolveNode" && call[2].objectGroup?.startsWith("drover-picture-"));
     assert.deepEqual(handed.map(call => call[2].backendNodeId), [30, 31, 33]);
     await rooted.close();
@@ -1879,4 +1881,316 @@ test("arbitrary evaluation and unknown actions are refused", async () => {
     } finally {
         globalThis.chrome = chrome;
     }
+});
+
+const evaluated = (browser, start) => browser.calls.filter(([method, , params]) =>
+    method === "Runtime.evaluate" && params.expression.startsWith(start)).map(call => call[2].expression);
+
+async function sharedDriver(name, options) {
+    const browser = fakeChrome(options);
+    globalThis.chrome = browser;
+    const driver = await import(`../../src/Drover.Chromium/control.js?${name}=${Date.now()}`);
+    await driver.share(1, identity.origin);
+    return {
+        browser, driver,
+        run: request => driver.execute({ ...identity, tab: 1, ...request }),
+        async close() {
+            await driver.release();
+            globalThis.chrome = chrome;
+        },
+    };
+}
+
+test("marks are refused unless every part of them is as agreed", async () => {
+    const { requestedMarks } = await import("../../src/Drover.Chromium/mobile.js");
+    const circle = { shape: "circle", element: "e19" };
+    assert.deepEqual(requestedMarks({ marks: [] }), { marks: [], seconds: 10 });
+    assert.deepEqual(requestedMarks({ marks: [{ ...circle, x: null, text: null }], seconds: 60 }), { marks: [circle], seconds: 60 });
+    assert.deepEqual(requestedMarks({ marks: [{ shape: "box", x: 1, y: 2, toX: 3, toY: 4 }] }).marks, [{ shape: "box", x: 1, y: 2, toX: 3, toY: 4 }]);
+    assert.equal(requestedMarks({ marks: [{ shape: "label", x: 1, y: 2, text: "\u{1f469}\u200d\u{1f467} <b>here</b>" }] }).marks[0].text, "\u{1f469}\u200d\u{1f467} <b>here</b>");
+    assert.equal(requestedMarks({ marks: Array(8).fill(circle) }).marks.length, 8);
+    for (const marks of [undefined, null, {}, Array(9).fill(circle)]) {
+        assert.throws(() => requestedMarks({ marks }), /marks must hold from 0 to 8 marks/u);
+    }
+    for (const seconds of [0, 61, 1.5, "10"]) {
+        assert.throws(() => requestedMarks({ marks: [], seconds }), /seconds must be a whole number from 1 to 60/u);
+    }
+    for (const [mark, reason] of [
+        [null, /must be a circle, box, arrow, or label/u],
+        [{ shape: "star", x: 1, y: 1 }, /must be a circle, box, arrow, or label/u],
+        [{ shape: "box" }, /element ref or whole x and y/u],
+        [{ shape: "box", x: 1 }, /element ref or whole x and y/u],
+        [{ shape: "box", x: 1.5, y: 2 }, /element ref or whole x and y/u],
+        [{ shape: "box", x: "1", y: 2 }, /element ref or whole x and y/u],
+        [{ shape: "box", element: 19 }, /ref returned by read/u],
+        [{ shape: "box", element: "" }, /ref returned by read/u],
+        [{ ...circle, x: 1, y: 2 }, /not both/u],
+        [{ ...circle, toX: 1, toY: 2 }, /not both/u],
+        [{ shape: "arrow", x: 1, y: 2, toX: 3, toY: 4 }, /Only a circle or a box/u],
+        [{ shape: "circle", x: 1, y: 2, toX: 3 }, /whole toX and toY/u],
+        [{ shape: "label", x: 1, y: 2 }, /A label needs text/u],
+        ...["", " ", "a".repeat(81), "two\nlines", "a\u2028b", "a\u202eb", "pass\u200bword", 7].map(text =>
+            [{ ...circle, text }, /one line of 1 to 80 printable characters/u]),
+    ]) {
+        assert.throws(() => requestedMarks({ marks: [mark] }), reason, JSON.stringify(mark));
+    }
+});
+
+test("a mark cannot ask for a password or a code", async () => {
+    const { requestedMarks } = await import("../../src/Drover.Chromium/mobile.js");
+    const texts = JSON.parse(await readFile(new URL("../../contracts/connectors/marks.json", import.meta.url), "utf8"));
+    const labels = (...said) => requestedMarks({ marks: said.map(text => ({ shape: "label", x: 1, y: 2, text })) });
+    for (const said of [...texts.refused.map(text => [text]), ...texts.refusedTogether]) {
+        assert.throws(() => labels(...said), /^Error: A mark cannot ask for a password or a code\.$/u, String(said));
+    }
+    for (const text of texts.hidden) assert.throws(() => labels(text), /one line of 1 to 80 printable characters/u, text);
+    for (const text of texts.allowed) assert.equal(labels(text).marks[0].text, text);
+    for (const said of texts.allowedTogether) assert.deepEqual(labels(...said).marks.map(mark => mark.text), said);
+});
+
+test("marks are drawn at the elements a click would use, and only while those are there", async () => {
+    const { browser, driver, run, close } = await sharedDriver("marks");
+    await run({ action: "read" });
+    const start = browser.calls.length;
+    const marks = [{ shape: "circle", element: "e19", text: "Save" }, { shape: "box", element: "e21" }];
+    assert.deepEqual(await run({ action: "show", marks, seconds: 5 }), { done: true });
+    const sent = browser.calls.slice(start);
+    const drawn = sent.find(call => call[0] === "Runtime.callFunctionOn")[2];
+    assert.equal(drawn.executionContextId, 99);
+    assert.deepEqual(drawn.arguments, [{ value: marks }, { value: 5 }, { objectId: "field" }, { objectId: "field" }]);
+    assert.deepEqual(sent.filter(call => call[0] === "DOM.scrollIntoViewIfNeeded").map(call => call[2].backendNodeId), [21, 19]);
+    assert.equal(sent.some(call => call[0].startsWith("Input.") || call[0] === "DOM.focus"), false, "a mark acts on nothing");
+
+    // Scrolling to an element would move what a point was chosen on.
+    const mixed = browser.calls.length;
+    await run({ action: "show", marks: [{ shape: "box", element: "e19" }, { shape: "arrow", x: 40, y: 50 }] });
+    assert.equal(browser.calls.slice(mixed).some(call => call[0] === "DOM.scrollIntoViewIfNeeded"), false);
+
+    await run({ action: "show", marks: [] });
+    assert.deepEqual(browser.calls.findLast(call => call[0] === "Runtime.callFunctionOn")[2].arguments, [{ value: [] }, { value: 10 }]);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "box", x: 800, y: 1 }] }), /outside the visible page/u);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "box", x: 1, y: 1, toX: 1, toY: 600 }] }), /outside the visible page/u);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "box", element: "m1" }] }), /ref returned by read/u);
+    const field = browser.calls.length;
+    await assert.rejects(run({ action: "show", marks: [{ shape: "circle", element: "e22" }] }), /cannot mark a password/u);
+    assert.equal(browser.calls.slice(field).some(call => call[0] === "Runtime.callFunctionOn"), false);
+
+    // A point has no element, so the page itself is asked what is there.
+    browser.answerSecret(true);
+    await assert.rejects(run({ action: "show", marks: [{ shape: "circle", x: 40, y: 50 }, { shape: "box", x: 9, y: 8, toX: 3, toY: 4 }] }), /cannot mark a password/u);
+    const asked = browser.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"))[2];
+    assert.deepEqual(asked.arguments.slice(2), [{ value: true }, { value: [[12, 22, 68, 78], [3, 4, 9, 8]] }]);
+    assert.equal(browser.calls.at(-1)[2].functionDeclaration?.includes("__droverMarks"), undefined);
+    browser.answerSecret(false);
+
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        if (args[1] === "DOM.getBoxModel") throw new Error("Could not find node with given id");
+        return await send(...args);
+    };
+    await assert.rejects(run({ action: "show", marks }), /no longer available. Read the page again/u);
+    browser.debugger.sendCommand = async (...args) => {
+        if (args[1] === "DOM.getBoxModel") browser.emitLoading(1);
+        return await send(...args);
+    };
+    const before = browser.calls.length;
+    await assert.rejects(run({ action: "show", marks }), /page changed/u);
+    assert.equal(browser.calls.slice(before).some(call => call[0] === "Runtime.callFunctionOn"), false);
+    browser.debugger.sendCommand = send;
+    await assert.rejects(driver.execute({ ...identity, botId: "bot-2", tab: 1, action: "show", marks }), /not controlled by this bot/u);
+    await close();
+});
+
+test("the label beside the pointer says what the bot does and never what it types", async () => {
+    const { browser, run, close } = await sharedDriver("words", { nodes: [
+        { role: { value: "button" }, name: { value: "Save\u202e  the\nvery long name of this one button here" }, backendDOMNodeId: 19 },
+        { role: { value: "textbox" }, name: { value: "Message" }, backendDOMNodeId: 21 },
+    ] });
+    const words = () => JSON.parse(`[${evaluated(browser, "globalThis.__droverPointer(").at(-1).slice("globalThis.__droverPointer(".length, -1)}]`).at(-1);
+    const said = () => evaluated(browser, "globalThis.__droverSay").at(-1);
+    await run({ action: "click", element: "e19" });
+    assert.equal(words(), "Click", "a name nobody has read is not asked for");
+    await run({ action: "read" });
+    assert.match(said(), /"Read the page"/u);
+    const start = browser.calls.length;
+    await run({ action: "click", element: "e19" });
+    assert.equal(words(), "Click Save the very long name of this one butt");
+    assert.equal(browser.calls.slice(start).some(call => call[0].startsWith("Accessibility.")), false);
+    await run({ action: "click", element: "e19", button: "right" });
+    assert.match(words(), /^Right-click Save/u);
+    await run({ action: "doubleClick", x: 20, y: 20 });
+    assert.equal(words(), "Double-click");
+    await run({ action: "scroll", direction: "down" });
+    assert.equal(words(), "Scroll down");
+    await run({ action: "type", element: "e21", text: "private words" });
+    assert.equal(words(), "Type");
+    await run({ action: "select", element: "e21", text: "private choice" });
+    assert.equal(words(), "Choose Message");
+    await run({ action: "key", keys: ["ctrl", "s"] });
+    assert.match(said(), /"Press ctrl\+s"/u);
+    await run({ action: "show", marks: [] });
+    assert.match(said(), /\(""\)/u, "the label does not go on naming an earlier step");
+    const labels = [...evaluated(browser, "globalThis.__droverPointer("), ...evaluated(browser, "globalThis.__droverSay")];
+    assert.doesNotMatch(labels.join(), /private/u);
+    await close();
+});
+
+test("a key is sent without waiting for the label of its step", async () => {
+    const { browser, run, close } = await sharedDriver("unheard");
+    await run({ action: "read" });
+    const send = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => args[2]?.expression?.startsWith("globalThis.__droverSay")
+        ? await new Promise(() => {}) : await send(...args);
+    assert.deepEqual(await run({ action: "key", keys: ["tab"] }), { done: true });
+    browser.debugger.sendCommand = send;
+    await close();
+});
+
+test("the picture for the person's chat keeps the pointer and the marks, and the bot's never does", async () => {
+    const { browser, driver, run, close } = await sharedDriver("frame");
+    const send = browser.debugger.sendCommand;
+    let visibility = "visible";
+    browser.debugger.sendCommand = async (...args) => args[2]?.expression === "document.visibilityState"
+        ? { result: { value: visibility } } : await send(...args);
+    const click = { ...identity, tab: 1, action: "click", x: 20, y: 20, frame: true };
+    const take = (request = click, result = { done: true }, signal = new AbortController().signal) => driver.frame(request, result, signal);
+    assert.equal(await take(), null, "a tab nobody controls has no picture");
+    await run({ action: "read" });
+
+    assert.equal(await take(), "cG5n");
+    assert.deepEqual(evaluated(browser, "globalThis.__droverFrame"), ["globalThis.__droverFrame(true)", "globalThis.__droverFrame(false)"]);
+    assert.deepEqual(evaluated(browser, "globalThis.__droverCapture"), []);
+    const capture = browser.calls.findLast(call => call[0] === "Page.captureScreenshot")[2];
+    assert.deepEqual([capture.format, capture.quality, capture.clip.width], ["jpeg", 70, 800]);
+    const check = browser.calls.findLast(call => call[2]?.functionDeclaration?.startsWith("function holdsSecret"));
+    assert.equal(check[2].arguments[2].value, true, "an empty password field keeps the picture back as well");
+
+    // A plan hands its request on to the picture it takes for the bot.
+    const plan = await run({ action: "pilot", steps: [], picture: true, frame: true });
+    assert.equal(plan.picture, "cG5n");
+    assert.equal(evaluated(browser, "globalThis.__droverCapture(true)").length, 1);
+    assert.equal(evaluated(browser, "globalThis.__droverFrame(true)").length, 1);
+
+    const pictures = () => browser.calls.filter(call => call[0] === "Page.captureScreenshot").length;
+    const before = pictures();
+    for (const action of ["tabs", "handoff", "console", "close"]) assert.equal(await take({ ...click, action }), null, action);
+    assert.equal(await take(click, { done: false, note: "Refused." }), null);
+    assert.equal(await take(click, { ran: 0, stop: "refused" }), null);
+    assert.equal(await take(click, { done: true }, AbortSignal.abort()), null);
+    assert.equal(pictures(), before);
+    visibility = "hidden";
+    await browser.tabs.update(1, { active: false });
+    assert.equal(await take(), "cG5n", "a tab in the background is shown as well");
+    assert.equal((await browser.tabs.get(1)).active, false, "and is left there");
+    const drawing = browser.debugger.sendCommand;
+    browser.debugger.sendCommand = async (...args) => {
+        if (args[1] === "Page.captureScreenshot") throw new Error("This page is not drawn.");
+        return await drawing(...args);
+    };
+    assert.equal(await take(), null, "a page that is not drawn has no picture");
+    browser.debugger.sendCommand = drawing;
+    await driver.release();
+    assert.equal(await take(), null);
+    browser.debugger.sendCommand = send;
+    await close();
+});
+
+test("no picture for the chat is taken of a page with a protected field, or once another page opens", async () => {
+    const { browser, driver, run, close } = await sharedDriver("kept-frame", { secret: true });
+    const send = browser.debugger.sendCommand;
+    const visible = async (...args) => args[2]?.expression === "document.visibilityState"
+        ? { result: { value: "visible" } } : await send(...args);
+    browser.debugger.sendCommand = visible;
+    await run({ action: "read" });
+    const request = { ...identity, tab: 1, action: "read", frame: true };
+    assert.equal(await driver.frame(request, {}, new AbortController().signal), null);
+    assert.equal(browser.calls.some(call => call[0] === "Page.captureScreenshot"), false);
+    await close();
+
+    const other = await sharedDriver("moved-frame");
+    const sendOther = other.browser.debugger.sendCommand;
+    await other.run({ action: "read" });
+    other.browser.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression === "document.visibilityState") return { result: { value: "visible" } };
+        if (args[1] === "Page.captureScreenshot") other.browser.emitLoading(1);
+        return await sendOther(...args);
+    };
+    assert.equal(await other.driver.frame(request, {}, new AbortController().signal), null);
+    await other.close();
+});
+
+test("a field that comes up while the chat picture is taken keeps the picture back", async () => {
+    const options = {};
+    const { browser, driver, run, close } = await sharedDriver("late-secret", options);
+    await run({ action: "read" });
+    const send = browser.debugger.sendCommand;
+    let captured = false;
+    browser.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression === "document.visibilityState") return { result: { value: "visible" } };
+        if (args[1] === "Page.captureScreenshot") captured = true;
+        if (args[2]?.functionDeclaration?.startsWith("function holdsSecret")) return { result: { value: captured } };
+        return await send(...args);
+    };
+    const request = { ...identity, tab: 1, action: "read", frame: true };
+    assert.equal(await driver.frame(request, {}, new AbortController().signal), null);
+    assert.equal(captured, true);
+    browser.debugger.sendCommand = send;
+    await close();
+});
+
+test("the chat picture of a tab that was opened is of the new tab", async () => {
+    const { browser, driver, run, close } = await sharedDriver("opened-frame");
+    await run({ action: "read" });
+    const request = { ...identity, tab: 1, action: "open", frame: true };
+    const before = browser.calls.length;
+    // Tab 2 is not controlled, so there is no picture, and tab 1 does not stand in for it.
+    assert.equal(await driver.frame(request, { tab: 2 }, new AbortController().signal), null);
+    assert.equal(browser.calls.length, before);
+    await close();
+});
+
+test("the label never repeats a letter that is typed as a key, or words that are no keys", async () => {
+    const { stepWords } = await import("../../src/Drover.Chromium/mobile.js");
+    const said = keys => stepWords({ action: "key", keys }).alone;
+    for (const keys of [["shift", "h"], ["h"], ["hunter2"], ["control", "hunter2"], [], "enter", undefined, [7]]) {
+        assert.equal(said(keys), "Press a key", String(keys));
+    }
+    assert.equal(said(["control", "shift", "t"]), "Press ctrl+shift+t");
+    assert.equal(said(["tab", "enter"]), "Press tab, enter");
+
+    const { browser, run, close } = await sharedDriver("refused-key");
+    await run({ action: "read" });
+    const spoken = evaluated(browser, "globalThis.__droverSay").length;
+    await assert.rejects(run({ action: "key", keys: ["control", "v"] }));
+    assert.equal(evaluated(browser, "globalThis.__droverSay").length, spoken, "a refused key is not announced");
+    await close();
+});
+
+test("a next action is not held up by a picture that is still being taken", async () => {
+    const { browser, driver, run, close } = await sharedDriver("busy-frame");
+    await run({ action: "read" });
+    const send = browser.debugger.sendCommand;
+    let taking;
+    let finish;
+    const started = new Promise(resolve => { taking = resolve; });
+    browser.debugger.sendCommand = async (...args) => {
+        if (args[2]?.expression === "document.visibilityState") return { result: { value: "visible" } };
+        if (args[1] === "Page.captureScreenshot") {
+            taking();
+            return await new Promise(resolve => { finish = () => resolve({ data: "cG5n" }); });
+        }
+        return await send(...args);
+    };
+    const other = new AbortController();
+    const picture = driver.frame({ ...identity, tab: 1, action: "read" }, {}, other.signal);
+    await started;
+    assert.deepEqual(await run({ action: "key", keys: ["tab"] }), { done: true });
+    assert.equal(evaluated(browser, "globalThis.__droverFrame(false)").length, 0);
+    other.abort();
+    assert.equal(await picture, null);
+    // The page looks as usual again before the browser is done with the picture.
+    assert.equal(evaluated(browser, "globalThis.__droverFrame(false)").length, 1);
+    finish();
+    browser.debugger.sendCommand = send;
+    await close();
 });

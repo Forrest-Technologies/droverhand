@@ -104,5 +104,5 @@ Every client operation exists in the v1 contract. That proves the interface, not
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | 4 | Partial |
 | [Web push in the browser](../capabilities.md#pushweb) | 8 | Missing |
 | [Push on iPhone, Mac and Android through Expo](../capabilities.md#pushexpo) | 3 | Implemented |
-| [Connector pairing, jobs and refresh on the server](../capabilities.md#connectorprotocol) | 8 | Implemented |
+| [Connector pairing, jobs and refresh on the server](../capabilities.md#connectorprotocol) | 9 | Implemented |
 | [Agent runtimes a server offers](../capabilities.md#serveragent-runtimes) | 1 | Implemented |

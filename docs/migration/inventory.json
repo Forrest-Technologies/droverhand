@@ -1432,11 +1432,16 @@
       ],
       "sources": [
         "client/src/Chat.tsx",
+        "client/src/ChatComposer.tsx",
+        "client/src/ChatLiveFooter.tsx",
+        "client/src/ChatMessageItem.tsx",
+        "client/src/chatScroll.ts",
         "client/src/App.tsx",
         "client/src/TimestampLabel.tsx",
         "client/src/timestamp.ts"
       ],
       "tests": [
+        "client/tests/chat-scroll.test.mjs",
         "client/tests/timestamp.test.mjs",
         "client/tests/conversation.test.mjs",
         "client/tests/daily-chat.test.mjs",
@@ -1481,10 +1486,13 @@
         "saveDraft"
       ],
       "sources": [
-        "client/src/Chat.tsx"
+        "client/src/Chat.tsx",
+        "client/src/ChatComposer.tsx",
+        "client/src/chatDraft.ts"
       ],
       "tests": [
-        "client/tests/conversation.test.mjs"
+        "client/tests/conversation.test.mjs",
+        "client/tests/chat-draft.test.mjs"
       ]
     },
     {
@@ -1819,7 +1827,8 @@
         "activity",
         "run",
         "runs",
-        "waiting"
+        "waiting",
+        "computerScreen"
       ],
       "legacyRoutes": [
         "/talk/{BotId}/activity/{ActivityRunId}",
@@ -1829,11 +1838,16 @@
         "src/Drover.Native/Chat/ActivityPanel.cs"
       ],
       "sources": [
-        "client/src/Runs.tsx"
+        "client/src/Runs.tsx",
+        "client/src/LiveScreen.tsx",
+        "client/src/screenSteps.ts",
+        "client/src/computerScreenHandlers.ts"
       ],
       "tests": [
         "client/tests/activity.test.mjs",
-        "client/tests/run-detail.test.mjs"
+        "client/tests/run-detail.test.mjs",
+        "client/tests/screen-steps.test.mjs",
+        "client/browser/liveScreen.mjs"
       ],
       "evidence": [
         "pr1858"
@@ -6234,6 +6248,7 @@
         "RemoveSelfConnector",
         "ClaimConnectorJob",
         "HeartbeatConnectorJob",
+        "PostConnectorJobFrame",
         "PostConnectorJobOutput",
         "PostConnectorJobResult",
         "PairConnector",
@@ -6246,7 +6261,8 @@
       "tests": [
         "backend/tests/test_connectors_postgres.py",
         "backend/tests/test_connectors_boundary.py",
-        "backend/tests/test_connector_consent.py"
+        "backend/tests/test_connector_consent.py",
+        "backend/tests/test_connector_frames_postgres.py"
       ],
       "issues": [
         {

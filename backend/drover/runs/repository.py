@@ -46,6 +46,8 @@ PERSONAL_TOOLS = frozenset(
         "local_windows",
         "local.look",
         "local_look",
+        "local.show",
+        "local_show",
         "local.click",
         "local_click",
         "local.type",

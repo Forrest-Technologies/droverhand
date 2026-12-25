@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { replyBlocks } from '../src/replyBlocks.ts'
+import { replyBlocks, streamingReplyBlocks } from '../src/replyBlocks.ts'
 
 const content = block => block.spans.map(span => span.text).join('')
 
@@ -69,4 +69,23 @@ test('a link to a knowledge page names the page, and no other link does', () => 
 test('remote images and unsafe link targets render only their labels', () => {
     const [paragraph] = replyBlocks('![map](https://example.test/image) [note](javascript:alert(1))')
     assert.equal(content(paragraph), 'map note')
+})
+
+test('incremental streaming markdown matches full parse across paragraphs, fences, lists and tables', () => {
+    const full = [
+        '## Detailed walkthrough',
+        'First paragraph with enough prose to cross the incremental split threshold cleanly. '.repeat(4),
+        '```ts\nfunction check() {\n\n  return 42\n}\n```',
+        'Second paragraph with **strong** and `inline code` after the fenced block. '.repeat(3),
+        '- First item\n- Second item',
+        '| Col A | Col B |\n| --- | --- |\n| 1 | 2 |',
+        'Closing summary paragraph at the end of the reply.',
+    ].join('\n\n')
+    const cache = { prefix: '', prefixBlocks: [] }
+    for (let end = 20; end <= full.length; end += 37) {
+        const slice = full.slice(0, end)
+        assert.deepEqual(streamingReplyBlocks(slice, cache), replyBlocks(slice))
+    }
+    assert.deepEqual(streamingReplyBlocks(full, cache), replyBlocks(full))
+    assert.ok(cache.prefix.length > 0)
 })

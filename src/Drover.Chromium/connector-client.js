@@ -155,6 +155,14 @@ export class ConnectorClient {
         return (await this.resultOutcome(job, result, isError, picture, signal)).state === "delivered";
     }
 
+    // For the person's own chat. It is one try with the token at hand, and the answer is not looked at: a picture is
+    // never a reason to renew the pairing of this browser or to forget it.
+    async sendFrame(job, picture, signal) {
+        if (!this.#credential || !this.#accessToken || this.now() >= this.#accessExpiresAt) return;
+        await this.fetcher(`${this.#credential.origin}/api/connector/jobs/${encodeURIComponent(job.id)}/frame`,
+            requestOptions({ method: "POST", body: { claimId: job.claimId, picture }, signal }, this.#accessToken));
+    }
+
     async disconnect() {
         try {
             if (this.#credential) {

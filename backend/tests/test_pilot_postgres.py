@@ -163,6 +163,7 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
         "bot": "Helper",
         "settleMs": 250,
         "picture": False,
+        "frame": True,
     }
     picture = b"\x89PNG\r\n\x1a\nfixture"
     await api_broker.result(
@@ -445,6 +446,7 @@ async def test_browser_action_round_trip(
         "botId": str(seed.bot),
         "run": str(seed.run),
         "conversation": str(seed.thread),
+        **({} if action == "tabs" else {"frame": True}),
     }
     image = BytesIO()
     Image.new("RGB", (3, 2)).save(image, format="PNG")

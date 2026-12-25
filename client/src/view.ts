@@ -1,5 +1,6 @@
 import { answerId, attachCards, isCard, isHandoff, outgoing, workTarget } from './richHistory.ts'
 import { attachSkillAnswers } from './skillProposals.ts'
+import { screenStep } from './screenSteps.ts'
 import { attachLookups, isLookup, readLookup } from './lookups.ts'
 import { readConnectOffer } from './toolCatalog.ts'
 import { readCard, validId } from './agentCards.ts'
@@ -53,8 +54,19 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     const data = payload(event)
     if (event.type === 'message.delta') {
         if (data.kind !== 'text' || typeof data.text !== 'string') return 'cursor'
+        if (typeof data.messageId === 'string') {
+            if (
+                live.messageId &&
+                live.messageId !== data.messageId &&
+                live.text &&
+                data.text &&
+                !live.text.endsWith('\n\n')
+            ) {
+                live.text += live.text.endsWith('\n') ? '\n' : '\n\n'
+            }
+            live.messageId = data.messageId
+        }
         live.text += data.text
-        if (typeof data.messageId === 'string') live.messageId = data.messageId
         return 'view'
     }
     if (event.type === 'run.queued' || event.type === 'run.started' || event.type === 'run.waiting' || isRunEnd(event.type)) {
@@ -229,9 +241,10 @@ export function projectMessage(value: unknown, userId: string): Message {
     return message
 }
 
-// A skill the bot read is named, as the live run names it. Every other tool keeps its own name.
+// A skill the bot read is named, as the live run names it, and a step on a screen is said in words.
+// Every other tool keeps its own name.
 function toolLabel(name: string, given: unknown) {
-    if (name !== 'skill_load') return name
+    if (name !== 'skill_load') return screenStep(name, given) ?? name
     try {
         const skill = JSON.parse(String(given))?.name
         if (typeof skill === 'string') return `Read the skill "${skill.trim().replace(/^@/, '')}"`

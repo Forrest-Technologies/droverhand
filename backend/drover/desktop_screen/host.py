@@ -43,6 +43,7 @@ from drover.desktop_screen.models import (
     ScreenAppAnswer,
     ScreenAppQuestion,
 )
+from drover.desktop_screen.overlay import Overlay
 from drover.desktop_screen.screen import Screen
 from drover.desktop_screen.screen_test import OpenTestWindow, ScreenTest
 from drover.desktop_screen.sentences import DRIVER_START_FAILED_SENTENCE
@@ -114,6 +115,7 @@ class DesktopScreenHost:
         session_idle: float = 120.0,
         watch_every: float = 0.08,
         max_queue_time: float = 90.0,
+        overlay: Callable[[], Overlay] | None = None,
     ) -> None:
         self._source = source
         self._storage = storage
@@ -126,6 +128,7 @@ class DesktopScreenHost:
         self._session_idle = session_idle
         self._watch_every = watch_every
         self._max_queue_time = max_queue_time
+        self._overlay = overlay
         self._lock = threading.RLock()
         self._changing = asyncio.Lock()
         self._callbacks: list[ChangedCallback] = []
@@ -383,6 +386,7 @@ class DesktopScreenHost:
             watch_every=self._watch_every,
             max_queue_time=self._max_queue_time,
             logger=self._logger,
+            overlay=None if self._overlay is None else self._overlay(),
         )
         made.add_changed(self._tell)
         with self._lock:

@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from drover.desktop_overlay.place import Box
 from drover.desktop_screen.driver_process import DriverAnswer
 
 PLACE = "t"
@@ -39,24 +40,6 @@ _CONTROLS = dict.fromkeys(
 _CUT_NOTE = re.compile(r"\S* ?PARTIAL TREE: ")
 _LIST = re.compile(r': \[?(?=")')
 _LISTED = re.compile(r'"([^"\n]{1,200})"')
-
-
-@dataclass(frozen=True, slots=True)
-class Box:
-    """A part of the screen, in points."""
-
-    x: float
-    y: float
-    width: float
-    height: float
-
-    @property
-    def middle(self) -> tuple[float, float]:
-        return self.x + self.width / 2, self.y + self.height / 2
-
-    def holds(self, place: tuple[float, float]) -> bool:
-        x, y = place
-        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
 
 
 @dataclass(frozen=True, slots=True, repr=False)

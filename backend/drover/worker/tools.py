@@ -507,6 +507,7 @@ class Governor:
                         "local.scroll",
                         "local.windows",
                         "local.look",
+                        "local.show",
                         "local.key",
                         "local.type",
                     }

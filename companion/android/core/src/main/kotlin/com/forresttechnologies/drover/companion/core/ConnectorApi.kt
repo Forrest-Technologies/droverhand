@@ -181,6 +181,20 @@ class ConnectorApi(
         }
     }
 
+    /**
+     * Sends the picture of a step for the person's own conversation. One try with the token at hand:
+     * a picture is not worth renewing a token, or finding out here that the phone was removed.
+     */
+    suspend fun sendFrame(job: ConnectorJobAssignment, picture: ByteArray) {
+        val token = accessToken?.takeIf { nowMillis() < accessExpiresAtMillis } ?: return
+        withContext(Dispatchers.IO) {
+            val payload = wireJson.encodeToString(
+                ConnectorJobFrameRequest(job.claimId, Base64.getEncoder().encodeToString(picture)),
+            )
+            ConnectorHttp.request("POST", "$origin/api/connector/jobs/${job.id}/frame", payload, token)
+        }
+    }
+
     private suspend fun ensureFreshToken() {
         val token = accessToken
         if (token != null && nowMillis() + REFRESH_MARGIN_MS < accessExpiresAtMillis) return
