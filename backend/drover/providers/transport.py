@@ -88,10 +88,12 @@ class ConversationConnections:
     """The connections one conversation's calls with one set of credentials take turns on.
 
     An endpoint may send an answer nobody asked for on a connection that lies idle, and the next
-    request on that connection reads it as its own. Nothing here can tell. So a connection is used
-    again only where its last answer may be read anyway: in the same conversation (the root thread,
-    also for the runs that work for it, since they have its audience), with the same model
-    connection. A sign-in is a person's own, so its connections are that person's too.
+    request on that connection reads it as its own. aiohttp does not look for one when it takes an
+    idle connection, and one that comes after the next request is sent cannot be told apart at
+    all. So a connection is used again only where its last answer was made for the same reader
+    under the same rules: the same thread, bot, person, model connection and ``use``. A run that
+    works for another, in a thread of its own, therefore shares nothing with the run it works
+    for, and a summary shares nothing with a reply.
     """
 
     process: "OutboundConnections"
@@ -99,6 +101,8 @@ class ConversationConnections:
     thread: UUID
     model_connection: UUID
     person: UUID | None = None
+    bot: UUID | None = None
+    use: str = "reply"
 
     def signed_in(self, person: UUID) -> "ConversationConnections":
         return replace(self, person=person)
@@ -147,10 +151,19 @@ class OutboundConnections:
         self._kept: OrderedDict[_Key, _Kept] = OrderedDict()
         self._closed = False
 
-    def of(self, space: UUID, thread: UUID, model_connection: UUID) -> ConversationConnections:
-        """What the calls that work for the conversation ``thread`` may borrow. ``thread`` is the
-        root thread, not that of a child run."""
-        return ConversationConnections(self, space, thread, model_connection)
+    def of(
+        self,
+        space: UUID,
+        thread: UUID,
+        model_connection: UUID,
+        *,
+        person: UUID | None = None,
+        bot: UUID | None = None,
+        use: str = "reply",
+    ) -> ConversationConnections:
+        """What the calls of one ``use`` for ``person`` by ``bot`` in ``thread`` may borrow.
+        ``thread`` is the run's own thread, so a child run's is not its parent's."""
+        return ConversationConnections(self, space, thread, model_connection, person, bot, use)
 
     def lend(self, conversation: ConversationConnections, allow_private_network: bool) -> _Loan:
         if self._closed:

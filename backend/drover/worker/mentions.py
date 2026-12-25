@@ -499,7 +499,6 @@ class Mentions:
             c.audience,
             run["root_run_id"],
             c.stream,
-            root_thread=c.conversation,
         )
 
     async def _complete(self, work_item: _Work) -> str:

@@ -119,7 +119,7 @@ async def test_the_next_run_of_a_conversation_uses_its_connection_and_sends_no_c
     assert len(model.connections) == 1, "the later runs paid for no connection of their own"
 
 
-async def test_only_the_same_conversation_connection_and_person_get_a_connection_again(
+async def test_only_the_same_thread_bot_person_connection_and_use_get_a_connection_again(
     connections: OutboundConnections,
 ) -> None:
     one = connections.of(UUID(int=1), UUID(int=1), UUID(int=1))
@@ -129,6 +129,9 @@ async def test_only_the_same_conversation_connection_and_person_get_a_connection
         connections.of(UUID(int=1), UUID(int=1), UUID(int=2)),
         one.signed_in(UUID(int=1)),
         one.signed_in(UUID(int=2)),
+        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), bot=UUID(int=1)),
+        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), bot=UUID(int=2)),
+        connections.of(UUID(int=1), UUID(int=1), UUID(int=1), use="summary"),
     ]
     async with _server(_json) as (port, came_from):
         for lent in [one, *others, one, *others]:
@@ -136,8 +139,8 @@ async def test_only_the_same_conversation_connection_and_person_get_a_connection
                 f"http://127.0.0.1:{port}", allow_private_network=True, connections=lent
             ) as client:
                 assert (await client.request_json("GET", "/")).status == 200
-    assert len(set(came_from[:6])) == 6
-    assert came_from[6:] == came_from[:6]
+    assert len(set(came_from[:9])) == 9
+    assert came_from[9:] == came_from[:9]
 
 
 async def test_a_connection_to_a_private_address_is_not_lent_where_those_are_refused(

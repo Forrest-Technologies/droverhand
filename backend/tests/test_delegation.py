@@ -143,7 +143,6 @@ async def test_child_run(
         outcome = await governor.invoke(request)
         assert outcome.result == "Forty-two", outcome
     assert len(invoked) == 1 + int(approval)
-    assert {c.conversation for c in invoked} == {parent.thread} != {c.thread for c in invoked}
     assert (await governor.invoke(request)).is_error
     assert (
         await database.fetchval("SELECT count(*) FROM runs WHERE parent_run_id=$1", seed.run) == 1

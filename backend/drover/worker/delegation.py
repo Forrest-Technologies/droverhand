@@ -198,5 +198,4 @@ async def begin(
         parent.audience,
         root,
         parent.stream,
-        root_thread=parent.conversation,
     )

@@ -668,7 +668,9 @@ class Runtime:
             self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets
         )
         connections = (
-            self.connections.of(claim.space, claim.conversation, row["id"])
+            self.connections.of(
+                claim.space, claim.thread, row["id"], person=claim.user, bot=claim.bot
+            )
             if self.connections
             else None
         )

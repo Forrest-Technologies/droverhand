@@ -284,7 +284,6 @@ async def test_mentioning_a_bot_runs_it_and_shows_its_answer(world: _World) -> N
     # A second pass, as after a restart, finds the answer and starts nothing.
     assert _answered(await world.mentions(world.runner()).run()) == 1
     assert len(world.children) == 1
-    assert world.children[0].conversation == world.claim.thread != world.children[0].thread
     assert len(await world.calls()) == 1
     assert (
         await world.database.fetchval(
