@@ -195,7 +195,9 @@ class SecureTransport:
     """No-proxy, no-cookie, no-redirect transport with checked DNS resolution.
 
     With ``connections`` it borrows them and leaves them open when it closes, except those of
-    answers not read to their end. Without, its connections are its own and close with it.
+    answers not read to their end. Without, its connections are its own and close with it. One that
+    serves more than one conversation for as long as it lives must not ``reuse`` them, for the
+    reason ``ConversationConnections`` gives: each request then opens a connection of its own.
     """
 
     def __init__(
@@ -207,6 +209,7 @@ class SecureTransport:
         max_json_bytes: int = 8 * 1024 * 1024,
         model_stream_seconds: float = 30 * 60,
         connections: ConversationConnections | None = None,
+        reuse: bool = True,
     ) -> None:
         if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
@@ -221,7 +224,7 @@ class SecureTransport:
         self._session = aiohttp.ClientSession(
             connector=self._loan.connector
             if self._loan
-            else guarded_connector(allow_private_network, ttl_dns_cache=300),
+            else guarded_connector(allow_private_network, ttl_dns_cache=300, reuse=reuse),
             connector_owner=self._loan is None,
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=self._stream_timeout,
@@ -368,6 +371,7 @@ def guarded_connector(
     limit_per_host: int = 0,
     ttl_dns_cache: int = 10,
     keepalive_timeout: float = 15,
+    reuse: bool = True,
 ) -> aiohttp.TCPConnector:
     """Build the one connector every outbound client uses.
 
@@ -385,7 +389,9 @@ def guarded_connector(
         ttl_dns_cache=ttl_dns_cache,
         limit=limit,
         limit_per_host=limit_per_host,
-        keepalive_timeout=keepalive_timeout,
+        # aiohttp takes no limit on idle connections where it keeps none.
+        keepalive_timeout=keepalive_timeout if reuse else None,
+        force_close=not reuse,
     )
 
 
